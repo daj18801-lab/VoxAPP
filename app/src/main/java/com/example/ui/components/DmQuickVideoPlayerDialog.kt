@@ -12,7 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -141,129 +144,36 @@ fun DmQuickVideoPlayerDialog(
         onDismissRequest = { finishAndDelete() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
     ) {
         BackHandler { finishAndDelete() }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color(0xFF0A0A0E))
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            when {
-                isLoading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(color = SnapBlue)
-                        Text(
-                            text = "Loading video…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
-                    }
-                }
+            val isCompactHeight = maxHeight < 680.dp
+            val isNarrowWidth = maxWidth < 340.dp
+            val bottomLift = if (isCompactHeight) 32.dp else 52.dp
+            val emojiButtonSize = if (isNarrowWidth) 44.dp else 48.dp
 
-                videoFile != null -> {
-                    val file = videoFile!!
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable {
-                                val vv = videoViewRef ?: return@clickable
-                                if (vv.isPlaying) {
-                                    runCatching { vv.pause() }
-                                    isPaused = true
-                                } else {
-                                    runCatching { vv.start() }
-                                    isPaused = false
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                FrameLayout(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    val vv = VideoView(ctx).apply {
-                                        layoutParams = FrameLayout.LayoutParams(
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            Gravity.CENTER
-                                        )
-                                        setVideoURI(Uri.fromFile(file))
-                                        setOnPreparedListener { mp ->
-                                            mediaPlayerRef = mp
-                                            mp.isLooping = false
-                                            val vol = if (isMuted) 0f else 1f
-                                            runCatching { mp.setVolume(vol, vol) }
-                                            start()
-                                            isPaused = false
-                                        }
-                                        setOnCompletionListener {
-                                            finishAndDelete()
-                                        }
-                                        setOnErrorListener { _, _, _ ->
-                                            loadError = "Unable to play this video."
-                                            true
-                                        }
-                                    }
-                                    videoViewRef = vv
-                                    addView(vv)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        if (isPaused) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.62f),
-                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                                modifier = Modifier.size(68.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Resume video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(38.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                else -> {
-                    Text(
-                        text = loadError ?: "Video unavailable.",
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-            }
-
-            // Top bar
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.Center)
             ) {
+                // Top bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 6.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -271,7 +181,9 @@ fun DmQuickVideoPlayerDialog(
                         Text(
                             text = message.senderName.ifBlank { "Member" },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -284,9 +196,11 @@ fun DmQuickVideoPlayerDialog(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "View-once video · 0:%02d · Auto-deletes after viewing".format(durationSec),
+                                text = "View-once · 0:%02d · Auto-deletes".format(durationSec),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -327,128 +241,256 @@ fun DmQuickVideoPlayerDialog(
                     }
                 }
 
-                if (!statusBanner.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = PresenceOnlineGreen.copy(alpha = 0.9f),
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text(
-                            text = statusBanner.orEmpty(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-
-            // Bottom dock: Quick reactions + Save + Close & Delete
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                // Video player viewport sized to fit cleanly above the raised dock
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
                 ) {
-                    DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
-                        val isSelected = selectedReaction == emoji
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) SnapBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f)
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isSelected) {
-                                        selectedReaction = null
-                                        statusBanner = null
-                                    } else {
-                                        selectedReaction = emoji
-                                        statusBanner = "Reacted $emoji · Sent on close"
+                    when {
+                        isLoading -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = SnapBlue)
+                                Text(
+                                    text = "Loading video…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+
+                        videoFile != null -> {
+                            val file = videoFile!!
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable {
+                                        val vv = videoViewRef ?: return@clickable
+                                        if (vv.isPlaying) {
+                                            runCatching { vv.pause() }
+                                            isPaused = true
+                                        } else {
+                                            runCatching { vv.start() }
+                                            isPaused = false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        FrameLayout(ctx).apply {
+                                            layoutParams = ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                            val vv = VideoView(ctx).apply {
+                                                layoutParams = FrameLayout.LayoutParams(
+                                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                                    Gravity.CENTER
+                                                )
+                                                setVideoURI(Uri.fromFile(file))
+                                                setOnPreparedListener { mp ->
+                                                    mediaPlayerRef = mp
+                                                    mp.isLooping = false
+                                                    val vol = if (isMuted) 0f else 1f
+                                                    runCatching { mp.setVolume(vol, vol) }
+                                                    start()
+                                                    isPaused = false
+                                                }
+                                                setOnCompletionListener {
+                                                    finishAndDelete()
+                                                }
+                                                setOnErrorListener { _, _, _ ->
+                                                    loadError = "Unable to play this video."
+                                                    true
+                                                }
+                                            }
+                                            videoViewRef = vv
+                                            addView(vv)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                if (isPaused) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.62f),
+                                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                                        modifier = Modifier.size(68.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Resume video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(38.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                .testTag("dm_video_player_react_$idx")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 22.sp)
                             }
+                        }
+
+                        else -> {
+                            Text(
+                                text = loadError ?: "Video unavailable.",
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                    }
+
+                    if (!statusBanner.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = PresenceOnlineGreen.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp, start = 12.dp, end = 12.dp)
+                        ) {
+                            Text(
+                                text = statusBanner.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Raised bottom dock: Quick reactions + Save + Close & Delete well clear of system nav bar
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF141824),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomLift)
                 ) {
-                    Button(
-                        onClick = {
-                            val f = videoFile ?: return@Button
-                            scope.launch {
-                                DmQuickVideoHelper.saveVideoToGallery(
-                                    context = context,
-                                    videoFile = f,
-                                    senderName = message.senderName
-                                ).onSuccess { msg ->
-                                    savedToGallery = true
-                                    statusBanner = msg
-                                }.onFailure { err ->
-                                    statusBanner = err.message ?: "Could not save video"
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
+                                val isSelected = selectedReaction == emoji
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSelected) SnapBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f)
+                                    ),
+                                    modifier = Modifier
+                                        .size(emojiButtonSize)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (isSelected) {
+                                                selectedReaction = null
+                                                statusBanner = null
+                                            } else {
+                                                selectedReaction = emoji
+                                                statusBanner = "Reacted $emoji · Sent on close"
+                                            }
+                                        }
+                                        .testTag("dm_video_player_react_$idx")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = emoji, fontSize = 21.sp)
+                                    }
                                 }
                             }
-                        },
-                        enabled = videoFile != null,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("dm_video_player_save_button")
-                    ) {
-                        Icon(
-                            imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
-                            contentDescription = "Save video to gallery",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (savedToGallery) "Saved" else "Save Video",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        }
 
-                    Button(
-                        onClick = { finishAndDelete() },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LiveCoral,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("dm_video_player_done_button")
-                    ) {
-                        Text(
-                            text = "Close & Delete",
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    val f = videoFile ?: return@Button
+                                    scope.launch {
+                                        DmQuickVideoHelper.saveVideoToGallery(
+                                            context = context,
+                                            videoFile = f,
+                                            senderName = message.senderName
+                                        ).onSuccess { msg ->
+                                            savedToGallery = true
+                                            statusBanner = msg
+                                        }.onFailure { err ->
+                                            statusBanner = err.message ?: "Could not save video"
+                                        }
+                                    }
+                                },
+                                enabled = videoFile != null,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_video_player_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
+                                    contentDescription = "Save video to gallery",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (savedToGallery) "Saved" else "Save Video",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = { finishAndDelete() },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_video_player_done_button")
+                            ) {
+                                Text(
+                                    text = "Close & Delete",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

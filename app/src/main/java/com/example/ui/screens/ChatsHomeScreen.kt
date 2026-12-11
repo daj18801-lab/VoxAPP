@@ -1152,16 +1152,6 @@ fun ChatsHomeScreen(
                                     }
                                 )
                                 ChatsTopBarIconButton(
-                                    icon = Icons.Rounded.Add,
-                                    contentDescription = "Add friends",
-                                    badgeCount = incomingRequestCount,
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.primary,
-                                    tag = "chats_add_friend_button",
-                                    compact = isNarrowPane,
-                                    onClick = { showAddFriendsDialog = true }
-                                )
-                                ChatsTopBarIconButton(
                                     icon = Icons.Rounded.HelpOutline,
                                     contentDescription = "Open guide menu",
                                     badgeCount = 0,

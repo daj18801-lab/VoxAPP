@@ -112,6 +112,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -154,6 +155,7 @@ import com.example.R
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
+import com.example.data.LiveDisplayNameRegistry
 import com.example.data.StaffTier
 import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationHelper
@@ -162,6 +164,13 @@ import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
+import com.example.ui.components.LocalCustomNameColors
+import com.example.ui.components.LocalDisguisedAdminUserIds
+import com.example.ui.components.LocalEffectiveStaffTiersByUserId
+import com.example.ui.components.LocalLiveDisplayNamesByUserId
+import com.example.ui.components.LocalProUserIds
+import com.example.ui.components.LocalVipBadgeUserIds
+import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.AppLayoutOption
@@ -1259,6 +1268,21 @@ class LockScreenPttActivity : ComponentActivity() {
         }
 
         setContent {
+            val liveDisplayNamesByUserId by LiveDisplayNameRegistry.namesFlow.collectAsStateWithLifecycle()
+            val disguisedAdminUserIds by LiveDisplayNameRegistry.disguisedAdminIdsFlow.collectAsStateWithLifecycle()
+            val effectiveStaffTiersByUserId by LiveDisplayNameRegistry.effectiveTiersFlow.collectAsStateWithLifecycle()
+            val proUserIds by LiveDisplayNameRegistry.proUserIdsFlow.collectAsStateWithLifecycle()
+            val vipBadgeUserIds by LiveDisplayNameRegistry.vipBadgeUserIdsFlow.collectAsStateWithLifecycle()
+            val customNameColorsByUserId by LiveDisplayNameRegistry.customNameColorsFlow.collectAsStateWithLifecycle()
+
+            CompositionLocalProvider(
+                LocalLiveDisplayNamesByUserId provides liveDisplayNamesByUserId,
+                LocalDisguisedAdminUserIds provides disguisedAdminUserIds,
+                LocalEffectiveStaffTiersByUserId provides effectiveStaffTiersByUserId,
+                LocalProUserIds provides proUserIds,
+                LocalVipBadgeUserIds provides vipBadgeUserIds,
+                LocalCustomNameColors provides customNameColorsByUserId
+            ) {
             VoxStageTheme(darkTheme = true) {
                 val playingVoiceMessageId by lockScreenVoicePlayer.playingMessageId.collectAsStateWithLifecycle()
                 val voicePlaybackProgress by lockScreenVoicePlayer.progressFraction.collectAsStateWithLifecycle()
@@ -1545,6 +1569,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     dismissLockScreenUntilNextScreenOff()
                 }
             }
+            }
         }
     }
 
@@ -1705,6 +1730,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         }
                     }.awaitAll().filterNotNull().toMap()
                 }
+                LiveDisplayNameRegistry.mergeDirectoryEntries(directoryByUid.values)
 
                 val nowMs = System.currentTimeMillis()
                 val latestIncoming = eligibleThreads.firstOrNull { thread ->
@@ -4142,6 +4168,8 @@ private fun LockScreenPttContent(
                         verticalArrangement = Arrangement.Center
                     ) {
                         val activeHeaderTier = activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+                        val activeHeaderUid = resolveLockScreenDmTargetUserId(activeHeaderDm, currentUserId)
+                        val activeHeaderSpecial = isSpecialLockScreenDm(activeHeaderDm, treatGroupAsSpecial = true)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
@@ -4157,18 +4185,22 @@ private fun LockScreenPttContent(
                                 },
                                 style = if (isTallStage) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (activeHeaderTier.isStaff()) {
-                                    usernameColor(activeHeaderTier, userId = activeHeaderDm?.peerUserId.orEmpty())
-                                } else {
-                                    Color.White
-                                },
+                                color = resolveLockScreenUsernameColor(
+                                    tier = activeHeaderTier,
+                                    userId = activeHeaderUid,
+                                    isSpecialThread = activeHeaderSpecial,
+                                    defaultColor = Color.White
+                                ),
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (activeHeaderTier.isStaff()) {
-                                StaffTierBadge(tier = activeHeaderTier)
-                            }
+                            LockScreenUserBadges(
+                                tier = activeHeaderTier,
+                                userId = activeHeaderUid,
+                                isSpecialThread = activeHeaderSpecial
+                            )
                         }
 
                         Spacer(Modifier.height(titleToPillGap))
@@ -4312,6 +4344,86 @@ internal fun LockScreenQuickControlButton(
     }
 }
 
+internal fun isSpecialLockScreenDm(
+    dm: LockScreenRecentDm?,
+    treatGroupAsSpecial: Boolean = true
+): Boolean {
+    if (dm == null) return true
+    return dm.voxOfficial ||
+        DirectThread.isGiftReceivedThreadId(dm.threadId) ||
+        (treatGroupAsSpecial && dm.isGroup)
+}
+
+internal fun resolveLockScreenDmTargetUserId(
+    dm: LockScreenRecentDm?,
+    currentUserId: String = ""
+): String {
+    if (dm == null) return ""
+    if (dm.voxOfficial || DirectThread.isGiftReceivedThreadId(dm.threadId)) return ""
+    val explicitPeer = dm.peerUserId.trim()
+    if (explicitPeer.isNotBlank()) return explicitPeer
+    val fallbackSender = dm.senderId.trim()
+    return if (fallbackSender.isNotBlank() && fallbackSender != currentUserId) fallbackSender else ""
+}
+
+@Composable
+internal fun resolveLockScreenEffectiveTier(
+    fallbackTier: StaffTier,
+    userId: String?
+): StaffTier {
+    val cleanUid = userId?.trim().orEmpty()
+    if (cleanUid.isBlank()) return fallbackTier
+    val disguised = LocalDisguisedAdminUserIds.current
+    val tiersByUid = LocalEffectiveStaffTiersByUserId.current
+    return when {
+        cleanUid in disguised -> tiersByUid[cleanUid] ?: StaffTier.USER
+        fallbackTier == StaffTier.USER -> tiersByUid[cleanUid] ?: StaffTier.USER
+        else -> fallbackTier
+    }
+}
+
+@Composable
+internal fun resolveLockScreenUsernameColor(
+    tier: StaffTier,
+    userId: String?,
+    isSpecialThread: Boolean = false,
+    defaultColor: Color = Color.White
+): Color {
+    if (isSpecialThread) return defaultColor
+    val cleanUid = userId?.trim().orEmpty()
+    val effectiveTier = resolveLockScreenEffectiveTier(tier, cleanUid)
+    val hasCustomColor = cleanUid.isNotBlank() && !LocalCustomNameColors.current[cleanUid].isNullOrBlank()
+    val isPro = cleanUid.isNotBlank() && cleanUid in LocalProUserIds.current
+    return if (effectiveTier.isStaff() || hasCustomColor || isPro) {
+        usernameColor(
+            tier = effectiveTier,
+            isPro = isPro,
+            userId = cleanUid.ifBlank { null }
+        )
+    } else {
+        defaultColor
+    }
+}
+
+@Composable
+internal fun LockScreenUserBadges(
+    tier: StaffTier,
+    userId: String?,
+    isSpecialThread: Boolean = false
+) {
+    if (isSpecialThread) return
+    val cleanUid = userId?.trim().orEmpty()
+    val effectiveTier = resolveLockScreenEffectiveTier(tier, cleanUid)
+    if (effectiveTier.isStaff() || cleanUid.isNotBlank()) {
+        StaffTierBadge(tier = effectiveTier, userId = cleanUid.ifBlank { null })
+    }
+    val hasVipBadge = cleanUid.isNotBlank() && cleanUid in LocalVipBadgeUserIds.current
+    val hasProBadge = cleanUid.isNotBlank() && cleanUid in LocalProUserIds.current
+    if (effectiveTier == StaffTier.USER && !hasVipBadge && hasProBadge) {
+        ProMemberBadge(tier = effectiveTier)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LockScreenRecentDmCard(
@@ -4400,12 +4512,12 @@ internal fun LockScreenRecentDmCard(
         )
     }
     val containerColor = when {
-        isGlass && isHighlighted -> Color(0xFF0EA5E9).copy(alpha = 0.18f)
-        isGlass -> Color.White.copy(alpha = 0.10f)
-        isExec && isHighlighted -> Color(0xFF0E2944).copy(alpha = 0.88f)
-        isExec -> Color(0xFF0A1222).copy(alpha = 0.82f)
-        isHighlighted -> Color(0xFF0B2239).copy(alpha = 0.82f)
-        else -> Color(0xFF0A1222).copy(alpha = 0.72f)
+        isGlass && isHighlighted -> Color(0xFF0A1D36).copy(alpha = 0.80f)
+        isGlass -> Color(0xFF0A1222).copy(alpha = 0.68f)
+        isExec && isHighlighted -> Color(0xFF0E2944).copy(alpha = 0.90f)
+        isExec -> Color(0xFF0A1222).copy(alpha = 0.84f)
+        isHighlighted -> Color(0xFF0B2239).copy(alpha = 0.86f)
+        else -> Color(0xFF0A1222).copy(alpha = 0.78f)
     }
     val currentIndex = remember(recentDms, recentDm) {
         recentDms.indexOfFirst { it.threadId == recentDm?.threadId }.takeIf { it >= 0 } ?: 0
@@ -4683,22 +4795,24 @@ internal fun LockScreenRecentDmCard(
                         val chipSelected = dmItem.threadId == recentDm?.threadId
                         val chipHasNewMsg = !chipSelected && dmItem.threadId in newMsgThreadIds
                         val chipTier = dmItem.senderTierEnum()
-                        val chipLabel = dmItem.threadTitle.ifBlank { dmItem.senderName }.take(18)
+                        val chipUserId = resolveLockScreenDmTargetUserId(dmItem, currentUserId)
+                        val chipSpecial = isSpecialLockScreenDm(dmItem, treatGroupAsSpecial = true)
+                        val chipLabel = dmItem.threadTitle.ifBlank { dmItem.senderName }
                         Surface(
                             onClick = { onSelectDm(dmItem) },
                             enabled = !isControlsLocked,
                             shape = RoundedCornerShape(999.dp),
                             color = when {
-                                chipSelected -> accentBlue.copy(alpha = 0.28f)
-                                chipHasNewMsg -> Color(0xFF10B981).copy(alpha = 0.20f)
-                                else -> Color.White.copy(alpha = 0.10f)
+                                chipSelected -> Color(0xFF0B2742).copy(alpha = 0.90f)
+                                chipHasNewMsg -> Color(0xFF0A2E23).copy(alpha = 0.88f)
+                                else -> Color(0xFF0B1324).copy(alpha = 0.68f)
                             },
                             border = BorderStroke(
                                 width = if (chipSelected || chipHasNewMsg) 1.5.dp else 1.dp,
                                 color = when {
                                     chipSelected -> accentBlue
                                     chipHasNewMsg -> Color(0xFF34D399)
-                                    else -> Color.White.copy(alpha = 0.16f)
+                                    else -> Color.White.copy(alpha = 0.20f)
                                 }
                             ),
                             modifier = Modifier
@@ -4723,17 +4837,25 @@ internal fun LockScreenRecentDmCard(
                                     text = chipLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (chipSelected || chipHasNewMsg) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    color = when {
-                                        chipTier.isStaff() -> usernameColor(chipTier, userId = dmItem.peerUserId)
-                                        chipSelected || chipHasNewMsg -> Color.White
-                                        else -> Color.White.copy(alpha = 0.80f)
-                                    },
+                                    color = resolveLockScreenUsernameColor(
+                                        tier = chipTier,
+                                        userId = chipUserId,
+                                        isSpecialThread = chipSpecial,
+                                        defaultColor = if (chipSelected || chipHasNewMsg) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.86f)
+                                        }
+                                    ),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 148.dp)
                                 )
-                                if (chipTier.isStaff()) {
-                                    StaffTierBadge(tier = chipTier)
-                                }
+                                LockScreenUserBadges(
+                                    tier = chipTier,
+                                    userId = chipUserId,
+                                    isSpecialThread = chipSpecial
+                                )
                             }
                         }
                     }
@@ -4783,6 +4905,9 @@ internal fun LockScreenRecentDmCard(
                             color = Color.White
                         )
                     }
+                    val recentTargetUid = resolveLockScreenDmTargetUserId(recentDm, currentUserId)
+                    val recentSpecial = isSpecialLockScreenDm(recentDm, treatGroupAsSpecial = false) ||
+                        (recentDm.isGroup && recentTargetUid.isBlank())
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -4792,18 +4917,21 @@ internal fun LockScreenRecentDmCard(
                             text = displayTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (recentTier.isStaff()) {
-                                usernameColor(recentTier, userId = recentDm.peerUserId)
-                            } else {
-                                Color.White
-                            },
+                            color = resolveLockScreenUsernameColor(
+                                tier = recentTier,
+                                userId = recentTargetUid,
+                                isSpecialThread = recentSpecial,
+                                defaultColor = Color.White
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (recentTier.isStaff()) {
-                            StaffTierBadge(tier = recentTier)
-                        }
+                        LockScreenUserBadges(
+                            tier = recentTier,
+                            userId = recentTargetUid,
+                            isSpecialThread = recentSpecial
+                        )
                     }
                     if (displayedTimestampMillis > 0L) {
                         Text(
@@ -4859,8 +4987,8 @@ internal fun LockScreenRecentDmCard(
                     color = when {
                         isTypingReplyOpen || isEditingOwnMessageOpen || isOwnMessageActionsOpen || isReactionPickerOpen ->
                             Color(0xFF0F172A).copy(alpha = 0.88f)
-                        isGlass -> Color.White.copy(alpha = 0.08f)
-                        else -> Color.Black.copy(alpha = 0.28f)
+                        isGlass -> Color(0xFF060C18).copy(alpha = 0.48f)
+                        else -> Color.Black.copy(alpha = 0.34f)
                     },
                     border = BorderStroke(
                         width = if (isTypingReplyOpen) 1.5.dp else 1.dp,

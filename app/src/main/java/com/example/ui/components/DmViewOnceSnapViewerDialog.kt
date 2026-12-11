@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,6 +116,7 @@ fun DmViewOnceSnapViewerDialog(
         onDismissRequest = { finishAndDelete() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
@@ -120,74 +125,29 @@ fun DmViewOnceSnapViewerDialog(
             finishAndDelete()
         }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color(0xFF0A0A0E))
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            // Zoomable / Pannable photo viewport
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .onSizeChanged { containerSize = it }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = newScale
-                            offset = clampOffset(offset + pan, newScale)
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (scale > 1.05f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2.6f
-                                    offset = Offset.Zero
-                                }
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (imageBitmap != null) {
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = "View-once snap from ${message.senderName}",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            )
-                    )
-                } else {
-                    Text(
-                        text = "Snap could not be loaded",
-                        color = Color.White.copy(alpha = 0.8f),
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
-            }
+            val isCompactHeight = maxHeight < 680.dp
+            val isNarrowWidth = maxWidth < 340.dp
+            val bottomLift = if (isCompactHeight) 32.dp else 52.dp
+            val emojiButtonSize = if (isNarrowWidth) 44.dp else 48.dp
 
-            // Top bar: sender + delete-on-close notice + zoom controls + close
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.Center)
             ) {
+                // Top bar: sender + delete-on-close notice + zoom controls + close
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = if (isCompactHeight) 6.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -195,7 +155,9 @@ fun DmViewOnceSnapViewerDialog(
                         Text(
                             text = message.senderName.ifBlank { "Member" },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -210,14 +172,16 @@ fun DmViewOnceSnapViewerDialog(
                             Text(
                                 text = "View-once · Deletes when closed",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
                             onClick = {
@@ -272,136 +236,220 @@ fun DmViewOnceSnapViewerDialog(
                     }
                 }
 
-                if (!statusBanner.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = PresenceOnlineGreen.copy(alpha = 0.9f),
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text(
-                            text = statusBanner.orEmpty(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-
-            // Bottom dock: Quick reactions + Save + Done
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Quick emoji reactions strip
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
-                        val isSelected = selectedReaction == emoji
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isSelected) SnapBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f)
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isSelected) {
-                                        selectedReaction = null
-                                        statusBanner = null
+                // Zoomable / Pannable photo viewport sized to fit cleanly above the raised dock
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black)
+                        .clipToBounds()
+                        .onSizeChanged { containerSize = it }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                scale = newScale
+                                offset = clampOffset(offset + pan, newScale)
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
                                     } else {
-                                        selectedReaction = emoji
-                                        statusBanner = "Reacted $emoji · Sent on close"
+                                        scale = 2.6f
+                                        offset = Offset.Zero
                                     }
                                 }
-                                .testTag("dm_view_once_react_$idx")
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (imageBitmap != null) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "View-once snap from ${message.senderName}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
+                        )
+                    } else {
+                        Text(
+                            text = "Snap could not be loaded",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+
+                    if (!statusBanner.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = PresenceOnlineGreen.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp, start = 12.dp, end = 12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 22.sp)
-                            }
+                            Text(
+                                text = statusBanner.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    if (imageBitmap != null && scale <= 1.05f) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.52f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "Pinch or double-tap to zoom",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
 
-                // Save + Close row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Raised bottom dock: Quick reactions + Save + Close & Delete well clear of system nav bar
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF141824),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomLift)
                 ) {
-                    Button(
-                        onClick = {
-                            val res = DmPhotoActionsHelper.savePhotoToGallery(
-                                context = context,
-                                base64 = message.imageBase64,
-                                senderName = message.senderName
-                            )
-                            res.onSuccess { msg ->
-                                savedToGallery = true
-                                statusBanner = msg
-                            }.onFailure { err ->
-                                statusBanner = err.message ?: "Could not save photo"
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Quick emoji reactions strip
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
+                                val isSelected = selectedReaction == emoji
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSelected) SnapBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f)
+                                    ),
+                                    modifier = Modifier
+                                        .size(emojiButtonSize)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (isSelected) {
+                                                selectedReaction = null
+                                                statusBanner = null
+                                            } else {
+                                                selectedReaction = emoji
+                                                statusBanner = "Reacted $emoji · Sent on close"
+                                            }
+                                        }
+                                        .testTag("dm_view_once_react_$idx")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = emoji, fontSize = 21.sp)
+                                    }
+                                }
                             }
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("dm_view_once_save_button")
-                    ) {
-                        Icon(
-                            imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
-                            contentDescription = "Save snap to gallery",
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (savedToGallery) "Saved" else "Save Photo",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        }
 
-                    Button(
-                        onClick = { finishAndDelete() },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LiveCoral,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("dm_view_once_done_button")
-                    ) {
-                        Text(
-                            text = "Close & Delete",
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        // Save + Close row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    val res = DmPhotoActionsHelper.savePhotoToGallery(
+                                        context = context,
+                                        base64 = message.imageBase64,
+                                        senderName = message.senderName
+                                    )
+                                    res.onSuccess { msg ->
+                                        savedToGallery = true
+                                        statusBanner = msg
+                                    }.onFailure { err ->
+                                        statusBanner = err.message ?: "Could not save photo"
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_view_once_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
+                                    contentDescription = "Save snap to gallery",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (savedToGallery) "Saved" else "Save Photo",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = { finishAndDelete() },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LiveCoral,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dm_view_once_done_button")
+                            ) {
+                                Text(
+                                    text = "Close & Delete",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
-
-                Text(
-                    text = "Pinch or double-tap photo to zoom",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                )
             }
         }
     }

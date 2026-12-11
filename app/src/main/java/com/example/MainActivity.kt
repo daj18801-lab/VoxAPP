@@ -3701,6 +3701,14 @@ internal fun AuthenticatedVoxStageApp(
     val disguisedAdminUserIds by com.example.data.LiveDisplayNameRegistry.disguisedAdminIdsFlow.collectAsStateWithLifecycle()
     val effectiveStaffTiersByUserId by com.example.data.LiveDisplayNameRegistry.effectiveTiersFlow.collectAsStateWithLifecycle()
 
+    LaunchedEffect(proUserIds, vipBadgeUserIds, customNameColorsByUserId) {
+        com.example.data.LiveDisplayNameRegistry.updateVisualIdentity(
+            proUserIds = proUserIds,
+            vipBadgeUserIds = vipBadgeUserIds,
+            customNameColors = customNameColorsByUserId
+        )
+    }
+
     CompositionLocalProvider(
         LocalProUserIds provides proUserIds,
         LocalBusinessUserIds provides businessUserIds,

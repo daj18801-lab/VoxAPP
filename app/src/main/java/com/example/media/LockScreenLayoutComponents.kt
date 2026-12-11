@@ -1270,7 +1270,7 @@ internal fun CleanStudioGlassLockScreenStage(
             // Frosted Glass Main Deck
             Surface(
                 shape = RoundedCornerShape(26.dp),
-                color = Color.White.copy(alpha = 0.08f),
+                color = Color(0xFF0A1222).copy(alpha = 0.56f),
                 border = BorderStroke(1.dp, glassBorderBrush),
                 modifier = Modifier
                     .weight(1f)
@@ -1301,6 +1301,8 @@ internal fun CleanStudioGlassLockScreenStage(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
@@ -1317,17 +1319,21 @@ internal fun CleanStudioGlassLockScreenStage(
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (activeHeaderTier.isStaff()) {
-                                        usernameColor(activeHeaderTier, userId = state.activeHeaderDm?.peerUserId.orEmpty())
-                                    } else {
-                                        Color.White
-                                    },
+                                    color = resolveLockScreenUsernameColor(
+                                        tier = activeHeaderTier,
+                                        userId = activeHeaderUid,
+                                        isSpecialThread = activeHeaderSpecial,
+                                        defaultColor = Color.White
+                                    ),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (activeHeaderTier.isStaff()) {
-                                    StaffTierBadge(tier = activeHeaderTier)
-                                }
+                                LockScreenUserBadges(
+                                    tier = activeHeaderTier,
+                                    userId = activeHeaderUid,
+                                    isSpecialThread = activeHeaderSpecial
+                                )
                             }
 
                             LockScreenStatusPill(state = state, glassStyle = true)
@@ -1514,6 +1520,8 @@ internal fun ExecutiveCompactLockScreenStage(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1530,17 +1538,21 @@ internal fun ExecutiveCompactLockScreenStage(
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (activeHeaderTier.isStaff()) {
-                                        usernameColor(activeHeaderTier, userId = state.activeHeaderDm?.peerUserId.orEmpty())
-                                    } else {
-                                        Color.White
-                                    },
+                                    color = resolveLockScreenUsernameColor(
+                                        tier = activeHeaderTier,
+                                        userId = activeHeaderUid,
+                                        isSpecialThread = activeHeaderSpecial,
+                                        defaultColor = Color.White
+                                    ),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (activeHeaderTier.isStaff()) {
-                                    StaffTierBadge(tier = activeHeaderTier)
-                                }
+                                LockScreenUserBadges(
+                                    tier = activeHeaderTier,
+                                    userId = activeHeaderUid,
+                                    isSpecialThread = activeHeaderSpecial
+                                )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

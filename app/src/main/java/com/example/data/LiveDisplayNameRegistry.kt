@@ -17,6 +17,9 @@ object LiveDisplayNameRegistry {
     private val map = ConcurrentHashMap<String, String>()
     private val disguisedAdminIdsMap = ConcurrentHashMap<String, Boolean>()
     private val effectiveTierMap = ConcurrentHashMap<String, StaffTier>()
+    private val proUserIdsMap = ConcurrentHashMap<String, Boolean>()
+    private val vipBadgeUserIdsMap = ConcurrentHashMap<String, Boolean>()
+    private val customNameColorsMap = ConcurrentHashMap<String, String>()
 
     private val _namesFlow = MutableStateFlow<Map<String, String>>(emptyMap())
     val namesFlow: StateFlow<Map<String, String>> = _namesFlow.asStateFlow()
@@ -27,15 +30,28 @@ object LiveDisplayNameRegistry {
     private val _effectiveTiersFlow = MutableStateFlow<Map<String, StaffTier>>(emptyMap())
     val effectiveTiersFlow: StateFlow<Map<String, StaffTier>> = _effectiveTiersFlow.asStateFlow()
 
+    private val _proUserIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val proUserIdsFlow: StateFlow<Set<String>> = _proUserIdsFlow.asStateFlow()
+
+    private val _vipBadgeUserIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val vipBadgeUserIdsFlow: StateFlow<Set<String>> = _vipBadgeUserIdsFlow.asStateFlow()
+
+    private val _customNameColorsFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    val customNameColorsFlow: StateFlow<Map<String, String>> = _customNameColorsFlow.asStateFlow()
+
     fun updateFromDirectory(
         directoryEntries: List<DirectoryEntry>,
         currentUserProfile: UserProfile? = null,
         allUsers: List<UserProfile> = emptyList(),
         currentUserRealTier: StaffTier = StaffTier.USER
     ) {
+        val nowMs = System.currentTimeMillis()
         val next = LinkedHashMap<String, String>(directoryEntries.size + allUsers.size + 1)
         val nextDisguised = LinkedHashSet<String>()
         val nextTiers = LinkedHashMap<String, StaffTier>(directoryEntries.size + 1)
+        val nextProIds = LinkedHashSet<String>()
+        val nextVipIds = LinkedHashSet<String>()
+        val nextCustomColors = LinkedHashMap<String, String>()
 
         allUsers.forEach { user ->
             val name = user.effectiveDisplayName().trim()
@@ -53,6 +69,19 @@ object LiveDisplayNameRegistry {
                     nextDisguised.add(entry.userId)
                 }
                 nextTiers[entry.userId] = entry.tierEnum()
+                if (entry.isProActive(nowMs)) {
+                    nextProIds.add(entry.userId)
+                }
+                if (entry.hasVipProfileBadge(nowMs)) {
+                    nextVipIds.add(entry.userId)
+                }
+                val hex = entry.customNameColorHex.trim().uppercase()
+                if (hex.isNotBlank()) {
+                    val isEntryAdmin = StaffTier.fromRaw(entry.staffTier) == StaffTier.ADMIN
+                    if (isEntryAdmin || (entry.canUseVipProNameColor(nowMs) && isAllowedVipProNameColorHex(hex))) {
+                        nextCustomColors[entry.userId] = hex
+                    }
+                }
             }
         }
         currentUserProfile?.let { me ->
@@ -87,6 +116,114 @@ object LiveDisplayNameRegistry {
         if (_effectiveTiersFlow.value != nextTiers) {
             _effectiveTiersFlow.value = nextTiers.toMap()
         }
+
+        proUserIdsMap.clear()
+        nextProIds.forEach { proUserIdsMap[it] = true }
+        if (_proUserIdsFlow.value != nextProIds) {
+            _proUserIdsFlow.value = nextProIds.toSet()
+        }
+
+        vipBadgeUserIdsMap.clear()
+        nextVipIds.forEach { vipBadgeUserIdsMap[it] = true }
+        if (_vipBadgeUserIdsFlow.value != nextVipIds) {
+            _vipBadgeUserIdsFlow.value = nextVipIds.toSet()
+        }
+
+        customNameColorsMap.clear()
+        customNameColorsMap.putAll(nextCustomColors)
+        if (_customNameColorsFlow.value != nextCustomColors) {
+            _customNameColorsFlow.value = nextCustomColors.toMap()
+        }
+    }
+
+    fun updateVisualIdentity(
+        proUserIds: Set<String>,
+        vipBadgeUserIds: Set<String>,
+        customNameColors: Map<String, String>
+    ) {
+        proUserIdsMap.clear()
+        proUserIds.forEach { uid -> if (uid.isNotBlank()) proUserIdsMap[uid] = true }
+        val nextPro = proUserIdsMap.keys.toSet()
+        if (_proUserIdsFlow.value != nextPro) {
+            _proUserIdsFlow.value = nextPro
+        }
+
+        vipBadgeUserIdsMap.clear()
+        vipBadgeUserIds.forEach { uid -> if (uid.isNotBlank()) vipBadgeUserIdsMap[uid] = true }
+        val nextVip = vipBadgeUserIdsMap.keys.toSet()
+        if (_vipBadgeUserIdsFlow.value != nextVip) {
+            _vipBadgeUserIdsFlow.value = nextVip
+        }
+
+        customNameColorsMap.clear()
+        customNameColors.forEach { (uid, hex) ->
+            if (uid.isNotBlank() && hex.isNotBlank()) {
+                customNameColorsMap[uid] = hex
+            }
+        }
+        val nextColors = customNameColorsMap.toMap()
+        if (_customNameColorsFlow.value != nextColors) {
+            _customNameColorsFlow.value = nextColors
+        }
+    }
+
+    fun mergeDirectoryEntries(entries: Collection<DirectoryEntry>) {
+        if (entries.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        var namesChanged = false
+        var disguisedChanged = false
+        var tiersChanged = false
+        var proChanged = false
+        var vipChanged = false
+        var colorsChanged = false
+
+        entries.forEach { entry ->
+            val uid = entry.userId.trim()
+            if (uid.isBlank()) return@forEach
+
+            val name = entry.effectiveDisplayName().trim()
+            if (name.isNotBlank() && map.put(uid, name) != name) {
+                namesChanged = true
+            }
+
+            if (entry.isAdminIdentityDisguised()) {
+                if (disguisedAdminIdsMap.put(uid, true) != true) disguisedChanged = true
+            } else {
+                if (disguisedAdminIdsMap.remove(uid) != null) disguisedChanged = true
+            }
+
+            val tier = entry.tierEnum()
+            if (effectiveTierMap.put(uid, tier) != tier) {
+                tiersChanged = true
+            }
+
+            if (entry.isProActive(nowMs)) {
+                if (proUserIdsMap.put(uid, true) != true) proChanged = true
+            } else {
+                if (proUserIdsMap.remove(uid) != null) proChanged = true
+            }
+
+            if (entry.hasVipProfileBadge(nowMs)) {
+                if (vipBadgeUserIdsMap.put(uid, true) != true) vipChanged = true
+            } else {
+                if (vipBadgeUserIdsMap.remove(uid) != null) vipChanged = true
+            }
+
+            val hex = entry.customNameColorHex.trim().uppercase()
+            val isEntryAdmin = StaffTier.fromRaw(entry.staffTier) == StaffTier.ADMIN
+            if (hex.isNotBlank() && (isEntryAdmin || (entry.canUseVipProNameColor(nowMs) && isAllowedVipProNameColorHex(hex)))) {
+                if (customNameColorsMap.put(uid, hex) != hex) colorsChanged = true
+            } else {
+                if (customNameColorsMap.remove(uid) != null) colorsChanged = true
+            }
+        }
+
+        if (namesChanged) _namesFlow.value = map.toMap()
+        if (disguisedChanged) _disguisedAdminIdsFlow.value = disguisedAdminIdsMap.keys.toSet()
+        if (tiersChanged) _effectiveTiersFlow.value = effectiveTierMap.toMap()
+        if (proChanged) _proUserIdsFlow.value = proUserIdsMap.keys.toSet()
+        if (vipChanged) _vipBadgeUserIdsFlow.value = vipBadgeUserIdsMap.keys.toSet()
+        if (colorsChanged) _customNameColorsFlow.value = customNameColorsMap.toMap()
     }
 
     fun updateSingle(userId: String, displayName: String) {
@@ -150,8 +287,14 @@ object LiveDisplayNameRegistry {
         map.clear()
         disguisedAdminIdsMap.clear()
         effectiveTierMap.clear()
+        proUserIdsMap.clear()
+        vipBadgeUserIdsMap.clear()
+        customNameColorsMap.clear()
         _namesFlow.value = emptyMap()
         _disguisedAdminIdsFlow.value = emptySet()
         _effectiveTiersFlow.value = emptyMap()
+        _proUserIdsFlow.value = emptySet()
+        _vipBadgeUserIdsFlow.value = emptySet()
+        _customNameColorsFlow.value = emptyMap()
     }
 }

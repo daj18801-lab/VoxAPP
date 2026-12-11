@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -18,14 +19,15 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -232,19 +235,30 @@ fun ReelCameraRecorderDialog(
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = true,
             dismissOnBackPress = !isRecording,
             dismissOnClickOutside = false
         )
     ) {
-        Box(
+        BackHandler(enabled = !isRecording) {
+            onDismiss()
+        }
+
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color(0xFF0A0A0E))
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
+            val isCompactHeight = maxHeight < 680.dp
+            val bottomLift = if (isCompactHeight) 44.dp else 68.dp
+
             if (!hasCameraPermission) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .widthIn(max = 420.dp)
                         .padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -288,166 +302,191 @@ fun ReelCameraRecorderDialog(
                     }
                 }
             } else {
-                AndroidView(
-                    factory = { ctx ->
-                        PreviewView(ctx).apply {
-                            scaleType = PreviewView.ScaleType.FILL_CENTER
-                            previewViewRef = this
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Top bar: 30s progress + timer + close / flash / flip
                 Column(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp)
+                        .align(Alignment.Center)
                 ) {
-                    LinearProgressIndicator(
-                        progress = { (elapsedMs.toFloat() / maxDurationMs.toFloat()).coerceIn(0f, 1f) },
+                    // Camera viewfinder takes all available space above the raised record dock
+                    Box(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = Color(0xFFFF3B5C),
-                        trackColor = Color.White.copy(alpha = 0.28f)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.Black)
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (isRecording) {
-                                    activeRecording?.stop()
-                                    isRecording = false
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    previewViewRef = this
                                 }
-                                onDismiss()
                             },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Top bar: 30s progress + timer + close / flash / flip
+                        Column(
                             modifier = Modifier
-                                .size(48.dp)
-                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                                .testTag("reel_recorder_close_btn")
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close recorder", tint = Color.White)
-                        }
-
-                        Surface(
-                            color = if (isRecording) Color(0xFFFF3B5C) else Color.Black.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            val sec = (elapsedMs / 1000L).toInt()
-                            Text(
-                                text = if (isRecording) {
-                                    "REC  00:%02d / 00:30".format(sec)
-                                } else {
-                                    "MAX 30s REEL"
-                                },
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            LinearProgressIndicator(
+                                progress = { (elapsedMs.toFloat() / maxDurationMs.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = Color(0xFFFF3B5C),
+                                trackColor = Color.White.copy(alpha = 0.28f)
                             )
-                        }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (lensFacing == CameraSelector.LENS_FACING_BACK && boundCamera?.cameraInfo?.hasFlashUnit() == true) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 IconButton(
                                     onClick = {
-                                        val next = !torchEnabled
-                                        torchEnabled = next
-                                        boundCamera?.cameraControl?.enableTorch(next)
+                                        if (isRecording) {
+                                            activeRecording?.stop()
+                                            isRecording = false
+                                        }
+                                        onDismiss()
                                     },
                                     modifier = Modifier
                                         .size(48.dp)
                                         .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                                        .testTag("reel_recorder_flash_btn")
+                                        .testTag("reel_recorder_close_btn")
                                 ) {
-                                    Icon(
-                                        imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                        contentDescription = "Toggle flash",
-                                        tint = if (torchEnabled) Color(0xFFFACC15) else Color.White
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close recorder", tint = Color.White)
+                                }
+
+                                Surface(
+                                    color = if (isRecording) Color(0xFFFF3B5C) else Color.Black.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    val sec = (elapsedMs / 1000L).toInt()
+                                    Text(
+                                        text = if (isRecording) {
+                                            "REC  00:%02d / 00:30".format(sec)
+                                        } else {
+                                            "MAX 30s REEL"
+                                        },
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (lensFacing == CameraSelector.LENS_FACING_BACK && boundCamera?.cameraInfo?.hasFlashUnit() == true) {
+                                        IconButton(
+                                            onClick = {
+                                                val next = !torchEnabled
+                                                torchEnabled = next
+                                                boundCamera?.cameraControl?.enableTorch(next)
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                                .testTag("reel_recorder_flash_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                                contentDescription = "Toggle flash",
+                                                tint = if (torchEnabled) Color(0xFFFACC15) else Color.White
+                                            )
+                                        }
+                                    }
+                                    if (!isRecording) {
+                                        IconButton(
+                                            onClick = {
+                                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                                                    CameraSelector.LENS_FACING_FRONT
+                                                } else {
+                                                    CameraSelector.LENS_FACING_BACK
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                                .testTag("reel_recorder_flip_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Cameraswitch, contentDescription = "Switch camera", tint = Color.White)
+                                        }
+                                    }
+                                }
+                            }
+
+                            statusError?.let { err ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = err,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
                             }
-                            if (!isRecording) {
-                                IconButton(
-                                    onClick = {
-                                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                            CameraSelector.LENS_FACING_FRONT
-                                        } else {
-                                            CameraSelector.LENS_FACING_BACK
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                                        .testTag("reel_recorder_flip_btn")
-                                ) {
-                                    Icon(Icons.Rounded.Cameraswitch, contentDescription = "Switch camera", tint = Color.White)
-                                }
-                            }
                         }
                     }
 
-                    statusError?.let { err ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
-                            shape = RoundedCornerShape(12.dp)
+                    // Raised bottom shutter dock well clear of system navigation bar
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF141824),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomLift)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val innerColor by animateColorAsState(
+                                targetValue = if (isRecording) Color(0xFFFF3B5C) else Color(0xFFEF4444),
+                                label = "reel_shutter_color"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(82.dp)
+                                    .clip(CircleShape)
+                                    .border(4.dp, Color.White, CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.3f))
+                                    .clickable { startOrStopRecording() }
+                                    .testTag("reel_recorder_shutter_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (isRecording) 34.dp else 64.dp)
+                                        .clip(if (isRecording) RoundedCornerShape(8.dp) else CircleShape)
+                                        .background(innerColor)
+                                )
+                            }
+
                             Text(
-                                text = err,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                text = if (isRecording) "Tap to finish recording" else "Tap to start recording (up to 30s)",
+                                color = Color.White.copy(alpha = 0.9f),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
                             )
                         }
-                    }
-                }
-
-                // Bottom shutter controls
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = if (isRecording) "Tap to finish recording" else "Tap to start recording (up to 30s)",
-                        color = Color.White.copy(alpha = 0.88f),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    val innerColor by animateColorAsState(
-                        targetValue = if (isRecording) Color(0xFFFF3B5C) else Color(0xFFEF4444),
-                        label = "reel_shutter_color"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(82.dp)
-                            .clip(CircleShape)
-                            .border(4.dp, Color.White, CircleShape)
-                            .background(Color.Black.copy(alpha = 0.25f))
-                            .clickable { startOrStopRecording() }
-                            .testTag("reel_recorder_shutter_btn"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (isRecording) 34.dp else 64.dp)
-                                .clip(if (isRecording) RoundedCornerShape(8.dp) else CircleShape)
-                                .background(innerColor)
-                        )
                     }
                 }
             }

@@ -1353,6 +1353,11 @@ object LivePttSessionManager {
         if (threadId.isBlank() || isAnyPttOrVoiceCallLive()) return false
         clearVolumeDownVoiceNoteTarget()
         val appContext = context.applicationContext
+        if (_isVolumeDownVoiceNoteEnabled.value || DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(appContext)) {
+            _isVolumeDownVoiceNoteEnabled.value = false
+            DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, false)
+            cancelVolumeDownVoiceNote()
+        }
         val cleanPeer = peerName.ifBlank { "Private Chat" }
         if (myUserId.isNotBlank()) cachedMyUserId = myUserId
         if (myDisplayName.isNotBlank()) cachedMyDisplayName = myDisplayName
