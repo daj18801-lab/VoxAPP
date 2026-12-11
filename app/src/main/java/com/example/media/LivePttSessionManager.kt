@@ -839,9 +839,18 @@ object LivePttSessionManager {
     private val _isSoloInActivePttSession = MutableStateFlow(false)
     val isSoloInActivePttSession: StateFlow<Boolean> = _isSoloInActivePttSession.asStateFlow()
 
-    /** True = User temporarily toggled Adjust Volume on the lock screen so Volume keys adjust phone volume instead of PTT. */
+    /** True = User temporarily opened a volume panel (Lock screen, banner V, or DM volume bar) so Volume keys adjust phone volume instead of PTT. */
+    private val volumeAdjustActiveSources = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val _isLockScreenVolumeAdjustActive = MutableStateFlow(false)
     val isLockScreenVolumeAdjustActive: StateFlow<Boolean> = _isLockScreenVolumeAdjustActive.asStateFlow()
+
+    /** True while MainActivity.dispatchKeyEvent is actively handling a foreground hardware Volume Down press. */
+    @Volatile
+    var isForegroundKeyVolumeDownHeld: Boolean = false
+
+    /** Elapsed-realtime timestamp of the latest foreground MainActivity.dispatchKeyEvent Volume Down event. */
+    @Volatile
+    var lastForegroundKeyVolumeDownMs: Long = 0L
 
     /** True while LockScreenPttActivity is actively displayed so background/floating overlays never draw on the lock screen. */
     private val _isLockScreenOpen = MutableStateFlow(com.example.notifications.VoxStageNotificationState.isLockScreenOpen)
@@ -1062,8 +1071,19 @@ object LivePttSessionManager {
         }
     }
 
+    fun setVolumeAdjustPanelOpen(sourceKey: String, open: Boolean) {
+        synchronized(volumeAdjustActiveSources) {
+            if (open) {
+                volumeAdjustActiveSources.add(sourceKey)
+            } else {
+                volumeAdjustActiveSources.remove(sourceKey)
+            }
+            _isLockScreenVolumeAdjustActive.value = volumeAdjustActiveSources.isNotEmpty()
+        }
+    }
+
     fun setLockScreenVolumeAdjustActive(active: Boolean) {
-        _isLockScreenVolumeAdjustActive.value = active
+        setVolumeAdjustPanelOpen("lock_screen", active)
     }
 
     fun setLockScreenOpen(context: Context, open: Boolean) {
@@ -5299,7 +5319,7 @@ object LivePttSessionManager {
         val manager = LiveKitRoomManager(
             appContext = appContext,
             forceLoudspeaker = (activeRoute == AudioOutputRoute.SPEAKER),
-            useMediaAudioType = (activeRoute != AudioOutputRoute.EARPIECE)
+            useMediaAudioType = (activeRoute == AudioOutputRoute.SPEAKER)
         )
         manager.setAudioOutputRoute(activeRoute)
         manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)
@@ -5679,7 +5699,7 @@ object LivePttSessionManager {
             val manager = LiveKitRoomManager(
                 appContext = appContext,
                 forceLoudspeaker = (activeRoute == AudioOutputRoute.SPEAKER),
-                useMediaAudioType = (activeRoute != AudioOutputRoute.EARPIECE)
+                useMediaAudioType = (activeRoute == AudioOutputRoute.SPEAKER)
             )
             manager.setAudioOutputRoute(activeRoute)
             manager.setRemoteAudioVolumeGain(remoteAudioVolumeGain)

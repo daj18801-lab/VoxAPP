@@ -51,6 +51,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -71,6 +72,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -105,6 +107,9 @@ class PrivateCallForegroundService : Service() {
     private var bannerSubtitleView: TextView? = null
     private var bannerOpenPttBtn: TextView? = null
     private var bannerAddUserBtn: ImageView? = null
+    private var bannerVolumeBtn: TextView? = null
+    private var bannerVolumePanel: LinearLayout? = null
+    private var isBannerVolumePanelOpen: Boolean = false
     private var bannerSpeakerBtn: ImageView? = null
     private var bannerMuteBtn: ImageView? = null
     private var bannerCardBg: GradientDrawable? = null
@@ -138,6 +143,12 @@ class PrivateCallForegroundService : Service() {
     private var lastLockScreenLaunchMs: Long = 0L
     private var volumePttObserverJob: Job? = null
     private var volumePttReceiverRegistered: Boolean = false
+    private var isForegroundBluetoothVolumeFallback: Boolean = false
+    private val foregroundBtMonitoredStreams = intArrayOf(
+        STREAM_BLUETOOTH_SCO,
+        AudioManager.STREAM_VOICE_CALL,
+        AudioManager.STREAM_MUSIC
+    )
     private var volumeSettingsObserver: ContentObserver? = null
     private val baselineVolumeByStream = mutableMapOf<Int, Int>()
     private val minBumpedOriginalVolumeByStream = mutableMapOf<Int, Int>()
@@ -171,7 +182,7 @@ class PrivateCallForegroundService : Service() {
                 isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
                 syncOverlaysNow()
                 if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
-                    if (volumePttReceiverRegistered) {
+                    if (volumePttReceiverRegistered && !isForegroundBluetoothVolumeFallback) {
                         reassertBackgroundVolumeMediaSession(forcePromote = true)
                     }
                 }
@@ -629,15 +640,46 @@ class PrivateCallForegroundService : Service() {
         runCatching { unregisterReceiver(screenOffReceiver) }
     }
 
+    private fun isVolumeMonitorAllowedNow(): Boolean {
+        if (!isPttMode) return false
+        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return false
+        if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return false
+        if (LivePttSessionManager.isAppInBackground.value) return true
+        return isForegroundBluetoothVolumeFallback && !LivePttSessionManager.isLockScreenOpen.value
+    }
+
+    private fun isForegroundKeyAlreadyHandlingVolumeDown(nowMs: Long): Boolean {
+        if (LivePttSessionManager.isAppInBackground.value) return false
+        return LivePttSessionManager.isForegroundKeyVolumeDownHeld ||
+            (nowMs - LivePttSessionManager.lastForegroundKeyVolumeDownMs) < 180L
+    }
+
+    private fun isMonitoredStreamForCurrentMode(stream: Int): Boolean {
+        return if (isForegroundBluetoothVolumeFallback && !LivePttSessionManager.isAppInBackground.value) {
+            stream == STREAM_BLUETOOTH_SCO ||
+                stream == AudioManager.STREAM_VOICE_CALL ||
+                stream == AudioManager.STREAM_MUSIC
+        } else {
+            isMonitoredStream(stream)
+        }
+    }
+
+    private fun activeMonitoredStreams(): IntArray {
+        return if (isForegroundBluetoothVolumeFallback && !LivePttSessionManager.isAppInBackground.value) {
+            foregroundBtMonitoredStreams
+        } else {
+            MONITORED_VOLUME_STREAMS
+        }
+    }
+
     private val volumeChangedReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             runCatching {
                 if (intent?.action != ACTION_VOLUME_CHANGED) return
-                if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
-                if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this@PrivateCallForegroundService)) return
+                if (!isVolumeMonitorAllowedNow()) return
 
                 val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
-                if (!isMonitoredStream(stream)) return
+                if (!isMonitoredStreamForCurrentMode(stream)) return
 
                 val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
                 val prevVol = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1)
@@ -680,9 +722,8 @@ class PrivateCallForegroundService : Service() {
         currentVol: Int,
         prevVol: Int = -1
     ) {
-        if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
-        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return
-        if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return
+        if (!isVolumeMonitorAllowedNow()) return
+        if (!isMonitoredStreamForCurrentMode(stream)) return
 
         val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
         if (!canSafelyAdjustStream(audioManager, stream)) return
@@ -702,7 +743,13 @@ class PrivateCallForegroundService : Service() {
 
         when {
             currentVol < baseline -> {
-                // Volume Down pressed while app is in background with PTT armed:
+                // If MainActivity already caught this foreground Volume Down press via dispatchKeyEvent,
+                // avoid double-triggering PTT from the Bluetooth volume-drop fallback.
+                if (isForegroundKeyAlreadyHandlingVolumeDown(nowMs)) {
+                    return
+                }
+                // Volume Down pressed while PTT is armed (background, or foreground Bluetooth/SCO
+                // where Android intercepted the key before Activity.dispatchKeyEvent):
                 // immediately lock & restore the phone's volume silently (flags = 0, no UI popup)
                 // so the volume never drops, and trigger/hold Push-to-Talk.
                 restoringUntilMsByStream[stream] = nowMs + 450L
@@ -715,7 +762,9 @@ class PrivateCallForegroundService : Service() {
                     }
                     audioManager.setStreamVolume(stream, baseline, 0)
                 }
-                reassertBackgroundVolumeMediaSession(forcePromote = true)
+                if (LivePttSessionManager.isAppInBackground.value && !isForegroundBluetoothVolumeFallback) {
+                    reassertBackgroundVolumeMediaSession(forcePromote = true)
+                }
                 if (nowMs - lastVolumeDownPulseMs >= 30L || !isBackgroundVolumeDownPttHeld) {
                     lastVolumeDownPulseMs = nowMs
                     handleBackgroundVolumeDownPulse()
@@ -756,11 +805,10 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun scanMonitoredStreamsForVolumeChange() {
-        if (!isPttMode || !LivePttSessionManager.isAppInBackground.value) return
-        if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return
-        if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return
+        if (!isVolumeMonitorAllowedNow()) return
+        if (isForegroundKeyAlreadyHandlingVolumeDown(SystemClock.elapsedRealtime())) return
         val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-        for (stream in MONITORED_VOLUME_STREAMS) {
+        for (stream in activeMonitoredStreams()) {
             if (!canSafelyAdjustStream(audioManager, stream)) continue
             val currentVol = runCatching { audioManager.getStreamVolume(stream) }.getOrNull() ?: continue
             val baseline = baselineVolumeByStream[stream]
@@ -841,19 +889,38 @@ class PrivateCallForegroundService : Service() {
             ) { hasActiveSession, soloAlwaysPttRelease ->
                 hasActiveSession && !soloAlwaysPttRelease
             }
-            combine(
-                LivePttSessionManager.isAppInBackground,
+            val armBaseEligibleFlow = combine(
                 LivePttSessionManager.isVolumeDownPttEnabled,
                 effectiveCaptureEligibleFlow,
                 LivePttSessionManager.isLockScreenVolumeAdjustActive,
                 isPttModeFlow
-            ) { inBackground, volumeDownEnabled, captureEligible, volumeAdjustActive, pttActive ->
-                inBackground && volumeDownEnabled && captureEligible && !volumeAdjustActive && pttActive
-            }.collect { shouldCaptureVolumeDown ->
-                if (shouldCaptureVolumeDown) {
-                    activateBackgroundVolumePttMonitor()
-                } else {
-                    deactivateBackgroundVolumePttMonitor()
+            ) { volumeDownEnabled, captureEligible, volumeAdjustActive, pttActive ->
+                volumeDownEnabled && captureEligible && !volumeAdjustActive && pttActive
+            }
+            val foregroundRouteFallbackNeededFlow = combine(
+                AudioOutputRouteManager.currentRoute,
+                AudioOutputRouteManager.isBluetoothAvailable,
+                LivePttSessionManager.isLockScreenOpen
+            ) { route, btAvailable, lockScreenOpen ->
+                !lockScreenOpen &&
+                    (route == AudioOutputRoute.BLUETOOTH || btAvailable || route == AudioOutputRoute.EARPIECE)
+            }
+            combine(
+                LivePttSessionManager.isAppInBackground,
+                armBaseEligibleFlow,
+                foregroundRouteFallbackNeededFlow
+            ) { inBackground, baseEligible, foregroundFallbackNeeded ->
+                when {
+                    !baseEligible -> 0
+                    inBackground -> 2
+                    foregroundFallbackNeeded -> 1
+                    else -> 0
+                }
+            }.distinctUntilChanged().collect { mode ->
+                when (mode) {
+                    2 -> activateBackgroundVolumePttMonitor()
+                    1 -> activateForegroundBluetoothVolumeFallback()
+                    else -> deactivateBackgroundVolumePttMonitor()
                 }
             }
         }
@@ -869,7 +936,7 @@ class PrivateCallForegroundService : Service() {
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
             LivePttSessionManager.hasAnyActiveAudioOrVideoSession()
         if (!shouldArm) return
-        if (!volumePttReceiverRegistered) {
+        if (!volumePttReceiverRegistered || isForegroundBluetoothVolumeFallback) {
             activateBackgroundVolumePttMonitor()
         } else {
             reassertBackgroundVolumeMediaSession()
@@ -882,11 +949,82 @@ class PrivateCallForegroundService : Service() {
         deactivateBackgroundVolumePttMonitor()
     }
 
+    /**
+     * Lightweight foreground volume-drop fallback for Bluetooth / Earpiece PTT sessions.
+     * On Android 12-16, while Bluetooth SCO / MODE_IN_COMMUNICATION or Bluetooth AVRCP is active,
+     * the system may route hardware Volume Down directly to STREAM_BLUETOOTH_SCO / STREAM_VOICE_CALL
+     * / STREAM_MUSIC without forwarding KeyEvent to MainActivity.dispatchKeyEvent.
+     * This observer watches ONLY those call/media streams without modifying AudioManager.mode,
+     * AudioFocus, or MediaSession so Bluetooth SCO audio stays completely untouched.
+     */
+    private fun activateForegroundBluetoothVolumeFallback() {
+        if (volumePttReceiverRegistered && isForegroundBluetoothVolumeFallback) return
+        if (volumePttReceiverRegistered && !isForegroundBluetoothVolumeFallback) {
+            deactivateBackgroundVolumePttMonitor(reapplyRoute = true)
+        }
+        try {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
+            baselineVolumeByStream.clear()
+            minBumpedOriginalVolumeByStream.clear()
+            restoringUntilMsByStream.clear()
+            lastVolumeDownPulseMs = 0L
+
+            if (audioManager != null) {
+                initialMonitorRingerMode = audioManager.ringerMode
+                for (stream in foregroundBtMonitoredStreams) {
+                    runCatching {
+                        val currentVol = audioManager.getStreamVolume(stream)
+                        baselineVolumeByStream[stream] = ensureFallbackStreamAboveFloor(
+                            audioManager = audioManager,
+                            stream = stream,
+                            currentVol = currentVol
+                        )
+                    }
+                }
+            }
+
+            isForegroundBluetoothVolumeFallback = true
+
+            val filter = IntentFilter(ACTION_VOLUME_CHANGED)
+            ContextCompat.registerReceiver(
+                this,
+                volumeChangedReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            volumePttReceiverRegistered = true
+
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    runCatching { scanMonitoredStreamsForVolumeChange() }
+                        .onFailure { err -> Log.w(TAG, "Ignored error in foreground BT volumeSettingsObserver", err) }
+                }
+            }
+            runCatching {
+                contentResolver.registerContentObserver(
+                    Settings.System.CONTENT_URI,
+                    true,
+                    observer
+                )
+                volumeSettingsObserver = observer
+            }
+
+            startVolumeStandbyWatchLoop()
+        } catch (err: Exception) {
+            isForegroundBluetoothVolumeFallback = false
+            Log.w(TAG, "Unable to activate foreground Bluetooth Volume Down PTT fallback", err)
+        }
+    }
+
     private fun activateBackgroundVolumePttMonitor() {
-        if (volumePttReceiverRegistered) {
+        if (volumePttReceiverRegistered && !isForegroundBluetoothVolumeFallback) {
             reassertBackgroundVolumeMediaSession()
             return
         }
+        if (volumePttReceiverRegistered && isForegroundBluetoothVolumeFallback) {
+            deactivateBackgroundVolumePttMonitor(reapplyRoute = false)
+        }
+        isForegroundBluetoothVolumeFallback = false
         try {
             val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
             baselineVolumeByStream.clear()
@@ -1206,7 +1344,7 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun reassertBackgroundVolumeMediaSession(forcePromote: Boolean = false) {
-        if (!volumePttReceiverRegistered) return
+        if (!volumePttReceiverRegistered || isForegroundBluetoothVolumeFallback || !LivePttSessionManager.isAppInBackground.value) return
         val route = AudioOutputRouteManager.currentRoute.value
         val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
         LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
@@ -1388,6 +1526,7 @@ class PrivateCallForegroundService : Service() {
 
     private fun handleBackgroundVolumeDownPulse() {
         if (isOverlayKeyVolumeDownHeld) return
+        if (!LivePttSessionManager.isAppInBackground.value && LivePttSessionManager.isForegroundKeyVolumeDownHeld) return
         if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) {
             releaseBackgroundVolumeDownPttIfHeld()
             return
@@ -1395,10 +1534,13 @@ class PrivateCallForegroundService : Service() {
         postReleaseRestoreJob?.cancel()
         postReleaseRestoreJob = null
         val wasHeld = isBackgroundVolumeDownPttHeld
+        val inFullBackgroundMode = LivePttSessionManager.isAppInBackground.value && !isForegroundBluetoothVolumeFallback
         if (!wasHeld) {
             isBackgroundVolumeDownHeldFlow.value = true
-            LivePttSessionManager.suppressInCommModeForBgVolumePtt = shouldPreferNormalModeForBgVolumePtt()
-            enforceNormalAudioModeNow()
+            if (inFullBackgroundMode) {
+                LivePttSessionManager.suppressInCommModeForBgVolumePtt = shouldPreferNormalModeForBgVolumePtt()
+                enforceNormalAudioModeNow()
+            }
             val started = LivePttSessionManager.handleHardwarePttKey(this, pressed = true)
             if (!started) {
                 isBackgroundVolumeDownHeldFlow.value = false
@@ -1408,12 +1550,14 @@ class PrivateCallForegroundService : Service() {
             triggerShortHaptic()
             startVolumeLockGuardLoop()
             volumeModeGuardJob?.cancel()
-            volumeModeGuardJob = serviceScope.launch {
-                for (guardDelay in longArrayOf(60L, 180L, 350L)) {
-                    delay(guardDelay)
-                    if (!isBackgroundVolumeDownPttHeld) break
-                    enforceNormalAudioModeNow()
-                    reassertBackgroundVolumeMediaSession()
+            if (inFullBackgroundMode) {
+                volumeModeGuardJob = serviceScope.launch {
+                    for (guardDelay in longArrayOf(60L, 180L, 350L)) {
+                        delay(guardDelay)
+                        if (!isBackgroundVolumeDownPttHeld) break
+                        enforceNormalAudioModeNow()
+                        reassertBackgroundVolumeMediaSession()
+                    }
                 }
             }
         }
@@ -1443,7 +1587,9 @@ class PrivateCallForegroundService : Service() {
             // Ensure phone volume is locked back at the exact baseline immediately and across
             // any trailing key-repeat ticks that settle right after releasing Volume Down.
             restoreAllDroppedStreamsSilently(extendHoldIfDropped = false)
-            reassertBackgroundVolumeMediaSession()
+            if (LivePttSessionManager.isAppInBackground.value && !isForegroundBluetoothVolumeFallback) {
+                reassertBackgroundVolumeMediaSession()
+            }
             postReleaseRestoreJob?.cancel()
             postReleaseRestoreJob = serviceScope.launch {
                 for (stepDelay in longArrayOf(40L, 80L, 120L, 160L)) {
@@ -1455,8 +1601,10 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
-    private fun deactivateBackgroundVolumePttMonitor() {
+    private fun deactivateBackgroundVolumePttMonitor(reapplyRoute: Boolean = true) {
+        val wasForegroundFallback = isForegroundBluetoothVolumeFallback
         releaseBackgroundVolumeDownPttIfHeld()
+        isForegroundBluetoothVolumeFallback = false
         volumeStandbyWatchJob?.cancel()
         volumeStandbyWatchJob = null
         volumeSessionReassertJob?.cancel()
@@ -1495,10 +1643,12 @@ class PrivateCallForegroundService : Service() {
         minBumpedOriginalVolumeByStream.clear()
         baselineVolumeByStream.clear()
         restoringUntilMsByStream.clear()
-        if (LivePttSessionManager.hasAnyActiveAudioOrVideoSession()) {
-            LivePttSessionManager.reapplyAudioRouteIfConnected()
-        } else {
-            AudioOutputRouteManager.releaseToSystemMediaMode(this)
+        if (!wasForegroundFallback && reapplyRoute) {
+            if (LivePttSessionManager.hasAnyActiveAudioOrVideoSession()) {
+                LivePttSessionManager.reapplyAudioRouteIfConnected()
+            } else {
+                AudioOutputRouteManager.releaseToSystemMediaMode(this)
+            }
         }
     }
 
@@ -1672,17 +1822,29 @@ class PrivateCallForegroundService : Service() {
         bannerCardBg = cardBg
 
         val root = VolumeInterceptBannerLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(8), dp(6))
-            elevation = dp(12).toFloat()
-            background = cardBg
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             // Always keep the floating banner non-focusable so underlying apps can open
             // the soft keyboard (IME) and handle Back/input normally. Background Volume-Down
             // PTT continues to work through MediaSession VolumeProvider + volume observer.
             isFocusable = false
             isFocusableInTouchMode = false
         }
+
+        val bannerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(6), dp(6))
+            elevation = dp(12).toFloat()
+            background = cardBg
+        }
+        root.addView(
+            bannerRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         // Draggable / tappable / hold-to-talk body container (left of action buttons)
         val bodyContainer = LinearLayout(this).apply {
@@ -1767,7 +1929,7 @@ class PrivateCallForegroundService : Service() {
                 marginStart = dp(8)
             }
         )
-        root.addView(
+        bannerRow.addView(
             bodyContainer,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
@@ -1779,7 +1941,7 @@ class PrivateCallForegroundService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
             contentDescription = "Open floating PTT button and disable Volume Down"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -1794,12 +1956,12 @@ class PrivateCallForegroundService : Service() {
             }
         }
         bannerOpenPttBtn = openPttBtn
-        root.addView(
+        bannerRow.addView(
             openPttBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(30)
-            ).apply { marginStart = dp(4) }
+                dp(28)
+            ).apply { marginStart = dp(3) }
         )
 
         // 1. Add user to PTT session (+)
@@ -1807,7 +1969,7 @@ class PrivateCallForegroundService : Service() {
             setImageResource(R.drawable.ic_overlay_add_user)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
             contentDescription = "Add user to PTT session"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1829,9 +1991,30 @@ class PrivateCallForegroundService : Service() {
             }
         }
         bannerAddUserBtn = addUserBtn
-        root.addView(
+        bannerRow.addView(
             addUserBtn,
-            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(3) }
+        )
+
+        // 1b. Phone Volume control ("V" icon)
+        val volumeBtnBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x3800D2FF)
+            setStroke(dp(1), 0xB800D2FF.toInt())
+        }
+        val volumeBtn = TextView(this).apply {
+            text = "V"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "Change phone volume"
+            background = volumeBtnBg
+        }
+        bannerVolumeBtn = volumeBtn
+        bannerRow.addView(
+            volumeBtn,
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(3) }
         )
 
         // 2. Speaker / Audio output toggle
@@ -1839,7 +2022,7 @@ class PrivateCallForegroundService : Service() {
             setImageResource(R.drawable.ic_overlay_speaker_on)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
             contentDescription = "Toggle speaker output"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1851,9 +2034,9 @@ class PrivateCallForegroundService : Service() {
             }
         }
         bannerSpeakerBtn = speakerBtn
-        root.addView(
+        bannerRow.addView(
             speakerBtn,
-            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(3) }
         )
 
         // 3. Mute toggle
@@ -1861,7 +2044,7 @@ class PrivateCallForegroundService : Service() {
             setImageResource(R.drawable.ic_overlay_volume_unmuted)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
             contentDescription = "Mute or unmute PTT audio"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1875,9 +2058,9 @@ class PrivateCallForegroundService : Service() {
             }
         }
         bannerMuteBtn = muteBtn
-        root.addView(
+        bannerRow.addView(
             muteBtn,
-            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(3) }
         )
 
         // 4. Hang Up button
@@ -1885,7 +2068,7 @@ class PrivateCallForegroundService : Service() {
             setImageResource(R.drawable.ic_overlay_call_end)
             setColorFilter(Color.WHITE)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
             contentDescription = "Hang up Live PTT"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1903,10 +2086,343 @@ class PrivateCallForegroundService : Service() {
                 )
             }
         }
-        root.addView(
+        bannerRow.addView(
             hangUpBtn,
-            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
+            LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(3) }
         )
+
+        // Expandable inline Phone Volume Control Panel (toggled by the "V" icon)
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
+        var useCallStream = true
+        var updatingSeekBarFromCode = false
+
+        fun activeStream(): Int = if (useCallStream) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+        fun streamMin(stream: Int): Int = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                audioManager?.getStreamMinVolume(stream) ?: 0
+            } else {
+                0
+            }
+        }.getOrDefault(0)
+        fun streamMax(stream: Int): Int = (audioManager?.getStreamMaxVolume(stream) ?: 15).coerceAtLeast(1)
+
+        val volumePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            elevation = dp(12).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(0xF50E1624.toInt())
+                setStroke(dp(1), 0x8000D2FF.toInt())
+            }
+            visibility = View.GONE
+        }
+
+        val volHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val volTitleView = TextView(this).apply {
+            text = "Call & PTT Volume"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val volCloseBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "Close volume controls"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x28FFFFFF)
+            }
+        }
+        volHeaderRow.addView(
+            volTitleView,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        volHeaderRow.addView(volCloseBtn, LinearLayout.LayoutParams(dp(28), dp(28)))
+        volumePanel.addView(
+            volHeaderRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val streamRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun makeChipBg(selected: Boolean): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(if (selected) 0xFF00D2FF.toInt() else 0x22FFFFFF)
+            setStroke(dp(1), if (selected) 0xCCFFFFFF.toInt() else 0x44FFFFFF)
+        }
+        val callChip = TextView(this).apply {
+            text = "Call / PTT"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = makeChipBg(true)
+        }
+        val mediaChip = TextView(this).apply {
+            text = "Media"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = makeChipBg(false)
+        }
+        val systemSlidersBtn = TextView(this).apply {
+            text = "Phone Sliders"
+            setTextColor(0xFF00D2FF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(0x2200D2FF)
+                setStroke(dp(1), 0x8000D2FF.toInt())
+            }
+            contentDescription = "Open Android phone volume sliders"
+        }
+        streamRow.addView(callChip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        streamRow.addView(
+            mediaChip,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = dp(6) }
+        )
+        streamRow.addView(
+            View(this),
+            LinearLayout.LayoutParams(0, 1, 1f)
+        )
+        streamRow.addView(systemSlidersBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        volumePanel.addView(
+            streamRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        )
+
+        val sliderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val minusBtn = TextView(this).apply {
+            text = "−"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "Volume down"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x26FFFFFF)
+            }
+        }
+        val seekBar = SeekBar(this).apply {
+            max = 15
+            progress = 8
+            thumbTintList = android.content.res.ColorStateList.valueOf(0xFF00D2FF.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF00D2FF.toInt())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x44FFFFFF)
+        }
+        val plusBtn = TextView(this).apply {
+            text = "+"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            contentDescription = "Volume up"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x26FFFFFF)
+            }
+        }
+        sliderRow.addView(minusBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        sliderRow.addView(
+            seekBar,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(6)
+                marginEnd = dp(6)
+            }
+        )
+        sliderRow.addView(plusBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        volumePanel.addView(
+            sliderRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        )
+
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun makePresetButton(label: String): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(0x22FFFFFF)
+                setStroke(dp(1), 0x44FFFFFF)
+            }
+        }
+        val lowPresetBtn = makePresetButton("Low")
+        val midPresetBtn = makePresetButton("50%")
+        val maxPresetBtn = makePresetButton("Max")
+        presetsRow.addView(lowPresetBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        presetsRow.addView(
+            midPresetBtn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+        )
+        presetsRow.addView(
+            maxPresetBtn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+        )
+        volumePanel.addView(
+            presetsRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        )
+
+        fun refreshVolumeUiFromSystem() {
+            val stream = activeStream()
+            val minV = streamMin(stream)
+            val maxV = streamMax(stream)
+            val curV = runCatching { audioManager?.getStreamVolume(stream) }.getOrNull() ?: ((minV + maxV) / 2)
+            val span = (maxV - minV).coerceAtLeast(1)
+            val pct = (((curV - minV) * 100f) / span.toFloat()).toInt().coerceIn(0, 100)
+            volTitleView.text = if (useCallStream) "Call & PTT Volume ($pct%)" else "Media Volume ($pct%)"
+            callChip.background = makeChipBg(useCallStream)
+            mediaChip.background = makeChipBg(!useCallStream)
+            updatingSeekBarFromCode = true
+            seekBar.max = span
+            seekBar.progress = (curV - minV).coerceIn(0, span)
+            updatingSeekBarFromCode = false
+        }
+
+        fun applyOverlayVolume(targetVol: Int) {
+            val stream = activeStream()
+            val minV = streamMin(stream)
+            val maxV = streamMax(stream)
+            val clamped = targetVol.coerceIn(minV, maxV)
+            runCatching { audioManager?.setStreamVolume(stream, clamped, 0) }
+            refreshVolumeUiFromSystem()
+        }
+
+        callChip.setOnClickListener {
+            triggerShortHaptic()
+            useCallStream = true
+            refreshVolumeUiFromSystem()
+        }
+        mediaChip.setOnClickListener {
+            triggerShortHaptic()
+            useCallStream = false
+            refreshVolumeUiFromSystem()
+        }
+        systemSlidersBtn.setOnClickListener {
+            triggerShortHaptic()
+            runCatching {
+                audioManager?.adjustStreamVolume(
+                    activeStream(),
+                    AudioManager.ADJUST_SAME,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            }
+        }
+        minusBtn.setOnClickListener {
+            triggerShortHaptic()
+            val stream = activeStream()
+            val cur = runCatching { audioManager?.getStreamVolume(stream) }.getOrNull() ?: streamMin(stream)
+            applyOverlayVolume(cur - 1)
+        }
+        plusBtn.setOnClickListener {
+            triggerShortHaptic()
+            val stream = activeStream()
+            val cur = runCatching { audioManager?.getStreamVolume(stream) }.getOrNull() ?: streamMin(stream)
+            applyOverlayVolume(cur + 1)
+        }
+        lowPresetBtn.setOnClickListener {
+            triggerShortHaptic()
+            applyOverlayVolume(streamMin(activeStream()))
+        }
+        midPresetBtn.setOnClickListener {
+            triggerShortHaptic()
+            val s = activeStream()
+            applyOverlayVolume((streamMin(s) + streamMax(s)) / 2)
+        }
+        maxPresetBtn.setOnClickListener {
+            triggerShortHaptic()
+            applyOverlayVolume(streamMax(activeStream()))
+        }
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || updatingSeekBarFromCode) return
+                val stream = activeStream()
+                val target = streamMin(stream) + progress
+                runCatching { audioManager?.setStreamVolume(stream, target, 0) }
+                val span = (streamMax(stream) - streamMin(stream)).coerceAtLeast(1)
+                val pct = ((progress * 100f) / span.toFloat()).toInt().coerceIn(0, 100)
+                volTitleView.text = if (useCallStream) "Call & PTT Volume ($pct%)" else "Media Volume ($pct%)"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                refreshVolumeUiFromSystem()
+            }
+        })
+
+        bannerVolumePanel = volumePanel
+        root.addView(
+            volumePanel,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        )
+
+        fun setBannerVolumePanelOpen(open: Boolean) {
+            isBannerVolumePanelOpen = open
+            volumePanel.visibility = if (open) View.VISIBLE else View.GONE
+            volumeBtnBg.setColor(if (open) 0xFF00D2FF.toInt() else 0x3800D2FF)
+            volumeBtnBg.setStroke(dp(1), if (open) 0xCCFFFFFF.toInt() else 0xB800D2FF.toInt())
+            LivePttSessionManager.setVolumeAdjustPanelOpen("overlay_banner_volume_panel", open)
+            if (open) {
+                refreshVolumeUiFromSystem()
+            }
+            bannerLayoutParams?.let { lp ->
+                runCatching { wm.updateViewLayout(root, lp) }
+            }
+        }
+
+        volumeBtn.setOnClickListener {
+            triggerShortHaptic()
+            setBannerVolumePanelOpen(!isBannerVolumePanelOpen)
+        }
+        volCloseBtn.setOnClickListener {
+            triggerShortHaptic()
+            setBannerVolumePanelOpen(false)
+        }
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -2299,6 +2815,10 @@ class PrivateCallForegroundService : Service() {
             isBannerHoldingTx = false
             LivePttSessionManager.setTransmitting(this, false)
         }
+        if (isBannerVolumePanelOpen) {
+            isBannerVolumePanelOpen = false
+            LivePttSessionManager.setVolumeAdjustPanelOpen("overlay_banner_volume_panel", false)
+        }
         bannerStateJob?.cancel()
         bannerStateJob = null
         val root = bannerRootView
@@ -2311,6 +2831,8 @@ class PrivateCallForegroundService : Service() {
         bannerSubtitleView = null
         bannerOpenPttBtn = null
         bannerAddUserBtn = null
+        bannerVolumeBtn = null
+        bannerVolumePanel = null
         bannerSpeakerBtn = null
         bannerMuteBtn = null
         bannerCardBg = null

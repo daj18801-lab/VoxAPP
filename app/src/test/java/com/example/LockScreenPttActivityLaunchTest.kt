@@ -5,6 +5,8 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -164,6 +166,42 @@ class LockScreenPttActivityLaunchTest {
             "Should not start microphone foreground service on API 36 without RECORD_AUDIO",
             shadowApp.nextStartedService
         )
+    }
+
+    @Test
+    fun lockingButtonsStillShowsRecentDmBlock() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        setupState(context, grantMic = true)
+        DirectMessageNotificationPrefs.setLockScreenLayoutId(context, LockScreenLayoutOption.CLASSIC_WALKIE.id)
+
+        val intent = LockScreenPttActivity.createPreviewIntent(context)
+        ActivityScenario.launch<LockScreenPttActivity>(intent).use {
+            composeRule.waitForIdle()
+            // Initial state: Recent DM block is displayed
+            composeRule.onNodeWithTag("lock_screen_recent_dm_card").assertIsDisplayed()
+
+            // Tap 1 (Hide): Recent DM block hides
+            composeRule.onNodeWithTag("lock_screen_toggle_recent_dm").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_hidden_banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_card").assertDoesNotExist()
+
+            // Tap 2 (Lock): Buttons lock, AND Recent DM block is still shown with locked notice
+            composeRule.onNodeWithTag("lock_screen_toggle_recent_dm").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_locked_badge").assertIsDisplayed()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_locked_notice").assertIsDisplayed()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_hidden_banner").assertDoesNotExist()
+            composeRule.onNodeWithTag("lock_screen_ptt_close_button").assertIsNotEnabled()
+
+            // Tap 3 (Unlock): Recent DM block remains displayed and interactive controls return
+            composeRule.onNodeWithTag("lock_screen_toggle_recent_dm").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("lock_screen_recent_dm_locked_badge").assertDoesNotExist()
+            composeRule.onNodeWithTag("lock_screen_dm_action_quick_reply").assertIsDisplayed()
+        }
     }
 }
 

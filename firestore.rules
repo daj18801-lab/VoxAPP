@@ -935,15 +935,40 @@ service cloud.firestore {
              );
     }
 
-    function canCreateDirectThread(d) {
+    function isGiftId(tId) {
+      return tId.size() > 18 && tId[0:18] == 'vox_gift_received_';
+    }
+
+    function isGiftTxt(text) {
+      return text is string && text.size() > 23 && text[0:23] == 'VOX: You have received ';
+    }
+
+    function canCreateGiftThread(tId, d) {
+      return tId == 'vox_gift_received_' + d.userBId &&
+             d.get('voxOfficial', false) == true &&
+             d.get('isGroup', false) == false &&
+             d.get('companyOwnerId', '') == '' &&
+             d.userAId == 'vox_official_system' &&
+             d.userAName == 'Gift Received' &&
+             d.userBId != request.auth.uid &&
+             d.participantIds == ['vox_official_system', d.userBId] &&
+             d.lastMessageSenderId == 'vox_official_system' &&
+             isGiftTxt(d.lastMessageText) &&
+             d.unreadByUserIds == [d.userBId];
+    }
+
+    function canCreateDirectThread(threadId, d) {
       let adm = isAdm();
       let hasCo = d.get('companyOwnerId', '') != '';
-      return (d.get('voxOfficial', false) != true || adm) &&
-             (adm || callerNotSuspendedForThread(hasCo)) &&
-             isValidDirectThread(d) && (
-               hasCo
-                 ? canCreateCompanyDirectThread(d, adm)
-                 : canCreateStandardDirectThread(d, adm)
+      return isValidDirectThread(d) && (
+               isGiftId(threadId)
+                 ? ((adm || callerNotSuspendedForThread(false)) && canCreateGiftThread(threadId, d))
+                 : ((d.get('voxOfficial', false) != true || adm) &&
+                    (adm || callerNotSuspendedForThread(hasCo)) && (
+                      hasCo
+                        ? canCreateCompanyDirectThread(d, adm)
+                        : canCreateStandardDirectThread(d, adm)
+                    ))
              );
     }
 
@@ -959,7 +984,8 @@ service cloud.firestore {
              isValidId(d.senderId) &&
              (d.senderId in d.participantIds ||
               d.get('companyOwnerId', '') == request.auth.uid ||
-              staff) &&
+              staff ||
+              (isGiftId(d.threadId) && d.senderName == 'VOX' && isGiftTxt(d.text))) &&
              isNm(d.senderName) &&
              d.senderTier in ['USER', 'SUPPORT', 'ADMIN'] &&
              isStr0(d.text, staff ? 500 : 300) &&
@@ -1426,7 +1452,10 @@ service cloud.firestore {
       return newData.userAId == oldData.userAId &&
              newData.userBId == oldData.userBId &&
              newData.createdAt == oldData.createdAt &&
-             isThreadGroup(oldData) == isThreadGroup(newData) &&
+             (isThreadGroup(oldData) == isThreadGroup(newData) ||
+              (!isThreadGroup(oldData) && isThreadGroup(newData) &&
+               oldData.get('voxOfficial', false) != true &&
+               newData.participantIds.size() > oldData.participantIds.size())) &&
              isValidDirectThreadDiff(newData);
     }
 
@@ -1524,7 +1553,21 @@ service cloud.firestore {
        ((n.participantIds.hasAll(o.participantIds) &&
          (!('participantIds' in dk) || (n.participantIds.size() <= 51 && (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(effectiveGroupAdminId(o)))))) ||
         ((isGroupDmAdmin(o) || st == 'ADMIN') && o.participantIds.hasAll(n.participantIds) && n.participantIds.size() >= 1 && (o.get('companyOwnerId', '') == '' || o.companyOwnerId in n.participantIds)) ||
-        (o.participantIds.hasAll(n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && n.participantIds.size() >= 1 && !(request.auth.uid in n.participantIds) && o.get('companyOwnerId', '') != request.auth.uid)));
+        (o.participantIds.hasAll(n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && n.participantIds.size() >= 1 && !(request.auth.uid in n.participantIds) && o.get('companyOwnerId', '') != request.auth.uid))) ||
+      (!isGrp && isThreadGroup(n) &&
+       o.get('voxOfficial', false) != true &&
+       o.get('companyOwnerId', '') == '' &&
+       !hasAnyThreadBlock(o) &&
+       !isKickedFromThread(o, request.auth.uid) &&
+       (request.auth.uid in o.participantIds) &&
+       dk.hasOnly(['isGroup', 'groupName', 'groupAdminId', 'participantIds', 'participantNamesById', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+       n.groupAdminId == request.auth.uid &&
+       isOptStr0(n, 'groupName', 60) &&
+       isOptMap(n, 'participantNamesById', 51) &&
+       n.participantIds.hasAll(o.participantIds) &&
+       n.participantIds.size() == o.participantIds.size() + 1 &&
+       n.participantIds.size() <= 51 &&
+       (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(request.auth.uid)));
     }
 
     function canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) {
@@ -1568,6 +1611,18 @@ service cloud.firestore {
       return f != '' && dk.hasOnly([f, 'updatedAt']) && isSelfListToggle(n, o, f);
     }
 
+    function canUpdateGiftThread(tId, n, o, dk, st) {
+      return tId == 'vox_gift_received_' + o.userBId &&
+             o.get('voxOfficial', false) == true &&
+             !isThreadGroup(o) &&
+             o.userBId != request.auth.uid &&
+             (st == 'ADMIN' || callerNotSuspendedForThread(false)) &&
+             dk.hasOnly(['lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+             n.lastMessageSenderId == 'vox_official_system' &&
+             isGiftTxt(n.lastMessageText) &&
+             n.unreadByUserIds == [o.userBId];
+    }
+
     function canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) {
       return n.participantIds == o.participantIds && (
                (inPart && !isKickedFromThread(o, request.auth.uid) && (
@@ -1601,12 +1656,19 @@ service cloud.firestore {
       let inPart = request.auth.uid in o.participantIds;
       let featActor = inPart || st == 'ADMIN' || (st == 'SUPPORT' && isGroupStaffAccessOpen(o));
       return isDirectThreadUpdateBase(n, o) && (
-               canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
-               (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
-                canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
-               canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
-               canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) ||
-               (isGrp && canUpdateDirectThreadGroupMod(n, o, dk, st, true, inPart))
+               isGiftId(threadId)
+                 ? (n.participantIds == o.participantIds && (
+                     canUpdateGiftThread(threadId, n, o, dk, st) ||
+                     (inPart && dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
+                   ))
+                 : (
+                     canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
+                     (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
+                      canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
+                     canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
+                     canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) ||
+                     (isGrp && canUpdateDirectThreadGroupMod(n, o, dk, st, true, inPart))
+                   )
              );
     }
 
@@ -1654,7 +1716,7 @@ service cloud.firestore {
              (!('proTier' in diffKeys) || data.proTier in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS']);
     }
 
-    function isValidUserRestrictionDiff(d, dk) {
+    function isValidUserRestrictionDiff(d) {
       return isOptBool(d, 'disableMessaging') &&
              isOptList(d, 'disabledFeatures', 12) &&
              isOptMap(d, 'featureSuspensions', 12) &&
@@ -1795,6 +1857,27 @@ service cloud.firestore {
                   n.lastStreakRewardDayKey != o.get('lastStreakRewardDayKey', '') &&
                   ((oldHalf == 0 && newHalf == 1 && ptsDelta == 0) || (oldHalf == 1 && newHalf == 0 && ptsDelta == 1)))
                );
+      }
+
+      function isValidOwnerDmStreakRewardUpdate(uid, n, o, dk) {
+        let oldTid = o.get('dmStreakRewardThreadId', '');
+        let newTid = n.get('dmStreakRewardThreadId', '');
+        let oldHalf = existingInt(o, 'halfPointsBalance');
+        let newHalf = existingInt(n, 'halfPointsBalance');
+        let ptsDelta = existingInt(n, 'pointsBalance') - existingInt(o, 'pointsBalance');
+        let tp = /databases/$(database)/documents/directThreads/$(newTid);
+        return (dk.hasOnly(['dmStreakRewardThreadId', 'updatedAt']) &&
+                isS260(newTid) &&
+                (oldTid == '' || newTid == oldTid) &&
+                exists(tp) && (uid in get(tp).data.participantIds)) ||
+               (dk.hasOnly(['dmStreakRewardThreadId', 'lastDmStreakRewardDayKey', 'lastDmStreakRewardMillis', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
+                isS260(newTid) &&
+                (oldTid == '' || newTid == oldTid) &&
+                exists(tp) && (uid in get(tp).data.participantIds) &&
+                n.get('lastDmStreakRewardDayKey', '') != '' &&
+                n.get('lastDmStreakRewardDayKey', '') != o.get('lastDmStreakRewardDayKey', '') &&
+                isNonNeg(n.get('lastDmStreakRewardMillis', 0)) &&
+                ((oldHalf == 0 && newHalf == 1 && ptsDelta == 0) || (oldHalf == 1 && newHalf == 0 && ptsDelta == 1)));
       }
 
       function isValidOwnerReferralUpdate(uid, newData, oldData, diffKeys) {
@@ -1962,7 +2045,7 @@ service cloud.firestore {
              dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
              canOtherUserCreditOrGift(uid, n, o, dk, staff)) ||
             (staff &&
-             isValidUserRestrictionDiff(n, dk) && (
+             isValidUserRestrictionDiff(n) && (
                st == 'ADMIN'
                  ? canAdminUpdateUserDoc(uid, n, dk)
                  : (!isSelf && canSupportUpdateOtherUser(uid, o, dk))
@@ -2590,7 +2673,7 @@ service cloud.firestore {
                      (isSup() && (resource.data.staffHelpRequested == true || resource.data.reportStaffAccessOpen == true || resource.data.voxOfficial == true))
                    );
 
-      allow create: if isSignedIn() && canCreateDirectThread(incoming());
+      allow create: if isSignedIn() && canCreateDirectThread(threadId, incoming());
 
       allow update: if isSignedIn() && canUpdateDmRule(threadId, incoming(), existing());
 
@@ -2608,23 +2691,35 @@ service cloud.firestore {
 
         function canUpdateOfficialVoxDmMsg(tId, inc, old) {
           let st = myTier();
-          return get(/databases/$(database)/documents/directThreads/$(tId)).data.get('voxOfficial', false) == true &&
+          return !isGiftId(tId) &&
+                 get(/databases/$(database)/documents/directThreads/$(tId)).data.get('voxOfficial', false) == true &&
                  isS500(inc.text) &&
                  (!('edited' in inc) || inc.edited is bool) &&
                  ((st == 'ADMIN' && changedOnly(['text', 'senderName', 'edited']) && isNm(inc.senderName)) ||
                   (st == 'SUPPORT' && old.senderId == request.auth.uid && old.senderTier != 'ADMIN' && changedOnly(['text', 'edited'])));
         }
 
-        function canPostDmToThread(t, m, adm, staff) {
-          return (request.auth.uid in m.participantIds && canSendMessageInThread(t, m, adm)) ||
-                 (!isThreadGroup(t) &&
-                  t.get('companyOwnerId', '') == request.auth.uid &&
-                  m.get('companyOwnerId', '') == request.auth.uid &&
-                  m.participantIds == t.participantIds) ||
-                 (staff && m.participantIds == t.participantIds &&
-                  (isGroupStaffAccessOpen(t) || t.get('voxOfficial', false) == true)) ||
-                 (adm && m.participantIds == t.participantIds &&
-                  ('messageType' in m) && m.messageType in ['SUPPORT_HANDOFF', 'GROUP_URGENT_ALERT']);
+        function canPostDmToThread(tId, t, m, adm, staff) {
+          return isGiftId(tId)
+            ? (tId == 'vox_gift_received_' + t.userBId &&
+               t.get('voxOfficial', false) == true &&
+               !isThreadGroup(t) &&
+               t.userBId != request.auth.uid &&
+               m.participantIds == t.participantIds &&
+               m.senderName == 'VOX' &&
+               isGiftTxt(m.text) &&
+               m.get('imageBase64', '') == '' &&
+               m.get('audioBase64', '') == '' &&
+               m.get('messageType', 'TEXT') == 'TEXT')
+            : ((request.auth.uid in m.participantIds && canSendMessageInThread(t, m, adm)) ||
+               (!isThreadGroup(t) &&
+                t.get('companyOwnerId', '') == request.auth.uid &&
+                m.get('companyOwnerId', '') == request.auth.uid &&
+                m.participantIds == t.participantIds) ||
+               (staff && m.participantIds == t.participantIds &&
+                (isGroupStaffAccessOpen(t) || t.get('voxOfficial', false) == true)) ||
+               (adm && m.participantIds == t.participantIds &&
+                ('messageType' in m) && m.messageType in ['SUPPORT_HANDOFF', 'GROUP_URGENT_ALERT']));
         }
 
         function canCreateDmMessage(tId, m) {
@@ -2642,7 +2737,7 @@ service cloud.firestore {
                  (!('imageBase64' in m) || m.imageBase64.size() == 0 || !hasU || isUnderPicLimit(u)) &&
                  isValidDirectMessage(m, staff) &&
                  exists(tp) &&
-                 canPostDmToThread(get(tp).data, m, adm, staff);
+                 canPostDmToThread(tId, get(tp).data, m, adm, staff);
         }
 
         allow read: if isSignedIn() && (
@@ -2678,6 +2773,7 @@ service cloud.firestore {
         allow update: if isSignedIn() && (
                          (request.auth.uid in existing().participantIds && (
                            (changedOnly(['reactionsByUserId']) &&
+                            !isGiftId(threadId) &&
                             incoming().reactionsByUserId is map && incoming().reactionsByUserId.size() <= 51 &&
                             canToggleDirectMessageReaction(incoming(), existing())) ||
                            (changedOnly(['hiddenByUserIds']) &&
@@ -2995,7 +3091,7 @@ service cloud.firestore {
       function canWriteReel(n, res) {
         let isCreate = res == null;
         let o = isCreate ? {} : res.data;
-        let dk = isCreate ? [] : n.diff(o).affectedKeys();
+        let dk = isCreate ? [].toSet() : n.diff(o).affectedKeys();
         let isAuthor = isCreate ? n.authorId == request.auth.uid : o.authorId == request.auth.uid;
         let cc = isCreate ? 0 : existingInt(o, 'commentCount');
         let wantsBoost = isCreate

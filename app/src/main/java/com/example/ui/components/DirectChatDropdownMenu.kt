@@ -359,8 +359,8 @@ fun DirectChatExpandableMenuCard(
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.GroupAdd,
                                     iconTint = MaterialTheme.colorScheme.primary,
-                                    title = if (isGroup) "Add Member" else "Add to Group",
-                                    subtitle = if (isGroup) "Invite another person to this group" else "Turn this chat into a group DM",
+                                    title = if (isGroup) "Add Member" else "Add Person",
+                                    subtitle = if (isGroup) "Invite another person to this group" else "Add another person to this DM",
                                     testTag = "dm_add_user_button",
                                     onClick = onAddToGroup
                                 )

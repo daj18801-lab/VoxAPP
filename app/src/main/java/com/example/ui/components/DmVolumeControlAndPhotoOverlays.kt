@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,12 @@ fun DmQuickVolumeControlCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    DisposableEffect(Unit) {
+        com.example.media.LivePttSessionManager.setVolumeAdjustPanelOpen("dm_quick_volume_card", true)
+        onDispose {
+            com.example.media.LivePttSessionManager.setVolumeAdjustPanelOpen("dm_quick_volume_card", false)
+        }
+    }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }

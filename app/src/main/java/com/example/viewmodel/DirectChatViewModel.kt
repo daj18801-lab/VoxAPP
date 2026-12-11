@@ -552,9 +552,12 @@ class DirectChatViewModel(
                 is UiState.Error -> "" to false
                 is UiState.Success -> resolveAccessMode(state.data)
             }
-            val isVoxOfficial = threadId.startsWith("vox_official_") ||
+            val isGiftReceived = DirectThread.isGiftReceivedThreadId(threadId)
+            val isVoxOfficial = !isGiftReceived && (
+                threadId.startsWith("vox_official_") ||
                 (state as? UiState.Success)?.data?.voxOfficial == true ||
                 initialCachedThread?.voxOfficial == true
+            )
             Triple(access.first, access.second, isVoxOfficial)
         }
         .distinctUntilChanged()
@@ -1251,6 +1254,7 @@ class DirectChatViewModel(
 
     fun toggleMessageReaction(message: DirectMessage, emoji: String) {
         if (message.id.isBlank()) return
+        if (DirectThread.isGiftReceivedThreadId(threadId)) return
         val isVoxOfficial = threadId.startsWith("vox_official_") ||
             (threadState.value as? UiState.Success)?.data?.voxOfficial == true
         viewModelScope.launch {
@@ -1354,7 +1358,7 @@ class DirectChatViewModel(
         onSent: () -> Unit = {}
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (!thread.voxOfficial) return
+        if (!thread.voxOfficial || thread.isGiftReceivedThread()) return
         if (!senderTier.isStaff()) {
             _snackbarEvents.tryEmit("Only VOX Support Staff and Admins can reply here.")
             return
@@ -1385,7 +1389,7 @@ class DirectChatViewModel(
         onSaved: () -> Unit = {}
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (!thread.voxOfficial) return
+        if (!thread.voxOfficial || thread.isGiftReceivedThread()) return
         viewModelScope.launch {
             repository.editVoxOfficialMessage(
                 message = message,
@@ -1407,7 +1411,7 @@ class DirectChatViewModel(
         onDeleted: () -> Unit = {}
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (!thread.voxOfficial) return
+        if (!thread.voxOfficial || thread.isGiftReceivedThread()) return
         viewModelScope.launch {
             repository.deleteVoxOfficialMessage(
                 message = message,

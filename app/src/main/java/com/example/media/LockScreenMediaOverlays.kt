@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -88,10 +89,13 @@ internal fun LockScreenInlineMediaRow(
     onOpenPhoto: (LockScreenDmMessageItem) -> Unit,
     onOpenViewOnceSnap: (LockScreenDmMessageItem) -> Unit,
     onOpenVideo: (LockScreenDmMessageItem) -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.72f),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (item.hasVoiceNote()) {
@@ -99,6 +103,7 @@ internal fun LockScreenInlineMediaRow(
             val durationLabel = formatVoiceDuration(item.audioDurationSec.coerceAtLeast(1L))
             Surface(
                 onClick = { onTogglePlayVoice(item) },
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 color = if (isPlayingVoice) {
                     SafetyEmerald.copy(alpha = 0.22f)
@@ -192,6 +197,7 @@ internal fun LockScreenInlineMediaRow(
             val thumbBitmap = rememberBase64ImageBitmap(item.imageBase64)
             Surface(
                 onClick = { onOpenPhoto(item) },
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 color = Color.White.copy(alpha = 0.12f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
@@ -270,6 +276,7 @@ internal fun LockScreenInlineMediaRow(
         if (item.isViewOnceSnap) {
             Surface(
                 onClick = { onOpenViewOnceSnap(item) },
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 color = LiveCoral.copy(alpha = 0.20f),
                 border = BorderStroke(1.25.dp, LiveCoral.copy(alpha = 0.72f)),
@@ -326,6 +333,7 @@ internal fun LockScreenInlineMediaRow(
             val durSec = item.audioDurationSec.coerceIn(1L, 15L)
             Surface(
                 onClick = { onOpenVideo(item) },
+                enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 color = LiveCoral.copy(alpha = 0.20f),
                 border = BorderStroke(1.25.dp, LiveCoral.copy(alpha = 0.72f)),

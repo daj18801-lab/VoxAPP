@@ -2274,7 +2274,11 @@ data class DirectThread(
         bannerText.isNotBlank() && bannerExpiresAtMillis > nowMs
     fun bannerRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
         formatRemainingHoursLabel(bannerExpiresAtMillis, nowMs)
+    fun isGiftReceivedThread(): Boolean =
+        voxOfficial && isGiftReceivedThreadId(id)
+
     fun displayTitle(myUid: String): String {
+        if (isGiftReceivedThread()) return GIFT_RECEIVED_TITLE
         if (voxOfficial) return "VOX"
         if (!isGroup) return otherName(myUid)
         if (groupName.isNotBlank()) return groupName
@@ -2321,7 +2325,12 @@ data class DirectThread(
             return "$safeSender$PINNED_PREVIEW_SEPARATOR$safeText"
         }
 
+        const val GIFT_RECEIVED_THREAD_PREFIX = "vox_gift_received_"
+        const val GIFT_RECEIVED_TITLE = "Gift Received"
+
         fun voxOfficialThreadId(recipientUid: String): String = "vox_official_$recipientUid"
+        fun giftReceivedThreadId(recipientUid: String): String = "$GIFT_RECEIVED_THREAD_PREFIX$recipientUid"
+        fun isGiftReceivedThreadId(threadId: String): Boolean = threadId.startsWith(GIFT_RECEIVED_THREAD_PREFIX)
         const val PTT_ADMIN_SELECTION_THRESHOLD = 15
 
         val DISAPPEARING_OPTIONS_SEC = listOf(0L, 30L, 300L, 3600L, 43200L)

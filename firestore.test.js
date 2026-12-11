@@ -9911,6 +9911,199 @@ test("Reels allow valid create/edit/like/save/comment/share/promote/delete and b
   await assertSucceeds(aliceDb.collection("reels").doc(reelId).delete());
 });
 
+test("Gift Received DM relay: users, support, and admin can notify recipients; recipients cannot reply and non-recipients cannot read", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const supportUid = "support_staff_gift_1";
+  const supportDb = testEnv.authenticatedContext(supportUid).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, { displayName: "Alice" }));
+    await db.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID, { displayName: "Bob" }));
+    await db.collection("users").doc(supportUid).set(validProfilePayload(supportUid, { displayName: "SupportSam", staffTier: "SUPPORT" }));
+    await db.collection("users").doc(ADMIN_UID).set(validProfilePayload(ADMIN_UID, { displayName: "Admin", staffTier: "ADMIN" }));
+  });
+
+  const bobGiftThreadId = `vox_gift_received_${BOB_UID}`;
+  const participants = ["vox_official_system", BOB_UID];
+  const giftPreview1 = "VOX: You have received 1-Month VOX Pro Pass from Alice. · Dec 11, 2026 at 5:54 AM";
+  const giftMessage1 = "VOX: You have received 1-Month VOX Pro Pass from Alice.\nDec 11, 2026 at 5:54 AM";
+
+  const validGiftThread = {
+    participantIds: participants,
+    userAId: "vox_official_system",
+    userAName: "Gift Received",
+    userAColorHex: "#F59E0B",
+    userATier: "USER",
+    userBId: BOB_UID,
+    userBName: "Bob",
+    userBColorHex: "#14B8A6",
+    userBTier: "USER",
+    isGroup: false,
+    voxOfficial: true,
+    lastMessageText: giftPreview1,
+    lastMessageSenderId: "vox_official_system",
+    unreadByUserIds: [BOB_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated cannot create or read
+  await assertFails(unauthDb.collection("directThreads").doc(bobGiftThreadId).set(validGiftThread));
+  await assertFails(unauthDb.collection("directThreads").doc(bobGiftThreadId).get());
+
+  // Recipient cannot self-create their own gift thread
+  await assertFails(bobDb.collection("directThreads").doc(bobGiftThreadId).set(validGiftThread));
+
+  // Spoofed non-gift message text is rejected
+  await assertFails(
+    aliceDb.collection("directThreads").doc(bobGiftThreadId).set({
+      ...validGiftThread,
+      lastMessageText: "Hey Bob check this out!",
+    })
+  );
+
+  // Regular user Alice creates Bob's Gift Received thread and posts a VOX gift relay message
+  await assertSucceeds(aliceDb.collection("directThreads").doc(bobGiftThreadId).set(validGiftThread));
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_1").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: ALICE_UID,
+      senderName: "VOX",
+      senderTier: "USER",
+      text: giftMessage1,
+      messageType: "TEXT",
+      createdAt: ts,
+    })
+  );
+
+  // Non-recipient Alice CANNOT read Bob's Gift Received thread or messages
+  await assertFails(aliceDb.collection("directThreads").doc(bobGiftThreadId).get());
+  await assertFails(aliceDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_1").get());
+
+  // Support staff and Admin can update Bob's existing Gift Received thread and append gift relay messages
+  const giftPreview2 = "VOX: You have received 100 PTT Minutes from SupportSam. · Dec 11, 2026 at 5:55 AM";
+  const giftMessage2 = "VOX: You have received 100 PTT Minutes from SupportSam.\nDec 11, 2026 at 5:55 AM";
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(bobGiftThreadId).update({
+      lastMessageText: giftPreview2,
+      lastMessageSenderId: "vox_official_system",
+      unreadByUserIds: [BOB_UID],
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_2").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: supportUid,
+      senderName: "VOX",
+      senderTier: "USER",
+      text: giftMessage2,
+      messageType: "TEXT",
+      createdAt: pastDate(4000),
+    })
+  );
+
+  const giftPreview3 = "VOX: You have received VIP Badge from Admin. · Dec 11, 2026 at 5:56 AM";
+  const giftMessage3 = "VOX: You have received VIP Badge from Admin.\nDec 11, 2026 at 5:56 AM";
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(bobGiftThreadId).update({
+      lastMessageText: giftPreview3,
+      lastMessageSenderId: "vox_official_system",
+      unreadByUserIds: [BOB_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_3").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: ADMIN_UID,
+      senderName: "VOX",
+      senderTier: "USER",
+      text: giftMessage3,
+      messageType: "TEXT",
+      createdAt: pastDate(3500),
+    })
+  );
+
+  // Recipient Bob CAN read his Gift Received thread & messages and mark it as read
+  await assertSucceeds(bobDb.collection("directThreads").doc(bobGiftThreadId).get());
+  await assertSucceeds(
+    bobDb.collection("directThreads").where("participantIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_1").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(bobGiftThreadId).update({
+      unreadByUserIds: [],
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Recipient Bob CANNOT reply (neither normal text nor spoofed VOX text) and CANNOT react
+  await assertFails(
+    bobDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("bob_reply_1").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      senderTier: "USER",
+      text: "Thanks for the gift!",
+      messageType: "TEXT",
+      createdAt: pastDate(2500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("bob_reply_2").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: BOB_UID,
+      senderName: "VOX",
+      senderTier: "USER",
+      text: "VOX: You have received Fake Gift from Bob.",
+      messageType: "TEXT",
+      createdAt: pastDate(2400),
+    })
+  );
+  await assertFails(
+    bobDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_1").update({
+      reactionsByUserId: { [BOB_UID]: "❤️" },
+    })
+  );
+
+  // Even Admin/Support CANNOT post non-gift replies or edit gift relay messages
+  await assertFails(
+    adminDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("admin_chat").set({
+      threadId: bobGiftThreadId,
+      participantIds: participants,
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderTier: "ADMIN",
+      text: "Regular chat reply",
+      messageType: "TEXT",
+      createdAt: pastDate(2300),
+    })
+  );
+  await assertFails(
+    adminDb.collection("directThreads").doc(bobGiftThreadId).collection("messages").doc("gift_msg_1").update({
+      text: "Edited gift text",
+      edited: true,
+    })
+  );
+});
+
+
 
 
 

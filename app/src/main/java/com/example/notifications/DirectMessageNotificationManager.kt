@@ -1620,6 +1620,7 @@ object DirectMessageNotificationHelper {
             }
         }
 
+        val isGiftReceived = thread.isGiftReceivedThread()
         val senderName = when {
             thread.voxOfficial -> "VOX"
             !resolvedDisplayName.isNullOrBlank() -> resolvedDisplayName.trim()
@@ -1642,7 +1643,12 @@ object DirectMessageNotificationHelper {
             threadId = thread.id,
             senderId = thread.lastMessageSenderId,
             senderName = senderName,
-            threadTitle = if (thread.voxOfficial) "VOX" else if (thread.isGroup) thread.displayTitle(currentUserId) else senderName,
+            threadTitle = when {
+                isGiftReceived -> DirectThread.GIFT_RECEIVED_TITLE
+                thread.voxOfficial -> "VOX"
+                thread.isGroup -> thread.displayTitle(currentUserId)
+                else -> senderName
+            },
             messageText = trimmedText,
             timestampMillis = stableTs,
             isGroup = thread.isGroup,
@@ -2463,6 +2469,7 @@ object DirectMessageNotificationHelper {
 
         val senderUserId = thread.lastMessageSenderId
         val senderName = when {
+            thread.isGiftReceivedThread() -> DirectThread.GIFT_RECEIVED_TITLE
             thread.voxOfficial -> "VOX • Official Update"
             thread.isGroup -> {
                 val baseWho = thread.participantNamesById[senderUserId].orEmpty()
@@ -2664,6 +2671,7 @@ object DirectMessageNotificationHelper {
             FriendAlertSound.DEFAULT
         }
         val senderName = when {
+            thread.isGiftReceivedThread() -> DirectThread.GIFT_RECEIVED_TITLE
             thread.voxOfficial -> "VOX • Official Update"
             thread.isGroup -> {
                 val baseWho = thread.participantNamesById[senderUserId].orEmpty()

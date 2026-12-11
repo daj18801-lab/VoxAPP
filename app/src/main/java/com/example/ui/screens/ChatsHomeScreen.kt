@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -4187,6 +4188,7 @@ private fun SnapChatFeedRow(
 ) {
     val isGroup = thread.isGroup
     val isVoxOfficial = thread.voxOfficial
+    val isGiftReceived = thread.isGiftReceivedThread()
     val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall || isActiveVideo)
     val rowContext = LocalContext.current
     LaunchedEffect(Unit) {
@@ -4228,6 +4230,7 @@ private fun SnapChatFeedRow(
 
     val baseSurface = MaterialTheme.colorScheme.surface
     val cardColor = when {
+        isGiftReceived -> ModAmber.copy(alpha = 0.11f).compositeOver(baseSurface)
         isVoxOfficial -> LiveCoral.copy(alpha = 0.09f).compositeOver(baseSurface)
         isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.11f).compositeOver(baseSurface)
         hasFreshChirp -> ModAmber.copy(alpha = 0.09f).compositeOver(baseSurface)
@@ -4266,6 +4269,7 @@ private fun SnapChatFeedRow(
                 else -> 0.8.dp
             },
             color = when {
+                isGiftReceived -> ModAmber
                 isVoxOfficial -> LiveCoral
                 isActiveVoiceOrPtt -> SafetyEmerald
                 isVolumeDownVoiceNoteTarget -> LiveCoral
@@ -4302,17 +4306,21 @@ private fun SnapChatFeedRow(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(SnapBlue)
+                        .background(if (isGiftReceived) ModAmber else SnapBlue)
                         .border(
                             width = if (isUnread) 2.dp else 1.dp,
-                            color = if (isUnread) ModAmber else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f),
+                            color = if (isUnread) {
+                                if (isGiftReceived) androidx.compose.ui.graphics.Color.White else ModAmber
+                            } else {
+                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f)
+                            },
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = "Official VOX Message",
+                        imageVector = if (isGiftReceived) Icons.Rounded.CardGiftcard else Icons.Rounded.Verified,
+                        contentDescription = if (isGiftReceived) "Gift Received" else "Official VOX Message",
                         tint = androidx.compose.ui.graphics.Color.White,
                         modifier = Modifier.size(24.dp)
                     )
@@ -4393,6 +4401,7 @@ private fun SnapChatFeedRow(
                             fontWeight = if (isUnread || isVoxOfficial) FontWeight.ExtraBold else FontWeight.Bold
                         ),
                         color = when {
+                            isGiftReceived -> ModAmber
                             isVoxOfficial -> SnapBlue
                             isGroup -> MaterialTheme.colorScheme.onSurface
                             else -> usernameColor(otherTier, userId = otherUid)
@@ -4415,12 +4424,12 @@ private fun SnapChatFeedRow(
                         if (isVoxOfficial) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
+                                color = if (isGiftReceived) ModAmber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = "Official",
+                                    text = if (isGiftReceived) "VOX Gift Relay" else "Official",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }

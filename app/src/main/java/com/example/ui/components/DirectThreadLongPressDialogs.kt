@@ -846,12 +846,8 @@ fun AddUserToDirectThreadDialog(
         modifier = Modifier.testTag("dm_longpress_add_user_dialog")
     ) {
         VoxCompactDialogHeader(
-            title = "Add User to Group",
-            subtitle = if (thread.isGroup) {
-                "Add someone to $liveThreadTitle"
-            } else {
-                "Start a group DM with $liveThreadTitle"
-            },
+            title = if (thread.isGroup) "Add User to Group" else "Add User to DM",
+            subtitle = "Add someone to $liveThreadTitle",
             icon = Icons.Rounded.GroupAdd,
             accentColor = SnapBlue,
             onDismiss = onDismiss

@@ -100,6 +100,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import android.widget.Toast
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -1285,6 +1286,7 @@ fun DirectChatScreen(
 
     val isGroup = thread?.isGroup == true
     val isVoxOfficial = thread?.voxOfficial == true
+    val isGiftReceived = thread?.isGiftReceivedThread() == true
     val isCompanyOwnerMonitor = thread?.isCompanySubOneOnOne() == true &&
         thread.companyOwnerId == viewModel.currentUserId &&
         !thread.participantIds.contains(viewModel.currentUserId)
@@ -1319,6 +1321,7 @@ fun DirectChatScreen(
     val friendAlertChimes by com.example.notifications.FriendCustomizationPrefs.alertChimes.collectAsStateWithLifecycle()
     val _liveNames = com.example.ui.components.LocalLiveDisplayNamesByUserId.current
     val baseOtherName = when {
+        isGiftReceived -> DirectThread.GIFT_RECEIVED_TITLE
         isVoxOfficial -> "VOX"
         isCompanyOwnerMonitor && thread != null -> {
             val nameA = com.example.ui.components.resolveLiveDisplayName(
@@ -5093,7 +5096,8 @@ private fun DmChatTopHeaderBar(
             )
         }
 
-        val headerProfileEnabled = (isVoxOfficial && isAppStaff) || (!isVoxOfficial && (isGroup || otherUid.isNotBlank()))
+        val isGiftReceived = thread?.isGiftReceivedThread() == true
+        val headerProfileEnabled = (!isGiftReceived && isVoxOfficial && isAppStaff) || (!isVoxOfficial && (isGroup || otherUid.isNotBlank()))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -5118,12 +5122,12 @@ private fun DmChatTopHeaderBar(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(SnapBlue),
+                            .background(if (isGiftReceived) ModAmber else SnapBlue),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Official VOX Message",
+                            imageVector = if (isGiftReceived) Icons.Rounded.CardGiftcard else Icons.Rounded.Verified,
+                            contentDescription = if (isGiftReceived) "Gift Received" else "Official VOX Message",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -5180,6 +5184,7 @@ private fun DmChatTopHeaderBar(
                         fontSize = 15.5.sp
                     ),
                     color = when {
+                        isGiftReceived -> ModAmber
                         isVoxOfficial -> SnapBlue
                         isGroup -> MaterialTheme.colorScheme.onSurface
                         else -> usernameColor(otherTier, userId = otherUid)
@@ -5198,15 +5203,15 @@ private fun DmChatTopHeaderBar(
                     if (isVoxOfficial) {
                         Surface(
                             shape = RoundedCornerShape(5.dp),
-                            color = SnapBlue.copy(alpha = 0.16f)
+                            color = (if (isGiftReceived) ModAmber else SnapBlue).copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "OFFICIAL",
+                                text = if (isGiftReceived) "GIFT" else "OFFICIAL",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 9.sp
                                 ),
-                                color = SnapBlue,
+                                color = if (isGiftReceived) ModAmber else SnapBlue,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
@@ -5233,6 +5238,7 @@ private fun DmChatTopHeaderBar(
                         (thread?.isOutgoingVoiceCallRingingFor(currentUserId) == true)
                     Text(
                         text = when {
+                            isGiftReceived -> "VOX Gift Relay · No replies"
                             isVoxOfficial && isAppStaff -> "Staff can chime in"
                             isVoxOfficial -> "Announcements"
                             showOutgoingRingState -> "Ringing…"
@@ -5245,6 +5251,7 @@ private fun DmChatTopHeaderBar(
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = when {
+                            isGiftReceived -> ModAmber
                             isVoxOfficial -> SnapBlue
                             showOutgoingRingState -> ModAmber
                             isInCall || isListenOnlyVoiceCall || isMutualPttActive -> SafetyEmerald
@@ -5315,7 +5322,7 @@ private fun DmChatTopHeaderBar(
                 }
             }
 
-            if (thread != null && (!isVoxOfficial || isAppStaff)) {
+            if (thread != null && !isGiftReceived && (!isVoxOfficial || isAppStaff)) {
                 val memberCount = computeDmUserListMemberIds(
                     thread = thread,
                     directoryKeys = directoryByUid.keys,
@@ -5975,15 +5982,15 @@ private fun DmMessagesAreaBox(
                                         onTapSenderAvatar = if (!isVoxOfficial && msg.senderId.isNotBlank() && !msg.hideSenderName) {
                                             { onProfilePeek(msg.senderId) }
                                         } else null,
-                                        isReactStripOpen = reactStripMessageId == msg.id,
+                                        isReactStripOpen = !DirectThread.isGiftReceivedThreadId(msg.threadId) && reactStripMessageId == msg.id,
                                         onSingleTapMessage = {
-                                            if (!msg.isSystemNotice()) {
+                                            if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
                                                 onToggleReactStrip(msg.id)
                                             }
                                         },
                                         onDismissReactStrip = onDismissReactStrip,
                                         onLongPressMessage = {
-                                            if (!msg.isSystemNotice()) {
+                                            if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
                                                 onOpenMessageOptions(msg)
                                             }
                                         },
@@ -7642,7 +7649,30 @@ private fun DmChatBottomBar(
                     )
                 }
             } else if (isVoxOfficial) {
-                if (isAppStaff) {
+                val isGiftReceived = thread?.isGiftReceivedThread() == true
+                if (isGiftReceived) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ModAmber.copy(alpha = 0.12f))
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("dm_gift_received_readonly_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Gift Received relay",
+                            tint = ModAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Gift Received · Relay message from VOX — replies are disabled.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ModAmber
+                        )
+                    }
+                } else if (isAppStaff) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -8618,73 +8648,6 @@ private fun DmBottomPttControlsSection(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            }
-
-            val isLivePttAudioTransmitting = isThisThreadTransmitting && !isVoiceToTextOnlyTransmitting
-            val activePttUsersExcludingUnoptedSelf = thread?.pttEnabledUserIds.orEmpty().filter { uid ->
-                uid != viewModel.currentUserId || isMyPttEnabled
-            }
-            val canOverrideDmPttMic = !isVoxOfficial &&
-                thread != null &&
-                (isAppStaff || isGroupAdminOrAppAdmin) &&
-                (activePttUsersExcludingUnoptedSelf.isNotEmpty() ||
-                    thread.groupAdminTalking ||
-                    isThisThreadLivePttConnected ||
-                    isLivePttAudioTransmitting ||
-                    !thisThreadRemoteSpeaker.isNullOrBlank())
-            if (canOverrideDmPttMic) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(LiveCoral.copy(alpha = 0.08f))
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                        .testTag("dm_ptt_traffic_control_bar"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MicOff,
-                        contentDescription = "PTT mic traffic control",
-                        tint = LiveCoral,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = when {
-                            !thisThreadRemoteSpeaker.isNullOrBlank() ->
-                                "Live PTT: $thisThreadRemoteSpeaker is on mic"
-                            thread?.groupAdminTalking == true ->
-                                "Group Admin priority mic active"
-                            else ->
-                                "Live PTT active (${thread?.pttEnabledUserIds?.size ?: 0} on channel)"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.forceReleaseDirectThreadMic(
-                                actorName = myEffectiveName,
-                                actorTier = myStaffTier
-                            )
-                        },
-                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .heightIn(min = 34.dp)
-                            .testTag("dm_force_release_mic_button")
-                    ) {
-                        Text(
-                            text = "Override Mic",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = LiveCoral
-                        )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -10535,14 +10498,14 @@ private fun DmAddPersonBottomSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = if (isGroup) "Add Person to Group Chat" else "Create Group Chat",
+                text = if (isGroup) "Add Person to Group Chat" else "Add Person to DM",
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
             )
             Text(
                 text = if (isGroup) {
                     "Members (${thread.participantIds.size}/$maxGroupMembers · ${ownerTier.label}): ${thread.memberNamesSummary()}"
                 } else {
-                    "Pick another user to start a Group DM (Free max 5; VOX Pro: 1 group up to 10, others 5; VIP Pro: 1 group up to 20, others 10)."
+                    "Pick someone to add directly to this DM (Free max 5; VOX Pro: 1 group up to 10, others 5; VIP Pro: 1 group up to 20, others 10)."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -11536,6 +11499,7 @@ private fun SnapChatMessageBlock(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 2.dp else 4.dp)
     ) {
+        val isGiftReceived = isVoxOfficial && DirectThread.isGiftReceivedThreadId(message.threadId)
         val isOfficialAnonymousVox = isVoxOfficial && message.senderName.equals("VOX", ignoreCase = true)
         val liveSenderName = if (isVoxOfficial || message.senderId == DirectThread.VOX_OFFICIAL_SENDER_ID) {
             message.senderName
@@ -11578,13 +11542,29 @@ private fun SnapChatMessageBlock(
                         else -> liveSenderName.uppercase()
                     },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = if (isOfficialAnonymousVox) SnapBlue else accentBarColor,
+                    color = when {
+                        isGiftReceived -> ModAmber
+                        isOfficialAnonymousVox -> SnapBlue
+                        else -> accentBarColor
+                    },
                     modifier = Modifier.openReportUsernameBorder(
                         if (!isMe && !isHiddenForViewer && !isOfficialAnonymousVox) message.senderId else null
                     )
                 )
                 if (isVoxOfficial) {
-                    if (isOfficialAnonymousVox) {
+                    if (isGiftReceived) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "GIFT RELAY",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = ModAmber,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (isOfficialAnonymousVox) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = SnapBlue.copy(alpha = 0.14f)
@@ -11738,7 +11718,7 @@ private fun SnapChatMessageBlock(
             }
         }
 
-        val showReactStripBelowBubble = isVoxOfficial || snapBitmap != null
+        val showReactStripBelowBubble = (isVoxOfficial && !isGiftReceived) || snapBitmap != null
 
         // Compact Single-Tap Emoji React Strip Banner (above bubble for standard text/voice DMs)
         if (!showReactStripBelowBubble) {
@@ -12247,7 +12227,7 @@ private fun SnapChatMessageBlock(
             }
         }
 
-        if (groupedReactions.isNotEmpty() || isVoxOfficial || snapBitmap != null) {
+        if (groupedReactions.isNotEmpty() || (isVoxOfficial && !isGiftReceived) || snapBitmap != null) {
             FlowRow(
                 modifier = Modifier.padding(start = 14.dp, top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -12334,7 +12314,7 @@ private fun SnapChatMessageBlock(
                         }
                     }
                 }
-                if (isVoxOfficial) {
+                if (isVoxOfficial && !isGiftReceived) {
                     Surface(
                         onClick = onSingleTapMessage,
                         shape = RoundedCornerShape(999.dp),

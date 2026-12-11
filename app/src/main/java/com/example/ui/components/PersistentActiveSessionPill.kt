@@ -79,6 +79,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -87,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.media.AudioOutputRoute
 import com.example.media.AudioOutputRouteManager
+import com.example.media.LivePttSessionManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -146,11 +149,37 @@ fun PersistentActiveSessionPill(
 ) {
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var showVolumeControls by remember { mutableStateOf(false) }
+    var volumeAdjustClaimedByPill by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state == null) {
+    LaunchedEffect(state == null, state?.kind) {
         if (state == null) {
             dragOffsetX = 0f
             dragOffsetY = 0f
+        }
+        if (state == null || state.kind != ActiveSessionPillKind.PTT_LIVE) {
+            if (showVolumeControls) {
+                showVolumeControls = false
+            }
+        }
+    }
+
+    LaunchedEffect(showVolumeControls) {
+        if (showVolumeControls) {
+            volumeAdjustClaimedByPill = true
+            LivePttSessionManager.setVolumeAdjustPanelOpen("banner_volume_panel", true)
+        } else if (volumeAdjustClaimedByPill) {
+            volumeAdjustClaimedByPill = false
+            LivePttSessionManager.setVolumeAdjustPanelOpen("banner_volume_panel", false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (volumeAdjustClaimedByPill) {
+                volumeAdjustClaimedByPill = false
+                LivePttSessionManager.setVolumeAdjustPanelOpen("banner_volume_panel", false)
+            }
         }
     }
 
@@ -254,6 +283,16 @@ fun PersistentActiveSessionPill(
                 }
             }
 
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .onSizeChanged { size ->
+                        pillWidthPx = size.width
+                        pillHeightPx = size.height
+                    }
+            ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = containerBg,
@@ -264,11 +303,6 @@ fun PersistentActiveSessionPill(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .onSizeChanged { size ->
-                        pillWidthPx = size.width
-                        pillHeightPx = size.height
-                    }
                     .testTag("persistent_active_session_pill")
             ) {
                 Row(
@@ -586,7 +620,7 @@ fun PersistentActiveSessionPill(
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable(onClick = onOpenFloatingPtt)
-                                    .padding(horizontal = 2.dp)
+                                    .padding(horizontal = 1.dp)
                                     .testTag("persistent_pill_open_floating_ptt_button")
                             ) {
                                 Surface(
@@ -604,7 +638,7 @@ fun PersistentActiveSessionPill(
                                             fontSize = 10.sp
                                         ),
                                         color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -615,7 +649,7 @@ fun PersistentActiveSessionPill(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .width(34.dp)
+                                    .width(30.dp)
                                     .height(48.dp)
                                     .clip(CircleShape)
                                     .clickable(onClick = onAddUser)
@@ -624,7 +658,7 @@ fun PersistentActiveSessionPill(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(28.dp)
                                         .clip(CircleShape)
                                         .background(SafetyEmerald.copy(alpha = 0.24f))
                                 ) {
@@ -632,8 +666,53 @@ fun PersistentActiveSessionPill(
                                         imageVector = Icons.Rounded.Add,
                                         contentDescription = "Add user to PTT session",
                                         tint = Color.White,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                }
+                            }
+                        }
+
+                        // Phone Volume control ("V" icon) on live PTT banner
+                        if (current.kind == ActiveSessionPillKind.PTT_LIVE) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(30.dp)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .semantics {
+                                        contentDescription = if (showVolumeControls) {
+                                            "Hide phone volume controls"
+                                        } else {
+                                            "Change phone volume"
+                                        }
+                                    }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showVolumeControls = !showVolumeControls
+                                    }
+                                    .testTag("persistent_pill_volume_button")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (showVolumeControls) VoiceCyan else VoiceCyan.copy(alpha = 0.22f),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (showVolumeControls) Color.White.copy(alpha = 0.72f) else VoiceCyan.copy(alpha = 0.68f)
+                                    ),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "V",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.sp
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -644,9 +723,9 @@ fun PersistentActiveSessionPill(
                                 testTag = "persistent_pill_speaker_button",
                                 isAudioSessionActive = true,
                                 onDarkSurface = true,
-                                circleSize = 30.dp,
-                                touchWidth = 36.dp,
-                                iconSize = 16.dp
+                                circleSize = 28.dp,
+                                touchWidth = 32.dp,
+                                iconSize = 15.dp
                             )
                         }
 
@@ -664,7 +743,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(36.dp)
+                                .width(32.dp)
                                 .height(48.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onToggleMute)
@@ -673,7 +752,7 @@ fun PersistentActiveSessionPill(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (current.isMuted) ModAmber.copy(alpha = 0.28f)
@@ -684,7 +763,7 @@ fun PersistentActiveSessionPill(
                                     imageVector = muteIcon,
                                     contentDescription = muteContentDesc,
                                     tint = if (current.isMuted) ModAmber else Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -693,7 +772,7 @@ fun PersistentActiveSessionPill(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(36.dp)
+                                .width(32.dp)
                                 .height(48.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onEndSession)
@@ -702,7 +781,7 @@ fun PersistentActiveSessionPill(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(LiveCoral)
                             ) {
@@ -710,12 +789,25 @@ fun PersistentActiveSessionPill(
                                     imageVector = Icons.Rounded.CallEnd,
                                     contentDescription = "End active session",
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = current.kind == ActiveSessionPillKind.PTT_LIVE && showVolumeControls,
+                enter = fadeIn(tween(150)) + slideInVertically(initialOffsetY = { -it / 4 }),
+                exit = fadeOut(tween(120)) + slideOutVertically(targetOffsetY = { -it / 4 })
+            ) {
+                DmQuickVolumeControlCard(
+                    preferCallStream = true,
+                    onDismiss = { showVolumeControls = false },
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
             }
         }
     }

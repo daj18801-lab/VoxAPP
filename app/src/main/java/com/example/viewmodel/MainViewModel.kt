@@ -1485,18 +1485,14 @@ class MainViewModel(
                     )
                 }
                 val verb = when {
-                    preserveVoiceCall && currentThread.isGroup ->
-                        "Added ${addedUser.displayName} to the voice call"
                     preserveVoiceCall ->
-                        "Added ${addedUser.displayName} — starting group voice call!"
-                    preservePttSession && currentThread.isGroup ->
-                        "Added ${addedUser.displayName} to PTT session"
+                        "Added ${addedUser.displayName} to the voice call"
                     preservePttSession ->
-                        "Added ${addedUser.displayName} — group PTT session ready!"
+                        "Added ${addedUser.displayName} to the PTT session"
                     currentThread.isGroup ->
                         "Added ${addedUser.displayName} to the group chat"
                     else ->
-                        "Created group chat with ${addedUser.displayName}!"
+                        "Added ${addedUser.displayName} to this DM"
                 }
                 _snackbarEvents.tryEmit(verb)
                 if (nextThreadId != currentThread.id) {

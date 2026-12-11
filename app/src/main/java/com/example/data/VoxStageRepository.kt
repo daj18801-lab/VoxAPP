@@ -2046,7 +2046,8 @@ class VoxStageRepository(
 
             val needsExistingProfileRead = perkEdits.unlimitedPassAction == AdminTimedPerkAction.GRANT ||
                 !perkEdits.grantPttThemeId.isNullOrBlank() ||
-                !perkEdits.grantPttChirpId.isNullOrBlank()
+                !perkEdits.grantPttChirpId.isNullOrBlank() ||
+                (targetUserId != uid && (pointsBalance != null || safeBonusPttMin != null || safeBonusVoiceMin != null || proLifetime == true))
             val existingProfile = if (needsExistingProfileRead) {
                 runCatching {
                     db.collection("users").document(targetUserId).get().await()
@@ -2070,14 +2071,28 @@ class VoxStageRepository(
                 "suspensionReason" to safeReason,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            val giftedItems = mutableListOf<String>()
             if (pointsBalance != null) {
-                userUpdates["pointsBalance"] = pointsBalance.coerceIn(0L, 1_000_000L)
+                val clampedPts = pointsBalance.coerceIn(0L, 1_000_000L)
+                userUpdates["pointsBalance"] = clampedPts
+                val prevPts = existingProfile?.pointsBalance
+                if (prevPts != null && clampedPts > prevPts) {
+                    giftedItems.add("+${clampedPts - prevPts} VOX Points")
+                }
             }
             if (safeBonusPttMin != null) {
                 userUpdates["bonusPttSeconds"] = safeBonusPttMin * 60L
+                val prevPttMin = (existingProfile?.bonusPttSeconds ?: 0L) / 60L
+                if (existingProfile != null && safeBonusPttMin > prevPttMin) {
+                    giftedItems.add("+${safeBonusPttMin - prevPttMin} PTT Minutes")
+                }
             }
             if (safeBonusVoiceMin != null) {
                 userUpdates["bonusVoiceSeconds"] = safeBonusVoiceMin * 60L
+                val prevVoiceMin = (existingProfile?.bonusVoiceSeconds ?: 0L) / 60L
+                if (existingProfile != null && safeBonusVoiceMin > prevVoiceMin) {
+                    giftedItems.add("+${safeBonusVoiceMin - prevVoiceMin} Voice Minutes")
+                }
             }
 
             val dirProUpdates = mutableMapOf<String, Any>()
@@ -2123,6 +2138,9 @@ class VoxStageRepository(
                         membershipAuditLabel = "$tierName (${safeMembershipDays}d)"
                         membershipAuditDuration = "${safeMembershipDays}d"
                     }
+                    if (membershipAuditLabel.isNotBlank()) {
+                        giftedItems.add(membershipAuditLabel)
+                    }
                 }
                 AdminMembershipEditAction.REMOVE -> {
                     userUpdates["proMember"] = false
@@ -2142,6 +2160,9 @@ class VoxStageRepository(
                         if (proLifetime) {
                             userUpdates["proMember"] = true
                             dirProUpdates["proMember"] = true
+                            if (existingProfile?.proLifetime != true) {
+                                giftedItems.add("VOX Pro Lifetime")
+                            }
                         }
                     }
                 }
@@ -2284,6 +2305,20 @@ class VoxStageRepository(
             }
 
             db.collection("users").document(targetUserId).update(userUpdates).await()
+
+            val positiveExtraPerks = extraPerkAuditLabels.filterNot {
+                it.startsWith("Removed ") || it.startsWith("Cleared ")
+            }
+            val allGiftedLabels = (giftedItems + positiveExtraPerks).distinct()
+            if (targetUserId != uid && allGiftedLabels.isNotEmpty()) {
+                sendGiftReceivedDmRelay(
+                    recipientUserId = targetUserId,
+                    recipientName = safeName,
+                    giftName = allGiftedLabels.joinToString(", "),
+                    senderName = actorName,
+                    recipientColorHex = existingProfile?.avatarColorHex.orEmpty().ifBlank { "#14B8A6" }
+                )
+            }
 
             runCatching {
                 syncDeviceBanForTargetUser(
@@ -6436,12 +6471,46 @@ class VoxStageRepository(
     ): Result<String> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
-        val threadId = canonicalPairId(uid, otherUserId)
-        val path = "directThreads/$threadId"
+        val canonicalThreadId = canonicalPairId(uid, otherUserId)
+        var threadId = canonicalThreadId
+        var path = "directThreads/$threadId"
         return try {
             require(otherUserId != uid) { "Cannot start a private chat with yourself." }
-            val ref = db.collection("directThreads").document(threadId)
-            val snap = ref.get().await()
+            var ref = db.collection("directThreads").document(threadId)
+            var snap = runCatching { ref.get().await() }.getOrNull()
+            // If the canonical 1-on-1 DM was previously expanded in-place with additional members
+            // (isGroup == true) or the caller is no longer in that thread, look for another existing
+            // 1-on-1 DM between these two users or allocate a fresh 1-on-1 thread ID.
+            val canonicalIsGroupOrUnavailable = snap == null ||
+                (snap.exists() && snap.getBoolean("isGroup") == true)
+            if (canonicalIsGroupOrUnavailable) {
+                val existingOneOnOne = runCatching {
+                    db.collection("directThreads")
+                        .whereArrayContains("participantIds", uid)
+                        .get()
+                        .await()
+                        .documents
+                        .firstOrNull { doc ->
+                            val isGrp = doc.getBoolean("isGroup") == true
+                            val isOfficial = doc.getBoolean("voxOfficial") == true
+                            val companyOwner = doc.getString("companyOwnerId").orEmpty()
+                            val pids = (doc.get("participantIds") as? List<*>).orEmpty().filterIsInstance<String>()
+                            !isGrp && !isOfficial && companyOwner.isBlank() &&
+                                pids.size == 2 && otherUserId in pids
+                        }
+                }.getOrNull()
+                if (existingOneOnOne != null) {
+                    threadId = existingOneOnOne.id
+                    path = "directThreads/$threadId"
+                    ref = db.collection("directThreads").document(threadId)
+                    snap = existingOneOnOne
+                } else {
+                    ref = db.collection("directThreads").document()
+                    threadId = ref.id
+                    path = "directThreads/$threadId"
+                    snap = null
+                }
+            }
             val myName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
             val myDisplayedTier = myProfile.displayedStaffTier(myTier)
             val myColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
@@ -6450,7 +6519,7 @@ class VoxStageRepository(
             val resolvedOtherTier = LiveDisplayNameRegistry.resolveTier(otherUserId, otherTier)
 
             val meFirst = uid <= otherUserId
-            if (!snap.exists()) {
+            if (snap == null || !snap.exists()) {
                 val payload = mapOf(
                     "participantIds" to if (meFirst) listOf(uid, otherUserId) else listOf(otherUserId, uid),
                     "isGroup" to false,
@@ -6502,7 +6571,7 @@ class VoxStageRepository(
             }
             // Youth Safety Monitoring: if an 18+ user opens a private 1:1 DM with an under-18 (13-17) user,
             // notify VOX Staff and open staff monitoring access (Visible or Invisible).
-            val wasAlreadyFlagged = snap.exists() && snap.getBoolean("reportStaffAccessOpen") == true
+            val wasAlreadyFlagged = snap != null && snap.exists() && snap.getBoolean("reportStaffAccessOpen") == true
             if (!wasAlreadyFlagged && !myTier.isStaff() && !otherTier.isStaff()) {
                 runCatching {
                     flagAdultMinorPrivateDmIfNeeded(
@@ -6526,8 +6595,10 @@ class VoxStageRepository(
     }
 
     /**
-     * Adding another user to a 1-on-1 private message seamlessly creates a Group Chat with all 3 users.
-     * Adding a user to an existing Group Chat appends them in-place (up to 15 members).
+     * Adds another user directly into the current DM thread in-place (never creates a separate
+     * new group DM). If the current thread was a 1-on-1 DM, promotes it in-place to multi-user
+     * group mode while keeping the same thread ID, existing chat history, and any active PTT or
+     * voice call session intact.
      */
     suspend fun addUserToDirectChatOrCreateGroup(
         currentThread: DirectThread,
@@ -6539,6 +6610,15 @@ class VoxStageRepository(
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         return try {
+            require(!currentThread.voxOfficial) {
+                "Cannot add users to an official VOX chat."
+            }
+            require(!currentThread.hasAnyBlock()) {
+                "Cannot add users to a blocked DM."
+            }
+            require(!currentThread.isUserKicked(uid)) {
+                "You cannot add users to this DM."
+            }
             require(addedUser.userId.isNotBlank() && addedUser.userId != uid) {
                 "Choose another member to add."
             }
@@ -6551,199 +6631,134 @@ class VoxStageRepository(
                 bypassForAdmin = myTier == StaffTier.ADMIN
             )
             val myName = myProfile.displayName.trim().ifBlank { "Member" }.take(40)
-            val myColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
             val addedName = addedUser.displayName.trim().ifBlank { "Member" }.take(40)
 
-            if (!currentThread.isGroup) {
-                val otherUid = currentThread.otherUserId(uid)
-                val otherName = currentThread.otherName(uid).trim().ifBlank { "Member" }.take(40)
-                val otherColor = currentThread.otherColorHex(uid)
-                val otherTier = currentThread.otherTier(uid)
-
-                val members = listOf(uid, otherUid, addedUser.userId).distinct()
-                val namesMap = mapOf(
-                    uid to myName,
-                    otherUid to otherName,
-                    addedUser.userId to addedName
-                )
-                val preservedPttUsers = if (preservePttSession) {
-                    (currentThread.pttEnabledUserIds + uid).filter { it in members }.distinct()
-                } else {
-                    emptyList()
-                }
-                val title = "$myName, $otherName & $addedName".take(60)
-                val groupRef = db.collection("directThreads").document()
-                val introText = if (preservePttSession) {
-                    "$myName added $addedName to the PTT session · Group chat created"
-                } else {
-                    "$myName added $addedName · Group chat created"
-                }
-                groupRef.set(
-                    mapOf(
-                        "participantIds" to members,
-                        "isGroup" to true,
-                        "groupName" to title,
-                        "groupAdminId" to uid,
-                        "groupSupportIds" to emptyList<String>(),
-                        "pttAllowedUserIds" to emptyList<String>(),
-                        "pttEnabledUserIds" to preservedPttUsers,
-                        "pttListenOnlyUserIds" to emptyList<String>(),
-                        "pttVoiceToTextUserIds" to emptyList<String>(),
-                        "participantNamesById" to namesMap,
-                        "kickedUserIds" to emptyList<String>(),
-                        "mutedUserIds" to emptyList<String>(),
-                        "bouncedUntilByUserId" to emptyMap<String, Long>(),
-                        "bouncedNamesByUserId" to emptyMap<String, String>(),
-                        "bannedUserIds" to emptyList<String>(),
-                        "bannedNamesByUserId" to emptyMap<String, String>(),
-                        "userAId" to uid,
-                        "userAName" to myName,
-                        "userAColorHex" to myColor,
-                        "userATier" to myTier.name,
-                        "userBId" to otherUid,
-                        "userBName" to otherName,
-                        "userBColorHex" to otherColor,
-                        "userBTier" to otherTier.name,
-                        "lastMessageText" to introText.take(300),
-                        "lastMessageSenderId" to uid,
-                        "unreadByUserIds" to members.filter { it != uid },
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-
-                runCatching {
-                    groupRef.collection("messages").document().set(
-                        mapOf(
-                            "threadId" to groupRef.id,
-                            "participantIds" to members,
-                            "senderId" to uid,
-                            "senderName" to myName,
-                            "senderTier" to myTier.name,
-                            "text" to introText.take(500),
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-                if (preservePttSession && currentThread.pttEnabledUserIds.contains(uid)) {
-                    runCatching {
-                        db.collection("directThreads").document(currentThread.id).update(
-                            mapOf(
-                                "pttEnabledUserIds" to currentThread.pttEnabledUserIds.filter { it != uid },
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                    }
-                }
-                Result.success(groupRef.id)
-            } else {
-                val currentCount = currentThread.participantIds.size
-                require(currentCount < DirectThread.MAX_GROUP_MEMBERS) {
-                    "Group DMs cannot exceed ${DirectThread.MAX_GROUP_MEMBERS} users."
-                }
-                val adminUid = currentThread.effectiveGroupAdminId()
-                var adminIsStaff = false
-                val adminTier = if (adminUid == uid) {
-                    adminIsStaff = myTier.isStaff()
-                    myProfile.effectiveProTier(myTier)
-                } else {
-                    val dirSnap = runCatching {
-                        db.collection("userDirectory").document(adminUid).get().await()
-                    }.getOrNull()
-                    val dirEntry = dirSnap?.toObject(DirectoryEntry::class.java)
-                    adminIsStaff = dirEntry?.tierEnum()?.isStaff() == true
-                    dirEntry?.effectiveProTier() ?: ProTier.FREE
-                }
-                val primaryCap = if (adminIsStaff) {
-                    DirectThread.MAX_GROUP_MEMBERS
-                } else {
-                    adminTier.maxGroupDmMembers.coerceAtMost(DirectThread.MAX_GROUP_MEMBERS)
-                }
-                val secondaryCap = if (adminIsStaff) {
-                    DirectThread.MAX_GROUP_MEMBERS
-                } else {
-                    adminTier.secondaryGroupDmMembers.coerceAtMost(primaryCap)
-                }
-                var effectiveMaxAllowed = primaryCap
-                var hitSecondaryGroupLimit = false
-                if (!adminIsStaff && currentThread.companyOwnerId.isBlank() && primaryCap > secondaryCap && currentCount >= secondaryCap) {
-                    if (adminUid == uid) {
-                        val myThreadsSnap = runCatching {
-                            db.collection("directThreads")
-                                .whereArrayContains("participantIds", uid)
-                                .get()
-                                .await()
-                        }.getOrNull()
-                        val hasAnotherLargeGroup = myThreadsSnap?.documents?.any { doc ->
-                            if (doc.id == currentThread.id) return@any false
-                            val other = doc.toObject(DirectThread::class.java) ?: return@any false
-                            other.isGroup &&
-                                other.companyOwnerId.isBlank() &&
-                                !other.groupDisabled &&
-                                other.effectiveGroupAdminId() == uid &&
-                                other.participantIds.size > secondaryCap
-                        } == true
-                        if (hasAnotherLargeGroup) {
-                            effectiveMaxAllowed = secondaryCap
-                            hitSecondaryGroupLimit = true
-                        }
-                    } else if (currentCount == secondaryCap) {
-                        return Result.failure(
-                            IllegalStateException(
-                                "Only the Group Admin can expand this Group DM above $secondaryCap users (${adminTier.label} allows 1 Group DM up to $primaryCap users; other Group DMs max $secondaryCap users)."
-                            )
-                        )
-                    }
-                }
-                if (currentCount >= effectiveMaxAllowed) {
-                    val upgradeMsg = when {
-                        hitSecondaryGroupLimit && adminTier == ProTier.PRO ->
-                            "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users and ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users in other Group DMs."
-                        hitSecondaryGroupLimit && adminTier == ProTier.VIP_PRO ->
-                            "VIP Pro allows only 1 Group DM with up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users."
-                        adminTier == ProTier.FREE ->
-                            "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$7.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
-                        adminTier == ProTier.PRO ->
-                            "VOX Pro Group DMs support up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} in others). Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in others)."
-                        adminTier == ProTier.VIP_PRO ->
-                            "VIP Pro Group DMs support up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in other Group DMs)."
-                        else -> "Group DMs cannot exceed ${DirectThread.MAX_GROUP_MEMBERS} users."
-                    }
-                    return Result.failure(IllegalStateException(upgradeMsg))
-                }
-                val updatedIds = (currentThread.participantIds + addedUser.userId).distinct()
-                val updatedNames = currentThread.participantNamesById.toMutableMap().apply {
-                    put(uid, myName)
-                    put(addedUser.userId, addedName)
-                }
-                val noticeText = "$myName added $addedName to the group"
-                val threadRef = db.collection("directThreads").document(currentThread.id)
-                threadRef.update(
-                    mapOf(
-                        "participantIds" to updatedIds,
-                        "participantNamesById" to updatedNames,
-                        "lastMessageText" to noticeText.take(300),
-                        "lastMessageSenderId" to uid,
-                        "unreadByUserIds" to updatedIds.filter { it != uid },
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-
-                runCatching {
-                    threadRef.collection("messages").document().set(
-                        mapOf(
-                            "threadId" to currentThread.id,
-                            "participantIds" to updatedIds,
-                            "senderId" to uid,
-                            "senderName" to myName,
-                            "senderTier" to myTier.name,
-                            "text" to noticeText.take(500),
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-                Result.success(currentThread.id)
+            val currentCount = currentThread.participantIds.size
+            require(currentCount < DirectThread.MAX_GROUP_MEMBERS) {
+                "Group DMs cannot exceed ${DirectThread.MAX_GROUP_MEMBERS} users."
             }
+            val adminUid = if (currentThread.isGroup) currentThread.effectiveGroupAdminId() else uid
+            var adminIsStaff = false
+            val adminTier = if (adminUid == uid) {
+                adminIsStaff = myTier.isStaff()
+                myProfile.effectiveProTier(myTier)
+            } else {
+                val dirSnap = runCatching {
+                    db.collection("userDirectory").document(adminUid).get().await()
+                }.getOrNull()
+                val dirEntry = dirSnap?.toObject(DirectoryEntry::class.java)
+                adminIsStaff = dirEntry?.tierEnum()?.isStaff() == true
+                dirEntry?.effectiveProTier() ?: ProTier.FREE
+            }
+            val primaryCap = if (adminIsStaff) {
+                DirectThread.MAX_GROUP_MEMBERS
+            } else {
+                adminTier.maxGroupDmMembers.coerceAtMost(DirectThread.MAX_GROUP_MEMBERS)
+            }
+            val secondaryCap = if (adminIsStaff) {
+                DirectThread.MAX_GROUP_MEMBERS
+            } else {
+                adminTier.secondaryGroupDmMembers.coerceAtMost(primaryCap)
+            }
+            var effectiveMaxAllowed = primaryCap
+            var hitSecondaryGroupLimit = false
+            if (!adminIsStaff && currentThread.companyOwnerId.isBlank() && primaryCap > secondaryCap && currentCount >= secondaryCap) {
+                if (adminUid == uid) {
+                    val myThreadsSnap = runCatching {
+                        db.collection("directThreads")
+                            .whereArrayContains("participantIds", uid)
+                            .get()
+                            .await()
+                    }.getOrNull()
+                    val hasAnotherLargeGroup = myThreadsSnap?.documents?.any { doc ->
+                        if (doc.id == currentThread.id) return@any false
+                        val other = doc.toObject(DirectThread::class.java) ?: return@any false
+                        other.isGroup &&
+                            other.companyOwnerId.isBlank() &&
+                            !other.groupDisabled &&
+                            other.effectiveGroupAdminId() == uid &&
+                            other.participantIds.size > secondaryCap
+                    } == true
+                    if (hasAnotherLargeGroup) {
+                        effectiveMaxAllowed = secondaryCap
+                        hitSecondaryGroupLimit = true
+                    }
+                } else if (currentCount == secondaryCap) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "Only the Group Admin can expand this Group DM above $secondaryCap users (${adminTier.label} allows 1 Group DM up to $primaryCap users; other Group DMs max $secondaryCap users)."
+                        )
+                    )
+                }
+            }
+            if (currentCount >= effectiveMaxAllowed) {
+                val upgradeMsg = when {
+                    hitSecondaryGroupLimit && adminTier == ProTier.PRO ->
+                        "VOX Pro allows only 1 Group DM with up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} users. Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users and ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users in other Group DMs."
+                    hitSecondaryGroupLimit && adminTier == ProTier.VIP_PRO ->
+                        "VIP Pro allows only 1 Group DM with up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users. Any other Group DM is limited to ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} users."
+                    adminTier == ProTier.FREE ->
+                        "Free Group DMs max out at ${DirectThread.FREE_MAX_GROUP_MEMBERS} users. Upgrade to VOX Pro (\$7.99/mo) for 1 Group DM up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users (other Group DMs max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS})."
+                    adminTier == ProTier.PRO ->
+                        "VOX Pro Group DMs support up to ${DirectThread.PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.PRO_SECONDARY_GROUP_MEMBERS} in others). Upgrade to VIP Pro (\$15.99/mo) for 1 Group DM up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in others)."
+                    adminTier == ProTier.VIP_PRO ->
+                        "VIP Pro Group DMs support up to ${DirectThread.VIP_PRO_MAX_GROUP_MEMBERS} users in 1 Group DM (max ${DirectThread.VIP_PRO_SECONDARY_GROUP_MEMBERS} in other Group DMs)."
+                    else -> "Group DMs cannot exceed ${DirectThread.MAX_GROUP_MEMBERS} users."
+                }
+                return Result.failure(IllegalStateException(upgradeMsg))
+            }
+
+            val updatedIds = (currentThread.participantIds + addedUser.userId).distinct()
+            val updatedNames = currentThread.participantNamesById.toMutableMap().apply {
+                put(uid, myName)
+                if (!currentThread.isGroup) {
+                    val otherUid = currentThread.otherUserId(uid)
+                    if (otherUid.isNotBlank()) {
+                        val otherName = currentThread.otherName(uid).trim().ifBlank { "Member" }.take(40)
+                        put(otherUid, otherName)
+                    }
+                }
+                put(addedUser.userId, addedName)
+            }
+            val noticeText = when {
+                preservePttSession -> "$myName added $addedName to the PTT session"
+                currentThread.isGroup -> "$myName added $addedName to the group"
+                else -> "$myName added $addedName to the DM"
+            }
+            val threadRef = db.collection("directThreads").document(currentThread.id)
+            val updatePayload = mutableMapOf<String, Any>(
+                "participantIds" to updatedIds,
+                "participantNamesById" to updatedNames,
+                "lastMessageText" to noticeText.take(300),
+                "lastMessageSenderId" to uid,
+                "unreadByUserIds" to updatedIds.filter { it != uid },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!currentThread.isGroup) {
+                val otherName = currentThread.otherName(uid).trim().ifBlank { "Member" }.take(40)
+                val title = currentThread.groupName.ifBlank {
+                    "$myName, $otherName & $addedName".take(60)
+                }
+                updatePayload["isGroup"] = true
+                updatePayload["groupName"] = title
+                updatePayload["groupAdminId"] = uid
+            }
+            threadRef.update(updatePayload).await()
+
+            runCatching {
+                threadRef.collection("messages").document().set(
+                    mapOf(
+                        "threadId" to currentThread.id,
+                        "participantIds" to updatedIds,
+                        "senderId" to uid,
+                        "senderName" to myName,
+                        "senderTier" to myTier.name,
+                        "text" to noticeText.take(500),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(currentThread.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -6921,8 +6936,8 @@ class VoxStageRepository(
             }
             val pairId = canonicalPairId(uid, senderId)
             val threadRef = db.collection("directThreads").document(pairId)
-            val threadSnap = threadRef.get().await()
-            if (threadSnap.exists()) {
+            val threadSnap = runCatching { threadRef.get().await() }.getOrNull()
+            if (threadSnap != null && threadSnap.exists() && threadSnap.getBoolean("isGroup") != true) {
                 val existingKicked = (threadSnap.get("kickedUserIds") as? List<*>)
                     ?.filterIsInstance<String>()
                     .orEmpty()
@@ -11023,6 +11038,7 @@ class VoxStageRepository(
                     .await()
                     .documents
                     .map { it.id }
+                    .filterNot { DirectThread.isGiftReceivedThreadId(it) }
                     .toSet()
             }.getOrDefault(emptySet())
 
@@ -11185,6 +11201,7 @@ class VoxStageRepository(
                 .get()
                 .await()
                 .documents
+                .filterNot { DirectThread.isGiftReceivedThreadId(it.id) }
 
             if (officialDocs.isEmpty()) {
                 return Result.failure(IllegalStateException("No official VOX message threads found."))
@@ -11303,6 +11320,7 @@ class VoxStageRepository(
                 .get()
                 .await()
                 .documents
+                .filterNot { DirectThread.isGiftReceivedThreadId(it.id) }
 
             var updatedCount = 1
             val isLegacyId = !message.id.startsWith("vox_")
@@ -11433,6 +11451,7 @@ class VoxStageRepository(
                 .get()
                 .await()
                 .documents
+                .filterNot { DirectThread.isGiftReceivedThreadId(it.id) }
 
             var deletedCount = 1
             val isLegacyId = !message.id.startsWith("vox_")
@@ -13338,6 +13357,96 @@ class VoxStageRepository(
         }
     }
 
+    // --- READ-ONLY "GIFT RECEIVED" DM RELAY FROM VOX ---
+
+    private suspend fun sendGiftReceivedDmRelay(
+        recipientUserId: String,
+        recipientName: String,
+        giftName: String,
+        senderName: String,
+        recipientColorHex: String = "#14B8A6"
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val cleanRecipientUid = recipientUserId.trim()
+        if (cleanRecipientUid.isBlank() || cleanRecipientUid == uid) return
+
+        val safeRecipientName = recipientName.trim().ifBlank { "Member" }.take(40)
+        val safeRecipientColor = if (recipientColorHex.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+            recipientColorHex
+        } else {
+            "#14B8A6"
+        }
+        val cleanGiftName = giftName.trim().ifBlank { "a gift" }.take(120)
+        val cleanSenderName = senderName.trim().ifBlank { "a VOX member" }.take(40)
+        val dateTimeStamp = java.text.SimpleDateFormat("MMM d, yyyy 'at' h:mm a", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val messageText = "VOX: You have received $cleanGiftName from $cleanSenderName.\n$dateTimeStamp".take(300)
+        val previewText = "VOX: You have received $cleanGiftName from $cleanSenderName. · $dateTimeStamp".take(300)
+
+        val threadId = DirectThread.giftReceivedThreadId(cleanRecipientUid)
+        val participants = listOf(DirectThread.VOX_OFFICIAL_SENDER_ID, cleanRecipientUid)
+        val threadRef = db.collection("directThreads").document(threadId)
+
+        try {
+            var updatedExisting = false
+            try {
+                threadRef.update(
+                    mapOf(
+                        "lastMessageText" to previewText,
+                        "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
+                        "unreadByUserIds" to listOf(cleanRecipientUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                updatedExisting = true
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                    throw e
+                }
+            }
+
+            if (!updatedExisting) {
+                threadRef.set(
+                    mapOf(
+                        "participantIds" to participants,
+                        "isGroup" to false,
+                        "voxOfficial" to true,
+                        "userAId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
+                        "userAName" to DirectThread.GIFT_RECEIVED_TITLE,
+                        "userAColorHex" to "#F59E0B",
+                        "userATier" to StaffTier.USER.name,
+                        "userBId" to cleanRecipientUid,
+                        "userBName" to safeRecipientName,
+                        "userBColorHex" to safeRecipientColor,
+                        "userBTier" to StaffTier.USER.name,
+                        "lastMessageText" to previewText,
+                        "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
+                        "unreadByUserIds" to listOf(cleanRecipientUid),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            threadRef.collection("messages").document().set(
+                mapOf(
+                    "threadId" to threadId,
+                    "participantIds" to participants,
+                    "senderId" to uid,
+                    "senderName" to "VOX",
+                    "senderTier" to StaffTier.USER.name,
+                    "text" to messageText,
+                    "messageType" to DirectMessage.TYPE_TEXT,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "directThreads/$threadId")
+        }
+    }
+
     // --- GIFTED 1-MONTH VOX PRO PASS (POINTS STORE: 15 POINTS -> FRIEND OR ROOM HOST) ---
 
     suspend fun giftProPassToUser(
@@ -13437,6 +13546,13 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
+            sendGiftReceivedDmRelay(
+                recipientUserId = cleanTargetUid,
+                recipientName = safeTargetName,
+                giftName = "1-Month VOX Pro Pass",
+                senderName = safeSenderName,
+                recipientColorHex = recipientEntry?.avatarColorHex.orEmpty().ifBlank { "#14B8A6" }
+            )
             Result.success(safeTargetName)
         } catch (e: CancellationException) {
             throw e
@@ -13605,6 +13721,15 @@ class VoxStageRepository(
             }
             batch.set(txRef, txData)
             batch.commit().await()
+            if (isGift) {
+                sendGiftReceivedDmRelay(
+                    recipientUserId = targetUid,
+                    recipientName = safeTargetName,
+                    giftName = pack.title,
+                    senderName = safeBuyerName,
+                    recipientColorHex = targetDirEntry?.avatarColorHex.orEmpty().ifBlank { "#14B8A6" }
+                )
+            }
             Result.success(safeTargetName)
         } catch (e: CancellationException) {
             throw e
@@ -17831,6 +17956,23 @@ class VoxStageRepository(
                         )
                     ).await()
                 }
+            }
+            if (!isSelf) {
+                val giftDisplayName = when (perkType) {
+                    AppPerkType.BONUS_POINTS -> "+$grantedPoints VOX Points"
+                    AppPerkType.PTT_THEME -> "PTT Theme: $resolvedDetail"
+                    AppPerkType.PTT_CHIRP -> "Walkie Chirp: $resolvedDetail"
+                    AppPerkType.SPOTLIGHT_FRAME_24H -> "Spotlight Frame ($resolvedDetail)"
+                    AppPerkType.UNLIMITED_MEDIA_PASS -> "$resolvedPerkLabel ($resolvedDetail)"
+                    else -> resolvedPerkLabel
+                }
+                sendGiftReceivedDmRelay(
+                    recipientUserId = targetUserId,
+                    recipientName = safeTargetName,
+                    giftName = giftDisplayName,
+                    senderName = safeGranterName,
+                    recipientColorHex = userProfile.avatarColorHex.ifBlank { "#14B8A6" }
+                )
             }
             Result.success(
                 PerkGrantOutcome(

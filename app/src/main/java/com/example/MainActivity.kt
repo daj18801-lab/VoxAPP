@@ -740,13 +740,16 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
-            DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)
+            DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
+            !LivePttSessionManager.isLockScreenVolumeAdjustActive.value
         ) {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
+                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = android.os.SystemClock.elapsedRealtime()
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
                             isVolumeDownPttHeld = true
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = true
                             LivePttSessionManager.triggerPttHaptic(this)
                             return true
                         }
@@ -755,8 +758,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 KeyEvent.ACTION_UP -> {
+                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = android.os.SystemClock.elapsedRealtime()
                     if (isVolumeDownPttHeld) {
                         isVolumeDownPttHeld = false
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
                         return true
                     }
@@ -771,6 +776,7 @@ class MainActivity : ComponentActivity() {
     private fun releaseVolumeDownPttIfHeld() {
         if (isVolumeDownPttHeld) {
             isVolumeDownPttHeld = false
+            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
             LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
         }
     }
