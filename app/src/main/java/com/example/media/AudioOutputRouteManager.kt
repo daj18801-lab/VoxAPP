@@ -22,8 +22,8 @@ enum class AudioOutputRoute(
     val label: String,
     val shortLabel: String
 ) {
-    SPEAKER("Loudspeaker", "Speaker"),
-    EARPIECE("Earpiece", "Earpiece"),
+    SPEAKER("Loudspeaker", "Loudspeaker"),
+    EARPIECE("Phone Speaker", "Phone"),
     BLUETOOTH("Bluetooth", "Bluetooth")
 }
 
@@ -189,16 +189,106 @@ object AudioOutputRouteManager {
         }
 
         // Also apply directly on AudioManager when no active LiveKit room manager handled it
-        // (e.g., while ringing or switching output right before audio connects).
+        // (e.g., while ringing, on lock screen, or switching output right before audio connects).
         if (!routedViaLiveKit) {
+            val forceComm = resolvedRoute == AudioOutputRoute.BLUETOOTH && hasBluetoothCommunicationDevice(appContext)
             applyRouteToAudioManager(
                 context = appContext,
                 route = resolvedRoute,
-                forceInCommunicationMode = false
+                forceInCommunicationMode = forceComm
             )
         }
 
         return resolvedRoute
+    }
+
+    /**
+     * Finds the best bidirectional Bluetooth communication device (SCO / BLE Headset / Hearing Aid)
+     * that carries both speaker output and microphone input on Android 12+.
+     */
+    fun findBluetoothCommunicationDevice(context: Context): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return runCatching {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching null
+            val devices = audioManager.availableCommunicationDevices
+            devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+                ?: devices.firstOrNull { isBluetoothCommunicationDeviceType(it.type) }
+        }.getOrNull()
+    }
+
+    /**
+     * Finds a connected Bluetooth microphone input device (SCO / BLE Headset) for MediaRecorder/AudioRecord.
+     */
+    fun findBluetoothInputDevice(context: Context): AudioDeviceInfo? = runCatching {
+        val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return@runCatching null
+        val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            ?: inputs.firstOrNull {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            ?: inputs.firstOrNull {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    it.type == AudioDeviceInfo.TYPE_HEARING_AID
+            }
+    }.getOrNull()
+
+    fun hasBluetoothCommunicationDevice(context: Context): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            findBluetoothCommunicationDevice(context) != null
+        } else {
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return@runCatching false
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || isBluetoothCommunicationDeviceType(it.type)
+            } || findBluetoothInputDevice(context) != null
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Ensures the microphone routes through the connected Bluetooth headset whenever the user
+     * has selected [AudioOutputRoute.BLUETOOTH] (for Live PTT, Voice Calls, Voice Notes, and
+     * Voice-to-Text dictation). Returns true if Bluetooth mic routing was activated.
+     */
+    fun activateBluetoothMicIfSelected(context: Context): Boolean {
+        val appContext = context.applicationContext
+        ensureInitialized(appContext)
+        if (_currentRoute.value != AudioOutputRoute.BLUETOOTH) return false
+        val btAvailable = refreshAvailableDevices(appContext)
+        if (!btAvailable || !hasBluetoothCommunicationDevice(appContext)) return false
+        applyRouteToAudioManager(
+            context = appContext,
+            route = AudioOutputRoute.BLUETOOTH,
+            forceInCommunicationMode = true
+        )
+        return true
+    }
+
+    /**
+     * Reconciles AudioManager after a standalone mic recording (Voice Note / SpeechRecognizer)
+     * finishes so active sessions keep their route and idle Bluetooth stays cleanly configured.
+     */
+    fun reapplyOrReleaseAfterStandaloneMic(context: Context) {
+        val appContext = context.applicationContext
+        val hasLiveSession = LivePttSessionManager.isConnected.value ||
+            PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+            LiveKitRoomManager.hasAnyActiveSession()
+        if (hasLiveSession) {
+            applyRouteToAudioManager(
+                context = appContext,
+                route = _currentRoute.value,
+                forceInCommunicationMode = true
+            )
+        } else if (_currentRoute.value == AudioOutputRoute.BLUETOOTH && hasBluetoothCommunicationDevice(appContext)) {
+            applyRouteToAudioManager(
+                context = appContext,
+                route = AudioOutputRoute.BLUETOOTH,
+                forceInCommunicationMode = true
+            )
+        }
     }
 
     /**
@@ -245,18 +335,29 @@ object AudioOutputRouteManager {
         forceInCommunicationMode: Boolean = true
     ) {
         runCatching {
-            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val appContext = context.applicationContext
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 ?: return@runCatching
+            val btCommDevice = if (route == AudioOutputRoute.BLUETOOTH) {
+                findBluetoothCommunicationDevice(appContext)
+            } else {
+                null
+            }
+            val hasBtComm = route == AudioOutputRoute.BLUETOOTH && (
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) btCommDevice != null
+                else hasBluetoothCommunicationDevice(appContext)
+                )
             val keepNormalModeForBgVolumePtt =
-                route != AudioOutputRoute.EARPIECE && (
-                    !forceInCommunicationMode ||
-                        LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
-                    )
+                route != AudioOutputRoute.EARPIECE &&
+                    !hasBtComm && (
+                        !forceInCommunicationMode ||
+                            LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+                        )
             if (keepNormalModeForBgVolumePtt) {
                 if (audioManager.mode != AudioManager.MODE_NORMAL) {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
-            } else if (forceInCommunicationMode) {
+            } else if (forceInCommunicationMode || hasBtComm || route == AudioOutputRoute.EARPIECE) {
                 if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                 }
@@ -331,11 +432,15 @@ object AudioOutputRouteManager {
                                 @Suppress("DEPRECATION")
                                 audioManager.isSpeakerphoneOn = false
                             }
-                            val btDevice = devices.firstOrNull {
+                            val btDevice = btCommDevice ?: devices.firstOrNull {
                                 isBluetoothCommunicationDeviceType(it.type)
                             }
                             if (btDevice != null) {
-                                audioManager.setCommunicationDevice(btDevice)
+                                val applied = audioManager.setCommunicationDevice(btDevice)
+                                if (!applied) {
+                                    runCatching { audioManager.clearCommunicationDevice() }
+                                    audioManager.setCommunicationDevice(btDevice)
+                                }
                             }
                         }
                     }

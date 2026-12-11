@@ -906,9 +906,8 @@ fun EditProfilePostDialog(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 960,
                     squareCrop = false,
-                    maxBase64Chars = 360_000
+                    maxBase64Chars = 440_000
                 )
                 if (!encoded.isNullOrBlank()) {
                     draftImageBase64 = encoded

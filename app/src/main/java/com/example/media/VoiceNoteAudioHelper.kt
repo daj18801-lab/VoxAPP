@@ -33,6 +33,7 @@ class VoiceNoteRecorder(private val context: Context) {
     private var outputFile: File? = null
     private var startMillis: Long = 0L
     private var activeMaxDurationSeconds: Int = FREE_MAX_DURATION_SECONDS
+    private var usedBluetoothMic: Boolean = false
 
     val isRecording: Boolean
         get() = recorder != null
@@ -41,6 +42,12 @@ class VoiceNoteRecorder(private val context: Context) {
         cancel()
         val boundedMax = maxDurationSeconds.coerceIn(1, PRO_MAX_DURATION_SECONDS)
         return try {
+            val useBluetoothMic = AudioOutputRouteManager.activateBluetoothMicIfSelected(context)
+            val btInputDevice = if (useBluetoothMic) {
+                AudioOutputRouteManager.findBluetoothInputDevice(context)
+            } else {
+                null
+            }
             val file = File(context.cacheDir, "vn_rec_${System.currentTimeMillis()}.m4a")
             val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
@@ -49,7 +56,13 @@ class VoiceNoteRecorder(private val context: Context) {
                 MediaRecorder()
             }
             mediaRecorder.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setAudioSource(
+                    if (useBluetoothMic) {
+                        MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                    } else {
+                        MediaRecorder.AudioSource.MIC
+                    }
+                )
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioChannels(1)
@@ -57,12 +70,16 @@ class VoiceNoteRecorder(private val context: Context) {
                 setAudioEncodingBitRate(16_000)
                 setMaxDuration(boundedMax * 1000)
                 setOutputFile(file.absolutePath)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && btInputDevice != null) {
+                    runCatching { preferredDevice = btInputDevice }
+                }
                 prepare()
                 start()
             }
             recorder = mediaRecorder
             outputFile = file
             activeMaxDurationSeconds = boundedMax
+            usedBluetoothMic = useBluetoothMic
             startMillis = System.currentTimeMillis()
             true
         } catch (e: Exception) {
@@ -78,6 +95,8 @@ class VoiceNoteRecorder(private val context: Context) {
         val maxSec = activeMaxDurationSeconds.toLong()
         val elapsedSec = (((System.currentTimeMillis() - startMillis) + 500L) / 1000L)
             .coerceIn(1L, maxSec)
+        val hadBluetoothMic = usedBluetoothMic
+        usedBluetoothMic = false
         recorder = null
         outputFile = null
         startMillis = 0L
@@ -88,6 +107,9 @@ class VoiceNoteRecorder(private val context: Context) {
             Log.w(TAG, "Voice note stop error (recording may be too short)", e)
         } finally {
             runCatching { activeRecorder.release() }
+            if (hadBluetoothMic) {
+                AudioOutputRouteManager.reapplyOrReleaseAfterStandaloneMic(context)
+            }
         }
 
         if (file == null || !file.exists() || file.length() <= 0L) {
@@ -115,6 +137,8 @@ class VoiceNoteRecorder(private val context: Context) {
 
     fun cancel() {
         val activeRecorder = recorder
+        val hadBluetoothMic = usedBluetoothMic
+        usedBluetoothMic = false
         recorder = null
         startMillis = 0L
         if (activeRecorder != null) {
@@ -123,6 +147,9 @@ class VoiceNoteRecorder(private val context: Context) {
         }
         outputFile?.let { runCatching { it.delete() } }
         outputFile = null
+        if (hadBluetoothMic) {
+            AudioOutputRouteManager.reapplyOrReleaseAfterStandaloneMic(context)
+        }
     }
 
     fun release() = cancel()

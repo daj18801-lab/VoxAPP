@@ -446,9 +446,8 @@ fun DiscoveryPhotoPostDialog(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 720,
                     squareCrop = false,
-                    maxBase64Chars = 380_000
+                    maxBase64Chars = 440_000
                 )
                 isEncoding = false
                 if (!encoded.isNullOrBlank()) {

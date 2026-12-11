@@ -327,8 +327,8 @@ internal fun LockScreenInlineMediaRow(
             Surface(
                 onClick = { onOpenVideo(item) },
                 shape = RoundedCornerShape(12.dp),
-                color = accentBlue.copy(alpha = 0.22f),
-                border = BorderStroke(1.25.dp, accentBlue.copy(alpha = 0.72f)),
+                color = LiveCoral.copy(alpha = 0.20f),
+                border = BorderStroke(1.25.dp, LiveCoral.copy(alpha = 0.72f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -345,43 +345,33 @@ internal fun LockScreenInlineMediaRow(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(accentBlue),
+                            .background(LiveCoral),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Watch video",
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = "Open view-once video",
                             tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = VoiceCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Video · 0:%02d".format(durSec),
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
                         Text(
-                            text = "Tap to watch on lock screen",
+                            text = "View-Once Video · 0:%02d".format(durSec),
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "View Now · Disappears after viewing",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             color = Color.White.copy(alpha = 0.84f),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

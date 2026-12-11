@@ -169,10 +169,14 @@ import com.example.ui.components.ConfirmRemoveDirectThreadDialog
 import com.example.ui.components.DirectThreadLongPressDialog
 import com.example.ui.components.FeatureRestrictionsDialog
 import com.example.ui.components.FullScreenStoryViewerDialog
+import com.example.ui.components.LocalDisguisedAdminUserIds
+import com.example.ui.components.LocalEffectiveStaffTiersByUserId
+import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.LocalVipBadgeUserIds
 import com.example.ui.components.OpenReportUserLongPressMenuDialog
 import com.example.ui.components.OpenReportedUserItem
 import com.example.ui.components.OpenReportedUserRow
+import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.RequestBanOrAdminBanDialog
 import com.example.ui.components.ResolveReportActionMenuDialog
@@ -218,35 +222,38 @@ private fun ChatsTopBarIconButton(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val iconContent: @Composable () -> Unit = {
-        if (badgeCount > 0) {
-            BadgedBox(
-                badge = {
-                    Badge(
-                        containerColor = LiveCoral,
-                        contentColor = Color.White
-                    ) {
-                        Text(
-                            text = if (badgeCount > 9) "9+" else "$badgeCount",
-                            fontSize = 9.sp
-                        )
-                    }
+    val iconOnly: @Composable () -> Unit = {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+
+    val buttonCircle: @Composable () -> Unit = {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            modifier = Modifier.size(if (compact) 30.dp else 32.dp)
+        ) {
+            if (onLongClick != null) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    iconOnly()
                 }
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = iconTint,
-                    modifier = Modifier.size(16.dp)
-                )
+            } else {
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(tag)
+                ) {
+                    iconOnly()
+                }
             }
-        } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = iconTint,
-                modifier = Modifier.size(16.dp)
-            )
         }
     }
 
@@ -268,28 +275,24 @@ private fun ChatsTopBarIconButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = containerColor,
-            modifier = Modifier.size(if (compact) 30.dp else 32.dp)
-        ) {
-            if (onLongClick != null) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    iconContent()
+        if (badgeCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ) {
+                        Text(
+                            text = if (badgeCount > 9) "9+" else "$badgeCount",
+                            fontSize = 9.sp
+                        )
+                    }
                 }
-            } else {
-                IconButton(
-                    onClick = onClick,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(tag)
-                ) {
-                    iconContent()
-                }
+            ) {
+                buttonCircle()
             }
+        } else {
+            buttonCircle()
         }
     }
 }
@@ -933,16 +936,6 @@ fun ChatsHomeScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Text(
-                                    text = "Chats",
-                                    style = (if (isNarrowPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
-                                        .copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                         }
@@ -1954,10 +1947,17 @@ fun ChatsHomeScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            val storyAuthorTier = when {
+                                                group.authorId in LocalDisguisedAdminUserIds.current ->
+                                                    LocalEffectiveStaffTiersByUserId.current[group.authorId] ?: StaffTier.USER
+                                                group.authorTier == StaffTier.USER ->
+                                                    LocalEffectiveStaffTiersByUserId.current[group.authorId] ?: StaffTier.USER
+                                                else -> group.authorTier
+                                            }
                                             Text(
                                                 text = group.authorName,
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = usernameColor(group.authorTier),
+                                                color = usernameColor(storyAuthorTier, userId = group.authorId),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
@@ -1971,6 +1971,13 @@ fun ChatsHomeScreen(
                                                     .padding(vertical = 2.dp)
                                                     .testTag("chat_friend_story_name_${group.authorId}")
                                             )
+                                            StaffTierBadge(tier = storyAuthorTier, userId = group.authorId)
+                                            if (storyAuthorTier == StaffTier.USER &&
+                                                group.authorId !in LocalVipBadgeUserIds.current &&
+                                                group.authorId in LocalProUserIds.current
+                                            ) {
+                                                ProMemberBadge(tier = storyAuthorTier)
+                                            }
                                             if (group.hasUnviewed) {
                                                 Surface(
                                                     shape = RoundedCornerShape(999.dp),
@@ -2162,7 +2169,8 @@ fun ChatsHomeScreen(
                                             },
                                             maxLines = 1,
                                             softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if (count > 0) {
                                             Surface(
@@ -2532,8 +2540,18 @@ fun ChatsHomeScreen(
                                                 nowMs = typingClockMs,
                                                 nameLookup = { uid -> directoryByUid[uid]?.effectiveDisplayName() }
                                             )
+                                        val prioritySenderUid = thread.lastPriorityChirpSenderId.takeIf { it.isNotBlank() }
+                                            ?: if (!thread.isGroup) thread.otherUserId(currentUserId) else null
+                                        val prioritySenderTier = when {
+                                            prioritySenderUid.isNullOrBlank() -> StaffTier.USER
+                                            directoryByUid[prioritySenderUid] != null -> directoryByUid[prioritySenderUid]!!.tierEnum()
+                                            !thread.isGroup && thread.otherUserId(currentUserId) == prioritySenderUid -> thread.otherTier(currentUserId)
+                                            else -> StaffTier.USER
+                                        }
                                         com.example.ui.components.PriorityChirpPinnedInboxCard(
                                             thread = thread,
+                                            senderTier = prioritySenderTier,
+                                            senderUserId = prioritySenderUid,
                                             onOpenThread = {
                                                 if (swipedOpenThreadId != null) {
                                                     swipedOpenThreadId = null
@@ -2603,33 +2621,12 @@ fun ChatsHomeScreen(
                                     windowMs = freshChirpWindowMs
                                 )
 
-                            fun isThreadLiveOrEnergetic(t: DirectThread): Boolean {
-                                val typingActive = t.activeTypingUserIds(currentUserId, typingClockMs).isNotEmpty()
-                                return isThreadVoiceActive(t) ||
-                                    isThreadVideoActive(t) ||
-                                    isThreadPttActive(t) ||
-                                    hasThreadFreshChirp(t) ||
-                                    typingActive
-                            }
-
                             fun isThreadPinnedOrFavorite(t: DirectThread): Boolean =
                                 pinnedThreadIds.contains(t.id) ||
                                     (!t.isGroup && favoriteFriendIds.contains(t.otherUserId(currentUserId)))
 
-                            val activeNowThreads = regularThreads
-                                .filter { isThreadLiveOrEnergetic(it) }
-                                .sortedWith(
-                                    compareByDescending<DirectThread> { if (isThreadVoiceActive(it)) 4 else 0 }
-                                        .thenByDescending { if (isThreadVideoActive(it)) 3 else 0 }
-                                        .thenByDescending { if (isThreadPttActive(it)) 2 else 0 }
-                                        .thenByDescending { if (hasThreadFreshChirp(it)) 1 else 0 }
-                                        .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
-                                )
-
-                            val activeNowIds = activeNowThreads.map { it.id }.toSet()
-
                             val pinnedRegularThreads = regularThreads
-                                .filter { it.id !in activeNowIds && isThreadPinnedOrFavorite(it) }
+                                .filter { isThreadPinnedOrFavorite(it) }
                                 .sortedWith(
                                     compareByDescending<DirectThread> { it.isUnreadFor(currentUserId) }
                                         .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
@@ -2638,13 +2635,13 @@ fun ChatsHomeScreen(
                             val pinnedIds = pinnedRegularThreads.map { it.id }.toSet()
 
                             val otherRecentThreads = regularThreads
-                                .filter { it.id !in activeNowIds && it.id !in pinnedIds }
+                                .filter { it.id !in pinnedIds }
                                 .sortedWith(
                                     compareByDescending<DirectThread> { it.isUnreadFor(currentUserId) }
                                         .thenByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                                 )
 
-                            val showSectionLabels = activeNowThreads.isNotEmpty() || pinnedRegularThreads.isNotEmpty()
+                            val showSectionLabels = pinnedRegularThreads.isNotEmpty()
 
                             @Composable
                             fun renderThreadRow(thread: DirectThread) {
@@ -2765,24 +2762,6 @@ fun ChatsHomeScreen(
                                             }
                                         }
                                     )
-                                }
-                            }
-
-                            if (activeNowThreads.isNotEmpty()) {
-                                item(key = "section_chats_active_now") {
-                                    ChatsGroupSectionHeader(
-                                        title = "Active Now",
-                                        count = activeNowThreads.size,
-                                        accentColor = SafetyEmerald,
-                                        showLiveDot = true,
-                                        testTag = "chats_section_active_now"
-                                    )
-                                }
-                                itemsIndexed(
-                                    activeNowThreads,
-                                    key = { idx, thread -> "active_thread_${idx}_${thread.id}" }
-                                ) { _, thread ->
-                                    renderThreadRow(thread)
                                 }
                             }
 
@@ -4230,10 +4209,19 @@ private fun SnapChatFeedRow(
         baseTitle
     }
     val otherColorHex = thread.otherColorHex(currentUserId)
-    val otherTier = when {
+    val otherUidForBadges = if (isGroup || isVoxOfficial) null else thread.otherUserId(currentUserId)
+    val rawOtherTier = when {
         isGroup || isVoxOfficial -> StaffTier.USER
         otherDirectoryEntry != null -> otherDirectoryEntry.tierEnum()
         else -> thread.otherTier(currentUserId)
+    }
+    val otherTier = when {
+        isGroup || isVoxOfficial -> StaffTier.USER
+        !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalDisguisedAdminUserIds.current ->
+            LocalEffectiveStaffTiersByUserId.current[otherUidForBadges] ?: StaffTier.USER
+        rawOtherTier == StaffTier.USER && !otherUidForBadges.isNullOrBlank() ->
+            LocalEffectiveStaffTiersByUserId.current[otherUidForBadges] ?: StaffTier.USER
+        else -> rawOtherTier
     }
     val isUnread = thread.isUnreadFor(currentUserId)
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
@@ -4249,13 +4237,15 @@ private fun SnapChatFeedRow(
     }
 
     val talkStreak = if (!isGroup && !isVoxOfficial) thread.activeTalkStreakCount() else 0
-    val otherUidForBadges = if (isGroup || isVoxOfficial) null else thread.otherUserId(currentUserId)
     val hasVipBadge = !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalVipBadgeUserIds.current
+    val hasProBadge = !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalProUserIds.current
     val hasSecondaryBadges = isVoxOfficial ||
         isGroup ||
         otherTier != StaffTier.USER ||
         hasVipBadge ||
+        hasProBadge ||
         talkStreak >= 3 ||
+        (isAlwaysPttSelected && !isVoxOfficial) ||
         isVolumeDownVttTarget ||
         isVolumeDownVoiceNoteTarget ||
         (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp)
@@ -4418,6 +4408,7 @@ private fun SnapChatFeedRow(
                 if (hasSecondaryBadges) {
                     Spacer(modifier = Modifier.height(3.dp))
                     FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -4496,6 +4487,9 @@ private fun SnapChatFeedRow(
                             }
                         } else {
                             StaffTierBadge(tier = otherTier, userId = otherUidForBadges)
+                            if (otherTier == StaffTier.USER && !hasVipBadge && hasProBadge) {
+                                ProMemberBadge(tier = otherTier)
+                            }
                             if (talkStreak >= 3) {
                                 TalkStreakBadge(
                                     streakDays = talkStreak,
@@ -5273,7 +5267,20 @@ private fun AddFriendsQuickWindowContent(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                     }
-                                    StaffTierBadge(tier = tier)
+                                    StaffTierBadge(tier = tier, userId = person.userId)
+                                    val resolvedPersonTier = when {
+                                        person.userId in LocalDisguisedAdminUserIds.current ->
+                                            LocalEffectiveStaffTiersByUserId.current[person.userId] ?: StaffTier.USER
+                                        tier == StaffTier.USER ->
+                                            LocalEffectiveStaffTiersByUserId.current[person.userId] ?: StaffTier.USER
+                                        else -> tier
+                                    }
+                                    if (resolvedPersonTier == StaffTier.USER &&
+                                        person.userId !in LocalVipBadgeUserIds.current &&
+                                        (person.isProActive() || person.userId in LocalProUserIds.current)
+                                    ) {
+                                        ProMemberBadge(tier = resolvedPersonTier)
+                                    }
                                 }
                             }
                             when {
@@ -5380,7 +5387,20 @@ private fun NewChatPickerRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    StaffTierBadge(tier = tier)
+                    StaffTierBadge(tier = tier, userId = userId)
+                    val resolvedPickerTier = when {
+                        userId in LocalDisguisedAdminUserIds.current ->
+                            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+                        tier == StaffTier.USER ->
+                            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+                        else -> tier
+                    }
+                    if (resolvedPickerTier == StaffTier.USER &&
+                        userId !in LocalVipBadgeUserIds.current &&
+                        userId in LocalProUserIds.current
+                    ) {
+                        ProMemberBadge(tier = resolvedPickerTier)
+                    }
                 }
                 if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
                     Text(
@@ -5539,7 +5559,8 @@ private fun ChatsTopFilterPillButton(
                 },
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (badgeCount > 0) {
                 Surface(

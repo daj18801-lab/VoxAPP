@@ -2178,8 +2178,11 @@ object DirectMessageNotificationHelper {
             com.example.media.PttChirpSoundEngine.playPriorityBreakInChirp(urgent = isUrgent)
         }
 
-        if (VoxStageNotificationState.isAppInForeground &&
-            VoxStageNotificationState.activeDmThreadId == thread.id
+        val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
+            LivePttSessionManager.isLockScreenOpen.value
+        if (isOnVoxLockScreen ||
+            (VoxStageNotificationState.isAppInForeground &&
+                VoxStageNotificationState.activeDmThreadId == thread.id)
         ) {
             return
         }
@@ -2289,9 +2292,11 @@ object DirectMessageNotificationHelper {
             PttChirpSoundEngine.playPttAttentionBeep()
         }
 
-        // If the recipient's app is backgrounded or screen is locked, also post a brief high-priority
-        // beep notification so Android reliably delivers the phone vibration & alert on the lock screen.
-        if (!VoxStageNotificationState.isAppInForeground) {
+        // If the recipient's app is backgrounded and they are NOT on the VOX lock screen,
+        // also post a brief high-priority beep notification so Android delivers the phone alert.
+        val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
+            LivePttSessionManager.isLockScreenOpen.value
+        if (!VoxStageNotificationState.isAppInForeground && !isOnVoxLockScreen) {
             val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(
                     context,
@@ -2615,17 +2620,19 @@ object DirectMessageNotificationHelper {
         }
 
         val smartwatchDmEnabled = DirectMessageNotificationPrefs.isSmartwatchDmEnabled(context)
+        val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
+            LivePttSessionManager.isLockScreenOpen.value
 
-        // Suppress top-bar notification ONLY when the user is actively looking at this exact DM
-        // on an unlocked, interactive screen (never suppress while screen is off or locked).
+        // Suppress phone notification when the user is actively viewing this exact DM on an
+        // unlocked screen OR while the VOX lock screen is open (which already shows incoming DMs).
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
         val readingThisChatNow = !isDeviceLockedOrScreenOff &&
-            !VoxStageNotificationState.isLockScreenOpen &&
+            !isOnVoxLockScreen &&
             VoxStageNotificationState.isAppInForeground &&
             VoxStageNotificationState.activeDmThreadId == thread.id
-        if (readingThisChatNow || (VoxStageNotificationState.isLockScreenOpen && !smartwatchDmEnabled)) {
+        if (readingThisChatNow || isOnVoxLockScreen) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             return
         }
@@ -3441,6 +3448,11 @@ object DirectMessageNotificationHelper {
 
         if (isAppOpenAndUnlocked(context)) {
             _incomingInviteEvents.tryEmit(event)
+            return
+        }
+        val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
+            LivePttSessionManager.isLockScreenOpen.value
+        if (isOnVoxLockScreen && !event.isRoomInvite) {
             return
         }
 

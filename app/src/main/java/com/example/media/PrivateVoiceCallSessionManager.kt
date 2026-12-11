@@ -233,6 +233,21 @@ object PrivateVoiceCallSessionManager {
         return threadId.isNotBlank() && _activeThreadId.value == threadId && _isVoiceCallActive.value
     }
 
+    fun hasAnyActiveSession(): Boolean {
+        return !_activeThreadId.value.isNullOrBlank() &&
+            (_isVoiceCallActive.value || _isCamActive.value || _isConnected.value || _isConnecting.value)
+    }
+
+    /**
+     * Returns true if the user is already in a phone voice or video session on a DIFFERENT thread.
+     */
+    fun hasAnotherActiveSession(threadId: String): Boolean {
+        val current = _activeThreadId.value
+        return !current.isNullOrBlank() &&
+            current != threadId &&
+            (_isVoiceCallActive.value || _isCamActive.value || _isConnected.value || _isConnecting.value)
+    }
+
     /**
      * Returns true if the user is already in a phone voice call on a DIFFERENT thread.
      */
@@ -242,14 +257,15 @@ object PrivateVoiceCallSessionManager {
     }
 
     /**
-     * Enforces the "1 phone voice call at a time" rule across the entire app.
-     * Returns `true to null` if [threadId] is allowed to start/join a phone voice call,
-     * or `false to userFacingMessage` if another call is currently active.
+     * Enforces the single active DM video/audio session rule across the entire app.
+     * Returns `true to null` if [threadId] is allowed to start/join a session,
+     * or `false to userFacingMessage` if another video or voice session is currently active.
      */
     fun canStartOrJoinVoiceCall(threadId: String): Pair<Boolean, String?> {
-        if (hasAnotherActiveVoiceCall(threadId)) {
+        if (hasAnotherActiveSession(threadId)) {
             val activePeer = _activePeerName.value.ifBlank { "another chat" }
-            return false to "You're already in a voice call with $activePeer. End that call first — you can only be in 1 phone voice call at a time."
+            val sessionLabel = if (_isCamActive.value) "video/audio session" else "voice call"
+            return false to "You're already in a $sessionLabel with $activePeer. End that session first."
         }
         return true to null
     }
@@ -287,11 +303,11 @@ object PrivateVoiceCallSessionManager {
             if (!quotaOk) {
                 return@withLock Result.failure(IllegalStateException(quotaMsg ?: "Voice call limit reached."))
             }
-        } else if (hasAnotherActiveVoiceCall(threadId)) {
+        } else if (hasAnotherActiveSession(threadId)) {
             val activePeer = _activePeerName.value.ifBlank { "another chat" }
             return@withLock Result.failure(
                 IllegalStateException(
-                    "You're already in a voice call with $activePeer. End that call first."
+                    "You're already in a video/audio session with $activePeer. End that session first."
                 )
             )
         }
@@ -632,6 +648,40 @@ object PrivateVoiceCallSessionManager {
                 PrivateCallForegroundService.stop(appContext)
             }
             restoredPtt = LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+        }
+        return restoredPtt
+    }
+
+    /**
+     * Suspends until any active DM video/audio session is cleanly disconnected from LiveKit.
+     * Used when switching directly to an accepted incoming voice call so the previous session
+     * terminates completely before the new session connects.
+     */
+    suspend fun endAnyActiveCallSuspend(
+        context: Context,
+        resumePausedPtt: Boolean = true
+    ): Boolean {
+        val appContext = context.applicationContext
+        val prevThread = _activeThreadId.value
+        clearLocalCallFlags()
+        val prevJob = pendingDisconnectJob
+        pendingDisconnectJob = null
+        runCatching { prevJob?.join() }
+        val roomManager = manager
+        if (roomManager != null) {
+            runCatching { roomManager.disconnectSuspend() }
+        }
+        var restoredPtt = false
+        if (!prevThread.isNullOrBlank()) {
+            UsageQuotaManager.flushNow()
+            if (!PrivateCallForegroundService.isPttMode &&
+                PrivateCallForegroundService.activeThreadId == prevThread
+            ) {
+                PrivateCallForegroundService.stop(appContext)
+            }
+            if (resumePausedPtt) {
+                restoredPtt = LivePttSessionManager.resumePausedPttAfterVoiceCall(appContext)
+            }
         }
         return restoredPtt
     }

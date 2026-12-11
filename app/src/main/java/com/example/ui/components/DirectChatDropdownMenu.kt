@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -81,6 +82,7 @@ fun DirectChatExpandableMenuCard(
     isFloatingPttEnabled: Boolean,
     isLockScreenPttEnabled: Boolean,
     isVolumeDownPttEnabled: Boolean,
+    isVolumeDownVoiceNoteEnabled: Boolean = false,
     isMyPttVttOn: Boolean,
     isMyLiveAudioListenOn: Boolean,
     isMyGroupDndOn: Boolean,
@@ -106,6 +108,7 @@ fun DirectChatExpandableMenuCard(
     onToggleLockScreenPtt: (Boolean) -> Unit,
     onOpenLockScreenPtt: () -> Unit,
     onToggleVolumeDownPtt: (Boolean) -> Unit,
+    onToggleVolumeDownVoiceNote: (Boolean) -> Unit = {},
     onTogglePttVtt: (Boolean) -> Unit,
     onToggleLiveAudio: (Boolean) -> Unit,
     onToggleGroupDnd: (Boolean) -> Unit,
@@ -280,6 +283,22 @@ fun DirectChatExpandableMenuCard(
                                 checked = isVolumeDownPttEnabled,
                                 onCheckedChange = onToggleVolumeDownPtt,
                                 testTag = "dm_toggle_volume_down_ptt_button"
+                            )
+
+                            DmRowDivider()
+
+                            DmDropdownToggleRow(
+                                icon = Icons.Rounded.KeyboardVoice,
+                                iconTint = if (isVolumeDownVoiceNoteEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                title = "Voice Notes",
+                                subtitle = if (isVolumeDownVoiceNoteEnabled) {
+                                    "All Volume Down presses record voice notes"
+                                } else {
+                                    "Use Volume Down key for voice notes"
+                                },
+                                checked = isVolumeDownVoiceNoteEnabled,
+                                onCheckedChange = onToggleVolumeDownVoiceNote,
+                                testTag = "dm_toggle_volume_down_voice_note_button"
                             )
 
                             DmRowDivider()

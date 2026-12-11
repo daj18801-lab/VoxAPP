@@ -2513,6 +2513,46 @@ data class DirectMessage(
             .filter { it.value == emoji }
             .map { it.key }
     fun isDisappearing(): Boolean = expiresAtMillis > 0L
+
+    /**
+     * Returns true if this message is still unread by at least one other participant in [thread].
+     * Uses both [DirectThread.unreadByUserIds] (always cleared when a user opens/reads the chat,
+     * even when read receipts are turned off) and [DirectThread.readTimestampsByUserId] (precise
+     * per-message read watermark when available).
+     *
+     * When [includeRemoteReadGrace] is true, messages that another participant read within the
+     * last [POST_READ_REMOTE_PURGE_GRACE_MILLIS] are also spared briefly so remote devices do not
+     * delete them from Firestore while the recipient is still reading them.
+     */
+    fun isUnreadByAnyRecipient(
+        thread: DirectThread,
+        nowMs: Long = System.currentTimeMillis(),
+        currentUserId: String = "",
+        includeRemoteReadGrace: Boolean = false
+    ): Boolean {
+        val recipients = thread.participantIds.filter { it.isNotBlank() && it != senderId }
+        if (recipients.isEmpty()) return false
+        val msgCreatedMs = createdAt?.toDate()?.time ?: 0L
+        return recipients.any { recipientId ->
+            val recipientLastReadMs = thread.lastReadMillisFor(recipientId)
+            val alreadyReadByTimestamp = recipientLastReadMs > 0L &&
+                msgCreatedMs > 0L &&
+                recipientLastReadMs >= msgCreatedMs
+            if (recipientId in thread.unreadByUserIds) {
+                !alreadyReadByTimestamp
+            } else if (includeRemoteReadGrace &&
+                recipientId != currentUserId &&
+                alreadyReadByTimestamp &&
+                nowMs >= recipientLastReadMs &&
+                (nowMs - recipientLastReadMs) < POST_READ_REMOTE_PURGE_GRACE_MILLIS
+            ) {
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     fun isExpired(
         nowMs: Long = System.currentTimeMillis(),
         isPinned: Boolean = false
@@ -2535,6 +2575,46 @@ data class DirectMessage(
 
     companion object {
         const val DEFAULT_SELF_DELETE_MILLIS = 12L * 60L * 60L * 1000L // 12 hours
+        const val UNREAD_PROTECTED_TAIL_COUNT = 5
+        const val POST_READ_REMOTE_PURGE_GRACE_MILLIS = 30_000L
+
+        /**
+         * Returns the IDs of up to the last [UNREAD_PROTECTED_TAIL_COUNT] (5) conversation
+         * messages in [thread] that are still unread by at least one recipient and must NOT
+         * be auto-deleted or hidden as expired until read.
+         */
+        fun computeUnreadProtectedTailIds(
+            messages: List<DirectMessage>,
+            thread: DirectThread?,
+            currentUserId: String = "",
+            nowMs: Long = System.currentTimeMillis(),
+            includeRemoteReadGrace: Boolean = false
+        ): Set<String> {
+            if (thread == null || messages.isEmpty()) return emptySet()
+            val lastFive = messages
+                .asSequence()
+                .filter { it.id.isNotBlank() && !it.isSystemNotice() }
+                .sortedWith(
+                    compareBy<DirectMessage>(
+                        { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE },
+                        { it.id }
+                    )
+                )
+                .toList()
+                .takeLast(UNREAD_PROTECTED_TAIL_COUNT)
+
+            return lastFive
+                .filter { msg ->
+                    msg.isUnreadByAnyRecipient(
+                        thread = thread,
+                        nowMs = nowMs,
+                        currentUserId = currentUserId,
+                        includeRemoteReadGrace = includeRemoteReadGrace
+                    )
+                }
+                .mapTo(mutableSetOf()) { it.id }
+        }
+
         const val MAX_USER_MESSAGE_LENGTH = 300
         const val MAX_STAFF_MESSAGE_LENGTH = 500
         fun maxMessageLengthFor(tier: StaffTier): Int =

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -692,17 +694,39 @@ fun AdminMinutePacksBillingCard(
 
                     // Recent minute pack billing transactions
                     if (minutePackTxs.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = "Recent Minute Pack Orders & Gifts",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            minutePackTxs.take(5).forEach { tx ->
-                                val isGift = tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
-                                    tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
-                                val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
-                                    tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Recent Minute Pack Orders & Gifts",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${minutePackTxs.size} total",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                                    .testTag("admin_minute_pack_orders_list")
+                            ) {
+                                itemsIndexed(
+                                    items = minutePackTxs,
+                                    key = { idx, tx -> "minute_pack_tx_${idx}_${tx.id}" }
+                                ) { _, tx ->
+                                    val isGift = tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
+                                        tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
+                                    val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
+                                        tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
                                 val liveBuyerName = resolveLiveDisplayName(
                                     tx.buyerId,
                                     tx.buyerName.ifBlank { tx.buyerId.take(10) }
@@ -805,6 +829,7 @@ fun AdminMinutePacksBillingCard(
             }
         }
     }
+}
 }
 
 @Composable

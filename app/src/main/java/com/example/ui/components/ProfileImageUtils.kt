@@ -3,6 +3,8 @@ package com.example.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
@@ -78,10 +80,10 @@ private object Base64BitmapCache {
             if (bytes.isEmpty()) return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val maxDim = 1280
+            val maxDim = 4096
             var sampleSize = 1
             if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                while ((bounds.outWidth / sampleSize) > maxDim * 2 || (bounds.outHeight / sampleSize) > maxDim * 2) {
+                while ((bounds.outWidth / sampleSize) > maxDim || (bounds.outHeight / sampleSize) > maxDim) {
                     sampleSize *= 2
                 }
             }
@@ -104,21 +106,22 @@ fun rememberBase64ImageBitmap(base64: String): ImageBitmap? {
 }
 
 /**
- * Decodes a Photo Picker image URI safely with inSampleSize downsampling, optionally center-crops
- * to a square (for profile avatars), scales down to [maxDimensionPx], and compresses to JPEG
- * Base64 staying strictly within [maxBase64Chars] so Firestore documents remain fast & well under 1 MiB.
+ * Encodes a Photo Picker image URI to Base64 while preserving its exact original pixel resolution
+ * whenever it fits within [maxBase64Chars]. Only if an ultra-large image still exceeds
+ * [maxBase64Chars] at lower JPEG quality (or cannot be decoded at 1:1 without OOM) does it gently
+ * step down dimensions as a last-resort fallback so Firestore document limits are never exceeded.
  */
 suspend fun encodeImageUriToBase64Jpeg(
     context: Context,
     uri: Uri,
-    maxDimensionPx: Int = 640,
+    maxDimensionPx: Int = Int.MAX_VALUE,
     squareCrop: Boolean = false,
-    maxBase64Chars: Int = 360_000
+    maxBase64Chars: Int = 440_000
 ): String? = withContext(Dispatchers.IO) {
     try {
         val resolver = context.contentResolver
 
-        // Step 1: Read bounds only
+        // Step 1: Read original bounds without allocating pixels
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOpts)
@@ -127,59 +130,166 @@ suspend fun encodeImageUriToBase64Jpeg(
         val origH = boundsOpts.outHeight
         if (origW <= 0 || origH <= 0) return@withContext null
 
-        // Step 2: Calculate power-of-two sample size to avoid OOM on large camera photos
-        var sampleSize = 1
-        while ((origW / sampleSize) > maxDimensionPx * 2 || (origH / sampleSize) > maxDimensionPx * 2) {
-            sampleSize *= 2
+        // Step 2: Check EXIF orientation so portrait/rotated photos stay upright
+        val exifOrientation = runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+        val needsExifTransform = exifOrientation != ExifInterface.ORIENTATION_NORMAL &&
+            exifOrientation != ExifInterface.ORIENTATION_UNDEFINED
+
+        // Fast path: if no square crop, no EXIF transform, no explicit downscale cap, and the
+        // original image bytes already fit cleanly within maxBase64Chars & safe display bounds,
+        // preserve the exact original bytes untouched at 100% original resolution and quality.
+        val maxRawBytes = (maxBase64Chars * 3) / 4
+        if (!squareCrop && !needsExifTransform && max(origW, origH) <= maxDimensionPx && max(origW, origH) <= 4096) {
+            val rawBytes = runCatching {
+                resolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (rawBytes != null && rawBytes.isNotEmpty() && rawBytes.size <= maxRawBytes) {
+                val b64 = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                if (b64.length <= maxBase64Chars) {
+                    return@withContext b64
+                }
+            }
         }
 
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return@withContext null
+        // Step 3: Decode at full original resolution (inSampleSize = 1) unless explicitly capped or OOM occurs
+        var sampleSize = 1
+        if (maxDimensionPx < Int.MAX_VALUE) {
+            while ((origW / sampleSize) > maxDimensionPx * 2 || (origH / sampleSize) > maxDimensionPx * 2) {
+                sampleSize *= 2
+            }
+        }
+        var decoded: Bitmap? = null
+        while (decoded == null && sampleSize <= 16) {
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            decoded = try {
+                resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            if (decoded == null) {
+                sampleSize *= 2
+            }
+        }
+        val baseDecoded = decoded ?: return@withContext null
 
-        // Step 3: Optional square center crop (for avatars)
-        val cropped = if (squareCrop && decoded.width != decoded.height) {
-            val side = min(decoded.width, decoded.height)
-            val left = (decoded.width - side) / 2
-            val top = (decoded.height - side) / 2
-            Bitmap.createBitmap(decoded, left, top, side, side).also {
-                if (it != decoded) decoded.recycle()
+        // Step 4: Apply EXIF orientation if needed while keeping full pixel dimensions
+        val oriented = applyExifOrientation(baseDecoded, exifOrientation)
+
+        // Step 5: Optional square center crop (for avatars) — keep full square resolution
+        val cropped = if (squareCrop && oriented.width != oriented.height) {
+            val side = min(oriented.width, oriented.height)
+            val left = (oriented.width - side) / 2
+            val top = (oriented.height - side) / 2
+            Bitmap.createBitmap(oriented, left, top, side, side).also {
+                if (it !== oriented) oriented.recycle()
             }
         } else {
-            decoded
+            oriented
         }
 
-        // Step 4: Scale proportionally to fit maxDimensionPx
+        // Step 6: Only apply an explicit caller maxDimensionPx cap if provided
         val longest = max(cropped.width, cropped.height)
-        val scaled = if (longest > maxDimensionPx) {
+        val working = if (maxDimensionPx < Int.MAX_VALUE && longest > maxDimensionPx) {
             val ratio = maxDimensionPx.toFloat() / longest.toFloat()
             val targetW = (cropped.width * ratio).toInt().coerceAtLeast(1)
             val targetH = (cropped.height * ratio).toInt().coerceAtLeast(1)
             Bitmap.createScaledBitmap(cropped, targetW, targetH, true).also {
-                if (it != cropped) cropped.recycle()
+                if (it !== cropped) cropped.recycle()
             }
         } else {
             cropped
         }
 
-        // Step 5: Iteratively compress JPEG until Base64 fits target budget
-        val qualities = intArrayOf(78, 65, 52, 40, 30)
-        var encoded: String? = null
-        for (q in qualities) {
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
-            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            if (b64.length <= maxBase64Chars) {
-                encoded = b64
-                break
-            }
-        }
-        scaled.recycle()
+        val encoded = compressBitmapPreservingResolution(working, maxBase64Chars)
+        working.recycle()
         encoded
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         null
     }
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.postRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.postRotate(270f)
+            matrix.postScale(-1f, 1f)
+        }
+        else -> return bitmap
+    }
+    return try {
+        val transformed = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (transformed !== bitmap) bitmap.recycle()
+        transformed
+    } catch (_: Throwable) {
+        bitmap
+    }
+}
+
+/**
+ * Compresses [source] to a Base64 JPEG under [maxBase64Chars], trying the exact original pixel
+ * dimensions first across JPEG qualities before applying any gentle fallback downscale.
+ */
+private fun compressBitmapPreservingResolution(
+    source: Bitmap,
+    maxBase64Chars: Int
+): String? {
+    // Pass 1: Preserve exact original resolution across JPEG quality levels
+    val originalQualities = intArrayOf(95, 88, 80, 72, 62, 52, 42, 34, 26, 20)
+    val out = ByteArrayOutputStream()
+    for (q in originalQualities) {
+        out.reset()
+        source.compress(Bitmap.CompressFormat.JPEG, q, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        if (b64.length <= maxBase64Chars) {
+            return b64
+        }
+    }
+
+    // Pass 2: Last-resort safety fallback for ultra-high-megapixel images that cannot fit within
+    // Firestore's document size limit even at low JPEG quality
+    val fallbackScales = floatArrayOf(0.85f, 0.72f, 0.60f, 0.48f, 0.38f, 0.28f, 0.20f)
+    val fallbackQualities = intArrayOf(50, 38, 28, 20)
+    for (scale in fallbackScales) {
+        val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
+        val scaled = try {
+            Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        } catch (_: Throwable) {
+            continue
+        }
+        try {
+            for (q in fallbackQualities) {
+                out.reset()
+                scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                if (b64.length <= maxBase64Chars) {
+                    return b64
+                }
+            }
+        } finally {
+            if (scaled !== source) scaled.recycle()
+        }
+    }
+    return null
 }
 
 /**
@@ -207,16 +317,17 @@ fun rememberBlurredBase64ImageBitmap(base64: String): ImageBitmap? {
 }
 
 /**
- * Compresses an in-memory Bitmap (e.g., from camera snap) into a Firestore-safe Base64 JPEG.
+ * Compresses an in-memory Bitmap (e.g., from camera snap) into a Firestore-safe Base64 JPEG
+ * while keeping its exact original pixel dimensions whenever it fits within [maxBase64Chars].
  */
 suspend fun encodeBitmapToBase64Jpeg(
     bitmap: Bitmap,
-    maxDimensionPx: Int = 640,
-    maxBase64Chars: Int = 360_000
+    maxDimensionPx: Int = Int.MAX_VALUE,
+    maxBase64Chars: Int = 440_000
 ): String? = withContext(Dispatchers.IO) {
     try {
         val longest = max(bitmap.width, bitmap.height)
-        val scaled = if (longest > maxDimensionPx) {
+        val working = if (maxDimensionPx < Int.MAX_VALUE && longest > maxDimensionPx) {
             val ratio = maxDimensionPx.toFloat() / longest.toFloat()
             val targetW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
             val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
@@ -224,20 +335,10 @@ suspend fun encodeBitmapToBase64Jpeg(
         } else {
             bitmap
         }
-        val qualities = intArrayOf(80, 68, 54, 42, 32)
-        var encoded: String? = null
-        for (q in qualities) {
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
-            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            if (b64.length <= maxBase64Chars) {
-                encoded = b64
-                break
-            }
-        }
-        if (scaled !== bitmap) scaled.recycle()
+        val encoded = compressBitmapPreservingResolution(working, maxBase64Chars)
+        if (working !== bitmap) working.recycle()
         encoded
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         null
     }
 }

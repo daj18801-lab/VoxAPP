@@ -354,7 +354,7 @@ fun DmQuickSnapCameraDialog(
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
@@ -571,8 +571,7 @@ fun DmQuickSnapCameraDialog(
                                     )
                                     val b64 = encodeBitmapToBase64Jpeg(
                                         bitmap = composited,
-                                        maxDimensionPx = 960,
-                                        maxBase64Chars = 380_000
+                                        maxBase64Chars = 440_000
                                     )
                                     if (composited !== bmp) {
                                         composited.recycle()
@@ -1742,7 +1741,7 @@ private fun QuickSnapPhotoEditorPane(
             shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 36.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 52.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -1821,11 +1820,11 @@ private fun QuickSnapPhotoEditorPane(
                             Spacer(Modifier.width(8.dp))
                             Text("Sending…", fontWeight = FontWeight.Bold)
                         } else {
-                            Text("Send Photo", fontWeight = FontWeight.ExtraBold)
+                            Text("Send Now", fontWeight = FontWeight.ExtraBold)
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send photo in DM",
+                                contentDescription = "Send photo now in DM",
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -2036,7 +2035,7 @@ private fun QuickSnapVideoPreviewPane(
             shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 36.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 52.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -2049,13 +2048,13 @@ private fun QuickSnapVideoPreviewPane(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Videocam,
+                        imageVector = Icons.Rounded.LocalFireDepartment,
                         contentDescription = null,
-                        tint = SnapBlue,
+                        tint = LiveCoral,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Video ready (0:%02d) · Send to ${peerName.take(18)}".format(durationSec.coerceIn(1L, 15L)),
+                        text = "View-once video (0:%02d) · Deletes after viewing".format(durationSec.coerceIn(1L, 15L)),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White.copy(alpha = 0.92f),
                         maxLines = 1,
@@ -2115,11 +2114,11 @@ private fun QuickSnapVideoPreviewPane(
                             Spacer(Modifier.width(8.dp))
                             Text("Sending…", fontWeight = FontWeight.Bold)
                         } else {
-                            Text("Send Video", fontWeight = FontWeight.ExtraBold)
+                            Text("Send Now", fontWeight = FontWeight.ExtraBold)
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = "Send video in DM",
+                                contentDescription = "Send video now in DM",
                                 modifier = Modifier.size(18.dp)
                             )
                         }

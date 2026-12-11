@@ -180,7 +180,9 @@ class LiveKitRoomManager(
     private var reconcilingAudioDevice: Boolean = false
 
     private fun shouldKeepNormalMediaModeForCurrentRoute(): Boolean {
-        if (audioOutputRoute == AudioOutputRoute.EARPIECE) return false
+        if (audioOutputRoute == AudioOutputRoute.EARPIECE || audioOutputRoute == AudioOutputRoute.BLUETOOTH) {
+            return false
+        }
         return useMediaAudioType || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
     }
 
@@ -571,6 +573,12 @@ class LiveKitRoomManager(
         audioPausedForSpeech = true
         scope.launch { runCatching { room.localParticipant.setMicrophoneEnabled(false) } }
         runCatching { audioHandler.stop() }
+        if (audioOutputRoute == AudioOutputRoute.BLUETOOTH &&
+            AudioOutputRouteManager.activateBluetoothMicIfSelected(appContext)
+        ) {
+            // Keep Bluetooth SCO / BLE communication device active so SpeechRecognizer uses BT mic
+            return
+        }
         releaseLoudspeakerRoute()
     }
 
@@ -918,9 +926,10 @@ class LiveKitRoomManager(
         }
         return runCatching {
             audioRoutingEnabled = true
+            syncDefaultRouteIfNeeded()
+            applyCurrentAudioOutputRoute()
             if (_localVideoTrack.value == null) applyMediaQualityPriority()
             room.localParticipant.setMicrophoneEnabled(true)
-            syncDefaultRouteIfNeeded()
             applyCurrentAudioOutputRoute()
             scope.launch {
                 for (delayMs in longArrayOf(120L, 320L)) {

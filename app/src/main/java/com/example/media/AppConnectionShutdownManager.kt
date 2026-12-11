@@ -434,8 +434,7 @@ object AppConnectionShutdownManager {
                         runCatching {
                             threadRef.update(
                                 mapOf(
-                                    "pttDndUserIds" to thread.pttDndUserIds.filter { it != uid },
-                                    "updatedAt" to FieldValue.serverTimestamp()
+                                    "pttDndUserIds" to thread.pttDndUserIds.filter { it != uid }
                                 )
                             ).await()
                         }.onFailure { err ->

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -994,6 +995,7 @@ fun ProfilePeekBottomSheet(
 
             // Action Buttons (balanced 2-column layout so every button fits cleanly without clipping)
             val giftController = LocalMinutePackGiftController.current
+            val miniUserPhotosController = LocalMiniUserPhotosController.current
             val actionButtons = buildList<@Composable RowScope.() -> Unit> {
                 if (!isSelf && (onAddFriend != null || onAcceptFriendRequest != null)) {
                     add {
@@ -1081,6 +1083,50 @@ fun ProfilePeekBottomSheet(
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Message",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (!isDisguisedAdminForViewer && miniUserPhotosController != null && targetUserId.isNotBlank()) {
+                    add {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                miniUserPhotosController.openUserPhotos(
+                                    MiniUserPhotosTarget(
+                                        userId = targetUserId,
+                                        displayName = resolvedName,
+                                        colorHex = resolvedColorHex,
+                                        photoBase64 = resolvedPhoto,
+                                        tier = resolvedTier,
+                                        initialPhotoPosts = loadedUserPosts.filter {
+                                            it.imageBase64.isNotBlank() && !it.isStory()
+                                        }
+                                    )
+                                )
+                            },
+                            border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VoiceCyan),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 38.dp)
+                                .testTag("profile_peek_pictures_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "View $resolvedName's pictures",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Pictures",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 softWrap = false,

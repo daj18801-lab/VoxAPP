@@ -118,10 +118,7 @@ fun TopBarSafetyShieldButton(
         MaterialTheme.colorScheme.primary
     }
 
-    Box(
-        modifier = modifier.size(width = touchWidth, height = 48.dp),
-        contentAlignment = Alignment.Center
-    ) {
+    val shieldButton: @Composable () -> Unit = {
         Surface(
             shape = CircleShape,
             color = containerColor,
@@ -133,33 +130,35 @@ fun TopBarSafetyShieldButton(
                     .fillMaxSize()
                     .testTag("top_bar_safety_shield_button")
             ) {
-                if (badgeCount > 0) {
-                    BadgedBox(
-                        badge = {
-                            Badge(
-                                containerColor = LiveCoral,
-                                contentColor = Color.White
-                            ) {
-                                Text(if (badgeCount > 9) "9+" else "$badgeCount")
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = "Open Safety Center",
-                            tint = iconTint,
-                            modifier = Modifier.size(iconSize)
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = "Open Safety Center",
-                        tint = iconTint,
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = "Open Safety Center",
+                    tint = iconTint,
+                    modifier = Modifier.size(iconSize)
+                )
             }
+        }
+    }
+
+    Box(
+        modifier = modifier.size(width = touchWidth, height = 48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (badgeCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ) {
+                        Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                    }
+                }
+            ) {
+                shieldButton()
+            }
+        } else {
+            shieldButton()
         }
     }
 }

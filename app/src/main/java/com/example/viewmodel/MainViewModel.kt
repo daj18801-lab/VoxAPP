@@ -2727,6 +2727,24 @@ class MainViewModel(
             .take(limit)
     }
 
+    suspend fun fetchPhotoPostsForUser(
+        targetUserId: String,
+        limit: Int = 100
+    ): List<ProfilePost> {
+        if (targetUserId.isBlank()) return emptyList()
+        val fetched = repository.fetchPhotoPostsByUser(targetUserId, limit = limit)
+        if (fetched.isNotEmpty()) return fetched
+        val cachedPool = if (targetUserId == currentUserId) {
+            (myPostsState.value as? UiState.Success)?.data.orEmpty()
+        } else {
+            (recentPostsState.value as? UiState.Success)?.data.orEmpty()
+        }
+        return cachedPool
+            .filter { it.authorId == targetUserId && !it.isStory() && it.imageBase64.isNotBlank() }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .take(limit)
+    }
+
     fun updateUserFeatureRestrictions(
         targetUserId: String,
         targetName: String,
@@ -5682,6 +5700,15 @@ class MainViewModel(
                 endedByName = currentActorName(),
                 forceEndSession = forceEndSession
             )
+        }
+    }
+
+    fun setDirectThreadVideoBroadcast(threadId: String, broadcasting: Boolean) {
+        if (threadId.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                repository.setDirectThreadVideoBroadcasting(threadId, broadcasting = broadcasting)
+            }
         }
     }
 

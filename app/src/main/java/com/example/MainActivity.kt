@@ -115,6 +115,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -249,10 +250,14 @@ import com.example.ui.components.GlobalChatNoticeState
 import com.example.ui.components.LocalBusinessUserIds
 import com.example.ui.components.LocalCustomNameColors
 import com.example.ui.components.LocalGlobalChatNotice
+import com.example.ui.components.LocalMiniUserPhotosController
 import com.example.ui.components.LocalMiniUserPostsController
 import com.example.ui.components.LocalMinutePackGiftController
 import com.example.ui.components.LocalOpenReportedUserIds
 import com.example.ui.components.LocalVipBadgeUserIds
+import com.example.ui.components.MiniUserPhotosController
+import com.example.ui.components.MiniUserPhotosDialog
+import com.example.ui.components.MiniUserPhotosTarget
 import com.example.ui.components.MiniUserPostsController
 import com.example.ui.components.MiniUserPostsDialog
 import com.example.ui.components.MiniUserPostsTarget
@@ -280,6 +285,9 @@ import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.screens.ChatsHomeScreen
 import com.example.ui.screens.CompanyTeamConsoleScreen
 import com.example.ui.screens.DirectChatScreen
+import com.example.ui.screens.DiscoverUsersActions
+import com.example.ui.screens.DiscoverUsersData
+import com.example.ui.screens.DiscoverUsersMediaActions
 import com.example.ui.screens.DiscoverUsersScreen
 import com.example.ui.theme.AppLayoutOption
 import com.example.ui.theme.AppLayoutPreferences
@@ -2475,6 +2483,8 @@ internal fun AuthenticatedVoxStageApp(
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val isAllPttPausedForVoiceCall by LivePttSessionManager.isAllPttPausedForVoiceCall.collectAsStateWithLifecycle()
     val isAnyPrivateVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
+    val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
+    val isAnyPrivateSessionConnected by PrivateVoiceCallSessionManager.isConnected.collectAsStateWithLifecycle()
     val activePrivateCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val activeSignaledVoiceCallId by PrivateVoiceCallSessionManager.activeVoiceCallId.collectAsStateWithLifecycle()
 
@@ -2492,6 +2502,8 @@ internal fun AuthenticatedVoxStageApp(
         alwaysPttThreadIds,
         isAllPttPausedForVoiceCall,
         isAnyPrivateVoiceCallActive,
+        isAnyPrivateCamActive,
+        isAnyPrivateSessionConnected,
         isClearingOnLogin
     ) {
         if (isClearingOnLogin) {
@@ -2501,9 +2513,12 @@ internal fun AuthenticatedVoxStageApp(
             LivePttSessionManager.disconnect(context)
             return@LaunchedEffect
         }
-        // Keep ALL live PTT connections ended while a phone voice call is active;
-        // once the call finishes, this effect re-runs and restores them automatically.
-        if (isAllPttPausedForVoiceCall || isAnyPrivateVoiceCallActive) {
+        // Keep ALL live PTT connections ended while ANY video or audio session is active.
+        if (isAllPttPausedForVoiceCall ||
+            isAnyPrivateVoiceCallActive ||
+            isAnyPrivateCamActive ||
+            isAnyPrivateSessionConnected
+        ) {
             return@LaunchedEffect
         }
         val threads = (directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
@@ -2638,9 +2653,23 @@ internal fun AuthenticatedVoxStageApp(
         isClearingOnLogin,
         isDndActive,
         userProfile,
-        staffCapabilities.isAdmin
+        staffCapabilities.isAdmin,
+        isAnyPrivateVoiceCallActive,
+        isAnyPrivateCamActive,
+        isAnyPrivateSessionConnected
     ) {
         if (isClearingOnLogin || currentUserId.isBlank()) {
+            return@LaunchedEffect
+        }
+        // While in any active video or audio session, block receiving/prompting any PTT sessions from other DMs.
+        if (isAnyPrivateVoiceCallActive ||
+            isAnyPrivateCamActive ||
+            isAnyPrivateSessionConnected ||
+            PrivateVoiceCallSessionManager.hasAnyActiveSession()
+        ) {
+            if (pendingAlwaysPttConflictPrompt != null) {
+                pendingAlwaysPttConflictPrompt = null
+            }
             return@LaunchedEffect
         }
         val threads = (directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
@@ -2779,10 +2808,8 @@ internal fun AuthenticatedVoxStageApp(
     // Remote hangup sync across the whole app (even when user navigated away from the DM screen).
     // Ends both traditional signaled voice calls and 1-on-1 video/voice call sessions when the peer taps Hang Up.
     val activeSessionStartedAtMillis by PrivateVoiceCallSessionManager.sessionStartedAtMillis.collectAsStateWithLifecycle()
-    val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
     val privateLocalVideoTrack by PrivateVoiceCallSessionManager.localVideoTrack.collectAsStateWithLifecycle()
     val privateRemoteVideoTracks by PrivateVoiceCallSessionManager.remoteVideoTracks.collectAsStateWithLifecycle()
-    val isAnyPrivateSessionConnected by PrivateVoiceCallSessionManager.isConnected.collectAsStateWithLifecycle()
     val isForegroundRoomCamActive by ActiveRoomSessionManager.isForegroundRoomCamActive.collectAsStateWithLifecycle()
     val isForegroundRoomViewingLiveVideo by ActiveRoomSessionManager.isForegroundRoomViewingLiveVideo.collectAsStateWithLifecycle()
     val activeMinimizedRoomForWakeLock by ActiveRoomSessionManager.activeSession.collectAsStateWithLifecycle()
@@ -2865,6 +2892,7 @@ internal fun AuthenticatedVoxStageApp(
     }
 
     // App-wide incoming DM / Group DM voice call ringing detection
+    // Allowed even while already in a video or audio session on another DM so the user can Accept, Reject, or Call Right Back.
     val incomingVoiceCallThread = remember(
         allDirectThreads,
         currentUserId,
@@ -2872,13 +2900,16 @@ internal fun AuthenticatedVoxStageApp(
         isSuspendedNow,
         isCompanySubAccountLockedOut,
         isClearingOnLogin,
-        isDndActive
+        isDndActive,
+        isAnyPrivateVoiceCallActive,
+        activePrivateCallThreadId
     ) {
         if (isClearingOnLogin || isSuspendedNow || isCompanySubAccountLockedOut || isDndActive) {
             null
         } else {
             allDirectThreads.firstOrNull { thread ->
-                thread.isIncomingVoiceCallRingingFor(currentUserId, nowClockMs)
+                !(isAnyPrivateVoiceCallActive && activePrivateCallThreadId == thread.id) &&
+                    thread.isIncomingVoiceCallRingingFor(currentUserId, nowClockMs)
             }
         }
     }
@@ -2896,13 +2927,6 @@ internal fun AuthenticatedVoxStageApp(
     var pendingAcceptIncomingThread by remember { mutableStateOf<DirectThread?>(null) }
 
     fun connectAcceptedIncomingCall(targetThread: DirectThread) {
-        val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(targetThread.id)
-        if (!allowed) {
-            scope.launch {
-                snackbarHostState.showTopMessage(reason ?: "You can only be in 1 phone voice call at a time.")
-            }
-            return
-        }
         val (voiceQuotaOk, voiceQuotaMsg) = com.example.media.UsageQuotaManager.canUseVoiceCall(triggerPrompt = true)
         if (!voiceQuotaOk) {
             scope.launch {
@@ -2923,8 +2947,30 @@ internal fun AuthenticatedVoxStageApp(
         val peerTitle = targetThread.displayTitle(currentUserId).ifBlank { "Private Chat" }
         val callId = targetThread.voiceCallId
         scope.launch {
-            // Pause ALL live PTT connections across the app before connecting the voice call;
-            // they are saved and automatically turned back on when the voice call finishes.
+            // If currently in another DM video or audio session, end it cleanly FIRST before accepting the incoming call.
+            val prevCallTid = PrivateVoiceCallSessionManager.activeThreadId.value
+            val hadPreviousSession = !prevCallTid.isNullOrBlank() &&
+                prevCallTid != targetThread.id &&
+                PrivateVoiceCallSessionManager.hasAnyActiveSession()
+            if (hadPreviousSession && prevCallTid != null) {
+                val prevCallId = PrivateVoiceCallSessionManager.activeVoiceCallId.value
+                CallRingtoneEngine.stopAll()
+                GlobalFloatingVideoManager.clearFloatingStateOnly(prevCallTid)
+                mainViewModel.setDirectThreadVideoBroadcast(prevCallTid, broadcasting = false)
+                val prevThread = allDirectThreads.firstOrNull { it.id == prevCallTid }
+                if (prevThread != null && !prevThread.voxOfficial) {
+                    mainViewModel.endVoiceCallSignal(
+                        thread = prevThread,
+                        expectedCallId = prevCallId,
+                        forceEndSession = !prevThread.isGroup
+                    )
+                }
+                PrivateVoiceCallSessionManager.endAnyActiveCallSuspend(
+                    context = context,
+                    resumePausedPtt = false
+                )
+            }
+            // Pause ALL live PTT connections across the app before connecting the voice call.
             LivePttSessionManager.pauseAllPttForVoiceCall(context)
             val signalRes = mainViewModel.acceptIncomingVoiceCallSignal(targetThread)
             if (signalRes.isFailure) {
@@ -3051,9 +3097,18 @@ internal fun AuthenticatedVoxStageApp(
         ) {
             null
         } else {
+            val hasAnyActiveVideoOrAudioSession = isAnyPrivateVoiceCallActive ||
+                isAnyPrivateCamActive ||
+                isAnyPrivateSessionConnected
             var matched: Triple<DirectThread, String, String>? = null
             for (thread in allDirectThreads) {
                 if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) continue
+                // Block incoming live video sessions from any OTHER DM while already in a video or audio session.
+                if (hasAnyActiveVideoOrAudioSession && activePrivateCallThreadId != thread.id) continue
+                if (globalFloatingVideoForWakeLock != null &&
+                    !(globalFloatingVideoForWakeLock?.sourceType == FloatingVideoSourceType.DM &&
+                        globalFloatingVideoForWakeLock?.sourceId == thread.id)
+                ) continue
                 val broadcasterUid = thread.videoBroadcasterIds.firstOrNull { uid ->
                     uid.isNotBlank() && uid != currentUserId
                 } ?: continue
@@ -3601,6 +3656,13 @@ internal fun AuthenticatedVoxStageApp(
         }
     }
 
+    var miniUserPhotosTarget by remember { mutableStateOf<MiniUserPhotosTarget?>(null) }
+    val miniUserPhotosController = remember {
+        MiniUserPhotosController { target ->
+            miniUserPhotosTarget = target
+        }
+    }
+
     val minutePackGiftController = remember {
         MinutePackGiftController { target ->
             giftMinutePackTarget = target
@@ -3647,6 +3709,7 @@ internal fun AuthenticatedVoxStageApp(
         LocalVipBadgeUserIds provides vipBadgeUserIds,
         LocalMinutePackGiftController provides minutePackGiftController,
         LocalMiniUserPostsController provides miniUserPostsController,
+        LocalMiniUserPhotosController provides miniUserPhotosController,
         LocalProfileViewRecorder provides profileViewRecorder,
         LocalStaffUserQuickActions provides staffUserQuickController,
         LocalGlobalChatNotice provides GlobalChatNoticeState(
@@ -4869,111 +4932,117 @@ internal fun AuthenticatedVoxStageApp(
                                         }
                                     }
                                     DiscoverUsersScreen(
-                                        currentUserId = currentUserId,
-                                        staffCapabilities = staffCapabilities,
-                                        directoryEntries = visibleDirectoryEntries,
-                                        friendships = friendships,
-                                        recentPostsState = recentPostsState,
-                                        followerCountsByUserId = followerCountsByUserId,
-                                        pttUsedSecondsByUserId = pttUsedSecondsByUserId,
-                                        joinedAtMillisByUserId = joinedAtMillisByUserId,
-                                        myPointsBalance = userProfile?.pointsBalance ?: 0L,
-                                        subscribedCreatorIds = subscribedCreatorIds,
-                                        viewerIsAdultVerified = viewerIsAdultVerified,
-                                        isProcessingWallet = isWalletBusy,
-                                        onRequestAgeVerification = { showAgeVerificationDialog = true },
-                                        onOpenUserProfile = ::openUserProfile,
-                                        onSendFriendRequest = mainViewModel::sendFriendRequest,
-                                        onAcceptFriendRequest = ::handleAcceptFriendRequest,
-                                        onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
-                                        onMessageUser = { otherUid, otherName, otherColor, otherTier ->
-                                            mainViewModel.startPrivateChat(
-                                                otherUserId = otherUid,
-                                                otherName = otherName,
-                                                otherColorHex = otherColor,
-                                                otherTier = otherTier,
-                                                onThreadReady = { threadId ->
-                                                    navigateForward("dm/$threadId")
-                                                }
+                                        data = DiscoverUsersData(
+                                            currentUserId = currentUserId,
+                                            staffCapabilities = staffCapabilities,
+                                            directoryEntries = visibleDirectoryEntries,
+                                            friendships = friendships,
+                                            recentPostsState = recentPostsState,
+                                            myPointsBalance = userProfile?.pointsBalance ?: 0L,
+                                            subscribedCreatorIds = subscribedCreatorIds,
+                                            viewerIsAdultVerified = viewerIsAdultVerified,
+                                            isProcessingWallet = isWalletBusy,
+                                            blockedUserIds = userProfile?.blockedUserIds.orEmpty().toSet(),
+                                            supportTickets = supportTickets,
+                                            myUserProfile = userProfile,
+                                            isPublishingPost = isPublishingPost,
+                                            followerCountsByUserId = followerCountsByUserId,
+                                            pttUsedSecondsByUserId = pttUsedSecondsByUserId,
+                                            joinedAtMillisByUserId = joinedAtMillisByUserId,
+                                            safetyBadgeCount = safetyBadgeCount,
+                                            resetToPostsToken = discoverPostsResetToken,
+                                            activeStories = activeStories,
+                                            reelsState = reelsState,
+                                            canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS)
+                                        ),
+                                        actions = DiscoverUsersActions(
+                                            onRequestAgeVerification = { showAgeVerificationDialog = true },
+                                            onOpenUserProfile = ::openUserProfile,
+                                            onSendFriendRequest = mainViewModel::sendFriendRequest,
+                                            onAcceptFriendRequest = ::handleAcceptFriendRequest,
+                                            onRemoveOrDeclineFriendship = mainViewModel::removeOrDeclineFriendship,
+                                            onMessageUser = { otherUid, otherName, otherColor, otherTier ->
+                                                mainViewModel.startPrivateChat(
+                                                    otherUserId = otherUid,
+                                                    otherName = otherName,
+                                                    otherColorHex = otherColor,
+                                                    otherTier = otherTier,
+                                                    onThreadReady = { threadId ->
+                                                        navigateForward("dm/$threadId")
+                                                    }
+                                                )
+                                            },
+                                            onToggleLikePost = mainViewModel::toggleLikePost,
+                                            onTogglePostReaction = mainViewModel::togglePostReaction,
+                                            onDeletePost = mainViewModel::deleteProfilePost,
+                                            onUnlockPost = mainViewModel::unlockProfilePost,
+                                            onBoostPost = mainViewModel::boostProfilePost,
+                                            onObservePostComments = mainViewModel::observePostComments,
+                                            onAddPostComment = mainViewModel::addPostComment,
+                                            onEditPostComment = mainViewModel::editPostComment,
+                                            onDeletePostComment = mainViewModel::deletePostComment,
+                                            onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
+                                            onExternalSharePost = mainViewModel::recordExternalPostShare,
+                                            onSubscribeCreator = mainViewModel::subscribeToCreator,
+                                            onOpenBuyPoints = ::openProfileBuyPoints,
+                                            onEditPost = mainViewModel::updateProfilePost,
+                                            onReplyPostComment = { post, text, replyTo, onSent ->
+                                                mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
+                                            },
+                                            onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                                            onReportContent = mainViewModel::reportProfileContent,
+                                            onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
+                                            onOpenPost = { post ->
+                                                notifViewerStory = null
+                                                notifViewerStoryOpenComments = false
+                                                notifViewerOpenComments = false
+                                                notifViewerPost = post
+                                            },
+                                            onOpenSafety = ::openSafetyCenter,
+                                            onNavigateBackTab = { stepBackTopTab() },
+                                            media = DiscoverUsersMediaActions(
+                                                onCreateSupportTicket = mainViewModel::createSupportTicket,
+                                                onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
+                                                onEditSupportTicket = mainViewModel::editSupportTicket,
+                                                onDeleteSupportTicket = mainViewModel::deleteSupportTicket,
+                                                onCloseSupportTicket = mainViewModel::closeMySupportTicket,
+                                                onCreateDiscoveryPhotoPost = { text, imageBase64, locked, boostToTop, onInsufficientPoints, onPosted ->
+                                                    mainViewModel.createProfilePost(
+                                                        text,
+                                                        imageBase64,
+                                                        locked,
+                                                        boostToTop,
+                                                        onInsufficientPoints,
+                                                        onPosted
+                                                    )
+                                                },
+                                                onCreateStory = mainViewModel::createStory,
+                                                onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
+                                                onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
+                                                    mainViewModel.sendQuickStoryReplyToAuthor(
+                                                        authorUserId = authorId,
+                                                        authorName = authorName,
+                                                        authorColorHex = authorColor,
+                                                        authorTier = authorTier,
+                                                        storyCaptionSnippet = snippet,
+                                                        replyText = replyText,
+                                                        onResult = cb
+                                                    )
+                                                },
+                                                onOpenReelInFeed = { reelId ->
+                                                    pendingOpenReelId = reelId
+                                                    navigateToTopTab(ROUTE_REELS)
+                                                },
+                                                onToggleLikeReel = mainViewModel::toggleLikeReel,
+                                                onToggleSaveReel = mainViewModel::toggleSaveReel,
+                                                onBoostReel = { reel, onInsufficient ->
+                                                    if (requireAge13ForPurchase()) {
+                                                        mainViewModel.boostReelToTop(reel, onInsufficient)
+                                                    }
+                                                },
+                                                onOpenCreateReel = { showCreateReelChooser = true }
                                             )
-                                        },
-                                        onToggleLikePost = mainViewModel::toggleLikePost,
-                                        onTogglePostReaction = mainViewModel::togglePostReaction,
-                                        onDeletePost = mainViewModel::deleteProfilePost,
-                                        onUnlockPost = mainViewModel::unlockProfilePost,
-                                        onBoostPost = mainViewModel::boostProfilePost,
-                                        onObservePostComments = mainViewModel::observePostComments,
-                                        onAddPostComment = mainViewModel::addPostComment,
-                                        onEditPostComment = mainViewModel::editPostComment,
-                                        onDeletePostComment = mainViewModel::deletePostComment,
-                                        onSharePostToFeed = mainViewModel::shareProfilePostToFeed,
-                                        onExternalSharePost = mainViewModel::recordExternalPostShare,
-                                        onSubscribeCreator = mainViewModel::subscribeToCreator,
-                                        onOpenBuyPoints = ::openProfileBuyPoints,
-                                        blockedUserIds = userProfile?.blockedUserIds.orEmpty().toSet(),
-                                        supportTickets = supportTickets,
-                                        onCreateSupportTicket = mainViewModel::createSupportTicket,
-                                        onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
-                                        onEditSupportTicket = mainViewModel::editSupportTicket,
-                                        onDeleteSupportTicket = mainViewModel::deleteSupportTicket,
-                                        onCloseSupportTicket = mainViewModel::closeMySupportTicket,
-                                        myUserProfile = userProfile,
-                                        isPublishingPost = isPublishingPost,
-                                        onCreateDiscoveryPhotoPost = { text, imageBase64, locked, boostToTop, onInsufficientPoints, onPosted ->
-                                            mainViewModel.createProfilePost(
-                                                text,
-                                                imageBase64,
-                                                locked,
-                                                boostToTop,
-                                                onInsufficientPoints,
-                                                onPosted
-                                            )
-                                        },
-                                        safetyBadgeCount = safetyBadgeCount,
-                                        onOpenSafety = ::openSafetyCenter,
-                                        resetToPostsToken = discoverPostsResetToken,
-                                        activeStories = activeStories,
-                                        onCreateStory = mainViewModel::createStory,
-                                        onLoadStoryVideoChunks = mainViewModel::loadStoryVideoChunks,
-                                        onEditPost = mainViewModel::updateProfilePost,
-                                        onQuickReplyToStoryAuthor = { authorId, authorName, authorColor, authorTier, snippet, replyText, cb ->
-                                            mainViewModel.sendQuickStoryReplyToAuthor(
-                                                authorUserId = authorId,
-                                                authorName = authorName,
-                                                authorColorHex = authorColor,
-                                                authorTier = authorTier,
-                                                storyCaptionSnippet = snippet,
-                                                replyText = replyText,
-                                                onResult = cb
-                                            )
-                                        },
-                                        onReplyPostComment = { post, text, replyTo, onSent ->
-                                            mainViewModel.addPostCommentReply(post, text, replyTo, onSent)
-                                        },
-                                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
-                                        onReportContent = mainViewModel::reportProfileContent,
-                                        onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
-                                        onOpenPost = { post ->
-                                            notifViewerStory = null
-                                            notifViewerStoryOpenComments = false
-                                            notifViewerOpenComments = false
-                                            notifViewerPost = post
-                                        },
-                                        canNavigateBackTab = topTabHistory.isNotEmpty() || (currentRoute != null && currentRoute != ROUTE_CHATS),
-                                        onNavigateBackTab = { stepBackTopTab() },
-                                        reelsState = reelsState,
-                                        onOpenReelInFeed = { reelId ->
-                                            pendingOpenReelId = reelId
-                                            navigateToTopTab(ROUTE_REELS)
-                                        },
-                                        onToggleLikeReel = mainViewModel::toggleLikeReel,
-                                        onToggleSaveReel = mainViewModel::toggleSaveReel,
-                                        onBoostReel = { reel, onInsufficient ->
-                                            if (requireAge13ForPurchase()) {
-                                                mainViewModel.boostReelToTop(reel, onInsufficient)
-                                            }
-                                        },
-                                        onOpenCreateReel = { showCreateReelChooser = true }
+                                        )
                                     )
                                 }
 
@@ -6412,7 +6481,8 @@ internal fun AuthenticatedVoxStageApp(
                         val callTid = activePrivateCallThreadId
                         val hasLiveDmCall = !callTid.isNullOrBlank() && (
                             isAnyPrivateVoiceCallActive ||
-                                ((isAnyPrivateCamActive || isAnyPrivateSessionConnected) && currentViewedDmThreadId != callTid)
+                                isAnyPrivateCamActive ||
+                                isAnyPrivateSessionConnected
                             )
                         val minRoom = activeMinimizedRoom
                         val hasMinimizedRoom = minRoom != null && currentViewedRoomId != minRoom.roomId
@@ -6431,32 +6501,28 @@ internal fun AuthenticatedVoxStageApp(
                                         fallbackName = t.otherName(currentUserId).ifBlank { activePrivateCallPeerName }
                                     )
                                 }?.ifBlank { null } ?: activePrivateCallPeerName.ifBlank { "Active Call" }
-                                val isViewingThisDm = currentViewedDmThreadId == callTid
-                                val returnHint = if (isViewingThisDm) "Drag to float" else "Tap to return"
                                 val subtitle = when {
-                                    activePrivateCallSpeakerMuted ->
-                                        "Muted · Others notified · Tap speaker"
+                                    !activePrivateCallMicOn && isAnyPrivateCamActive ->
+                                        "Video live · Mic muted"
                                     !activePrivateCallMicOn ->
-                                        "Mic muted · Others notified"
-                                    activePrivateCallRemoteMutedNames.isNotEmpty() ->
-                                        "🔇 ${activePrivateCallRemoteMutedNames.joinToString(", ")} muted"
+                                        "Mic muted"
                                     !activePrivateCallRemoteSpeaker.isNullOrBlank() ->
-                                        "$activePrivateCallRemoteSpeaker talking · $returnHint"
+                                        "$activePrivateCallRemoteSpeaker talking"
+                                    isAnyPrivateCamActive && isAnyPrivateVoiceCallActive ->
+                                        "Video & audio live"
                                     isAnyPrivateCamActive ->
-                                        "Video call live · $returnHint"
+                                        "Video live"
                                     else ->
-                                        "Voice call live · $returnHint"
+                                        "Voice call live"
                                 }
                                 PersistentSessionPillState(
                                     kind = ActiveSessionPillKind.DM_CALL,
                                     title = title,
                                     subtitle = subtitle,
-                                    isSpeakingOrLive = !activePrivateCallSpeakerMuted && (
-                                        !activePrivateCallRemoteSpeaker.isNullOrBlank() ||
-                                            activePrivateCallMicOn ||
-                                            isAnyPrivateCamActive
-                                        ),
-                                    isMuted = !activePrivateCallMicOn || activePrivateCallSpeakerMuted,
+                                    isSpeakingOrLive = !activePrivateCallRemoteSpeaker.isNullOrBlank() ||
+                                        activePrivateCallMicOn ||
+                                        isAnyPrivateCamActive,
+                                    isMuted = !activePrivateCallMicOn,
                                     isMicControl = true,
                                     isVideoActive = isAnyPrivateCamActive,
                                     startedAtMillis = activeSessionStartedAtMillis,
@@ -6587,6 +6653,63 @@ internal fun AuthenticatedVoxStageApp(
                             }
                         }
                     },
+                    onToggleVideo = if (persistentPillState?.kind == ActiveSessionPillKind.DM_CALL) {
+                        {
+                            val callTid = activePrivateCallThreadId
+                            if (!callTid.isNullOrBlank()) {
+                                if (isAnyPrivateCamActive) {
+                                    // Toggling the video icon ends my video while keeping voice audio active if audio is running
+                                    GlobalFloatingVideoManager.clearFloatingStateOnly(callTid)
+                                    mainViewModel.setDirectThreadVideoBroadcast(callTid, broadcasting = false)
+                                    scope.launch {
+                                        PrivateVoiceCallSessionManager.setCameraEnabled(
+                                            context = context,
+                                            threadId = callTid,
+                                            enabled = false
+                                        )
+                                        val keepVoiceAlive = PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+                                            PrivateVoiceCallSessionManager.isExplicitVoiceCall.value ||
+                                            PrivateVoiceCallSessionManager.isMicActive.value
+                                        if (!keepVoiceAlive) {
+                                            PrivateVoiceCallSessionManager.endCallForThread(context, callTid)
+                                            snackbarHostState.showTopMessage("Your video ended.")
+                                        } else {
+                                            snackbarHostState.showTopMessage("Your video ended — voice audio is still live.")
+                                        }
+                                    }
+                                } else {
+                                    val hasCamPerm = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasCamPerm) {
+                                        scope.launch {
+                                            val ok = PrivateVoiceCallSessionManager.setCameraEnabled(
+                                                context = context,
+                                                threadId = callTid,
+                                                enabled = true
+                                            )
+                                            if (ok) {
+                                                mainViewModel.setDirectThreadVideoBroadcast(callTid, broadcasting = true)
+                                                snackbarHostState.showTopMessage("Your video is live.")
+                                            } else {
+                                                snackbarHostState.showTopMessage("Could not turn camera on right now.")
+                                            }
+                                        }
+                                    } else {
+                                        navController.navigate(dmRoute(callTid)) {
+                                            launchSingleTop = true
+                                        }
+                                        scope.launch {
+                                            snackbarHostState.showTopMessage("Open chat to grant Camera permission.")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     onEndSession = {
                         val currentPill = persistentPillState ?: return@PersistentActiveSessionPill
                         when (currentPill.kind) {
@@ -6594,6 +6717,7 @@ internal fun AuthenticatedVoxStageApp(
                                 val callTid = activePrivateCallThreadId ?: return@PersistentActiveSessionPill
                                 CallRingtoneEngine.stopAll()
                                 GlobalFloatingVideoManager.clearFloatingStateOnly(callTid)
+                                mainViewModel.setDirectThreadVideoBroadcast(callTid, broadcasting = false)
                                 val matchedThread = allDirectThreads.firstOrNull { it.id == callTid }
                                 if (matchedThread != null && !matchedThread.voxOfficial) {
                                     mainViewModel.endVoiceCallSignal(
@@ -6603,7 +6727,10 @@ internal fun AuthenticatedVoxStageApp(
                                 }
                                 PrivateVoiceCallSessionManager.endCallForThread(context, callTid)
                                 scope.launch {
-                                    snackbarHostState.showTopMessage("Call ended.")
+                                    snackbarHostState.showTopMessage(
+                                        if (currentPill.isVideoActive) "Video & audio ended."
+                                        else "Call ended."
+                                    )
                                 }
                             }
                             ActiveSessionPillKind.LIVE_ROOM -> {
@@ -6874,8 +7001,7 @@ internal fun AuthenticatedVoxStageApp(
                 } else {
                     null
                 }
-                val isActivelyCapturingVolVoiceNote = !isAnyLiveVoiceOrPttForVttPill &&
-                    (isRecordingVolVoiceNote || isSendingVolVoiceNote)
+                val isActivelyCapturingVolVoiceNote = isRecordingVolVoiceNote || isSendingVolVoiceNote
                 val pillVoiceNoteMatchedThread = remember(activePinnedVoiceNoteTid, allDirectThreads) {
                     if (activePinnedVoiceNoteTid.isNullOrBlank()) null else allDirectThreads.firstOrNull { it.id == activePinnedVoiceNoteTid }
                 }
@@ -7600,8 +7726,14 @@ internal fun AuthenticatedVoxStageApp(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val inAnotherVideoOrAudioSession =
+                                        PrivateVoiceCallSessionManager.hasAnotherActiveSession(ringingThread.id)
                                     Text(
-                                        text = "Active PTT sessions pause and resume after the call.",
+                                        text = if (inAnotherVideoOrAudioSession) {
+                                            "Accepting will end your current video/audio session."
+                                        } else {
+                                            "Active PTT sessions pause and resume after the call."
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
@@ -7670,6 +7802,41 @@ internal fun AuthenticatedVoxStageApp(
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                     }
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        CallRingtoneEngine.stopIncomingRing()
+                                        DirectMessageNotificationHelper.cancelIncomingVoiceCall(context, ringingThread.id)
+                                        mainViewModel.rejectIncomingVoiceCallSignal(ringingThread)
+                                        mainViewModel.sendQuickReplyToThread(
+                                            thread = ringingThread,
+                                            replyText = "I'll call you right back!"
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.65f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = SnapBlue.copy(alpha = 0.12f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("incoming_call_right_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChatBubble,
+                                        contentDescription = "Call right back",
+                                        tint = SnapBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Call Right Back",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    )
                                 }
                             }
                         }
@@ -8092,6 +8259,40 @@ internal fun AuthenticatedVoxStageApp(
                         onOpenBuyPoints = ::openProfileBuyPoints,
                         onReportContent = mainViewModel::reportProfileContent,
                         onDismiss = { miniUserPostsTarget = null }
+                    )
+                }
+
+                miniUserPhotosTarget?.let { photosTarget ->
+                    val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
+                    val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
+                    val combinedLivePosts = remember(myPostsList, recentPostsList) {
+                        (myPostsList + recentPostsList).distinctBy { it.id }
+                    }
+                    MiniUserPhotosDialog(
+                        target = photosTarget,
+                        livePostsPool = combinedLivePosts,
+                        currentUserId = currentUserId,
+                        userProfile = userProfile,
+                        directoryEntries = visibleDirectoryEntries,
+                        staffCapabilities = staffCapabilities,
+                        onLoadUserPhotoPosts = { uid ->
+                            mainViewModel.fetchPhotoPostsForUser(uid, limit = 100)
+                        },
+                        onFetchPostById = mainViewModel::fetchProfilePostById,
+                        onOpenUserProfile = { uid ->
+                            if (uid.isNotBlank()) globalProfilePeekUserId = uid
+                        },
+                        onTogglePostReaction = mainViewModel::togglePostReaction,
+                        onObservePostComments = mainViewModel::observePostComments,
+                        onAddPostComment = mainViewModel::addPostComment,
+                        onReplyPostComment = { p, text, replyTo, onSent ->
+                            mainViewModel.addPostCommentReply(p, text, replyTo, onSent)
+                        },
+                        onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
+                        onEditPostComment = mainViewModel::editPostComment,
+                        onDeletePostComment = mainViewModel::deletePostComment,
+                        onReportContent = mainViewModel::reportProfileContent,
+                        onDismiss = { miniUserPhotosTarget = null }
                     )
                 }
 

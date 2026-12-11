@@ -918,6 +918,8 @@ class DirectChatViewModel(
         return
     }
 
+    private var hasMarkedReadThisSession = false
+
     fun markReadIfNeeded(thread: DirectThread?, sendReadReceipt: Boolean = true) {
         if (thread == null) return
         if (_isInvisibleOwnerMode.value || !thread.participantIds.contains(currentUserId)) return
@@ -931,6 +933,7 @@ class DirectChatViewModel(
             (needsClearUnread || myLastReadMs < threadUpdatedMs)
         val needsAckChirp = thread.hasActivePriorityChirpFor(currentUserId)
         if (!needsClearUnread && !needsReceipt && !needsAckChirp) return
+        hasMarkedReadThisSession = true
         viewModelScope.launch {
             repository.markDirectThreadRead(thread, sendReadReceipt = sendReadReceipt)
         }
@@ -974,15 +977,24 @@ class DirectChatViewModel(
     fun purgeExpiredSentMessages(
         messages: List<DirectMessage>,
         pinnedMessageIds: Set<String> = emptySet(),
+        sessionProtectedIds: Set<String> = emptySet(),
         isAdmin: Boolean = false,
         nowMs: Long
     ) {
         // Never purge expired messages until the thread metadata (including pinnedMessageIds) has loaded.
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         val effectivePinnedIds = (thread.allPinnedMessageIds() + pinnedMessageIds).toSet()
+        val unreadProtectedIds = DirectMessage.computeUnreadProtectedTailIds(
+            messages = messages,
+            thread = thread,
+            currentUserId = currentUserId,
+            nowMs = nowMs,
+            includeRemoteReadGrace = true
+        )
         val isOfficial = thread.voxOfficial
         val expiredDeletable = messages.filter { msg ->
             if (effectivePinnedIds.contains(msg.id)) return@filter false
+            if (unreadProtectedIds.contains(msg.id) || sessionProtectedIds.contains(msg.id)) return@filter false
             val canDelete = isAdmin ||
                 (!isOfficial && currentUserId in msg.participantIds) ||
                 (msg.senderId == currentUserId && msg.senderTierEnum() != StaffTier.ADMIN) ||
@@ -996,6 +1008,48 @@ class DirectChatViewModel(
         viewModelScope.launch {
             expiredDeletable.forEach { msg ->
                 repository.deleteDirectMessage(threadId, msg.id)
+            }
+        }
+    }
+
+    /**
+     * Called when leaving the DM screen so any expired messages that were held visible while
+     * the current user was reading them can now auto-delete once read by all recipients.
+     */
+    fun purgeReadExpiredMessagesOnExit(isAdmin: Boolean = false) {
+        if (!hasMarkedReadThisSession || _isInvisibleOwnerMode.value) return
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val messages = (messagesState.value as? UiState.Success)?.data.orEmpty()
+        if (messages.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val effectiveThread = thread.copy(
+            unreadByUserIds = thread.unreadByUserIds.filter { it != currentUserId }
+        )
+        val effectivePinnedIds = effectiveThread.allPinnedMessageIds().toSet()
+        val stillUnreadProtectedIds = DirectMessage.computeUnreadProtectedTailIds(
+            messages = messages,
+            thread = effectiveThread,
+            currentUserId = currentUserId,
+            nowMs = nowMs,
+            includeRemoteReadGrace = true
+        )
+        val isOfficial = effectiveThread.voxOfficial
+        val expiredDeletable = messages.filter { msg ->
+            if (effectivePinnedIds.contains(msg.id)) return@filter false
+            if (stillUnreadProtectedIds.contains(msg.id)) return@filter false
+            val canDelete = isAdmin ||
+                (!isOfficial && currentUserId in msg.participantIds) ||
+                (msg.senderId == currentUserId && msg.senderTierEnum() != StaffTier.ADMIN) ||
+                (msg.companyOwnerId.isNotBlank() && msg.companyOwnerId == currentUserId)
+            canDelete &&
+                msg.isExpired(nowMs, isPinned = false) &&
+                msg.id.isNotBlank() &&
+                purgedMessageIds.add(msg.id)
+        }
+        if (expiredDeletable.isEmpty()) return
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            expiredDeletable.forEach { msg ->
+                runCatching { repository.deleteDirectMessage(threadId, msg.id) }
             }
         }
     }
@@ -1174,7 +1228,8 @@ class DirectChatViewModel(
                 }
                 if (thread != null && !thread.voxOfficial) {
                     val senderLabel = message.senderName.trim().ifBlank { "your" }
-                    val reactText = "$cleanEmoji Reacted to $senderLabel's view-once snap"
+                    val mediaLabel = if (message.isQuickVideo()) "view-once video" else "view-once snap"
+                    val reactText = "$cleanEmoji Reacted to $senderLabel's $mediaLabel"
                     runCatching {
                         repository.sendDirectMessage(
                             thread = thread,
@@ -2040,11 +2095,23 @@ class DirectChatViewModel(
             val companionIdentity = if (sameThreadPttLive) "${currentUserId}_vid" else null
 
             if (wantActive && !keepPttActive) {
-                val hadAnyPtt = LivePttSessionManager.activeThreadId.value != null ||
+                val activePttTid = LivePttSessionManager.activeThreadId.value
+                val hadAnyPtt = activePttTid != null ||
                     LivePttSessionManager.isConnected.value ||
                     LivePttSessionManager.isConnecting.value ||
+                    LivePttSessionManager.activePttSessions.value.isNotEmpty() ||
                     LivePttSessionManager.pendingDisablePttThreadIds.value.contains(threadId)
-                // Disconnect & suppress background PTT on the same LiveKit room so it never kicks this video stream
+                if (hadAnyPtt) {
+                    LivePttSessionManager.endPttSessionAndDisableInThread(
+                        context = appContext,
+                        threadId = activePttTid?.takeIf { it.isNotBlank() } ?: threadId,
+                        disconnectAllDmThreads = true,
+                        notifyDmUsers = true,
+                        senderDisplayNameOverride = safeMyName,
+                        senderTierOverride = displayedTier
+                    )
+                }
+                // Suppress background PTT across all DMs while this video/audio session is active
                 LivePttSessionManager.suppressForPrivateCall(appContext, threadId)
                 if (hadAnyPtt) {
                     delay(350L)
@@ -2193,8 +2260,14 @@ class DirectChatViewModel(
                     stoppedByTier = myTier,
                     stoppedByDisplayedTier = displayedTier
                 )
+                val audioStillLive = PrivateVoiceCallSessionManager.isVoiceCallActiveFor(threadId) ||
+                    PrivateVoiceCallSessionManager.isExplicitVoiceCall.value ||
+                    isMicActive.value
                 disconnectLiveKitIfIdle()
-                _snackbarEvents.tryEmit("Live video stopped.")
+                _snackbarEvents.tryEmit(
+                    if (audioStillLive) "Your video ended — voice audio is still live."
+                    else "Live video ended."
+                )
             }
         }
     }

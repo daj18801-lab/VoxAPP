@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -284,8 +288,23 @@ fun AdminGiftReversalCard(
                             )
                         }
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            filteredGifts.take(20).forEach { tx ->
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(filterTab, searchQuery) {
+                            listState.scrollToItem(0)
+                        }
+                        LazyColumn(
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
+                                .testTag("admin_gift_list_${filterTab.name.lowercase()}")
+                        ) {
+                            itemsIndexed(
+                                items = filteredGifts,
+                                key = { idx, tx -> "${filterTab.name}_${idx}_${tx.id}" }
+                            ) { _, tx ->
                                 val senderName = resolveName(tx.buyerId, tx.buyerName)
                                 val recipientName = resolveName(tx.creatorId, tx.creatorName)
                                 val giftType = tx.typeEnum()
@@ -457,24 +476,6 @@ fun AdminGiftReversalCard(
                                             }
                                         }
                                     }
-                                }
-                            }
-                            if (filteredGifts.size > 20) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Showing 20 of ${filteredGifts.size} gifts — use search to find older gifts.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }

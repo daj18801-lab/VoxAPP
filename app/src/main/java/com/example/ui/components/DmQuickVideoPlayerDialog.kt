@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -51,31 +52,38 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.DirectMessage
 import com.example.media.DmQuickVideoHelper
+import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SnapBlue
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Fullscreen player dialog for 15-second DM camera videos with tap-to-pause/resume,
- * audio mute toggle, and zero-permission Save Video to Gallery.
+ * Fullscreen View-Once player dialog for DM camera videos with tap-to-pause/resume,
+ * audio mute toggle, quick emoji reactions, zero-permission Save Video to Gallery,
+ * and automatic deletion once viewed or closed.
  */
 @Composable
 fun DmQuickVideoPlayerDialog(
     message: DirectMessage,
-    onDismiss: () -> Unit
+    onFinishViewing: (selectedReactionEmoji: String?) -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     var videoFile by remember(message.id) { mutableStateOf<File?>(null) }
@@ -83,11 +91,21 @@ fun DmQuickVideoPlayerDialog(
     var loadError by remember(message.id) { mutableStateOf<String?>(null) }
     var isPaused by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
+    var selectedReaction by remember { mutableStateOf<String?>(null) }
     var savedToGallery by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var hasFinished by remember { mutableStateOf(false) }
 
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun finishAndDelete() {
+        if (hasFinished) return
+        hasFinished = true
+        runCatching { videoViewRef?.stopPlayback() }
+        runCatching { videoFile?.delete() }
+        onFinishViewing(selectedReaction)
+    }
 
     LaunchedEffect(message.id) {
         isLoading = true
@@ -120,14 +138,14 @@ fun DmQuickVideoPlayerDialog(
     val durationSec = message.audioDurationSec.coerceIn(1L, 15L)
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { finishAndDelete() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
     ) {
-        BackHandler { onDismiss() }
+        BackHandler { finishAndDelete() }
 
         Box(
             modifier = Modifier
@@ -183,11 +201,14 @@ fun DmQuickVideoPlayerDialog(
                                         setVideoURI(Uri.fromFile(file))
                                         setOnPreparedListener { mp ->
                                             mediaPlayerRef = mp
-                                            mp.isLooping = true
+                                            mp.isLooping = false
                                             val vol = if (isMuted) 0f else 1f
                                             runCatching { mp.setVolume(vol, vol) }
                                             start()
                                             isPaused = false
+                                        }
+                                        setOnCompletionListener {
+                                            finishAndDelete()
                                         }
                                         setOnErrorListener { _, _, _ ->
                                             loadError = "Unable to play this video."
@@ -257,13 +278,13 @@ fun DmQuickVideoPlayerDialog(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Videocam,
+                                imageVector = Icons.Rounded.LocalFireDepartment,
                                 contentDescription = null,
-                                tint = SnapBlue,
+                                tint = LiveCoral,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Video · 0:%02d · Tap video to pause".format(durationSec),
+                                text = "View-once video · 0:%02d · Auto-deletes after viewing".format(durationSec),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.82f)
                             )
@@ -293,12 +314,12 @@ fun DmQuickVideoPlayerDialog(
                             modifier = Modifier.size(48.dp)
                         ) {
                             IconButton(
-                                onClick = onDismiss,
+                                onClick = { finishAndDelete() },
                                 modifier = Modifier.testTag("dm_video_player_close_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close video",
+                                    contentDescription = "Close and delete video",
                                     tint = Color.White
                                 )
                             }
@@ -322,72 +343,113 @@ fun DmQuickVideoPlayerDialog(
                 }
             }
 
-            // Bottom Save & Close dock
-            Row(
+            // Bottom dock: Quick reactions + Save + Close & Delete
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = {
-                        val f = videoFile ?: return@Button
-                        scope.launch {
-                            DmQuickVideoHelper.saveVideoToGallery(
-                                context = context,
-                                videoFile = f,
-                                senderName = message.senderName
-                            ).onSuccess { msg ->
-                                savedToGallery = true
-                                statusBanner = msg
-                            }.onFailure { err ->
-                                statusBanner = err.message ?: "Could not save video"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DirectMessage.QUICK_REACTIONS.forEachIndexed { idx, emoji ->
+                        val isSelected = selectedReaction == emoji
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSelected) SnapBlue.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.22f)
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (isSelected) {
+                                        selectedReaction = null
+                                        statusBanner = null
+                                    } else {
+                                        selectedReaction = emoji
+                                        statusBanner = "Reacted $emoji · Sent on close"
+                                    }
+                                }
+                                .testTag("dm_video_player_react_$idx")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 22.sp)
                             }
                         }
-                    },
-                    enabled = videoFile != null,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("dm_video_player_save_button")
-                ) {
-                    Icon(
-                        imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
-                        contentDescription = "Save video to gallery",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (savedToGallery) "Saved" else "Save Video",
-                        fontWeight = FontWeight.Bold
-                    )
+                    }
                 }
 
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SnapBlue,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("dm_video_player_done_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Close",
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Button(
+                        onClick = {
+                            val f = videoFile ?: return@Button
+                            scope.launch {
+                                DmQuickVideoHelper.saveVideoToGallery(
+                                    context = context,
+                                    videoFile = f,
+                                    senderName = message.senderName
+                                ).onSuccess { msg ->
+                                    savedToGallery = true
+                                    statusBanner = msg
+                                }.onFailure { err ->
+                                    statusBanner = err.message ?: "Could not save video"
+                                }
+                            }
+                        },
+                        enabled = videoFile != null,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (savedToGallery) PresenceOnlineGreen else Color.White.copy(alpha = 0.18f),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("dm_video_player_save_button")
+                    ) {
+                        Icon(
+                            imageVector = if (savedToGallery) Icons.Rounded.Check else Icons.Rounded.Download,
+                            contentDescription = "Save video to gallery",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (savedToGallery) "Saved" else "Save Video",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Button(
+                        onClick = { finishAndDelete() },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LiveCoral,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("dm_video_player_done_button")
+                    ) {
+                        Text(
+                            text = "Close & Delete",
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
             }
         }

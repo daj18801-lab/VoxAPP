@@ -389,9 +389,8 @@ fun QuickCreatePostSheet(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 720,
                     squareCrop = false,
-                    maxBase64Chars = 360_000
+                    maxBase64Chars = 440_000
                 )
                 isEncodingMedia = false
                 if (!encoded.isNullOrBlank()) {
@@ -1665,7 +1664,7 @@ private suspend fun bakeStoryOverlayTextOntoBase64(
         layout.draw(canvas)
         canvas.restore()
 
-        val encoded = encodeBitmapToBase64Jpeg(mutable, maxDimensionPx = 720, maxBase64Chars = 360_000)
+        val encoded = encodeBitmapToBase64Jpeg(mutable, maxBase64Chars = 440_000)
         mutable.recycle()
         encoded
     } catch (_: Exception) {

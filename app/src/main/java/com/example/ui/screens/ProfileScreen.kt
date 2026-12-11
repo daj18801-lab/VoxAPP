@@ -560,9 +560,8 @@ fun ProfileScreen(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 280,
                     squareCrop = true,
-                    maxBase64Chars = 115_000
+                    maxBase64Chars = 132_000
                 )
                 if (!encoded.isNullOrBlank()) {
                     onUpdateProfilePhoto(encoded)
@@ -581,9 +580,8 @@ fun ProfileScreen(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 720,
                     squareCrop = false,
-                    maxBase64Chars = 380_000
+                    maxBase64Chars = 440_000
                 )
                 isEncodingPostPhoto = false
                 if (!encoded.isNullOrBlank()) {
@@ -603,9 +601,8 @@ fun ProfileScreen(
                 val encoded = encodeImageUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimensionPx = 720,
                     squareCrop = false,
-                    maxBase64Chars = 220_000
+                    maxBase64Chars = 900_000
                 )
                 isEncodingLockScreenBg = false
                 if (!encoded.isNullOrBlank()) {
@@ -2576,7 +2573,7 @@ fun ProfileScreen(
 
                                     ToggleSettingRow(
                                         title = "Default to Push-to-Talk",
-                                        subtitle = "Hold button to transmit voice on stage (classic Paltalk style)",
+                                        subtitle = "Hold button to transmit voice on stage",
                                         checked = pushToTalkPreferred,
                                         onCheckedChange = { pushToTalkPreferred = it }
                                     )

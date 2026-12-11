@@ -291,6 +291,8 @@ fun ProMemberBadge(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             color = tint,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
@@ -325,7 +327,9 @@ fun VipProfileBadge(
                 text = "VIP PRO",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
-                color = gold
+                color = gold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -333,16 +337,20 @@ fun VipProfileBadge(
 
 @Composable
 fun VipInlineBadge(modifier: Modifier = Modifier) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val vipTint = if (isDark) ModAmber else Color(0xFFB46900)
     Surface(
         modifier = modifier.testTag("vip_inline_badge"),
         shape = RoundedCornerShape(6.dp),
-        color = ModAmber.copy(alpha = 0.20f),
-        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f))
+        color = vipTint.copy(alpha = 0.18f),
+        border = BorderStroke(1.dp, vipTint.copy(alpha = 0.65f))
     ) {
         Text(
             text = "VIP",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = ModAmber,
+            color = vipTint,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
@@ -354,10 +362,12 @@ fun StaffTierBadge(
     modifier: Modifier = Modifier,
     userId: String? = null
 ) {
-    val effectiveTier = if (!userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current) {
-        LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
-    } else {
-        tier
+    val effectiveTier = when {
+        !userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current ->
+            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+        tier == StaffTier.USER && !userId.isNullOrBlank() ->
+            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
+        else -> tier
     }
     if (effectiveTier == StaffTier.USER) {
         if (!userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current) {
@@ -374,8 +384,10 @@ fun StaffTierBadge(
     ) {
         Text(
             text = effectiveTier.label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
             color = tint,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }

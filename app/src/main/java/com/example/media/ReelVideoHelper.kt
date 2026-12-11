@@ -150,13 +150,13 @@ object ReelVideoHelper {
             val framesBase64 = mutableListOf<String>()
             var coverThumb = ""
             picked.forEachIndexed { index, uri ->
-                val bmp = decodeScaledBitmap(context, uri, maxDim = 960)
+                val bmp = decodeFullResolutionBitmap(context, uri)
                     ?: return@forEachIndexed
                 if (index == 0) {
                     val thumbCopy = bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false)
                     coverThumb = encodeThumbnail(thumbCopy)
                 }
-                val encodedFrame = encodeJpegUnderBound(bmp, maxChars = 420_000, startQuality = 82)
+                val encodedFrame = encodeJpegUnderBound(bmp, maxChars = 640_000, startQuality = 92)
                 if (encodedFrame.isNotBlank()) {
                     framesBase64.add(encodedFrame)
                 }
@@ -186,9 +186,9 @@ object ReelVideoHelper {
         uri: Uri
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val bmp = decodeScaledBitmap(context, uri, maxDim = 420)
+            val bmp = decodeFullResolutionBitmap(context, uri)
                 ?: return@withContext Result.failure(IllegalArgumentException("Could not read selected picture."))
-            val encoded = encodeJpegUnderBound(bmp, maxChars = 110_000, startQuality = 76)
+            val encoded = encodeJpegUnderBound(bmp, maxChars = 140_000, startQuality = 88)
             if (encoded.isBlank()) {
                 Result.failure(IllegalArgumentException("Picture could not be encoded."))
             } else {
@@ -199,7 +199,7 @@ object ReelVideoHelper {
         }
     }
 
-    private fun decodeScaledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+    private fun decodeFullResolutionBitmap(context: Context, uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, bounds)
@@ -208,38 +208,61 @@ object ReelVideoHelper {
         val origH = bounds.outHeight
         if (origW <= 0 || origH <= 0) return null
         var sample = 1
-        while (origW / sample > maxDim * 2 || origH / sample > maxDim * 2) {
-            sample *= 2
+        var decoded: Bitmap? = null
+        while (decoded == null && sample <= 16) {
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            decoded = try {
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            if (decoded == null) sample *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, opts)
-        } ?: return null
-        val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
-        if (scale >= 1f) return decoded
-        val scaled = Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * scale).toInt().coerceAtLeast(1),
-            (decoded.height * scale).toInt().coerceAtLeast(1),
-            true
-        )
-        if (scaled !== decoded) runCatching { decoded.recycle() }
-        return scaled
+        return decoded
     }
 
     private fun encodeJpegUnderBound(bitmap: Bitmap, maxChars: Int, startQuality: Int): String {
         val baos = ByteArrayOutputStream()
         var quality = startQuality
         var encoded = ""
-        while (quality >= 32) {
+        // Pass 1: Keep exact original pixel dimensions across JPEG quality levels
+        while (quality >= 20) {
             baos.reset()
             bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
             encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            if (encoded.length <= maxChars) break
+            if (encoded.length <= maxChars) {
+                runCatching { bitmap.recycle() }
+                return encoded
+            }
             quality -= 10
         }
+        // Pass 2: Last-resort fallback scaling only if full-res still exceeds Firestore chunk budget
+        val fallbackScales = floatArrayOf(0.85f, 0.72f, 0.60f, 0.48f, 0.36f, 0.25f)
+        for (scale in fallbackScales) {
+            val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+            val scaled = try {
+                Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            } catch (_: Throwable) {
+                continue
+            }
+            try {
+                for (q in intArrayOf(54, 40, 28, 20)) {
+                    baos.reset()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                    encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    if (encoded.length <= maxChars) {
+                        return encoded
+                    }
+                }
+            } finally {
+                if (scaled !== bitmap) runCatching { scaled.recycle() }
+            }
+        }
         runCatching { bitmap.recycle() }
-        return encoded
+        return if (encoded.length <= maxChars) encoded else ""
     }
 
     private fun encodeThumbnail(bitmap: Bitmap): String {

@@ -24,6 +24,8 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.ui.screens.DiscoverUsersActions
+import com.example.ui.screens.DiscoverUsersData
 import com.example.ui.screens.DiscoverUsersScreen
 import com.example.ui.screens.SafetyScreen
 import com.example.ui.theme.VoxStageTheme
@@ -258,36 +260,24 @@ class DiscoverTopButtonsCrashTest {
                         .fillMaxHeight()
                 ) {
                     DiscoverUsersScreen(
-                        currentUserId = "me",
-                        staffCapabilities = StaffCapabilities(),
-                        directoryEntries = dirtyEntriesWithDuplicateAndBlankIds(),
-                        friendships = sampleFriendshipsWithDuplicates(),
-                        recentPostsState = UiState.Success(samplePosts(count = 20, includeBlankDuplicates = true)),
-                        myPointsBalance = 20L,
-                        subscribedCreatorIds = emptySet(),
-                        viewerIsAdultVerified = true,
-                        isProcessingWallet = false,
-                        onRequestAgeVerification = {},
-                        onOpenUserProfile = {},
-                        onSendFriendRequest = {},
-                        onAcceptFriendRequest = {},
-                        onRemoveOrDeclineFriendship = {},
-                        onMessageUser = { _, _, _, _ -> },
-                        onToggleLikePost = {},
-                        onDeletePost = {},
-                        onUnlockPost = { _, _ -> },
-                        onBoostPost = { _, _ -> },
-                        onObservePostComments = { emptyFlow() },
-                        onAddPostComment = { _, _, _ -> },
-                        onDeletePostComment = { _, _ -> },
-                        onSharePostToFeed = { _, _, _ -> },
-                        onExternalSharePost = {},
-                        onSubscribeCreator = { _, _ -> },
-                        onOpenBuyPoints = {},
-                        myUserProfile = UserProfile(userId = "me", displayName = "Current User"),
-                        activeStories = sampleStories(includeCorrupt = true),
-                        reelsState = UiState.Success(sampleReels(includeCorruptAndDuplicates = true)),
-                        onOpenSafety = { safetyClicks++ }
+                        data = DiscoverUsersData(
+                            currentUserId = "me",
+                            staffCapabilities = StaffCapabilities(),
+                            directoryEntries = dirtyEntriesWithDuplicateAndBlankIds(),
+                            friendships = sampleFriendshipsWithDuplicates(),
+                            recentPostsState = UiState.Success(samplePosts(count = 20, includeBlankDuplicates = true)),
+                            myPointsBalance = 20L,
+                            subscribedCreatorIds = emptySet(),
+                            viewerIsAdultVerified = true,
+                            isProcessingWallet = false,
+                            myUserProfile = UserProfile(userId = "me", displayName = "Current User"),
+                            activeStories = sampleStories(includeCorrupt = true),
+                            reelsState = UiState.Success(sampleReels(includeCorruptAndDuplicates = true))
+                        ),
+                        actions = DiscoverUsersActions(
+                            onObservePostComments = { emptyFlow() },
+                            onOpenSafety = { safetyClicks++ }
+                        )
                     )
                 }
             }
@@ -337,37 +327,25 @@ class DiscoverTopButtonsCrashTest {
                 ) {
                     composable(ROUTE_DISCOVER_USERS) {
                         DiscoverUsersScreen(
-                            currentUserId = "me",
-                            staffCapabilities = StaffCapabilities(tier = StaffTier.ADMIN),
-                            directoryEntries = sampleEntries(),
-                            friendships = sampleFriendshipsWithDuplicates(),
-                            recentPostsState = UiState.Success(samplePosts(count = 4)),
-                            myPointsBalance = 50L,
-                            subscribedCreatorIds = emptySet(),
-                            viewerIsAdultVerified = true,
-                            isProcessingWallet = false,
-                            onRequestAgeVerification = {},
-                            onOpenUserProfile = {},
-                            onSendFriendRequest = {},
-                            onAcceptFriendRequest = {},
-                            onRemoveOrDeclineFriendship = {},
-                            onMessageUser = { _, _, _, _ -> },
-                            onToggleLikePost = {},
-                            onDeletePost = {},
-                            onUnlockPost = { _, _ -> },
-                            onBoostPost = { _, _ -> },
-                            onObservePostComments = { emptyFlow() },
-                            onAddPostComment = { _, _, _ -> },
-                            onDeletePostComment = { _, _ -> },
-                            onSharePostToFeed = { _, _, _ -> },
-                            onExternalSharePost = {},
-                            onSubscribeCreator = { _, _ -> },
-                            onOpenBuyPoints = {},
-                            myUserProfile = UserProfile(userId = "me", displayName = "Admin User"),
-                            activeStories = sampleStories(),
-                            reelsState = UiState.Success(sampleReels()),
-                            safetyBadgeCount = 2,
-                            onOpenSafety = { navController.navigate(ROUTE_SAFETY) }
+                            data = DiscoverUsersData(
+                                currentUserId = "me",
+                                staffCapabilities = StaffCapabilities(tier = StaffTier.ADMIN),
+                                directoryEntries = sampleEntries(),
+                                friendships = sampleFriendshipsWithDuplicates(),
+                                recentPostsState = UiState.Success(samplePosts(count = 4)),
+                                myPointsBalance = 50L,
+                                subscribedCreatorIds = emptySet(),
+                                viewerIsAdultVerified = true,
+                                isProcessingWallet = false,
+                                myUserProfile = UserProfile(userId = "me", displayName = "Admin User"),
+                                activeStories = sampleStories(),
+                                reelsState = UiState.Success(sampleReels()),
+                                safetyBadgeCount = 2
+                            ),
+                            actions = DiscoverUsersActions(
+                                onObservePostComments = { emptyFlow() },
+                                onOpenSafety = { navController.navigate(ROUTE_SAFETY) }
+                            )
                         )
                     }
                     composable(ROUTE_SAFETY) {

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DmBannerColor
+import com.example.data.StaffTier
 import com.example.media.PttChirpSoundEngine
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -700,6 +701,8 @@ fun PriorityChirpPinnedInboxCard(
     thread: DirectThread,
     onOpenThread: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    senderTier: StaffTier = StaffTier.USER,
+    senderUserId: String? = null,
     isActiveVoiceOrPtt: Boolean = false,
     activeVoiceOrPttLabel: String? = null,
     typingLabel: String? = null,
@@ -801,13 +804,37 @@ fun PriorityChirpPinnedInboxCard(
                             )
                         }
                     }
-                    Text(
-                        text = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val resolvedSenderTier = when {
+                        !senderUserId.isNullOrBlank() && senderUserId in LocalDisguisedAdminUserIds.current ->
+                            LocalEffectiveStaffTiersByUserId.current[senderUserId] ?: StaffTier.USER
+                        senderTier == StaffTier.USER && !senderUserId.isNullOrBlank() ->
+                            LocalEffectiveStaffTiersByUserId.current[senderUserId] ?: StaffTier.USER
+                        else -> senderTier
+                    }
+                    val senderHasVip = !senderUserId.isNullOrBlank() && senderUserId in LocalVipBadgeUserIds.current
+                    val senderHasPro = !senderUserId.isNullOrBlank() && senderUserId in LocalProUserIds.current
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = if (!senderUserId.isNullOrBlank()) {
+                                usernameColor(resolvedSenderTier, userId = senderUserId)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        StaffTierBadge(tier = resolvedSenderTier, userId = senderUserId)
+                        if (resolvedSenderTier == StaffTier.USER && !senderHasVip && senderHasPro) {
+                            ProMemberBadge(tier = resolvedSenderTier)
+                        }
+                    }
                     if (!typingLabel.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Surface(

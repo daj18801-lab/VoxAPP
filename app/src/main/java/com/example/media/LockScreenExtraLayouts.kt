@@ -23,17 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,8 +55,8 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 
 /**
- * 1. Command Console — Live studio header, 4-button horizontal command strip,
- *    and wide ergonomic thumb transmit bar at the bottom.
+ * 1. Command Console — Clean studio header, 4-button horizontal utility strip,
+ *    and a wide, comfortable thumb transmit bar.
  */
 @Composable
 internal fun CommandConsoleLockScreenStage(
@@ -69,8 +66,8 @@ internal fun CommandConsoleLockScreenStage(
     recentDmSection: @Composable () -> Unit
 ) {
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val panelBg = Color(0xFF0B111E).copy(alpha = 0.86f)
-    val panelBorder = Color.White.copy(alpha = 0.16f)
+    val panelBg = Color(0xFF0A1222).copy(alpha = 0.80f)
+    val panelBorder = Color.White.copy(alpha = 0.14f)
 
     Column(
         modifier = Modifier
@@ -78,39 +75,44 @@ internal fun CommandConsoleLockScreenStage(
             .testTag("lock_screen_layout_command_console"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ExtraLayoutTopHeaderBar(
-            badgeLabel = "VOX CONSOLE",
-            pillLabel = if (isActiveAction) "ON AIR" else if (state.isConnected) "LIVE" else "READY",
-            pillTint = if (isActiveAction) state.liveColor else state.ringColor,
-            cardBg = panelBg,
-            cardBorder = panelBorder,
+        LockScreenProHeaderBar(
             state = state,
-            actions = actions
+            actions = actions,
+            modeTag = "Console",
+            glassStyle = false
         )
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         recentDmSection()
         Spacer(Modifier.height(8.dp))
 
-        // 4-Tile Studio Command Strip (Speaker · Silent · Beep · Vol Key)
+        // 4-Tile Quick Strip (Speaker · Quiet · Beep · Volume)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             ConsoleQuickTile(
-                icon = if (state.isLoudspeakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.PhoneInTalk,
-                label = if (state.isLoudspeakerEnabled) "Speaker" else "Earpiece",
-                active = state.isLoudspeakerEnabled,
-                accent = Color(0xFF38BDF8),
+                icon = when (state.audioOutputRoute) {
+                    AudioOutputRoute.BLUETOOTH -> Icons.Filled.BluetoothAudio
+                    AudioOutputRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
+                    AudioOutputRoute.EARPIECE -> Icons.Filled.PhoneInTalk
+                },
+                label = when (state.audioOutputRoute) {
+                    AudioOutputRoute.BLUETOOTH -> "BT · Mic"
+                    AudioOutputRoute.SPEAKER -> "Speaker"
+                    AudioOutputRoute.EARPIECE -> "Phone"
+                },
+                active = state.audioOutputRoute != AudioOutputRoute.EARPIECE,
+                accent = if (state.audioOutputRoute == AudioOutputRoute.BLUETOOTH) Color(0xFF3B82F6) else Color(0xFF38BDF8),
                 cardBg = panelBg,
                 cardBorder = panelBorder,
                 enabled = !state.isControlsLocked,
-                onClick = { LivePttSessionManager.setLoudspeakerEnabled(context, !state.isLoudspeakerEnabled) },
+                onClick = actions.onCycleAudioOutputRoute,
                 modifier = Modifier.weight(1f)
             )
             ConsoleQuickTile(
                 icon = if (state.isPttSilentMode) Icons.AutoMirrored.Filled.VolumeOff else Icons.Filled.Hearing,
-                label = if (state.isPttSilentMode) "Muted" else "Audio On",
+                label = if (state.isPttSilentMode) "Quiet On" else "Audio On",
                 active = state.isPttSilentMode,
                 accent = Color(0xFFF59E0B),
                 cardBg = panelBg,
@@ -132,7 +134,7 @@ internal fun CommandConsoleLockScreenStage(
             )
             ConsoleQuickTile(
                 icon = Icons.Filled.GraphicEq,
-                label = if (state.isVolumeAdjustMode) "Vol Adj" else "Vol Key",
+                label = if (state.isVolumeAdjustMode) "Volume" else "Vol Key",
                 active = state.isVolumeDownPttEnabled,
                 accent = Color(0xFFA78BFA),
                 cardBg = panelBg,
@@ -151,9 +153,9 @@ internal fun CommandConsoleLockScreenStage(
 
         Spacer(Modifier.height(8.dp))
 
-        // Channel Telemetry Strip + Wide Bottom Thumb Transmit Console
+        // Channel Readout + Wide Thumb Transmit Console
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = panelBg,
             border = BorderStroke(1.dp, if (isActiveAction) state.liveColor.copy(alpha = 0.65f) else panelBorder),
             modifier = Modifier
@@ -163,7 +165,7 @@ internal fun CommandConsoleLockScreenStage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(12.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 ExtraLayoutTargetReadoutRow(state = state)
@@ -187,22 +189,22 @@ internal fun CommandConsoleLockScreenStage(
                     shape = RoundedCornerShape(18.dp),
                     backgroundBrush = Brush.horizontalGradient(
                         colors = listOf(
-                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.78f),
-                            state.ringColor.copy(alpha = if (isActiveAction) 0.92f else 0.64f)
+                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.84f),
+                            state.ringColor.copy(alpha = if (isActiveAction) 0.92f else 0.68f)
                         )
                     ),
                     borderBrush = Brush.horizontalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isActiveAction) 0.85f else 0.42f),
+                            Color.White.copy(alpha = if (isActiveAction) 0.88f else 0.44f),
                             state.ringColor.copy(alpha = 0.85f)
                         )
                     ),
-                    borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
+                    borderWidth = if (isActiveAction) 2.dp else 1.25.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(min = 96.dp, max = 148.dp)
-                        .scale(if (isActiveAction) state.pulseScale.coerceIn(0.98f, 1.03f) else 1f)
+                        .heightIn(min = 84.dp, max = 144.dp)
+                        .scale(if (isActiveAction) state.pulseScale.coerceIn(0.985f, 1.025f) else 1f)
                 ) {
                     Row(
                         modifier = Modifier
@@ -215,30 +217,29 @@ internal fun CommandConsoleLockScreenStage(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.24f))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                                .background(Color.Black.copy(alpha = 0.22f))
+                                .border(1.25.dp, Color.White.copy(alpha = 0.55f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isActiveAction) Icons.Filled.GraphicEq else Icons.Filled.Mic,
-                                contentDescription = "Hold to transmit",
+                                contentDescription = "Hold to talk",
                                 tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
-                                    state.voiceReplyModeActive && state.isDictating -> "LISTENING TO REPLY"
-                                    state.isTransmitting -> "TRANSMITTING (${state.elapsedSec}s)"
-                                    state.voiceReplyModeActive -> "HOLD TO VOICE REPLY"
-                                    state.hasLivePttConnection -> "HOLD TO TALK"
-                                    else -> "TAP PLUG TO CONNECT"
+                                    state.voiceReplyModeActive && state.isDictating -> "Listening…"
+                                    state.isTransmitting -> "Talking · ${state.elapsedSec}s"
+                                    state.voiceReplyModeActive -> "Hold to Reply by Voice"
+                                    state.hasLivePttConnection -> "Hold to Talk"
+                                    else -> "Tap Live PTT Below"
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.8.sp
+                                    fontWeight = FontWeight.Bold
                                 ),
                                 color = Color.White,
                                 maxLines = 1,
@@ -257,7 +258,20 @@ internal fun CommandConsoleLockScreenStage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
+        LockScreenAudioRouteBar(
+            state = state,
+            actions = actions,
+            glassStyle = false
+        )
+        Spacer(Modifier.height(6.dp))
+        LockScreenActionDock(
+            context = context,
+            state = state,
+            actions = actions,
+            glassStyle = false
+        )
+        Spacer(Modifier.height(6.dp))
         LockScreenControlsDrawer(
             context = context,
             state = state,
@@ -279,8 +293,6 @@ internal fun MinimalDriveLockScreenStage(
     recentDmSection: @Composable () -> Unit
 ) {
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val driveBg = Color(0xFF070B12).copy(alpha = 0.86f)
-    val driveBorder = Color.White.copy(alpha = 0.20f)
 
     Column(
         modifier = Modifier
@@ -288,17 +300,14 @@ internal fun MinimalDriveLockScreenStage(
             .testTag("lock_screen_layout_minimal_drive"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ExtraLayoutTopHeaderBar(
-            badgeLabel = "VOX DRIVE",
-            pillLabel = if (state.isLoudspeakerEnabled) "SPEAKER" else "EARPIECE",
-            pillTint = Color(0xFF38BDF8),
-            cardBg = driveBg,
-            cardBorder = driveBorder,
+        LockScreenProHeaderBar(
             state = state,
-            actions = actions
+            actions = actions,
+            modeTag = "Drive",
+            glassStyle = true
         )
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         recentDmSection()
         Spacer(Modifier.height(10.dp))
 
@@ -307,58 +316,60 @@ internal fun MinimalDriveLockScreenStage(
             context = context,
             state = state,
             actions = actions,
-            shape = RoundedCornerShape(32.dp),
+            shape = RoundedCornerShape(28.dp),
             backgroundBrush = Brush.verticalGradient(
                 colors = if (isActiveAction) {
-                    listOf(state.liveColor.copy(alpha = 0.92f), state.activeCoreColor.copy(alpha = 0.96f))
+                    listOf(state.liveColor.copy(alpha = 0.94f), state.activeCoreColor.copy(alpha = 0.96f))
                 } else {
                     listOf(
-                        state.activeCoreColor.copy(alpha = 0.34f),
-                        Color(0xFF0B1324).copy(alpha = 0.92f)
+                        state.activeCoreColor.copy(alpha = 0.36f),
+                        Color(0xFF0A1324).copy(alpha = 0.90f)
                     )
                 }
             ),
             borderBrush = Brush.verticalGradient(
                 colors = listOf(
-                    if (isActiveAction) Color.White else state.ringColor.copy(alpha = 0.85f),
-                    state.ringColor.copy(alpha = 0.38f)
+                    if (isActiveAction) Color.White else state.ringColor.copy(alpha = 0.78f),
+                    state.ringColor.copy(alpha = 0.30f)
                 )
             ),
-            borderWidth = if (isActiveAction) 3.dp else 2.dp,
+            borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .scale(if (isActiveAction) state.pulseScale.coerceIn(0.985f, 1.025f) else 1f)
+                .scale(if (isActiveAction) state.pulseScale.coerceIn(0.985f, 1.02f) else 1f)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(74.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
                         .background(
                             if (isActiveAction) Color.White.copy(alpha = 0.22f)
                             else state.activeCoreColor.copy(alpha = 0.28f)
                         )
-                        .border(2.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                        .border(1.5.dp, Color.White.copy(alpha = 0.60f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isActiveAction) Icons.Filled.GraphicEq else Icons.Filled.TouchApp,
                         contentDescription = "Oversized hold-to-talk pad",
                         tint = Color.White,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = state.effectivePeerName.ifBlank { "Private Chat" },
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    text = state.effectivePeerName.ifBlank {
+                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                    },
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -367,15 +378,14 @@ internal fun MinimalDriveLockScreenStage(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
-                        state.isTransmitting -> "LIVE TRANSMIT · ${state.elapsedSec}s / ${state.maxSec}s"
-                        !state.remoteSpeakingName.isNullOrBlank() -> "${state.remoteSpeakingName} SPEAKING"
-                        state.voiceReplyModeActive && state.isDictating -> "LISTENING…"
-                        state.hasLivePttConnection -> "PRESS & HOLD ANYWHERE"
+                        state.isTransmitting -> "Talking · ${state.elapsedSec}s / ${state.maxSec}s"
+                        !state.remoteSpeakingName.isNullOrBlank() -> "${state.remoteSpeakingName} is speaking"
+                        state.voiceReplyModeActive && state.isDictating -> "Listening… release to send"
+                        state.hasLivePttConnection -> "Press & hold anywhere to talk"
                         else -> state.statusText
                     },
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.7.sp
+                        fontWeight = FontWeight.SemiBold
                     ),
                     color = if (isActiveAction) Color.White else Color(0xFFBAE6FD),
                     maxLines = 2,
@@ -384,7 +394,20 @@ internal fun MinimalDriveLockScreenStage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
+        LockScreenAudioRouteBar(
+            state = state,
+            actions = actions,
+            glassStyle = true
+        )
+        Spacer(Modifier.height(6.dp))
+        LockScreenActionDock(
+            context = context,
+            state = state,
+            actions = actions,
+            glassStyle = true
+        )
+        Spacer(Modifier.height(6.dp))
         LockScreenControlsDrawer(
             context = context,
             state = state,
@@ -396,7 +419,7 @@ internal fun MinimalDriveLockScreenStage(
 
 /**
  * 3. Broadcast Pro (TACTICAL_SPLIT) — Asymmetric dual-pane studio deck with live channel
- *    monitor + stacked utility switches on the left and a tall ergonomic thumb paddle on the right.
+ *    monitor + stacked quick toggles on the left and a tall ergonomic thumb paddle on the right.
  */
 @Composable
 internal fun BroadcastProLockScreenStage(
@@ -406,8 +429,8 @@ internal fun BroadcastProLockScreenStage(
     recentDmSection: @Composable () -> Unit
 ) {
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val studioBg = Color(0xFF0A101D).copy(alpha = 0.88f)
-    val studioBorder = Color.White.copy(alpha = 0.16f)
+    val studioBg = Color(0xFF0A1222).copy(alpha = 0.82f)
+    val studioBorder = Color.White.copy(alpha = 0.14f)
 
     Column(
         modifier = Modifier
@@ -415,17 +438,14 @@ internal fun BroadcastProLockScreenStage(
             .testTag("lock_screen_layout_tactical_split"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ExtraLayoutTopHeaderBar(
-            badgeLabel = "BROADCAST PRO",
-            pillLabel = if (isActiveAction) "TX ${state.elapsedSec}s" else "CH 1",
-            pillTint = if (isActiveAction) state.liveColor else Color(0xFF10B981),
-            cardBg = studioBg,
-            cardBorder = studioBorder,
+        LockScreenProHeaderBar(
             state = state,
-            actions = actions
+            actions = actions,
+            modeTag = "Pro",
+            glassStyle = false
         )
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         recentDmSection()
         Spacer(Modifier.height(8.dp))
 
@@ -434,17 +454,17 @@ internal fun BroadcastProLockScreenStage(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            val isShortDeck = maxHeight < 290.dp
+            val isShortDeck = maxHeight < 270.dp
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Left Pane: Channel Monitor + Stacked Instant Toggles
+                // Left Pane: Channel Status + Stacked Quick Toggles
                 Column(
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(if (isShortDeck) 4.dp else 6.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isShortDeck) 5.dp else 7.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -457,7 +477,7 @@ internal fun BroadcastProLockScreenStage(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(if (isShortDeck) 8.dp else 10.dp),
+                                .padding(if (isShortDeck) 8.dp else 12.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -466,24 +486,26 @@ internal fun BroadcastProLockScreenStage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Radio,
-                                    contentDescription = "Broadcast channel",
+                                    contentDescription = "Active channel",
                                     tint = state.ringColor,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = "CHANNEL",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.7.sp
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp
                                     ),
-                                    color = Color.White.copy(alpha = 0.7f),
+                                    color = Color.White.copy(alpha = 0.62f),
                                     maxLines = 1
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = state.effectivePeerName.ifBlank { "Standby" },
+                                    text = state.effectivePeerName.ifBlank {
+                                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Standby"
+                                    },
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                     maxLines = if (isShortDeck) 1 else 2,
@@ -501,20 +523,28 @@ internal fun BroadcastProLockScreenStage(
                     }
 
                     ConsoleQuickTile(
-                        icon = if (state.isLoudspeakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.PhoneInTalk,
-                        label = if (state.isLoudspeakerEnabled) "Speaker On" else "Earpiece",
-                        active = state.isLoudspeakerEnabled,
-                        accent = Color(0xFF38BDF8),
+                        icon = when (state.audioOutputRoute) {
+                            AudioOutputRoute.BLUETOOTH -> Icons.Filled.BluetoothAudio
+                            AudioOutputRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
+                            AudioOutputRoute.EARPIECE -> Icons.Filled.PhoneInTalk
+                        },
+                        label = when (state.audioOutputRoute) {
+                            AudioOutputRoute.BLUETOOTH -> "BT · Mic"
+                            AudioOutputRoute.SPEAKER -> "Loudspeaker"
+                            AudioOutputRoute.EARPIECE -> "Phone"
+                        },
+                        active = state.audioOutputRoute != AudioOutputRoute.EARPIECE,
+                        accent = if (state.audioOutputRoute == AudioOutputRoute.BLUETOOTH) Color(0xFF3B82F6) else Color(0xFF38BDF8),
                         cardBg = studioBg,
                         cardBorder = studioBorder,
                         compactHeight = isShortDeck,
                         enabled = !state.isControlsLocked,
-                        onClick = { LivePttSessionManager.setLoudspeakerEnabled(context, !state.isLoudspeakerEnabled) },
+                        onClick = actions.onCycleAudioOutputRoute,
                         modifier = Modifier.fillMaxWidth()
                     )
                     ConsoleQuickTile(
                         icon = if (state.isPttSilentMode) Icons.AutoMirrored.Filled.VolumeOff else Icons.Filled.Hearing,
-                        label = if (state.isPttSilentMode) "Rx Muted" else "Rx Live",
+                        label = if (state.isPttSilentMode) "Quiet On" else "Audio On",
                         active = state.isPttSilentMode,
                         accent = Color(0xFFF59E0B),
                         cardBg = studioBg,
@@ -546,15 +576,15 @@ internal fun BroadcastProLockScreenStage(
                     shape = RoundedCornerShape(22.dp),
                     backgroundBrush = Brush.verticalGradient(
                         colors = listOf(
-                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.72f),
-                            state.ringColor.copy(alpha = if (isActiveAction) 0.90f else 0.45f),
+                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.78f),
+                            state.ringColor.copy(alpha = if (isActiveAction) 0.90f else 0.48f),
                             Color(0xFF0A1628).copy(alpha = 0.92f)
                         )
                     ),
                     borderBrush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isActiveAction) 0.9f else 0.45f),
-                            state.ringColor.copy(alpha = 0.75f)
+                            Color.White.copy(alpha = if (isActiveAction) 0.90f else 0.48f),
+                            state.ringColor.copy(alpha = 0.70f)
                         )
                     ),
                     borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
@@ -572,35 +602,34 @@ internal fun BroadcastProLockScreenStage(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(62.dp)
+                                .size(60.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.25f))
-                                .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                                .background(Color.Black.copy(alpha = 0.22f))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isActiveAction) Icons.Filled.GraphicEq else Icons.Filled.Mic,
                                 contentDescription = "Vertical thumb transmit paddle",
                                 tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = if (isActiveAction) "ON AIR" else "HOLD\nTO TALK",
+                            text = pttButtonLabel(state),
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.sp
+                                fontWeight = FontWeight.Bold
                             ),
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
                         if (state.isTransmitting) {
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${state.elapsedSec}s",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White.copy(alpha = 0.9f)
+                                text = "${state.elapsedSec}s / ${state.maxSec}s",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White.copy(alpha = 0.88f)
                             )
                         }
                     }
@@ -608,163 +637,26 @@ internal fun BroadcastProLockScreenStage(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
+        LockScreenAudioRouteBar(
+            state = state,
+            actions = actions,
+            glassStyle = false
+        )
+        Spacer(Modifier.height(6.dp))
+        LockScreenActionDock(
+            context = context,
+            state = state,
+            actions = actions,
+            glassStyle = false
+        )
+        Spacer(Modifier.height(6.dp))
         LockScreenControlsDrawer(
             context = context,
             state = state,
             actions = actions,
             glassStyle = false
         )
-    }
-}
-
-@Composable
-private fun ExtraLayoutTopHeaderBar(
-    badgeLabel: String,
-    pillLabel: String,
-    pillTint: Color,
-    cardBg: Color,
-    cardBorder: Color,
-    state: LockScreenStageUiState,
-    actions: LockScreenStageActions
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = cardBg,
-            border = BorderStroke(1.dp, cardBorder),
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(end = 8.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(pillTint)
-                )
-                Text(
-                    text = badgeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    letterSpacing = 0.9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = pillTint.copy(alpha = 0.22f)
-                ) {
-                    Text(
-                        text = pillLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LockScreenVoiceNoteIconButton(
-                context = androidx.compose.ui.platform.LocalContext.current,
-                state = state,
-                actions = actions,
-                shape = RoundedCornerShape(12.dp),
-                idleContainerColor = cardBg,
-                idleBorderColor = Color(0xFFFB923C).copy(alpha = 0.65f)
-            )
-            LockScreenVoiceCallIconButton(
-                state = state,
-                actions = actions,
-                shape = RoundedCornerShape(12.dp),
-                idleContainerColor = cardBg,
-                idleBorderColor = Color(0xFF34D399).copy(alpha = 0.55f)
-            )
-            LockScreenConnectPttIconButton(
-                state = state,
-                actions = actions,
-                shape = RoundedCornerShape(12.dp),
-                idleContainerColor = cardBg,
-                idleBorderColor = cardBorder
-            )
-            Surface(
-                onClick = actions.onToggleShowRecentDm,
-                shape = RoundedCornerShape(12.dp),
-                color = when {
-                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.28f)
-                    state.showRecentDm -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
-                    else -> cardBg
-                },
-                border = BorderStroke(
-                    1.dp,
-                    when {
-                        state.isControlsLocked -> Color(0xFFFBBF24).copy(alpha = 0.85f)
-                        state.showRecentDm -> Color(0xFF38BDF8).copy(alpha = 0.65f)
-                        else -> cardBorder
-                    }
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("lock_screen_toggle_recent_dm")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = when {
-                            state.isControlsLocked -> Icons.Filled.Lock
-                            state.showRecentDm -> Icons.Filled.Visibility
-                            else -> Icons.Filled.VisibilityOff
-                        },
-                        contentDescription = when {
-                            state.isControlsLocked -> "Unlock lock-screen buttons"
-                            state.showRecentDm -> "Hide recent DM on lock screen"
-                            else -> "Lock lock-screen buttons"
-                        },
-                        tint = when {
-                            state.isControlsLocked -> Color(0xFFFBBF24)
-                            state.showRecentDm -> Color(0xFF7DD3FC)
-                            else -> Color.White.copy(alpha = 0.85f)
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Surface(
-                onClick = actions.onClose,
-                enabled = !state.isControlsLocked,
-                shape = RoundedCornerShape(12.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier
-                    .size(48.dp)
-                    .alpha(if (state.isControlsLocked) 0.35f else 1f)
-                    .testTag("lock_screen_ptt_close_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close lock-screen PTT",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -782,7 +674,9 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = state.effectivePeerName.ifBlank { "Private Chat" },
+                    text = state.effectivePeerName.ifBlank {
+                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = if (activeHeaderTier != StaffTier.USER) usernameColor(activeHeaderTier) else Color.White,
                     maxLines = 1,
@@ -824,7 +718,7 @@ private fun ConsoleQuickTile(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (active) accent.copy(alpha = 0.22f) else cardBg,
         border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.72f) else cardBorder),
         modifier = modifier

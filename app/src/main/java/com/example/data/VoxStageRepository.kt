@@ -7752,6 +7752,27 @@ class VoxStageRepository(
         }.getOrDefault(emptyList())
     }
 
+    suspend fun fetchPhotoPostsByUser(
+        targetUserId: String,
+        limit: Int = 100
+    ): List<ProfilePost> {
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isBlank() || auth.currentUser == null) return emptyList()
+        return runCatching {
+            db.collection("profilePosts")
+                .whereEqualTo("authorId", cleanTarget)
+                .get()
+                .await()
+                .safeToObjects(
+                    ProfilePost::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                .filter { !it.isStory() && it.imageBase64.isNotBlank() }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .take(limit.coerceIn(1, 200))
+        }.getOrDefault(emptyList())
+    }
+
     fun observeRecentProfilePosts(): Flow<List<ProfilePost>> = flow {
         val uid = requireUserId()
         val path = "profilePosts"
@@ -9683,8 +9704,7 @@ class VoxStageRepository(
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
-                            "pttDndUserIds" to updatedDnd,
-                            "updatedAt" to FieldValue.serverTimestamp()
+                            "pttDndUserIds" to updatedDnd
                         )
                     ).await()
                 }
@@ -10141,8 +10161,7 @@ class VoxStageRepository(
             }
             db.collection("directThreads").document(thread.id).update(
                 mapOf(
-                    "pttDndUserIds" to updatedList,
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "pttDndUserIds" to updatedList
                 )
             ).await()
             Result.success(Unit)
@@ -10313,7 +10332,7 @@ class VoxStageRepository(
     /**
      * Sweeps the user's non-official DM threads and deletes messages older than 12 hours
      * (or past their custom disappearing timer) from Firestore to save server storage.
-     * Pinned messages are always protected and never deleted unless unpinned first.
+     * Pinned messages and the last 5 unread messages are always protected until unpinned / read.
      */
     suspend fun purgeExpiredDirectMessagesForThreads(
         threads: List<DirectThread>,
@@ -10334,6 +10353,7 @@ class VoxStageRepository(
                 val threadRef = db.collection("directThreads").document(thread.id)
                 val freshThreadSnap = threadRef.get().await()
                 if (!freshThreadSnap.exists()) return@runCatching
+                val freshThread = freshThreadSnap.toObject(DirectThread::class.java) ?: thread
                 val freshPinnedIds = extractPinnedMessageIdsFromSnap(freshThreadSnap)
                 val cachedPinnedIds = thread.allPinnedMessageIds()
                 val snap = threadRef
@@ -10341,10 +10361,21 @@ class VoxStageRepository(
                     .whereArrayContains("participantIds", uid)
                     .get()
                     .await()
-                val expiredRefs = snap.documents.mapNotNull { doc ->
+                val docsWithMsg = snap.documents.mapNotNull { doc ->
                     val msg = doc.toObject(DirectMessage::class.java) ?: return@mapNotNull null
+                    doc.reference to msg
+                }
+                val unreadProtectedIds = DirectMessage.computeUnreadProtectedTailIds(
+                    messages = docsWithMsg.map { it.second },
+                    thread = freshThread,
+                    currentUserId = uid,
+                    nowMs = nowMs,
+                    includeRemoteReadGrace = true
+                )
+                val expiredRefs = docsWithMsg.mapNotNull { (ref, msg) ->
                     val isPinned = freshPinnedIds.contains(msg.id) || cachedPinnedIds.contains(msg.id)
-                    if (msg.isExpired(nowMs, isPinned = isPinned)) doc.reference else null
+                    val isUnreadProtected = unreadProtectedIds.contains(msg.id)
+                    if (!isUnreadProtected && msg.isExpired(nowMs, isPinned = isPinned)) ref else null
                 }
                 if (expiredRefs.isNotEmpty()) {
                     expiredRefs.chunked(400).forEach { chunk ->

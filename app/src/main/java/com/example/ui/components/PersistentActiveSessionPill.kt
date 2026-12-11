@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -129,6 +130,7 @@ fun PersistentActiveSessionPill(
     onReturnToSession: () -> Unit,
     onToggleMute: () -> Unit,
     onEndSession: () -> Unit,
+    onToggleVideo: (() -> Unit)? = null,
     allowHoldToTransmit: Boolean = false,
     onHoldToTransmitChanged: ((Boolean) -> Unit)? = null,
     showSpeakerToggle: Boolean = false,
@@ -461,135 +463,183 @@ fun PersistentActiveSessionPill(
                         }
                     }
 
-                    // Quick PTT button on live PTT banner: opens Floating PTT button and disables Volume Down
-                    if (current.kind == ActiveSessionPillKind.PTT_LIVE &&
-                        showOpenFloatingPttButton &&
-                        onOpenFloatingPtt != null
-                    ) {
+                    if (current.kind == ActiveSessionPillKind.DM_CALL) {
+                        // Unified DM video/audio controls: Video toggle, Mic + Mute, and End (ends both video & audio)
+                        if (onToggleVideo != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(40.dp)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onToggleVideo)
+                                    .testTag("persistent_pill_video_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (current.isVideoActive) SnapBlue
+                                            else Color.White.copy(alpha = 0.14f)
+                                        )
+                                ) {
+                                    Icon(
+                                        imageVector = if (current.isVideoActive) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                        contentDescription = if (current.isVideoActive) "End my video" else "Turn on video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Mic icon + Mute button (mutes/unmutes mic)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenFloatingPtt)
+                                .clickable(onClick = onToggleMute)
                                 .padding(horizontal = 2.dp)
-                                .testTag("persistent_pill_open_floating_ptt_button")
+                                .testTag("persistent_pill_mute_button")
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (isFloatingPttOpen) SnapBlue else VoiceCyan.copy(alpha = 0.22f),
+                                color = if (current.isMuted) ModAmber.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (isFloatingPttOpen) Color.White.copy(alpha = 0.55f) else VoiceCyan.copy(alpha = 0.72f)
+                                    color = if (current.isMuted) ModAmber.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.28f)
                                 )
                             ) {
-                                Text(
-                                    text = "PTT",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    ),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (current.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                        contentDescription = if (current.isMuted) "Unmute microphone" else "Mute microphone",
+                                        tint = if (current.isMuted) ModAmber else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (current.isMuted) "Muted" else "Mute",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = if (current.isMuted) ModAmber else Color.White,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Quick Add User to PTT Session or Voice Call (+ icon)
-                    if ((current.kind == ActiveSessionPillKind.PTT_LIVE || current.kind == ActiveSessionPillKind.DM_CALL) &&
-                        onAddUser != null
-                    ) {
+                        // End button (ends both video and audio)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(34.dp)
                                 .height(48.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onAddUser)
-                                .testTag("persistent_pill_add_user_button")
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onEndSession)
+                                .padding(horizontal = 2.dp)
+                                .testTag("persistent_pill_end_button")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = LiveCoral
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CallEnd,
+                                        contentDescription = if (current.isVideoActive) "End video and audio" else "End call",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "End",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Quick PTT button on live PTT banner: opens Floating PTT button and disables Volume Down
+                        if (current.kind == ActiveSessionPillKind.PTT_LIVE &&
+                            showOpenFloatingPttButton &&
+                            onOpenFloatingPtt != null
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(SafetyEmerald.copy(alpha = 0.24f))
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onOpenFloatingPtt)
+                                    .padding(horizontal = 2.dp)
+                                    .testTag("persistent_pill_open_floating_ptt_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = if (current.kind == ActiveSessionPillKind.DM_CALL) {
-                                        "Add person to call"
-                                    } else {
-                                        "Add user to PTT session"
-                                    },
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isFloatingPttOpen) SnapBlue else VoiceCyan.copy(alpha = 0.22f),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isFloatingPttOpen) Color.White.copy(alpha = 0.55f) else VoiceCyan.copy(alpha = 0.72f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "PTT",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Speaker button:
-                    // - On DM_CALL: tap toggles call mute (and notifies others); long-press switches audio route (Speaker/Earpiece/Bluetooth)
-                    // - On PTT_LIVE: tap switches audio route
-                    if (showSpeakerToggle) {
-                        if (current.kind == ActiveSessionPillKind.DM_CALL && onToggleSpeakerMute != null) {
-                            val speakerContext = LocalContext.current
-                            val currentRoute by AudioOutputRouteManager.currentRoute.collectAsStateWithLifecycle()
-                            LaunchedEffect(Unit) {
-                                AudioOutputRouteManager.ensureInitialized(speakerContext)
-                                AudioOutputRouteManager.refreshAvailableDevices(speakerContext)
-                            }
-                            val speakerIcon = when {
-                                isSpeakerMuted -> Icons.AutoMirrored.Rounded.VolumeOff
-                                currentRoute == AudioOutputRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-                                currentRoute == AudioOutputRoute.EARPIECE -> Icons.Rounded.PhoneInTalk
-                                else -> Icons.AutoMirrored.Rounded.VolumeUp
-                            }
-                            val speakerBg = when {
-                                isSpeakerMuted -> ModAmber.copy(alpha = 0.30f)
-                                currentRoute == AudioOutputRoute.BLUETOOTH -> SnapBlue
-                                currentRoute == AudioOutputRoute.SPEAKER -> SafetyEmerald
-                                else -> Color.White.copy(alpha = 0.22f)
-                            }
-                            val speakerTint = if (isSpeakerMuted) ModAmber else Color.White
+                        // Quick Add User to PTT Session (+ icon)
+                        if (current.kind == ActiveSessionPillKind.PTT_LIVE && onAddUser != null) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .width(34.dp)
                                     .height(48.dp)
                                     .clip(CircleShape)
-                                    .combinedClickable(
-                                        onClick = { onToggleSpeakerMute() },
-                                        onLongClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            val switched = AudioOutputRouteManager.cycleRoute(speakerContext)
-                                            onCycleAudioRoute?.invoke(switched.label)
-                                        }
-                                    )
-                                    .testTag("persistent_pill_speaker_button")
+                                    .clickable(onClick = onAddUser)
+                                    .testTag("persistent_pill_add_user_button")
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(speakerBg)
+                                        .background(SafetyEmerald.copy(alpha = 0.24f))
                                 ) {
                                     Icon(
-                                        imageVector = speakerIcon,
-                                        contentDescription = if (isSpeakerMuted) {
-                                            "Call muted. Tap to unmute, hold to switch audio output"
-                                        } else {
-                                            "Speaker on (${currentRoute.label}). Tap to mute call, hold to switch audio output"
-                                        },
-                                        tint = speakerTint,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add user to PTT session",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
-                        } else {
+                        }
+
+                        // Speaker button on PTT_LIVE
+                        if (showSpeakerToggle) {
                             AudioOutputSwitcherButton(
                                 testTag = "persistent_pill_speaker_button",
                                 isAudioSessionActive = true,
@@ -599,70 +649,70 @@ fun PersistentActiveSessionPill(
                                 iconSize = 16.dp
                             )
                         }
-                    }
 
-                    // Quick Mute / Unmute button (48dp touch height)
-                    val muteIcon = if (current.isMicControl) {
-                        if (current.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic
-                    } else {
-                        if (current.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeMute
-                    }
-                    val muteContentDesc = if (current.isMicControl) {
-                        if (current.isMuted) "Unmute microphone" else "Mute microphone"
-                    } else {
-                        if (current.isMuted) "Unmute audio" else "Mute audio (receive voice-to-text only)"
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onToggleMute)
-                            .testTag("persistent_pill_mute_button")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (current.isMuted) ModAmber.copy(alpha = 0.28f)
-                                    else Color.White.copy(alpha = 0.14f)
-                                )
-                        ) {
-                            Icon(
-                                imageVector = muteIcon,
-                                contentDescription = muteContentDesc,
-                                tint = if (current.isMuted) ModAmber else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        // Quick Mute / Unmute button (48dp touch height)
+                        val muteIcon = if (current.isMicControl) {
+                            if (current.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic
+                        } else {
+                            if (current.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeMute
                         }
-                    }
-
-                    // Quick End / Leave Session button (48dp touch height)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onEndSession)
-                            .testTag("persistent_pill_end_button")
-                    ) {
+                        val muteContentDesc = if (current.isMicControl) {
+                            if (current.isMuted) "Unmute microphone" else "Mute microphone"
+                        } else {
+                            if (current.isMuted) "Unmute audio" else "Mute audio (receive voice-to-text only)"
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(30.dp)
+                                .width(36.dp)
+                                .height(48.dp)
                                 .clip(CircleShape)
-                                .background(LiveCoral)
+                                .clickable(onClick = onToggleMute)
+                                .testTag("persistent_pill_mute_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CallEnd,
-                                contentDescription = "End active session",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (current.isMuted) ModAmber.copy(alpha = 0.28f)
+                                        else Color.White.copy(alpha = 0.14f)
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = muteIcon,
+                                    contentDescription = muteContentDesc,
+                                    tint = if (current.isMuted) ModAmber else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        // Quick End / Leave Session button (48dp touch height)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onEndSession)
+                                .testTag("persistent_pill_end_button")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveCoral)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CallEnd,
+                                    contentDescription = "End active session",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
