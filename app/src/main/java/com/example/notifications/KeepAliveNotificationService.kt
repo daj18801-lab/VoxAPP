@@ -20,7 +20,6 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.VoxStageApplication
@@ -39,20 +38,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * Lightweight, Google Play-compliant `remoteMessaging` foreground service that prevents Android's
- * Cached App Freezer, App Standby, and Doze from suspending VOX's real-time Firestore message
- * listeners after ~10 minutes in the background.
- *
- * - Runs in foreground with a silent `IMPORTANCE_MIN` channel so Android never freezes the process
- *   or drops network sockets while the user is signed in and "Keep App Awake" is enabled.
- * - Holds a bounded, periodically renewed [PowerManager.PARTIAL_WAKE_LOCK] + [WifiManager.WifiLock].
- * - Runs a 60-second server-first heartbeat (`Source.SERVER`) and periodic background listener
- *   rebind every 8 minutes so carrier / Wi-Fi NAT idle timeouts (5-10 min) never silently drop DMs.
- * - Watches network transitions via [ConnectivityManager.NetworkCallback] and immediately reconnects
- *   Firestore + checks for missed unread messages whenever connectivity recovers.
- * - Stops cleanly if the user signs out, disables Keep App Awake, or swipes VOX away from Recents.
- */
 class KeepAliveNotificationService : Service() {
 
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -73,7 +58,7 @@ class KeepAliveNotificationService : Service() {
         ensureKeepAliveChannel(this)
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_NEW_TASK
         }
@@ -112,13 +97,23 @@ class KeepAliveNotificationService : Service() {
     }
 
     private fun enterForegroundCompat(notification: android.app.Notification): Boolean {
-        return runCatching {
-            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
-            } else {
-                0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val remoteMessagingOk = runCatching {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+                )
+                true
+            }.getOrElse { err ->
+                Log.w(TAG, "REMOTE_MESSAGING startForeground failed; trying type 0", err)
+                false
             }
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
+            if (remoteMessagingOk) return true
+        }
+        return runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
             true
         }.onFailure { err ->
             Log.w(TAG, "Unable to enter foreground for KeepAliveNotificationService", err)
@@ -128,8 +123,6 @@ class KeepAliveNotificationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         serviceStartPendingUntilElapsedMs = 0L
         return try {
-            // Always satisfy Android's foreground service contract immediately before checking actions
-            // so startForegroundService() can never throw ForegroundServiceDidNotStartInTimeException.
             val notification = runCatching { buildKeepAliveNotification() }
                 .onFailure { err ->
                     Log.w(TAG, "Unable to build KeepAliveNotificationService notification", err)
@@ -138,14 +131,13 @@ class KeepAliveNotificationService : Service() {
             val enteredForeground = notification != null && enterForegroundCompat(notification)
             if (!enteredForeground) {
                 shutdownAndStop()
-                // Keep in-process fallback loops active if the OS refused foreground promotion.
                 startFallbackProcessLoops(applicationContext)
                 return START_NOT_STICKY
             }
 
             val action = intent?.action
             if (action == ACTION_PAUSE_KEEP_AWAKE) {
-                DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false)
+                runCatching { DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false) }
                 shutdownAndStop()
                 return START_NOT_STICKY
             }
@@ -155,13 +147,12 @@ class KeepAliveNotificationService : Service() {
             }
 
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(this)
+            val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(this) }.getOrDefault(true)
             if (uid.isNullOrBlank() || !keepAwakeOn) {
                 shutdownAndStop()
                 return START_NOT_STICKY
             }
 
-            // Foreground service now owns all keep-awake locks and loops; tear down any fallback in-process loop.
             stopFallbackProcessLoopsOnly(applicationContext)
             isServiceForegroundActive = true
             isRunning = true
@@ -241,7 +232,8 @@ class KeepAliveNotificationService : Service() {
                 delay(WAKE_LOCK_RENEW_INTERVAL_MS)
                 try {
                     val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                    if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext)) {
+                    val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                    if (!signedIn || !keepAwakeOn) {
                         shutdownAndStop()
                         break
                     }
@@ -263,7 +255,8 @@ class KeepAliveNotificationService : Service() {
                 delay(HEARTBEAT_INTERVAL_MS)
                 try {
                     val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                    if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext)) {
+                    val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                    if (!signedIn || !keepAwakeOn) {
                         shutdownAndStop()
                         break
                     }
@@ -413,10 +406,10 @@ class KeepAliveNotificationService : Service() {
         private const val TAG = "KeepAliveNotifService"
         private const val CHANNEL_ID = "vox_keep_alive_connection_v1"
         private const val NOTIFICATION_ID = 9301
-        private const val WAKE_LOCK_TIMEOUT_MS = 20L * 60L * 1000L // 20 min bounded timeout
-        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 10L * 60L * 1000L // Renew every 10 min
-        private const val HEARTBEAT_INTERVAL_MS = 60L * 1000L // Server-first check every 60s
-        private const val BACKGROUND_REBIND_INTERVAL_MS = 8L * 60L * 1000L // Refresh stream before 10m NAT timeout
+        private const val WAKE_LOCK_TIMEOUT_MS = 20L * 60L * 1000L
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 10L * 60L * 1000L
+        private const val HEARTBEAT_INTERVAL_MS = 60L * 1000L
+        private const val BACKGROUND_REBIND_INTERVAL_MS = 8L * 60L * 1000L
 
         const val ACTION_START = "com.example.notifications.ACTION_KEEP_ALIVE_START"
         const val ACTION_STOP = "com.example.notifications.ACTION_KEEP_ALIVE_STOP"
@@ -476,18 +469,12 @@ class KeepAliveNotificationService : Service() {
 
         private val syncInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        /**
-         * Starts or keeps running the `remoteMessaging` foreground service whenever the user is
-         * signed in and "Keep App Awake" is enabled, so Android never freezes VOX after ~10 minutes
-         * in the background. Falls back safely to in-process keep-awake + WorkManager if invoked
-         * from a restricted background context on Android 12+.
-         */
         fun syncWithPrefs(context: Context) {
             if (!syncInProgress.compareAndSet(false, true)) return
             try {
                 val appContext = context.applicationContext
                 val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-                val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)
+                val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext) }.getOrDefault(true)
                 if (uid.isNullOrBlank() || !keepAwakeOn) {
                     stop(appContext)
                     return
@@ -510,18 +497,12 @@ class KeepAliveNotificationService : Service() {
                     return
                 }
 
-                val isInForeground = VoxStageNotificationState.isAppInForeground
-                val canStartService = isInForeground
-
-                if (canStartService) {
+                if (VoxStageNotificationState.isAppInForeground) {
                     serviceStartPendingUntilElapsedMs = nowElapsed + 3_000L
                     val started = runCatching {
                         val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
                             action = ACTION_START
                         }
-                        // Always use regular startService() while foregrounded so onStartCommand()
-                        // can promote to foreground without risking ForegroundServiceDidNotStartInTimeException
-                        // if Android 12-16 or an OEM refuses FGS promotion.
                         appContext.startService(intent)
                         true
                     }.onFailure { err ->
@@ -534,8 +515,6 @@ class KeepAliveNotificationService : Service() {
                     }
                 }
 
-                // Fallback while backgrounded or restricted: keep in-process loops + WorkManager active
-                // until the app next enters foreground and promotes KeepAliveNotificationService.
                 startFallbackProcessLoops(appContext)
             } catch (t: Throwable) {
                 Log.w(TAG, "KeepAliveNotificationService syncWithPrefs handled safely", t)
@@ -546,7 +525,8 @@ class KeepAliveNotificationService : Service() {
 
         private fun startFallbackProcessLoops(appContext: Context) {
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            if (uid.isNullOrBlank() || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)) return
+            val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext) }.getOrDefault(false)
+            if (uid.isNullOrBlank() || !keepAwakeOn) return
             if (!isRunning) {
                 isRunning = true
             }
@@ -643,7 +623,8 @@ class KeepAliveNotificationService : Service() {
                     delay(WAKE_LOCK_RENEW_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                        if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)) {
+                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                        if (!signedIn || !keepAwakeOn) {
                             stop(appContext)
                             break
                         }
@@ -665,7 +646,8 @@ class KeepAliveNotificationService : Service() {
                     delay(HEARTBEAT_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                        if (!signedIn || !DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext)) {
+                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                        if (!signedIn || !keepAwakeOn) {
                             stop(appContext)
                             break
                         }
