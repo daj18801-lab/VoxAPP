@@ -3551,6 +3551,7 @@ class DirectMessageNotificationMonitor(
     private val seenFollowerIds = mutableSetOf<String>()
     private val seenVideoBroadcastersByThreadId = mutableMapOf<String, Set<String>>()
     private val seenPttEnabledByThreadId = mutableMapOf<String, Set<String>>()
+    private val seenActivePttParticipantsByThreadId = mutableMapOf<String, Set<String>>()
     private val lastOnlineSeenAtMs = mutableMapOf<String, Long>()
     private val latestDirectoryEntries = mutableMapOf<String, DirectoryEntry>()
     private val seenPostLikesByPostId = mutableMapOf<String, Set<String>>()
@@ -3635,6 +3636,7 @@ class DirectMessageNotificationMonitor(
         seenFollowerIds.clear()
         seenVideoBroadcastersByThreadId.clear()
         seenPttEnabledByThreadId.clear()
+        seenActivePttParticipantsByThreadId.clear()
         lastOnlineSeenAtMs.clear()
         latestDirectoryEntries.clear()
         seenPostLikesByPostId.clear()
@@ -3644,6 +3646,7 @@ class DirectMessageNotificationMonitor(
         seenReelCommentCountByReelId.clear()
 
         if (uid.isNullOrBlank()) {
+            LivePttSessionManager.loadAlwaysPttThreadsForUser(appContext, "")
             DirectMessageNotificationHelper.cancelAllNotifications(appContext)
             DirectMessageNotificationHelper.clearRecentDm(appContext)
             DirectMessageNotificationHelper.clearInMemoryBellState()
@@ -3651,7 +3654,8 @@ class DirectMessageNotificationMonitor(
             return
         }
 
-        // Load persisted in-app bell notification history & unread count for the signed-in user
+        // Load persisted Always PTT threads & bell notification history for the signed-in user
+        LivePttSessionManager.loadAlwaysPttThreadsForUser(appContext, uid)
         DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
 
         // Schedule resilient periodic background sync in case OS freezes the app process
@@ -3708,6 +3712,30 @@ class DirectMessageNotificationMonitor(
                                 ?: return@forEach
                             seenVideoBroadcastersByThreadId[thread.id] = thread.videoBroadcasterIds.toSet()
                             seenPttEnabledByThreadId[thread.id] = thread.pttEnabledUserIds.toSet()
+                            val activePttParticipants = (thread.pttEnabledUserIds + thread.pttListenOnlyUserIds)
+                                .filter { it.isNotBlank() }
+                                .toSet()
+                            seenActivePttParticipantsByThreadId[thread.id] = activePttParticipants
+                            if (activePttParticipants.none { it != uid }) {
+                                LivePttSessionManager.clearUserEndedPttSession(thread.id)
+                            }
+                            if (wasBaselineSeeded && !thread.isPttEnabledFor(uid)) {
+                                val peerPttUid = thread.pttEnabledUserIds
+                                    .firstOrNull { it.isNotBlank() && it != uid }
+                                val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+                                val isFreshPtt = threadUpdatedMs > 0L && (nowMs - threadUpdatedMs) <= RECENT_ARRIVAL_WINDOW_MS
+                                if (!peerPttUid.isNullOrBlank() &&
+                                    isFreshPtt &&
+                                    !LivePttSessionManager.isCurrentPttSessionEndedByUser(thread.id)
+                                ) {
+                                    LivePttSessionManager.autoConnectAlwaysPttFromBackground(
+                                        context = appContext,
+                                        thread = thread,
+                                        currentUserId = uid,
+                                        triggerPeerUid = peerPttUid
+                                    )
+                                }
+                            }
                             if (thread.isIncomingVoiceCallRingingFor(uid)) {
                                 DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
                                     context = appContext,
@@ -3857,6 +3885,7 @@ class DirectMessageNotificationMonitor(
                             val removedId = change.document.id
                             seenVideoBroadcastersByThreadId.remove(removedId)
                             seenPttEnabledByThreadId.remove(removedId)
+                            seenActivePttParticipantsByThreadId.remove(removedId)
                             DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, removedId)
                             DirectMessageNotificationHelper.cancelIncomingVideoCall(appContext, removedId)
                             DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, removedId)
@@ -3909,19 +3938,60 @@ class DirectMessageNotificationMonitor(
                                 DirectMessageNotificationHelper.cancelIncomingVideoCall(appContext, thread.id)
                             }
 
-                            // 3. Incoming Live PTT activation notification
+                            // 3. Incoming Live PTT activation (Always PTT auto-connect + OS notification)
+                            //    & background/lockscreen solo auto-end when the last peer leaves
                             val prevPttUsers = seenPttEnabledByThreadId[thread.id] ?: emptySet()
                             val currPttUsers = thread.pttEnabledUserIds.toSet()
                             seenPttEnabledByThreadId[thread.id] = currPttUsers
+                            val prevActivePttUsers = seenActivePttParticipantsByThreadId[thread.id] ?: prevPttUsers
+                            val currActivePttUsers = (thread.pttEnabledUserIds + thread.pttListenOnlyUserIds)
+                                .filter { it.isNotBlank() }
+                                .toSet()
+                            seenActivePttParticipantsByThreadId[thread.id] = currActivePttUsers
+                            val prevOtherActivePtt = prevActivePttUsers.filter { it.isNotBlank() && it != uid }
+                            val currOtherActivePtt = currActivePttUsers.filter { it.isNotBlank() && it != uid }
+
+                            if (currOtherActivePtt.isEmpty()) {
+                                LivePttSessionManager.clearUserEndedPttSession(thread.id)
+                                val localUserStillOnPtt = thread.isPttEnabledFor(uid) ||
+                                    thread.isPttListenOnlyEnabledFor(uid) ||
+                                    LivePttSessionManager.isThreadActiveOrConnected(thread.id)
+                                if (prevOtherActivePtt.isNotEmpty() &&
+                                    localUserStillOnPtt &&
+                                    thread.id !in LivePttSessionManager.pendingDisablePttThreadIds.value
+                                ) {
+                                    LivePttSessionManager.endPttSessionAndDisableInThread(
+                                        context = appContext,
+                                        threadId = thread.id,
+                                        disconnectAllDmThreads = false,
+                                        notifyDmUsers = false,
+                                        markAsUserEnded = false
+                                    )
+                                }
+                            }
+
                             val newPeerPttUsers = (currPttUsers - prevPttUsers)
                                 .filter { it.isNotBlank() && it != uid }
                             if (newPeerPttUsers.isNotEmpty() && !thread.isPttEnabledFor(uid)) {
-                                DirectMessageNotificationHelper.notifyIncomingLivePttIfNew(
-                                    context = appContext,
-                                    thread = thread,
-                                    currentUserId = uid,
-                                    peerUid = newPeerPttUsers.first()
-                                )
+                                if (!LivePttSessionManager.isCurrentPttSessionEndedByUser(thread.id)) {
+                                    val triggerPeerUid = newPeerPttUsers.first()
+                                    val autoConnected = LivePttSessionManager.autoConnectAlwaysPttFromBackground(
+                                        context = appContext,
+                                        thread = thread,
+                                        currentUserId = uid,
+                                        triggerPeerUid = triggerPeerUid
+                                    )
+                                    if (autoConnected) {
+                                        DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, thread.id)
+                                    } else {
+                                        DirectMessageNotificationHelper.notifyIncomingLivePttIfNew(
+                                            context = appContext,
+                                            thread = thread,
+                                            currentUserId = uid,
+                                            peerUid = triggerPeerUid
+                                        )
+                                    }
+                                }
                             } else if (currPttUsers.none { it.isNotBlank() && it != uid } || thread.isPttEnabledFor(uid)) {
                                 DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, thread.id)
                             }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -224,6 +225,9 @@ fun UserListLongPressMenuDialog(
     openReportCount: Int = 0,
     onViewReport: (() -> Unit)? = null,
     onSendWarning: (() -> Unit)? = null,
+    onRemoveFromGroup: (() -> Unit)? = null,
+    removeFromGroupLabel: String = "Remove User",
+    removeFromGroupSubtitle: String = "Remove this user from the group DM",
     onMuteToggle: ((Boolean) -> Unit)? = null,
     onBounce: (() -> Unit)? = null,
     onBan: (() -> Unit)? = null,
@@ -281,6 +285,22 @@ fun UserListLongPressMenuDialog(
                     onClick = {
                         if (!showFullStaffControls) onDismiss()
                         onSendWarning()
+                    }
+                )
+            )
+        }
+        if (onRemoveFromGroup != null) {
+            add(
+                AdminControlActionItem(
+                    label = removeFromGroupLabel,
+                    subtitle = removeFromGroupSubtitle,
+                    icon = Icons.Rounded.PersonRemove,
+                    tint = LiveCoral,
+                    isDestructive = true,
+                    testTag = "user_list_popup_remove_user",
+                    onClick = {
+                        onRemoveFromGroup()
+                        onDismiss()
                     }
                 )
             )

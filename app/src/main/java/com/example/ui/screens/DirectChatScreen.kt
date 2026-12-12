@@ -3608,18 +3608,21 @@ private fun DmChatPttSyncEffects(
         }
     }
 
+    val isVolumeDownPttEnabledForWarmup by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
     LaunchedEffect(
         thread?.id,
         isUserOptedInPttHere,
         isVttOnlyPttMode,
         isMyPttVttOn,
-        isInCall
+        isInCall,
+        isVolumeDownPttEnabledForWarmup
     ) {
         if (thread != null &&
             !isInCall &&
             !LivePttSessionManager.isAppInBackground.value &&
             !LivePttSessionManager.hasActiveLivePttSession(excludeThreadId = thread.id) &&
-            (isVttOnlyPttMode ||
+            (isVolumeDownPttEnabledForWarmup ||
+                isVttOnlyPttMode ||
                 isMyPttVttOn ||
                 isUserOptedInPttHere ||
                 LivePttSessionManager.volumeDownVttTargetThreadId.value == thread.id)
@@ -3845,6 +3848,21 @@ private fun DmChatModalsPartOne(
         val canBounceInGroup = (canUseGroupAdminOrStaffWrite || canUseGroupSupportMod) && targetAllowedForGroupMod
         val canBanInGroup = canUseGroupAdminOrStaffWrite && targetAllowedForGroupMod
         val canMakeRoomAdminInGroup = canUseGroupAdminOrStaffWrite && targetAllowedForGroupMod && !lpMember.staffTier.isStaff()
+        val targetRealTier = targetDirEntry?.tierEnum()?.takeIf { it != StaffTier.USER }
+            ?: lpMember.staffTier
+        val canRemoveFromGroup = isGroup && thread.canRemoveMember(
+            actorUid = viewModel.currentUserId,
+            targetUid = targetUid,
+            actorTier = myStaffTier,
+            targetTier = targetRealTier
+        )
+        val removeFromGroupSubtitle = when {
+            myStaffTier == StaffTier.ADMIN -> "Admin: remove user from this group DM"
+            myStaffTier == StaffTier.SUPPORT -> "Staff: remove user from this group DM"
+            isGroupAdmin -> "Group Admin: remove user from this group DM"
+            thread.wasInvitedBy(targetUid, viewModel.currentUserId) -> "Remove user you invited to this DM"
+            else -> "Remove this user from the group DM"
+        }
         val targetIsBlockedByMe = userProfile.blockedUserIds.contains(targetUid) ||
             (!isGroup && thread.isBlockedBy(viewModel.currentUserId))
         val roleSubtitle = when {
@@ -3854,6 +3872,7 @@ private fun DmChatModalsPartOne(
             lpMember.isSupervisor -> if (thread.isCompanyThread()) "Supervisor" else "Room Admin"
             lpMember.isSupport -> "Group Support"
             isVoxOfficial -> "Mass DM Recipient"
+            isGroup && thread.wasInvitedBy(targetUid, viewModel.currentUserId) -> "Group Member · Invited by you"
             isGroup -> "Group Member"
             else -> "Private DM"
         }
@@ -3899,7 +3918,11 @@ private fun DmChatModalsPartOne(
             },
             isTargetMuted = lpMember.isMuted,
             isTargetRoomAdmin = lpMember.isSupervisor,
-            modSectionTitle = "Admin, Staff & Room Admin Controls",
+            modSectionTitle = if (isAppStaff || isGroupAdmin || isGroupSupport || isGroupSupervisor) {
+                "Admin, Staff & Room Admin Controls"
+            } else {
+                "Group DM Controls"
+            },
             banActionLabel = "Ban from Group",
             makeRoomAdminLabel = "Make Room Admin",
             removeRoomAdminLabel = "Remove Room Admin",
@@ -3910,6 +3933,18 @@ private fun DmChatModalsPartOne(
             onSendWarning = if (isAppStaff) {
                 { onSetWarningTarget(targetUid to lpMember.displayName) }
             } else null,
+            onRemoveFromGroup = if (canRemoveFromGroup) {
+                {
+                    viewModel.removeGroupMember(
+                        targetUserId = targetUid,
+                        targetName = lpMember.displayName,
+                        actorName = myEffectiveName,
+                        actorTier = myStaffTier
+                    )
+                }
+            } else null,
+            removeFromGroupLabel = "Remove User",
+            removeFromGroupSubtitle = removeFromGroupSubtitle,
             onMuteToggle = if (canMuteInGroup) {
                 { mute ->
                     viewModel.setGroupMemberMuted(targetUid, lpMember.displayName, mute)

@@ -1,9 +1,12 @@
 package com.example
 
 import android.content.Context
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.DirectChatFastCache
 import com.example.data.DirectThread
+import com.example.media.FastSpeechCaptureHelper
 import com.example.media.LivePttSessionManager
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
@@ -136,5 +139,38 @@ class BellAdminAndVolumeVttTest {
         assertTrue(LivePttSessionManager.handleHardwarePttKey(context, true))
         assertTrue(LivePttSessionManager.handleHardwarePttKey(context, false))
         assertEquals(listOf(true, false), events)
+    }
+
+    @Test
+    fun fastSpeechCaptureHelper_buildsLowLatencyIntentAndHandlesFallbacks() {
+        FastSpeechCaptureHelper.resetCachedCapabilitiesForTest()
+
+        val intent = FastSpeechCaptureHelper.buildFastSpeechIntent(
+            context = context,
+            useOnDevice = true
+        )
+        assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, intent.action)
+        assertTrue(intent.getBooleanExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
+        assertEquals(1, intent.getIntExtra(RecognizerIntent.EXTRA_MAX_RESULTS, -1))
+        assertTrue(intent.getBooleanExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
+        assertEquals(350L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, -1L))
+        assertEquals(950L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, -1L))
+        assertEquals(700L, intent.getLongExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, -1L))
+
+        assertTrue(FastSpeechCaptureHelper.matchesLocaleList("en-US", listOf("en-US", "es-ES")))
+        assertTrue(FastSpeechCaptureHelper.matchesLocaleList("en_US", listOf("en-gb")))
+        assertFalse(FastSpeechCaptureHelper.matchesLocaleList("en-US", listOf("fr-FR", "de-DE")))
+
+        assertTrue(FastSpeechCaptureHelper.isPipeFailureError(SpeechRecognizer.ERROR_AUDIO, pipeHadVoiceEnergy = false))
+        assertTrue(FastSpeechCaptureHelper.isPipeFailureError(SpeechRecognizer.ERROR_NO_MATCH, pipeHadVoiceEnergy = true))
+        assertFalse(FastSpeechCaptureHelper.isPipeFailureError(SpeechRecognizer.ERROR_NO_MATCH, pipeHadVoiceEnergy = false))
+
+        FastSpeechCaptureHelper.markAudioSourcePipeUnsupported()
+        assertFalse(FastSpeechCaptureHelper.canUseInstantAudioPipe(isVttOnly = true, useBluetoothMic = false))
+
+        FastSpeechCaptureHelper.markOnDeviceUnsupported()
+        assertFalse(FastSpeechCaptureHelper.shouldPreferOnDevice(context))
+
+        FastSpeechCaptureHelper.resetCachedCapabilitiesForTest()
     }
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -664,76 +665,79 @@ internal fun LazyListScope.discoverPostsTabItems(
     derived: DiscoverUsersDerived
 ) {
     item(key = "discover_posts_filters") {
+        val vox = VoxTheme.colors
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RectangleShape,
+            color = vox.cardSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("discover_posts_filters_bar")
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "Browse Posts",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${derived.filteredPosts.size} ${if (derived.filteredPosts.size == 1) "post" else "posts"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Browse Posts",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${derived.filteredPosts.size} ${if (derived.filteredPosts.size == 1) "post" else "posts"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DiscoverChatStylePill(
+                            label = "All",
+                            selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == null,
+                            onClick = {
+                                uiState.postsFriendsOnly = false
+                                uiState.postsSexFilter = null
+                            },
+                            modifier = Modifier.testTag("discover_posts_filter_all")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Friends",
+                            selected = uiState.postsFriendsOnly && uiState.postsSexFilter == null,
+                            onClick = {
+                                uiState.postsFriendsOnly = true
+                                uiState.postsSexFilter = null
+                            },
+                            modifier = Modifier.testTag("discover_posts_filter_friends")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Male",
+                            selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.MALE,
+                            onClick = {
+                                uiState.postsFriendsOnly = false
+                                uiState.postsSexFilter = UserSex.MALE
+                            },
+                            modifier = Modifier.testTag("discover_posts_filter_male")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Female",
+                            selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.FEMALE,
+                            onClick = {
+                                uiState.postsFriendsOnly = false
+                                uiState.postsSexFilter = UserSex.FEMALE
+                            },
+                            modifier = Modifier.testTag("discover_posts_filter_female")
+                        )
+                    }
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DiscoverChatStylePill(
-                        label = "All",
-                        selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == null,
-                        onClick = {
-                            uiState.postsFriendsOnly = false
-                            uiState.postsSexFilter = null
-                        },
-                        modifier = Modifier.testTag("discover_posts_filter_all")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Friends",
-                        selected = uiState.postsFriendsOnly && uiState.postsSexFilter == null,
-                        onClick = {
-                            uiState.postsFriendsOnly = true
-                            uiState.postsSexFilter = null
-                        },
-                        modifier = Modifier.testTag("discover_posts_filter_friends")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Male",
-                        selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.MALE,
-                        onClick = {
-                            uiState.postsFriendsOnly = false
-                            uiState.postsSexFilter = UserSex.MALE
-                        },
-                        modifier = Modifier.testTag("discover_posts_filter_male")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Female",
-                        selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.FEMALE,
-                        onClick = {
-                            uiState.postsFriendsOnly = false
-                            uiState.postsSexFilter = UserSex.FEMALE
-                        },
-                        modifier = Modifier.testTag("discover_posts_filter_female")
-                    )
-                }
+                HorizontalDivider(color = vox.cardBorder)
             }
         }
     }
@@ -757,7 +761,8 @@ internal fun LazyListScope.discoverPostsTabItems(
                 Text(
                     text = postsState.message,
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                 )
             }
         }
@@ -765,32 +770,37 @@ internal fun LazyListScope.discoverPostsTabItems(
         is UiState.Success -> {
             if (derived.filteredPosts.isEmpty()) {
                 item(key = "discover_posts_empty") {
+                    val vox = VoxTheme.colors
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RectangleShape,
+                        color = vox.cardSurface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DynamicFeed,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Text(
-                                text = "No matching posts yet",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = "Try clearing your Friends/Male/Female filters, or visit your Profile tab to share a new post!",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DynamicFeed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "No matching posts yet",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Try clearing your Friends/Male/Female filters, or visit your Profile tab to share a new post!",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            HorizontalDivider(color = vox.cardBorder)
                         }
                     }
                 }
@@ -808,6 +818,7 @@ internal fun LazyListScope.discoverPostsTabItems(
                         post = post,
                         currentUserId = data.currentUserId,
                         canDelete = post.authorId == data.currentUserId || data.staffCapabilities.isStaff,
+                        edgeToEdge = true,
                         latestAuthorPhotoBase64 = derived.directoryByUid[post.authorId]?.photoBase64,
                         isUnlocked = unlocked,
                         viewerIsAdultVerified = data.viewerIsAdultVerified,

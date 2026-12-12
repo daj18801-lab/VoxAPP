@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,15 +36,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Publish
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +94,7 @@ import com.example.data.Reel
 import com.example.data.ReelEditOptions
 import com.example.media.PreparedReelVideo
 import com.example.media.ReelVideoHelper
+import com.example.ui.theme.LiveCoral
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -319,13 +324,21 @@ fun CreateReelChooserDialog(
     onRecordReel: () -> Unit,
     onUploadVideoReel: () -> Unit,
     onCreatePhotoReel: () -> Unit,
-    onOpenUpgrade: () -> Unit
+    onOpenUpgrade: () -> Unit,
+    onOpenNewPost: (() -> Unit)? = null,
+    onOpenNewStory: (() -> Unit)? = null
 ) {
     val limitReached = postedTodayCount >= dailyLimit
     Dialog(
         onDismissRequest = { if (!isPreparingMedia) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isPreparingMedia
+        )
     ) {
+        BackHandler(enabled = !isPreparingMedia) {
+            onDismiss()
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -352,12 +365,64 @@ fun CreateReelChooserDialog(
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (onOpenNewPost != null || onOpenNewStory != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("create_hub_top_switcher")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CreateHubTopTabButton(
+                                    icon = Icons.Rounded.EditNote,
+                                    label = "Post",
+                                    selected = false,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    enabled = !isPreparingMedia && onOpenNewPost != null,
+                                    onClick = { onOpenNewPost?.invoke() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("create_hub_tab_post")
+                                )
+                                CreateHubTopTabButton(
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    label = "Story",
+                                    selected = false,
+                                    accentColor = LiveCoral,
+                                    enabled = !isPreparingMedia && onOpenNewStory != null,
+                                    onClick = { onOpenNewStory?.invoke() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("create_hub_tab_story")
+                                )
+                                CreateHubTopTabButton(
+                                    icon = Icons.Rounded.VideoLibrary,
+                                    label = "Reel",
+                                    selected = true,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    enabled = !isPreparingMedia,
+                                    onClick = { },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("create_hub_tab_reel")
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Create Reel",
                                 style = MaterialTheme.typography.titleLarge,
@@ -374,7 +439,7 @@ fun CreateReelChooserDialog(
                             enabled = !isPreparingMedia,
                             modifier = Modifier.testTag("create_reel_chooser_close")
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close create reel menu")
+                            Icon(Icons.Rounded.Close, contentDescription = "Close create menu")
                         }
                     }
 
@@ -490,6 +555,47 @@ fun CreateReelChooserDialog(
                     Spacer(Modifier.height(4.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CreateHubTopTabButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accentColor else Color.Transparent,
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -642,8 +748,15 @@ fun ReelStudioEditorDialog(
 
     Dialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isSubmitting,
+            dismissOnClickOutside = false
+        )
     ) {
+        BackHandler(enabled = !isSubmitting) {
+            onDismiss()
+        }
         Surface(
             modifier = Modifier
                 .fillMaxSize()

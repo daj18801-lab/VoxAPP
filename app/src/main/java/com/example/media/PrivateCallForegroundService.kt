@@ -157,6 +157,7 @@ class PrivateCallForegroundService : Service() {
     private var volumeLockGuardJob: Job? = null
     private var volumeStandbyWatchJob: Job? = null
     private var volumeSessionReassertJob: Job? = null
+    private var volumeBaselineRefreshJob: Job? = null
     private var postReleaseRestoreJob: Job? = null
     private var lastVolumeDownPulseMs: Long = 0L
     private var isBackgroundVolumeDownPttHeld: Boolean = false
@@ -784,14 +785,22 @@ class PrivateCallForegroundService : Service() {
             return currentVol
         }
         return runCatching {
-            val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val rawMin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 runCatching { audioManager.getStreamMinVolume(stream) }.getOrDefault(0)
             } else {
                 0
             }
+            // On many Android 12-16 devices, STREAM_BLUETOOTH_SCO (6) and STREAM_VOICE_CALL (0)
+            // clamp at 1 even when getStreamMinVolume reports 0. Keep at least 1 step above the
+            // effective floor so pressing Volume Down always produces a detectable drop.
+            val effectiveFloor = if (stream == STREAM_BLUETOOTH_SCO || stream == AudioManager.STREAM_VOICE_CALL) {
+                rawMin.coerceAtLeast(1)
+            } else {
+                rawMin
+            }
             val maxVol = audioManager.getStreamMaxVolume(stream)
-            if (currentVol <= minVol && maxVol > minVol) {
-                val bumpedVol = minVol + 1
+            if (currentVol <= effectiveFloor && maxVol > effectiveFloor) {
+                val bumpedVol = (effectiveFloor + 1).coerceAtMost(maxVol)
                 if (!minBumpedOriginalVolumeByStream.containsKey(stream)) {
                     minBumpedOriginalVolumeByStream[stream] = currentVol
                 }
@@ -802,6 +811,38 @@ class PrivateCallForegroundService : Service() {
                 currentVol
             }
         }.getOrDefault(currentVol)
+    }
+
+    private fun refreshMonitoredStreamBaselines() {
+        if (!volumePttReceiverRegistered || isBackgroundVolumeDownPttHeld) return
+        val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val nowMs = SystemClock.elapsedRealtime()
+        for (stream in activeMonitoredStreams()) {
+            if (!canSafelyAdjustStream(audioManager, stream)) continue
+            runCatching {
+                val currentVol = audioManager.getStreamVolume(stream)
+                val safeVol = ensureFallbackStreamAboveFloor(
+                    audioManager = audioManager,
+                    stream = stream,
+                    currentVol = currentVol
+                )
+                baselineVolumeByStream[stream] = safeVol
+                restoringUntilMsByStream[stream] = nowMs + 350L
+            }
+        }
+    }
+
+    private fun scheduleMonitoredStreamBaselineResync() {
+        volumeBaselineRefreshJob?.cancel()
+        volumeBaselineRefreshJob = serviceScope.launch {
+            for (delayMs in longArrayOf(180L, 550L, 1_100L)) {
+                delay(delayMs)
+                if (!volumePttReceiverRegistered) break
+                if (!isBackgroundVolumeDownPttHeld) {
+                    refreshMonitoredStreamBaselines()
+                }
+            }
+        }
     }
 
     private fun scanMonitoredStreamsForVolumeChange() {
@@ -1010,6 +1051,7 @@ class PrivateCallForegroundService : Service() {
             }
 
             startVolumeStandbyWatchLoop()
+            scheduleMonitoredStreamBaselineResync()
         } catch (err: Exception) {
             isForegroundBluetoothVolumeFallback = false
             Log.w(TAG, "Unable to activate foreground Bluetooth Volume Down PTT fallback", err)
@@ -1048,21 +1090,23 @@ class PrivateCallForegroundService : Service() {
             }
 
             // Synchronously switch to MODE_NORMAL & clear any communication device BEFORE
-            // activating MediaSession so Android's MediaSessionStack immediately accepts our
-            // remote VolumeProvider as the top hardware volume handler — including during active
-            // Loudspeaker / Bluetooth Live PTT sessions (using AudioType.MediaAudioType).
+            // activating MediaSession ONLY when using non-Bluetooth Loudspeaker MediaAudioType.
+            // When Bluetooth or Earpiece is active, keep MODE_IN_COMMUNICATION clean without
+            // competing USAGE_MEDIA AudioFocus/MediaSession/AudioTrack priming that can steal
+            // Bluetooth SCO routing or drop hardware Volume Down key presses.
             val currentRoute = AudioOutputRouteManager.currentRoute.value
             val preferNormal = shouldPreferNormalModeForBgVolumePtt(currentRoute)
             LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
             if (preferNormal) {
                 enforceNormalAudioModeNow(currentRoute)
+                requestBackgroundVolumeAudioFocus()
+                startBackgroundVolumeMediaSession()
+                primeMediaSessionStackWithSilentAudioTrack()
             } else {
+                releaseBackgroundVolumeMediaSession()
+                abandonBackgroundVolumeAudioFocus()
                 LivePttSessionManager.reapplyAudioRouteIfConnected()
             }
-
-            requestBackgroundVolumeAudioFocus()
-            startBackgroundVolumeMediaSession()
-            primeMediaSessionStackWithSilentAudioTrack()
             startBackgroundVolumeModeCoordinator()
             registerBackgroundAudioModeGuard()
 
@@ -1096,16 +1140,19 @@ class PrivateCallForegroundService : Service() {
             // Bluetooth/Earpiece routes where VolumeProvider AND VOLUME_CHANGED_ACTION are
             // suppressed, any Volume Down press is caught and restored within <=20ms.
             startVolumeStandbyWatchLoop()
+            scheduleMonitoredStreamBaselineResync()
 
-            // Re-assert MediaSession priority after audio routing settles, and keep it fresh
-            // periodically while screen is interactive so switching between background apps
-            // does not cause Android to drop VOX's hardware Volume Down override.
+            // Re-assert MediaSession priority after audio routing settles (when in MODE_NORMAL),
+            // and keep it fresh periodically while screen is interactive so switching between
+            // background apps does not cause Android to drop VOX's hardware Volume Down override.
             volumeSessionReassertJob?.cancel()
             volumeSessionReassertJob = serviceScope.launch {
                 for (delayMs in longArrayOf(120L, 420L, 1_000L)) {
                     delay(delayMs)
                     if (!volumePttReceiverRegistered) break
-                    reassertBackgroundVolumeMediaSession(forcePromote = true)
+                    if (shouldPreferNormalModeForBgVolumePtt()) {
+                        reassertBackgroundVolumeMediaSession(forcePromote = true)
+                    }
                 }
             }
             volumeSessionKeepAliveJob?.cancel()
@@ -1339,7 +1386,8 @@ class PrivateCallForegroundService : Service() {
         if (!LivePttSessionManager.isAppInBackground.value) return false
         if (!DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)) return false
         if (LivePttSessionManager.isLockScreenVolumeAdjustActive.value) return false
-        if (route == AudioOutputRoute.EARPIECE) return false
+        if (route == AudioOutputRoute.EARPIECE || route == AudioOutputRoute.BLUETOOTH) return false
+        if (AudioOutputRouteManager.isBluetoothAvailable.value) return false
         return LivePttSessionManager.isActiveSessionUsingMediaAudioType()
     }
 
@@ -1348,11 +1396,15 @@ class PrivateCallForegroundService : Service() {
         val route = AudioOutputRouteManager.currentRoute.value
         val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
         LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
-        if (preferNormal) {
-            enforceNormalAudioModeNow(route)
+        if (!preferNormal) {
+            releaseBackgroundVolumeMediaSession()
+            abandonBackgroundVolumeAudioFocus()
+            return
         }
+        enforceNormalAudioModeNow(route)
         val session = backgroundVolumeMediaSession
         if (session == null) {
+            requestBackgroundVolumeAudioFocus()
             startBackgroundVolumeMediaSession()
             if (forcePromote) {
                 primeMediaSessionStackWithSilentAudioTrack()
@@ -1429,16 +1481,19 @@ class PrivateCallForegroundService : Service() {
         backgroundVolumeModeJob = serviceScope.launch {
             combine(
                 AudioOutputRouteManager.currentRoute,
+                AudioOutputRouteManager.isBluetoothAvailable,
                 LivePttSessionManager.isConnected,
-                LivePttSessionManager.isConnecting,
-                LivePttSessionManager.isTransmitting
-            ) { route, _, _, _ ->
-                // Hold MODE_NORMAL for Loudspeaker & Bluetooth A2DP (MediaAudioType) during both
-                // standby AND active Live PTT sessions so Android routes hardware Volume Down to
-                // our MediaSession VolumeProvider without lowering phone volume or breaking IMEs.
-                val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
-                preferNormal to route
-            }.collect { (preferNormal, route) ->
+                LivePttSessionManager.isConnecting
+            ) { route, btAvailable, connected, _ ->
+                // Hold MODE_NORMAL for non-Bluetooth Loudspeaker (MediaAudioType) so Android routes
+                // hardware Volume Down to our MediaSession VolumeProvider. Whenever Bluetooth or
+                // Earpiece is active, keep MODE_IN_COMMUNICATION cleanly without MediaSession
+                // interference so Bluetooth SCO audio and Volume Down work on the first press.
+                val preferNormal = shouldPreferNormalModeForBgVolumePtt(route) && !btAvailable
+                listOf<Any>(preferNormal, route, btAvailable, connected)
+            }.distinctUntilChanged().collect { state ->
+                val preferNormal = state[0] as Boolean
+                val route = state[1] as AudioOutputRoute
                 LivePttSessionManager.suppressInCommModeForBgVolumePtt = preferNormal
                 if (preferNormal) {
                     enforceNormalAudioModeNow(route)
@@ -1450,7 +1505,11 @@ class PrivateCallForegroundService : Service() {
                         reassertBackgroundVolumeMediaSession(forcePromote = false)
                     }
                 } else {
+                    releaseBackgroundVolumeMediaSession()
+                    abandonBackgroundVolumeAudioFocus()
                     LivePttSessionManager.reapplyAudioRouteIfConnected()
+                    refreshMonitoredStreamBaselines()
+                    scheduleMonitoredStreamBaselineResync()
                 }
             }
         }
@@ -1609,6 +1668,8 @@ class PrivateCallForegroundService : Service() {
         volumeStandbyWatchJob = null
         volumeSessionReassertJob?.cancel()
         volumeSessionReassertJob = null
+        volumeBaselineRefreshJob?.cancel()
+        volumeBaselineRefreshJob = null
         volumeSessionKeepAliveJob?.cancel()
         volumeSessionKeepAliveJob = null
         unregisterBackgroundAudioModeGuard()
@@ -1633,7 +1694,8 @@ class PrivateCallForegroundService : Service() {
             if (minBumpedOriginalVolumeByStream.isNotEmpty()) {
                 minBumpedOriginalVolumeByStream.forEach { (stream, originalVol) ->
                     runCatching {
-                        if (audioManager.getStreamVolume(stream) == originalVol + 1) {
+                        val expectedBumped = baselineVolumeByStream[stream] ?: (originalVol + 1)
+                        if (audioManager.getStreamVolume(stream) == expectedBumped) {
                             audioManager.setStreamVolume(stream, originalVol, 0)
                         }
                     }

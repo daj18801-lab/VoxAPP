@@ -1738,7 +1738,12 @@ class DirectChatViewModel(
                 )
             }
         } else {
+            LivePttSessionManager.markUserEndedCurrentPttSession(threadId)
+            LivePttSessionManager.markPendingDisableForThread(threadId)
             LivePttSessionManager.clearUserOptedInPttForThread(threadId)
+            if (LivePttSessionManager.isThreadActiveOrConnected(threadId)) {
+                LivePttSessionManager.disconnectThread(appContext, threadId)
+            }
         }
         val peerName = thread.displayTitle(currentUserId).ifBlank { "this chat" }
         val isGroupAdminHere = thread.isGroupAdmin(currentUserId)
@@ -1792,6 +1797,8 @@ class DirectChatViewModel(
                 .onFailure { err ->
                     if (enabled) {
                         LivePttSessionManager.clearUserOptedInPttForThread(threadId)
+                    } else {
+                        LivePttSessionManager.clearPendingDisableForThread(threadId)
                     }
                     _snackbarEvents.tryEmit(err.message ?: "Could not update Push-to-Talk")
                 }
@@ -2890,6 +2897,29 @@ class DirectChatViewModel(
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not remove member")
                 }
+        }
+    }
+
+    fun removeGroupMember(
+        targetUserId: String,
+        targetName: String,
+        actorName: String,
+        actorTier: StaffTier
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.removeUserFromDirectThread(
+                thread = thread,
+                targetUserId = targetUserId,
+                targetName = targetName,
+                actorName = actorName,
+                isAppAdmin = actorTier == StaffTier.ADMIN,
+                actorTier = actorTier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Removed $targetName from this group DM.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not remove member")
+            }
         }
     }
 

@@ -833,6 +833,7 @@ service cloud.firestore {
                'createdAt', 'updatedAt',
                'isGroup', 'groupName', 'groupAdminId', 'groupAdminTalking',
                'groupSupportIds', 'companyOwnerId', 'groupSupervisorIds', 'pttAllowedUserIds', 'participantNamesById',
+               'invitedByUserId', 'lastInvitedUserId', 'lastRemovedUserId',
                'staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds',
                'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary',
                'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
@@ -854,6 +855,9 @@ service cloud.firestore {
              isOptList(d, 'groupSupportIds', 50) && isOptStr0(d, 'companyOwnerId', 128) &&
              isOptList(d, 'groupSupervisorIds', 50) &&
              isOptList(d, 'pttAllowedUserIds', 51) &&
+             isOptMap(d, 'invitedByUserId', 51) &&
+             isOptStr0(d, 'lastInvitedUserId', 128) &&
+             isOptStr0(d, 'lastRemovedUserId', 128) &&
              isOptList(d, 'blockedByUserIds', 50) &&
              d.get('voiceCallState', '') == '' &&
              d.get('disappearingDurationSec', 0) in [0, 30, 300, 3600, 43200, 86400] &&
@@ -1459,19 +1463,21 @@ service cloud.firestore {
              isValidDirectThreadDiff(newData);
     }
 
-    function canUpdateDirectThreadGroupMod(n, o, dk, st, isGrp, inPart) {
+    function canUpdateDirectThreadGroupMod(n, o, dk, st, inPart, gAdm) {
       let adm = st == 'ADMIN';
       let openStaff = (st in ['ADMIN', 'SUPPORT']) && isGroupStaffAccessOpen(o);
-      return isGrp && (inPart || openStaff) &&
+      let remUid = n.get('lastRemovedUserId', '');
+      return (inPart || openStaff) &&
              (n.participantIds == o.participantIds ||
-              (openStaff && n.participantIds is list && n.participantIds.size() >= 1 && o.participantIds.hasAll(n.participantIds))) && (
-               ((isGroupDmAdmin(o) || adm || openStaff) &&
+              (openStaff && n.participantIds is list && n.participantIds.size() >= 1 && o.participantIds.hasAll(n.participantIds) &&
+               (adm || (isValidId(remUid) && !(remUid in n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && !isTargetAdmin(remUid) && !isTargetAppOwner(remUid))))) && (
+               ((gAdm || adm || openStaff) &&
                 dk.hasOnly([
                   'groupName', 'groupAdminTalking', 'anonymousModeDisabled',
                   'lastGroupAlertTitle', 'lastGroupAlertMessage', 'lastGroupAlertSenderId',
                   'lastGroupAlertSenderName', 'lastGroupAlertAtMillis', 'unreadByUserIds',
                   'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'pttEnabledUserIds',
-                  'participantIds', 'participantNamesById',
+                  'participantIds', 'participantNamesById', 'invitedByUserId', 'lastRemovedUserId',
                   'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
                   'bannedUserIds', 'bannedNamesByUserId',
                   'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
@@ -1505,9 +1511,9 @@ service cloud.firestore {
              );
     }
 
-    function canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor) {
+    function canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, okFeat) {
       let nowMs = request.time.toMillis();
-      return featActor && !hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid) && n.participantIds == o.participantIds && (
+      return okFeat && (
         (dk.hasAny(['bannerText', 'bannerColorHex']) &&
          dk.hasOnly(['bannerText', 'bannerAuthorId', 'bannerAuthorName', 'bannerColorHex', 'bannerExpiresAtMillis', 'updatedAt']) &&
          ((isStr(n.bannerText, 1, 140) && n.bannerAuthorId == request.auth.uid && isValidHexColor(n.bannerColorHex) &&
@@ -1529,10 +1535,52 @@ service cloud.firestore {
       );
     }
 
+    function canUpdateDirectThreadMembershipChange(threadId, n, o, dk, st, featActor, gAdm) {
+      let isGrp = isThreadGroup(o);
+      let adding = n.participantIds.size() > o.participantIds.size();
+      let invUid = n.get('lastInvitedUserId', '');
+      let remUid = n.get('lastRemovedUserId', '');
+      return !isKickedFromThread(o, request.auth.uid) && (
+        adding
+          ? (n.participantIds.hasAll(o.participantIds) &&
+             !('lastRemovedUserId' in dk) &&
+             n.participantIds.size() <= 51 &&
+             ((!('invitedByUserId' in dk) && !('lastInvitedUserId' in dk)) ||
+              (isValidId(invUid) && !(invUid in o.participantIds) && (invUid in n.participantIds) &&
+               n.participantIds.size() == o.participantIds.size() + 1 &&
+               (!('invitedByUserId' in dk) || (n.invitedByUserId is map && n.invitedByUserId.size() <= 51 &&
+                 n.invitedByUserId.diff(o.get('invitedByUserId', {})).affectedKeys().hasOnly([invUid]) &&
+                 n.invitedByUserId[invUid] == request.auth.uid)))) &&
+             (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(isGrp ? effectiveGroupAdminId(o) : request.auth.uid)) &&
+             (isGrp
+               ? ((featActor || canSubAccountJoinCompanyThread(threadId, o)) &&
+                  dk.hasOnly(['participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastInvitedUserId', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']))
+               : (isThreadGroup(n) && o.get('voxOfficial', false) != true && o.get('companyOwnerId', '') == '' && !hasAnyThreadBlock(o) &&
+                  (request.auth.uid in o.participantIds) && n.groupAdminId == request.auth.uid &&
+                  isOptStr0(n, 'groupName', 60) && isOptMap(n, 'participantNamesById', 51) &&
+                  n.participantIds.size() == o.participantIds.size() + 1 &&
+                  dk.hasOnly(['isGroup', 'groupName', 'groupAdminId', 'participantIds', 'participantNamesById', 'invitedByUserId', 'lastInvitedUserId', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']))))
+          : (isGrp && featActor && o.participantIds.hasAll(n.participantIds) && n.participantIds.size() >= 1 &&
+             dk.hasOnly(['participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+             ((isValidId(remUid) && (remUid in o.participantIds) && !(remUid in n.participantIds) &&
+               n.participantIds.size() == o.participantIds.size() - 1 &&
+               (o.get('companyOwnerId', '') == '' || o.companyOwnerId in n.participantIds) &&
+               (!('invitedByUserId' in dk) || (n.invitedByUserId is map && n.invitedByUserId.size() <= 51 &&
+                 n.invitedByUserId.diff(o.get('invitedByUserId', {})).affectedKeys().hasOnly([remUid]) &&
+                 !(remUid in n.invitedByUserId))) &&
+               ((remUid == request.auth.uid && o.get('companyOwnerId', '') != request.auth.uid) ||
+                (st == 'ADMIN' && (isBootstrappedEmail() || !isTargetAppOwner(remUid))) ||
+                (!isTargetAppOwner(remUid) && ((st == 'SUPPORT' && !isTargetAdmin(remUid)) || gAdm || o.get('invitedByUserId', {}).get(remUid, '') == request.auth.uid)))) ||
+              (!('invitedByUserId' in dk) && !('lastRemovedUserId' in dk) &&
+               (((gAdm || st == 'ADMIN') && (o.get('companyOwnerId', '') == '' || o.companyOwnerId in n.participantIds)) ||
+                (n.participantIds.size() == o.participantIds.size() - 1 && !(request.auth.uid in n.participantIds) && o.get('companyOwnerId', '') != request.auth.uid)))))
+      );
+    }
+
     function canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) {
-      let okActor = !hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid);
-      return (n.participantIds == o.participantIds && featActor && (
-        (okActor && (
+      let kicked = isKickedFromThread(o, request.auth.uid);
+      return (featActor && (
+        (!hasAnyThreadBlock(o) && !kicked && (
           (('pttEnabledUserIds' in dk) &&
            dk.hasOnly(['pttEnabledUserIds', 'updatedAt']) &&
            ((isSelfListToggle(n, o, 'pttEnabledUserIds') && (!(request.auth.uid in n.pttEnabledUserIds) || canUseGroupPttWithAdm(o, request.auth.uid, st == 'ADMIN'))) ||
@@ -1546,36 +1594,16 @@ service cloud.firestore {
         (('blockedByUserIds' in dk) && !isGrp && dk.hasOnly(['blockedByUserIds', 'unreadByUserIds', 'updatedAt']) && isSelfListToggle(n, o, 'blockedByUserIds')) ||
         (('kickedUserIds' in dk) && !isGrp && dk.hasOnly(['kickedUserIds', 'lastMessageText', 'lastMessageSenderId', 'updatedAt']) && !isKickedFromThread(n, request.auth.uid))
       )) ||
-      (isGrp && dk.hasAny(['participantIds', 'groupName', 'participantNamesById']) &&
-       dk.hasOnly(['participantIds', 'participantNamesById', 'groupName', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
-       ((request.auth.uid in o.participantIds) || canSubAccountJoinCompanyThread(threadId, o)) &&
-       !isKickedFromThread(o, request.auth.uid) &&
-       ((n.participantIds.hasAll(o.participantIds) &&
-         (!('participantIds' in dk) || (n.participantIds.size() <= 51 && (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(effectiveGroupAdminId(o)))))) ||
-        ((isGroupDmAdmin(o) || st == 'ADMIN') && o.participantIds.hasAll(n.participantIds) && n.participantIds.size() >= 1 && (o.get('companyOwnerId', '') == '' || o.companyOwnerId in n.participantIds)) ||
-        (o.participantIds.hasAll(n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && n.participantIds.size() >= 1 && !(request.auth.uid in n.participantIds) && o.get('companyOwnerId', '') != request.auth.uid))) ||
-      (!isGrp && isThreadGroup(n) &&
-       o.get('voxOfficial', false) != true &&
-       o.get('companyOwnerId', '') == '' &&
-       !hasAnyThreadBlock(o) &&
-       !isKickedFromThread(o, request.auth.uid) &&
-       (request.auth.uid in o.participantIds) &&
-       dk.hasOnly(['isGroup', 'groupName', 'groupAdminId', 'participantIds', 'participantNamesById', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
-       n.groupAdminId == request.auth.uid &&
-       isOptStr0(n, 'groupName', 60) &&
-       isOptMap(n, 'participantNamesById', 51) &&
-       n.participantIds.hasAll(o.participantIds) &&
-       n.participantIds.size() == o.participantIds.size() + 1 &&
-       n.participantIds.size() <= 51 &&
-       (n.participantIds.size() <= 5 || n.participantIds.size() <= groupMaxMembersForUid(request.auth.uid)));
+      (isGrp && featActor && !kicked && dk.hasAny(['groupName', 'participantNamesById']) &&
+       dk.hasOnly(['participantNamesById', 'groupName', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']));
     }
 
     function canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) {
       let vcs = n.get('voiceCallState', '');
       let vcTs = n.get('voiceCallStartedAtMillis', 0);
-      return featActor && n.participantIds == o.participantIds && (
+      return featActor && (
         (('pttMicOverrideAtMillis' in dk) && o.get('voxOfficial', false) != true &&
-         (staff || (isGrp && isGroupDmAdmin(o))) &&
+         (staff || isGroupDmAdmin(o)) &&
          dk.hasOnly(['pttMicOverrideAtMillis', 'pttMicOverrideByName', 'groupAdminTalking', 'updatedAt']) &&
          isNonNeg(n.get('pttMicOverrideAtMillis', 0)) && isStr0(n.get('pttMicOverrideByName', ''), 40) &&
          (!('groupAdminTalking' in dk) || n.groupAdminTalking == false)) ||
@@ -1624,28 +1652,27 @@ service cloud.firestore {
     }
 
     function canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) {
-      return n.participantIds == o.participantIds && (
-               (inPart && !isKickedFromThread(o, request.auth.uid) && (
-                 (!hasAnyThreadBlock(o) && o.get('voxOfficial', false) != true &&
-                  dk.hasOnly(['userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId', 'typingByUserId', 'updatedAt']) &&
-                  (!('typingByUserId' in dk) || (n.typingByUserId is map && n.typingByUserId.size() <= 51 && n.typingByUserId.diff(o.get('typingByUserId', {})).affectedKeys().hasOnly([request.auth.uid])))) ||
-                 ((hasAnyThreadBlock(o) || o.get('voxOfficial', false) == true) &&
-                  dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
-               )) ||
-               (!isGrp &&
-                dk.hasOnly(['lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
-                (o.get('companyOwnerId', '') == request.auth.uid || st == 'ADMIN' || (o.get('voxOfficial', false) == true && staff))) ||
-               (dk.hasOnly(['staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds', 'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
-                (inPart || (staff && isGroupStaffAccessOpen(o))) &&
-                n.get('staffHelpRequested', false) is bool &&
-                isNonNeg(n.get('staffHelpRequestedAtMillis', 0)) &&
-                isStr0(n.get('staffHelpReason', ''), 240) &&
-                n.get('staffHelpJoinedIds', []).size() <= 20 &&
-                n.get('reportStaffAccessOpen', false) is bool &&
-                (!('reportStaffAccessOpen' in dk) || n.reportStaffAccessOpen == true || staff) &&
-                isNonNeg(n.get('lastReportedAtMillis', 0)) &&
-                isStr0(n.get('lastReportSummary', ''), 240))
-             );
+      let blk = hasAnyThreadBlock(o);
+      return (inPart && !isKickedFromThread(o, request.auth.uid) && (
+               (!blk && o.get('voxOfficial', false) != true &&
+                dk.hasOnly(['userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId', 'typingByUserId', 'updatedAt']) &&
+                (!('typingByUserId' in dk) || (n.typingByUserId is map && n.typingByUserId.size() <= 51 && n.typingByUserId.diff(o.get('typingByUserId', {})).affectedKeys().hasOnly([request.auth.uid])))) ||
+               ((blk || o.get('voxOfficial', false) == true) &&
+                dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
+             )) ||
+             (!isGrp &&
+              dk.hasOnly(['lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+              (o.get('companyOwnerId', '') == request.auth.uid || st == 'ADMIN' || (o.get('voxOfficial', false) == true && staff))) ||
+             (dk.hasOnly(['staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds', 'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary', 'lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
+              (inPart || (staff && isGroupStaffAccessOpen(o))) &&
+              n.get('staffHelpRequested', false) is bool &&
+              isNonNeg(n.get('staffHelpRequestedAtMillis', 0)) &&
+              isStr0(n.get('staffHelpReason', ''), 240) &&
+              n.get('staffHelpJoinedIds', []).size() <= 20 &&
+              n.get('reportStaffAccessOpen', false) is bool &&
+              (!('reportStaffAccessOpen' in dk) || n.reportStaffAccessOpen == true || staff) &&
+              isNonNeg(n.get('lastReportedAtMillis', 0)) &&
+              isStr0(n.get('lastReportSummary', ''), 240));
     }
 
     function canUpdateDmRule(threadId, n, o) {
@@ -1654,20 +1681,24 @@ service cloud.firestore {
       let staff = st in ['ADMIN', 'SUPPORT'];
       let isGrp = isThreadGroup(o);
       let inPart = request.auth.uid in o.participantIds;
+      let samePart = n.participantIds == o.participantIds;
       let featActor = inPart || st == 'ADMIN' || (st == 'SUPPORT' && isGroupStaffAccessOpen(o));
+      let gAdm = isGroupDmAdmin(o);
       return isDirectThreadUpdateBase(n, o) && (
                isGiftId(threadId)
-                 ? (n.participantIds == o.participantIds && (
+                 ? (samePart && (
                      canUpdateGiftThread(threadId, n, o, dk, st) ||
                      (inPart && dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
                    ))
-                 : (
-                     canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
-                     (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
-                      canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor)) ||
-                     canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
-                     canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor) ||
-                     (isGrp && canUpdateDirectThreadGroupMod(n, o, dk, st, true, inPart))
+                 : ((samePart
+                     ? (canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
+                        (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
+                         canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor && !hasAnyThreadBlock(o) && !isKickedFromThread(o, request.auth.uid))) ||
+                        canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
+                        (dk.hasAny(['pttEnabledUserIds', 'lastAlertAtMillis', 'blockedByUserIds', 'kickedUserIds', 'groupName', 'participantNamesById']) &&
+                         canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor)))
+                     : canUpdateDirectThreadMembershipChange(threadId, n, o, dk, st, featActor, gAdm)) ||
+                    (isGrp && canUpdateDirectThreadGroupMod(n, o, dk, st, inPart, gAdm))
                    )
              );
     }

@@ -6725,10 +6725,15 @@ class VoxStageRepository(
                 currentThread.isGroup -> "$myName added $addedName to the group"
                 else -> "$myName added $addedName to the DM"
             }
+            val updatedInvitedBy = currentThread.invitedByUserId.toMutableMap().apply {
+                put(addedUser.userId, uid)
+            }
             val threadRef = db.collection("directThreads").document(currentThread.id)
             val updatePayload = mutableMapOf<String, Any>(
                 "participantIds" to updatedIds,
                 "participantNamesById" to updatedNames,
+                "invitedByUserId" to updatedInvitedBy,
+                "lastInvitedUserId" to addedUser.userId,
                 "lastMessageText" to noticeText.take(300),
                 "lastMessageSenderId" to uid,
                 "unreadByUserIds" to updatedIds.filter { it != uid },
@@ -9680,12 +9685,26 @@ class VoxStageRepository(
                 } else {
                     currentList.filter { it != uid }
                 }
-                db.collection("directThreads").document(thread.id).update(
-                    mapOf(
-                        "pttEnabledUserIds" to updatedList,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val shouldAdminClearSoloRemaining = !enabled && isAppAdmin && updatedList.size <= 1
+                val preferredList = if (shouldAdminClearSoloRemaining) emptyList() else updatedList
+                val primaryResult = runCatching {
+                    db.collection("directThreads").document(thread.id).update(
+                        mapOf(
+                            "pttEnabledUserIds" to preferredList,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                if (primaryResult.isFailure && shouldAdminClearSoloRemaining && updatedList.isNotEmpty()) {
+                    db.collection("directThreads").document(thread.id).update(
+                        mapOf(
+                            "pttEnabledUserIds" to updatedList,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else if (primaryResult.isFailure) {
+                    throw primaryResult.exceptionOrNull()!!
+                }
             }
             // When connecting PTT Live, also uncheck PTT Voice-to-Text, Listen-Only, and Do Not Disturb
             // for this user on this DM (separate updates to satisfy Firestore's strict per-field rules).
@@ -11512,6 +11531,125 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "directThreads/vox_official_delete")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Admin-only: permanently clears all Official VOX mass message history across every user's
+     * official VOX private message thread, unpinning any pinned messages first and resetting thread previews.
+     */
+    suspend fun clearAllVoxOfficialMessageHistory(): Result<Pair<Int, Int>> {
+        val adminUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+
+        suspend fun clearSingleOfficialThread(
+            doc: DocumentSnapshot,
+            failFast: Boolean
+        ): Pair<Int, Boolean> {
+            val hasPinned = !doc.getString("pinnedMessageId").isNullOrBlank() ||
+                !(doc.get("pinnedMessageIds") as? List<*>).isNullOrEmpty()
+            if (hasPinned) {
+                val clearPins = mapOf(
+                    "pinnedMessageId" to "",
+                    "pinnedMessageText" to "",
+                    "pinnedMessageSenderName" to "",
+                    "pinnedByUserId" to "",
+                    "pinnedByName" to "",
+                    "pinnedAtMillis" to 0L,
+                    "pinnedMessageIds" to emptyList<String>(),
+                    "pinnedMessagePreviewsById" to emptyMap<String, String>(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (failFast) {
+                    doc.reference.update(clearPins).await()
+                } else {
+                    runCatching { doc.reference.update(clearPins).await() }
+                }
+            }
+
+            val msgDocs = if (failFast) {
+                doc.reference.collection("messages").get().await().documents
+            } else {
+                runCatching { doc.reference.collection("messages").get().await().documents }
+                    .getOrDefault(emptyList())
+            }
+
+            var deletedInThread = 0
+            msgDocs.chunked(400).forEach { msgChunk ->
+                val batch = db.batch()
+                msgChunk.forEach { msgDoc ->
+                    batch.delete(msgDoc.reference)
+                }
+                if (failFast) {
+                    batch.commit().await()
+                    deletedInThread += msgChunk.size
+                } else if (runCatching { batch.commit().await() }.isSuccess) {
+                    deletedInThread += msgChunk.size
+                }
+            }
+
+            val resetPreview = mapOf(
+                "lastMessageText" to "Official VOX Announcements",
+                "lastMessageSenderId" to DirectThread.VOX_OFFICIAL_SENDER_ID,
+                "unreadByUserIds" to emptyList<String>(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val previewUpdated = if (failFast) {
+                doc.reference.update(resetPreview).await()
+                true
+            } else {
+                runCatching { doc.reference.update(resetPreview).await() }.isSuccess
+            }
+
+            return deletedInThread to (deletedInThread > 0 || previewUpdated)
+        }
+
+        return try {
+            val officialDocs = db.collection("directThreads")
+                .whereEqualTo("voxOfficial", true)
+                .get()
+                .await()
+                .documents
+                .filterNot { DirectThread.isGiftReceivedThreadId(it.id) }
+
+            if (officialDocs.isEmpty()) {
+                return Result.success(0 to 0)
+            }
+
+            val myThreadId = DirectThread.voxOfficialThreadId(adminUid)
+            val myThreadDoc = officialDocs.firstOrNull { it.id == myThreadId }
+            val otherDocs = officialDocs.filterNot { it.id == myThreadId }
+
+            var totalMessagesDeleted = 0
+            var totalThreadsCleared = 0
+
+            // Clear the admin's own official VOX thread first so any rule/auth error fails fast.
+            if (myThreadDoc != null) {
+                val (deletedHere, clearedHere) = clearSingleOfficialThread(myThreadDoc, failFast = true)
+                totalMessagesDeleted += deletedHere
+                if (clearedHere) totalThreadsCleared += 1
+            }
+
+            coroutineScope {
+                otherDocs.chunked(20).forEach { chunk ->
+                    val results = chunk.map { doc ->
+                        async {
+                            clearSingleOfficialThread(doc, failFast = false)
+                        }
+                    }.awaitAll()
+                    results.forEach { (deletedInThread, cleared) ->
+                        totalMessagesDeleted += deletedInThread
+                        if (cleared) totalThreadsCleared += 1
+                    }
+                }
+            }
+
+            Result.success(totalMessagesDeleted to totalThreadsCleared)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "directThreads/vox_official_clear_history")
             Result.failure(e)
         }
     }
@@ -16489,6 +16627,12 @@ class VoxStageRepository(
                 updates["participantNamesById"] = thread.participantNamesById.toMutableMap().apply {
                     remove(targetUserId)
                 }
+                updates["lastRemovedUserId"] = targetUserId
+                if (thread.invitedByUserId.containsKey(targetUserId)) {
+                    updates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
+                        remove(targetUserId)
+                    }
+                }
                 filtered
             } else {
                 thread.participantIds
@@ -16551,11 +16695,17 @@ class VoxStageRepository(
         return try {
             require(thread.isGroup) { "Only Group DM members can be removed." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another member to remove." }
+            val actorRealTier = resolveRealStaffTier(uid)
+            val targetRealTier = resolveRealStaffTier(targetUserId)
             guardAppOwnerProtection(
                 targetUserId = targetUserId,
                 attemptedAction = "remove the App Owner from a Group DM",
-                actorName = actorName
+                actorName = actorName,
+                actorTier = actorRealTier
             )?.let { return it }
+            if (actorRealTier == StaffTier.SUPPORT && targetRealTier.isAdmin()) {
+                return Result.failure(IllegalStateException("Staff cannot remove Administrators."))
+            }
             if (thread.companyOwnerId.isNotBlank() && targetUserId == thread.companyOwnerId) {
                 return Result.failure(IllegalStateException("Cannot remove the Business Account owner directly."))
             }
@@ -16564,15 +16714,20 @@ class VoxStageRepository(
             val nextNames = thread.participantNamesById.toMutableMap().apply { remove(targetUserId) }
             val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
             val safeActor = actorName.trim().ifBlank { "VOX Staff" }.take(40)
-            db.collection("directThreads").document(thread.id).update(
-                mapOf(
-                    "participantIds" to nextParticipants,
-                    "participantNamesById" to nextNames,
-                    "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
-                    "lastMessageSenderId" to uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "participantIds" to nextParticipants,
+                "participantNamesById" to nextNames,
+                "lastRemovedUserId" to targetUserId,
+                "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
+                "lastMessageSenderId" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (thread.invitedByUserId.containsKey(targetUserId)) {
+                updates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
+                    remove(targetUserId)
+                }
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -16583,35 +16738,48 @@ class VoxStageRepository(
     }
 
     /**
-     * Removes a user from a Group DM (for Group DM Admins / App Admins) or kicks/removes the
-     * other participant from a 1-on-1 DM thread.
+     * Removes a user from a Group DM (for App Admins, Support Staff on non-Admins, Group DM Admins,
+     * or the user who invited that member into the DM) or kicks/removes the other participant from
+     * a 1-on-1 DM thread.
      */
     suspend fun removeUserFromDirectThread(
         thread: DirectThread,
         targetUserId: String,
         targetName: String,
         actorName: String,
-        isAppAdmin: Boolean = false
+        isAppAdmin: Boolean = false,
+        actorTier: StaffTier? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another user to remove." }
-            val actorTierCheck = if (isAppAdmin) StaffTier.ADMIN else resolveRealStaffTier(uid)
-            if (actorTierCheck.isStaff()) {
+            val resolvedActorTier = when {
+                isAppAdmin -> StaffTier.ADMIN
+                else -> resolveRealStaffTier(uid)
+            }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            if (resolvedActorTier.isStaff() || actorTier?.isStaff() == true) {
                 guardAppOwnerProtection(
                     targetUserId = targetUserId,
                     attemptedAction = "remove the App Owner from a DM thread",
                     actorName = actorName,
-                    actorTier = actorTierCheck
+                    actorTier = resolvedActorTier
                 )?.let { return it }
+            }
+            if (resolvedActorTier == StaffTier.SUPPORT && targetRealTier.isAdmin()) {
+                return Result.failure(IllegalStateException("Staff cannot remove Administrators."))
             }
             val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
             val safeActor = actorName.trim().ifBlank { "Member" }.take(40)
             if (thread.isGroup) {
-                require(thread.isGroupAdmin(uid) || isAppAdmin) {
-                    "Only the Group DM Admin can remove members from this group."
+                val canRemove = resolvedActorTier.isAdmin() ||
+                    (resolvedActorTier == StaffTier.SUPPORT && !targetRealTier.isAdmin()) ||
+                    thread.isGroupAdmin(uid) ||
+                    thread.wasInvitedBy(targetUserId, uid)
+                require(canRemove) {
+                    "You do not have permission to remove this user from the group."
                 }
                 if (thread.companyOwnerId.isNotBlank() && targetUserId == thread.companyOwnerId) {
                     return Result.failure(IllegalStateException("Cannot remove the Business Account owner."))
@@ -16619,15 +16787,20 @@ class VoxStageRepository(
                 val nextParticipants = thread.participantIds.filter { it != targetUserId }
                 require(nextParticipants.isNotEmpty()) { "Cannot remove the last remaining member." }
                 val nextNames = thread.participantNamesById.toMutableMap().apply { remove(targetUserId) }
-                db.collection("directThreads").document(thread.id).update(
-                    mapOf(
-                        "participantIds" to nextParticipants,
-                        "participantNamesById" to nextNames,
-                        "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
-                        "lastMessageSenderId" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "participantIds" to nextParticipants,
+                    "participantNamesById" to nextNames,
+                    "lastRemovedUserId" to targetUserId,
+                    "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (thread.invitedByUserId.containsKey(targetUserId)) {
+                    updates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
+                        remove(targetUserId)
+                    }
+                }
+                db.collection("directThreads").document(thread.id).update(updates).await()
             } else {
                 val updatedKicked = (thread.kickedUserIds + targetUserId).distinct()
                 db.collection("directThreads").document(thread.id).update(

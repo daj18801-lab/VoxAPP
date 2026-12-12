@@ -13,6 +13,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -173,7 +175,8 @@ fun QuickCreatePostSheet(
         backgroundStyleId: String,
         preparedVideo: PreparedReelVideo?,
         onPosted: () -> Unit
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    onOpenNewReel: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -265,6 +268,11 @@ fun QuickCreatePostSheet(
                 )
             )
         }
+    }
+
+    BackHandler {
+        flushActiveDraftNow()
+        onDismiss()
     }
 
     fun switchCreateMode(nextMode: QuickCreateMode) {
@@ -506,7 +514,7 @@ fun QuickCreatePostSheet(
             }
         }
 
-        // Top Mode Switcher: Add Post | Add Story (24h)
+        // Top Mode Switcher: Post | Story | (optional) Reel
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -521,7 +529,7 @@ fun QuickCreatePostSheet(
             ) {
                 ModeSegmentButton(
                     icon = Icons.Rounded.EditNote,
-                    label = "Add Post",
+                    label = if (onOpenNewReel != null) "Post" else "Add Post",
                     selected = !isStoryMode,
                     accentColor = MaterialTheme.colorScheme.primary,
                     onClick = { switchCreateMode(QuickCreateMode.POST) },
@@ -531,7 +539,7 @@ fun QuickCreatePostSheet(
                 )
                 ModeSegmentButton(
                     icon = Icons.Rounded.AutoAwesome,
-                    label = "Add Story (24h)",
+                    label = if (onOpenNewReel != null) "Story" else "Add Story (24h)",
                     selected = isStoryMode,
                     accentColor = LiveCoral,
                     onClick = { switchCreateMode(QuickCreateMode.STORY) },
@@ -539,6 +547,21 @@ fun QuickCreatePostSheet(
                         .weight(1f)
                         .testTag("quick_create_mode_story")
                 )
+                if (onOpenNewReel != null) {
+                    ModeSegmentButton(
+                        icon = Icons.Rounded.VideoLibrary,
+                        label = "Reel",
+                        selected = false,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            flushActiveDraftNow()
+                            onOpenNewReel()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_create_mode_reel")
+                    )
+                }
             }
         }
 
@@ -1489,14 +1512,14 @@ private fun ModeSegmentButton(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) accentColor else Color.Transparent,
-        modifier = modifier.heightIn(min = 42.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
                 imageVector = icon,
@@ -1507,7 +1530,9 @@ private fun ModeSegmentButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -316,6 +317,9 @@ fun SafetyScreen(
         message: DirectMessage,
         onDeleted: () -> Unit
     ) -> Unit = { _, _ -> },
+    onClearMassVoxHistory: (
+        onFinished: (Boolean) -> Unit
+    ) -> Unit = { it(false) },
     onDeleteAppBroadcast: (String) -> Unit = {},
     onBack: (() -> Unit)? = null,
     moderationFiles: List<UserModerationFile> = emptyList(),
@@ -609,6 +613,7 @@ fun SafetyScreen(
     var showMassVoxDmDialog by remember { mutableStateOf(false) }
     var editingMassVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
     var deletingMassVoxMessage by remember { mutableStateOf<DirectMessage?>(null) }
+    var showClearMassVoxHistoryDialog by remember { mutableStateOf(false) }
     var inspectingModerationFile by remember { mutableStateOf<UserModerationFile?>(null) }
     var resolvingModerationFile by remember { mutableStateOf<UserModerationFile?>(null) }
     var supportRequestTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
@@ -2297,32 +2302,66 @@ fun SafetyScreen(
                                         )
                                     }
                                     AnimatedVisibility(visible = expandMassVoxCard) {
-                                        Button(
-                                            onClick = { showMassVoxDmDialog = true },
-                                            shape = RoundedCornerShape(9.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = SnapBlue,
-                                                contentColor = Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(32.dp)
-                                                .testTag("admin_send_mass_vox_dm_button")
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.MarkEmailRead,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text(
-                                                text = "Send Mass VOX DM",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold
+                                            Button(
+                                                onClick = { showMassVoxDmDialog = true },
+                                                shape = RoundedCornerShape(9.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = SnapBlue,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(34.dp)
+                                                    .testTag("admin_send_mass_vox_dm_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MarkEmailRead,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                            )
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(
+                                                    text = "Send Mass VOX DM",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
+                                            }
+                                            if (massVoxMessages.isNotEmpty()) {
+                                                OutlinedButton(
+                                                    onClick = { showClearMassVoxHistoryDialog = true },
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.65f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        contentColor = LiveCoral
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 34.dp)
+                                                        .testTag("admin_clear_mass_vox_history_card_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteSweep,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Clear Message History (${massVoxMessages.size})",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2358,6 +2397,27 @@ fun SafetyScreen(
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            TextButton(
+                                                onClick = { showClearMassVoxHistoryDialog = true },
+                                                colors = ButtonDefaults.textButtonColors(
+                                                    contentColor = LiveCoral
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.testTag("admin_clear_mass_vox_history_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteSweep,
+                                                    contentDescription = "Clear Mass VOX message history",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Clear History",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
+                                            }
                                             Icon(
                                                 imageVector = if (expandSentMassVox) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                                 contentDescription = if (expandSentMassVox) "Collapse sent mass VOX messages" else "Expand sent mass VOX messages",
@@ -6563,6 +6623,64 @@ fun SafetyScreen(
                 TextButton(
                     onClick = { deletingMassVoxMessage = null },
                     enabled = !isDeletingMassMsg
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showClearMassVoxHistoryDialog) {
+        var isClearingMassVoxHistory by remember { mutableStateOf(false) }
+        val count = massVoxMessages.size
+        val countLabel = if (count == 1) "1 sent Mass VOX message" else "$count sent Mass VOX messages"
+        AlertDialog(
+            onDismissRequest = { if (!isClearingMassVoxHistory) showClearMassVoxHistoryDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteSweep,
+                    contentDescription = null,
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Clear Mass VOX History?",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently removes all $countLabel from every user's official VOX private message thread and clears the history list. This cannot be undone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isClearingMassVoxHistory = true
+                        onClearMassVoxHistory { succeeded ->
+                            isClearingMassVoxHistory = false
+                            if (succeeded) {
+                                showClearMassVoxHistoryDialog = false
+                            }
+                        }
+                    },
+                    enabled = !isClearingMassVoxHistory,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("admin_confirm_clear_mass_vox_history_button")
+                ) {
+                    Text(if (isClearingMassVoxHistory) "Clearing…" else "Clear All History")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearMassVoxHistoryDialog = false },
+                    enabled = !isClearingMassVoxHistory
                 ) {
                     Text("Cancel")
                 }

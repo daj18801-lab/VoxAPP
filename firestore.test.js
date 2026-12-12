@@ -10103,6 +10103,219 @@ test("Gift Received DM relay: users, support, and admin can notify recipients; r
   );
 });
 
+test("Group DM member removal: Admin/Staff (non-Admin targets only) & inviter can remove invited users", async () => {
+  const CAROL_UID = "carol_member_901";
+  const DAVE_UID = "dave_invited_902";
+  const ADMIN2_UID = "admin_two_903";
+  const threadId = "group_remove_rules_test_1";
+  const dmUpgradeId = "dm_upgrade_invite_test_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(
+      validProfilePayload(ALICE_UID, {
+        displayName: "Alice",
+        handle: "alice_group",
+        proMember: true,
+        proLifetime: true,
+        proTier: "PRO",
+      })
+    );
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      displayName: "Support Staff",
+      staffTier: "SUPPORT",
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("staffRoles").doc(ADMIN2_UID).set({
+      userId: ADMIN2_UID,
+      email: "admin2@voxstage.test",
+      displayName: "Second Admin",
+      staffTier: "ADMIN",
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("directThreads").doc(threadId).set({
+      userAId: ALICE_UID,
+      userBId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID, SUPPORT_UID, ADMIN2_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CAROL_UID]: "Carol",
+        [SUPPORT_UID]: "Support",
+        [ADMIN2_UID]: "Admin Two",
+      },
+      isGroup: true,
+      groupName: "Test Squad",
+      groupAdminId: ALICE_UID,
+      invitedByUserId: {},
+      lastInvitedUserId: "",
+      lastRemovedUserId: "",
+      lastMessageText: "Group created",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(4000),
+    });
+    await db.collection("directThreads").doc(dmUpgradeId).set({
+      userAId: ALICE_UID,
+      userBId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNamesById: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      isGroup: false,
+      lastMessageText: "Hey",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(4000),
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID, { email: SUPPORT_EMAIL, email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  // 1. Regular user Bob invites Dave into the existing Group DM -> records invitedByUserId[DAVE_UID] = BOB_UID
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID, SUPPORT_UID, ADMIN2_UID, DAVE_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CAROL_UID]: "Carol",
+        [SUPPORT_UID]: "Support",
+        [ADMIN2_UID]: "Admin Two",
+        [DAVE_UID]: "Dave",
+      },
+      invitedByUserId: { [DAVE_UID]: BOB_UID },
+      lastInvitedUserId: DAVE_UID,
+      lastMessageText: "Bob added Dave to the group",
+      lastMessageSenderId: BOB_UID,
+      unreadByUserIds: [ALICE_UID, CAROL_UID, SUPPORT_UID, ADMIN2_UID, DAVE_UID],
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // 2. Bob CANNOT spoof invitedByUserId to claim he invited Carol
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID, SUPPORT_UID, ADMIN2_UID, DAVE_UID],
+      invitedByUserId: { [DAVE_UID]: BOB_UID, [CAROL_UID]: BOB_UID },
+      lastInvitedUserId: CAROL_UID,
+      updatedAt: pastDate(3400),
+    })
+  );
+
+  // 3. Bob CANNOT remove Carol (Bob did not invite Carol and is not group admin/staff)
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, SUPPORT_UID, ADMIN2_UID, DAVE_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [SUPPORT_UID]: "Support",
+        [ADMIN2_UID]: "Admin Two",
+        [DAVE_UID]: "Dave",
+      },
+      lastRemovedUserId: CAROL_UID,
+      lastMessageText: "Carol was removed",
+      lastMessageSenderId: BOB_UID,
+      updatedAt: pastDate(3300),
+    })
+  );
+
+  // 4. Bob CAN remove Dave because Bob invited Dave into the Group DM
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID, SUPPORT_UID, ADMIN2_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CAROL_UID]: "Carol",
+        [SUPPORT_UID]: "Support",
+        [ADMIN2_UID]: "Admin Two",
+      },
+      invitedByUserId: {},
+      lastRemovedUserId: DAVE_UID,
+      lastMessageText: "Dave was removed from the group by Bob",
+      lastMessageSenderId: BOB_UID,
+      updatedAt: pastDate(3200),
+    })
+  );
+
+  // 5. Support Staff CANNOT remove an Admin (ADMIN2_UID) from the Group DM
+  await assertFails(
+    supportDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID, SUPPORT_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CAROL_UID]: "Carol",
+        [SUPPORT_UID]: "Support",
+      },
+      lastRemovedUserId: ADMIN2_UID,
+      lastMessageText: "Admin Two was removed by Support",
+      lastMessageSenderId: SUPPORT_UID,
+      updatedAt: pastDate(3100),
+    })
+  );
+
+  // 6. Support Staff CAN remove a regular user (Carol) from the Group DM
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, SUPPORT_UID, ADMIN2_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [SUPPORT_UID]: "Support",
+        [ADMIN2_UID]: "Admin Two",
+      },
+      lastRemovedUserId: CAROL_UID,
+      lastMessageText: "Carol was removed from the group by Support",
+      lastMessageSenderId: SUPPORT_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 7. App Admin (even when not a participant) CAN remove ADMIN2_UID from the Group DM
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadId).update({
+      participantIds: [ALICE_UID, BOB_UID, SUPPORT_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [SUPPORT_UID]: "Support",
+      },
+      lastRemovedUserId: ADMIN2_UID,
+      lastMessageText: "Admin Two was removed from the group by Admin",
+      lastMessageSenderId: ADMIN_UID,
+      updatedAt: pastDate(2900),
+    })
+  );
+
+  // 8. 1-on-1 DM upgrade to Group DM tracks invitedByUserId + lastInvitedUserId cleanly
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(dmUpgradeId).update({
+      isGroup: true,
+      groupName: "Bob, Alice & Carol",
+      groupAdminId: BOB_UID,
+      participantIds: [ALICE_UID, BOB_UID, CAROL_UID],
+      participantNamesById: {
+        [ALICE_UID]: "Alice",
+        [BOB_UID]: "Bob",
+        [CAROL_UID]: "Carol",
+      },
+      invitedByUserId: { [CAROL_UID]: BOB_UID },
+      lastInvitedUserId: CAROL_UID,
+      lastMessageText: "Bob added Carol to the DM",
+      lastMessageSenderId: BOB_UID,
+      unreadByUserIds: [ALICE_UID, CAROL_UID],
+      updatedAt: pastDate(2800),
+    })
+  );
+});
+
 
 
 

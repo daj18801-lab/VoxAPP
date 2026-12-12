@@ -105,16 +105,27 @@ fun DiscoverUsersScreen(
             ) {
                 key(uiState.selectedTab) {
                     val tabListState = rememberLazyListState()
+                    val isPostsTab = uiState.selectedTab == 2
                     LazyColumn(
                         state = tabListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = if (uiState.selectedTab == 0) 8.dp else 12.dp,
+                            start = if (isPostsTab) 0.dp else 12.dp,
+                            end = if (isPostsTab) 0.dp else 12.dp,
+                            top = when (uiState.selectedTab) {
+                                2 -> 0.dp
+                                0 -> 8.dp
+                                else -> 12.dp
+                            },
                             bottom = 96.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(if (uiState.selectedTab == 0) 7.dp else 10.dp)
+                        verticalArrangement = Arrangement.spacedBy(
+                            when (uiState.selectedTab) {
+                                2 -> 0.dp
+                                0 -> 7.dp
+                                else -> 10.dp
+                            }
+                        )
                     ) {
                         when (uiState.selectedTab) {
                             0 -> discoverPeopleTabItems(data, actions, uiState, derived, nowMillis)

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -282,6 +285,7 @@ fun ProfilePostCard(
     onEdit: (() -> Unit)? = null,
     onReportPost: ((ProfilePost) -> Unit)? = null,
     onReportPhoto: ((ProfilePost) -> Unit)? = null,
+    edgeToEdge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val tier = post.authorTierEnum()
@@ -295,17 +299,23 @@ fun ProfilePostCard(
     val isOwnPost = post.authorId == currentUserId
 
     val vox = VoxTheme.colors
+    val cardShape = if (edgeToEdge) RectangleShape else RoundedCornerShape(22.dp)
+    val cardBackgroundColor = if (edgeToEdge && isBoosted) {
+        ModAmber.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
+    } else {
+        vox.cardSurface
+    }
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = vox.cardSurface,
-        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
-        border = BorderStroke(
+        shape = cardShape,
+        color = cardBackgroundColor,
+        shadowElevation = if (edgeToEdge || vox.isDark) 0.dp else 1.5.dp,
+        border = if (edgeToEdge) null else BorderStroke(
             width = if (isBoosted) 1.5.dp else 1.dp,
             color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else vox.cardBorder
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .then(if (edgeToEdge) Modifier else Modifier.clip(cardShape))
             .then(
                 if (!isOwnPost && onReportPost != null) {
                     Modifier.combinedClickable(
@@ -321,8 +331,12 @@ fun ProfilePostCard(
             )
             .testTag("profile_post_card_${post.id}")
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(15.dp),
+            modifier = Modifier.padding(
+                horizontal = if (edgeToEdge) 14.dp else 15.dp,
+                vertical = if (edgeToEdge) 12.dp else 15.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Boosted Top-of-Discovery Banner
@@ -863,6 +877,13 @@ fun ProfilePostCard(
                     }
                 }
             }
+        }
+        if (edgeToEdge) {
+            HorizontalDivider(
+                thickness = if (isBoosted) 1.5.dp else 1.dp,
+                color = if (isBoosted) ModAmber.copy(alpha = 0.65f) else vox.cardBorder
+            )
+        }
         }
     }
 

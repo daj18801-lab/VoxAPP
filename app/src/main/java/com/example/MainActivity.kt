@@ -107,9 +107,11 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -123,6 +125,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -271,6 +274,8 @@ import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.LocalViewerIsStaff
 import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.ProfileViewRecorder
+import com.example.ui.components.QuickCreateMode
+import com.example.ui.components.QuickCreatePostSheet
 import com.example.ui.components.ReelCameraRecorderDialog
 import com.example.ui.components.ReelStudioEditorDialog
 import com.example.ui.components.StaffUserQuickControlsDialogHost
@@ -1316,6 +1321,8 @@ internal fun AuthenticatedVoxStageApp(
     val isUploadingReel by mainViewModel.isUploadingReel.collectAsStateWithLifecycle()
     var pendingOpenReelId by remember(currentUserId) { mutableStateOf<String?>(null) }
     var showCreateReelChooser by remember(currentUserId) { mutableStateOf(false) }
+    var showGlobalQuickCreateSheet by remember(currentUserId) { mutableStateOf(false) }
+    var globalQuickCreateMode by remember(currentUserId) { mutableStateOf(QuickCreateMode.POST) }
     var showReelCameraRecorder by remember(currentUserId) { mutableStateOf(false) }
     var pendingCreateReelMedia by remember(currentUserId) { mutableStateOf<PreparedReelVideo?>(null) }
     var isPreparingReelMedia by remember(currentUserId) { mutableStateOf(false) }
@@ -2488,6 +2495,7 @@ internal fun AuthenticatedVoxStageApp(
 
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
+    val endedPttSessionThreadIds by LivePttSessionManager.endedPttSessionThreadIds.collectAsStateWithLifecycle()
     val isAllPttPausedForVoiceCall by LivePttSessionManager.isAllPttPausedForVoiceCall.collectAsStateWithLifecycle()
     val isAnyPrivateVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
     val isAnyPrivateCamActive by PrivateVoiceCallSessionManager.isCamActive.collectAsStateWithLifecycle()
@@ -2506,6 +2514,7 @@ internal fun AuthenticatedVoxStageApp(
         currentUserId,
         pendingDisablePttThreadIds,
         userOptedInPttThreadIds,
+        endedPttSessionThreadIds,
         alwaysPttThreadIds,
         isAllPttPausedForVoiceCall,
         isAnyPrivateVoiceCallActive,
@@ -2517,9 +2526,12 @@ internal fun AuthenticatedVoxStageApp(
             return@LaunchedEffect
         }
         if (isSuspendedNow || isCompanySubAccountLockedOut) {
+            LivePttSessionManager.setAccountPttRestricted(true)
             LivePttSessionManager.disconnect(context)
             return@LaunchedEffect
         }
+        val micBlockedEarly = (!staffCapabilities.isAdmin && userProfile?.disableMic == true) || isSubPttBlocked
+        LivePttSessionManager.setAccountPttRestricted(micBlockedEarly)
         // Keep ALL live PTT connections ended while ANY video or audio session is active.
         if (isAllPttPausedForVoiceCall ||
             isAnyPrivateVoiceCallActive ||
@@ -2542,7 +2554,7 @@ internal fun AuthenticatedVoxStageApp(
                 Manifest.permission.RECORD_AUDIO
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
-        val micBlocked = (!staffCapabilities.isAdmin && userProfile?.disableMic == true) || isSubPttBlocked
+        val micBlocked = micBlockedEarly
         val activeTid = LivePttSessionManager.activeThreadId.value
         val myName = userProfile?.effectiveDisplayName()?.ifBlank { initialDisplayName } ?: initialDisplayName
 
@@ -2550,6 +2562,7 @@ internal fun AuthenticatedVoxStageApp(
             threads.filter { thread ->
                 thread.id in userOptedInPttThreadIds &&
                     thread.id !in pendingDisablePttThreadIds &&
+                    thread.id !in endedPttSessionThreadIds &&
                     !thread.hasAnyBlock() &&
                     !thread.isUserKicked(currentUserId) &&
                     thread.isPttEnabledFor(currentUserId) &&
@@ -2566,13 +2579,14 @@ internal fun AuthenticatedVoxStageApp(
         val listenOnlyThreads = threads.filter { thread ->
             thread.id in userOptedInPttThreadIds &&
                 thread.id !in pendingDisablePttThreadIds &&
+                thread.id !in endedPttSessionThreadIds &&
                 !thread.hasAnyBlock() &&
                 !thread.isUserKicked(currentUserId) &&
                 thread.isPttListenOnlyEnabledFor(currentUserId)
         }
         val targetListenOnlyThread = listenOnlyThreads.firstOrNull { it.id == activeTid } ?: listenOnlyThreads.firstOrNull()
 
-        if (LivePttSessionManager.isAppInBackground.value) {
+        if (LivePttSessionManager.isAppInBackground.value || LivePttSessionManager.isLockScreenOpen.value) {
             return@LaunchedEffect
         }
         val pttQuotaAllowed = com.example.media.UsageQuotaManager.canUsePttLive().first
@@ -2630,6 +2644,7 @@ internal fun AuthenticatedVoxStageApp(
             }
         } else if (LivePttSessionManager.activeThreadId.value != null &&
             (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
+            !LivePttSessionManager.isThreadInConnectGraceWindow(LivePttSessionManager.activeThreadId.value) &&
             !LivePttSessionManager.isTransmitting.value &&
             !LivePttSessionManager.isVttFinalizing.value &&
             !LivePttSessionManager.isSpeechCaptureActive()
@@ -2653,6 +2668,7 @@ internal fun AuthenticatedVoxStageApp(
         alwaysPttThreadIds,
         userOptedInPttThreadIds,
         pendingDisablePttThreadIds,
+        endedPttSessionThreadIds,
         currentUserId,
         isSuspendedNow,
         isCompanySubAccountLockedOut,
@@ -2699,6 +2715,7 @@ internal fun AuthenticatedVoxStageApp(
 
             if (otherPttUids.isEmpty()) {
                 handledAlwaysPttThreadIds.remove(thread.id)
+                LivePttSessionManager.clearUserEndedPttSession(thread.id)
                 if (pendingAlwaysPttConflictPrompt?.thread?.id == thread.id) {
                     pendingAlwaysPttConflictPrompt = null
                 }
@@ -2717,6 +2734,11 @@ internal fun AuthenticatedVoxStageApp(
                 continue
             }
             if (thread.id in pendingDisablePttThreadIds) continue
+            if (thread.id in endedPttSessionThreadIds) {
+                // User already ended this ongoing PTT session — do not auto-reconnect until a brand-new session starts.
+                handledAlwaysPttThreadIds.add(thread.id)
+                continue
+            }
 
             val alreadyConnectedHere = (thread.id in userOptedInPttThreadIds && thread.isPttEnabledFor(currentUserId)) ||
                 LivePttSessionManager.isThreadActiveOrConnected(thread.id)
@@ -5460,6 +5482,7 @@ internal fun AuthenticatedVoxStageApp(
                                         onSendMassVoxDm = mainViewModel::sendMassVoxPrivateMessage,
                                         onEditMassVoxMessage = mainViewModel::editMassVoxMessage,
                                         onDeleteMassVoxMessage = mainViewModel::deleteMassVoxMessage,
+                                        onClearMassVoxHistory = mainViewModel::clearMassVoxMessageHistory,
                                         onDeleteAppBroadcast = mainViewModel::deleteAppBroadcast,
                                         onBack = { stepBackOneScreen() },
                                         moderationFiles = allModerationFiles,
@@ -5949,6 +5972,20 @@ internal fun AuthenticatedVoxStageApp(
                     }
                 }
 
+                BackHandler(
+                    enabled = showCreateReelChooser ||
+                        showGlobalQuickCreateSheet ||
+                        showReelCameraRecorder ||
+                        pendingCreateReelMedia != null
+                ) {
+                    when {
+                        pendingCreateReelMedia != null && !isUploadingReel -> pendingCreateReelMedia = null
+                        showReelCameraRecorder -> showReelCameraRecorder = false
+                        showGlobalQuickCreateSheet -> showGlobalQuickCreateSheet = false
+                        showCreateReelChooser && !isPreparingReelMedia -> showCreateReelChooser = false
+                    }
+                }
+
                 if (showCreateReelChooser && showCreateReelNavButton) {
                     val reelProfile = userProfile ?: UserProfile(userId = currentUserId)
                     CreateReelChooserDialog(
@@ -5971,7 +6008,36 @@ internal fun AuthenticatedVoxStageApp(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        onOpenUpgrade = ::openProfileBuyPoints
+                        onOpenUpgrade = ::openProfileBuyPoints,
+                        onOpenNewPost = {
+                            showCreateReelChooser = false
+                            globalQuickCreateMode = QuickCreateMode.POST
+                            showGlobalQuickCreateSheet = true
+                        },
+                        onOpenNewStory = {
+                            showCreateReelChooser = false
+                            globalQuickCreateMode = QuickCreateMode.STORY
+                            showGlobalQuickCreateSheet = true
+                        }
+                    )
+                }
+
+                if (showGlobalQuickCreateSheet && showCreateReelNavButton) {
+                    GlobalQuickCreateSheetHost(
+                        initialMode = globalQuickCreateMode,
+                        isPublishingPost = isPublishingPost,
+                        viewerIsAdultVerified = viewerIsAdultVerified,
+                        userProfile = userProfile,
+                        staffTier = staffCapabilities.tier,
+                        onRequestAgeVerification = { showAgeVerificationDialog = true },
+                        onCreatePost = mainViewModel::createProfilePost,
+                        onInsufficientPointsForBoost = ::openProfileBuyPoints,
+                        onCreateStory = mainViewModel::createStory,
+                        onOpenNewReel = {
+                            showGlobalQuickCreateSheet = false
+                            showCreateReelChooser = true
+                        },
+                        onDismiss = { showGlobalQuickCreateSheet = false }
                     )
                 }
 
@@ -8641,6 +8707,57 @@ internal fun AuthenticatedVoxStageApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlobalQuickCreateSheetHost(
+    initialMode: QuickCreateMode,
+    isPublishingPost: Boolean,
+    viewerIsAdultVerified: Boolean,
+    userProfile: UserProfile?,
+    staffTier: StaffTier,
+    onRequestAgeVerification: () -> Unit,
+    onCreatePost: (
+        text: String,
+        imageBase64: String,
+        locked: Boolean,
+        boostToTop: Boolean,
+        onInsufficientPoints: () -> Unit,
+        onPosted: () -> Unit
+    ) -> Unit,
+    onInsufficientPointsForBoost: () -> Unit,
+    onCreateStory: (
+        caption: String,
+        imageBase64: String,
+        backgroundStyleId: String,
+        preparedVideo: PreparedReelVideo?,
+        onPosted: () -> Unit
+    ) -> Unit,
+    onOpenNewReel: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
+    ) {
+        QuickCreatePostSheet(
+            isPublishingPost = isPublishingPost,
+            viewerIsAdultVerified = viewerIsAdultVerified,
+            onRequestAgeVerification = onRequestAgeVerification,
+            onCreatePost = onCreatePost,
+            onInsufficientPointsForBoost = onInsufficientPointsForBoost,
+            onDismiss = onDismiss,
+            initialMode = initialMode,
+            userProfile = userProfile,
+            staffTier = staffTier,
+            onCreateStory = onCreateStory,
+            onOpenNewReel = onOpenNewReel
+        )
+    }
+}
+
 @Composable
 private fun CenterCreateReelNavButton(
     onClick: () -> Unit,
@@ -8654,7 +8771,7 @@ private fun CenterCreateReelNavButton(
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Create Reel" }
+            .semantics { contentDescription = "Create Post, Story, or Reel" }
             .testTag("nav_create_reel_plus"),
         contentAlignment = Alignment.Center
     ) {
@@ -8672,7 +8789,7 @@ private fun CenterCreateReelNavButton(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Create Reel",
+                    contentDescription = "Create Post, Story, or Reel",
                     tint = Color.White,
                     modifier = Modifier.size(if (compact) 22.dp else 26.dp)
                 )

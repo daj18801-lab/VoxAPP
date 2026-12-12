@@ -213,15 +213,22 @@ class LockScreenPttActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
+    private var dictationAudioPipe: FastSpeechCaptureHelper.InstantAudioPipe? = null
     private var dictationTargetDm: LockScreenRecentDm? = null
     private var fallbackCommitRunnable: Runnable? = null
     private var stopGraceRunnable: Runnable? = null
+    private var dictationPipeWatchdogRunnable: Runnable? = null
     private var isDictationReady = false
+    private var dictationServiceConfirmed = false
     private var dictationReadyAtMs = 0L
     private val markedReadDmKeys = mutableSetOf<String>()
     private val localSentOverridesByThreadId = java.util.concurrent.ConcurrentHashMap<String, LockScreenRecentDm>()
     private var dictationLastEndedCleanly = true
+    private var dictationUseOnDevice = false
     private var dictationRetriedBusy = false
+    private var dictationRetriedOnDevice = false
+    private var dictationRetriedWithoutPipe = false
+    private var dictationSessionToken = 0L
     private var volumeDownDictationPressedAtMs = 0L
     private var volumeDownDictationStoppedOnDown = false
 
@@ -1232,6 +1239,12 @@ class LockScreenPttActivity : ComponentActivity() {
         }
         refreshRecentDmFromFirestoreIfNeeded()
         runCatching { LivePttSessionManager.syncAudioPrefs(this) }
+        runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
+            if (uid.isNotBlank()) {
+                LivePttSessionManager.loadAlwaysPttThreadsForUser(this, uid)
+            }
+        }
         warmUpSpeechRecognizers()
 
         // Ensure voice-to-text messages sent through the main lock-screen PTT button also appear
@@ -1239,6 +1252,13 @@ class LockScreenPttActivity : ComponentActivity() {
         activityScope.launch {
             LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, sentText) ->
                 applySentMessageToRecentDm(threadId = sentThreadId, spokenText = sentText)
+            }
+        }
+
+        activityScope.launch {
+            LivePttSessionManager.alwaysPttAutoConnectedEvents.collect { statusMsg ->
+                replyFeedbackIsError = false
+                replyFeedbackMessage = statusMsg
             }
         }
 
@@ -1603,6 +1623,12 @@ class LockScreenPttActivity : ComponentActivity() {
         }
         runCatching { refreshLockScreenBackgroundPrefs() }
         runCatching {
+            val uid = Firebase.auth.currentUser?.uid.orEmpty()
+            if (uid.isNotBlank()) {
+                LivePttSessionManager.loadAlwaysPttThreadsForUser(this, uid)
+            }
+        }
+        runCatching {
             AudioOutputRouteManager.ensureInitialized(this)
             AudioOutputRouteManager.refreshAvailableDevices(this)
         }
@@ -1657,12 +1683,35 @@ class LockScreenPttActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic && !isDictating) {
-            val available = runCatching {
-                SpeechRecognizer.isRecognitionAvailable(applicationContext)
-            }.getOrDefault(false)
-            if (available) {
-                runCatching { ensureSpeechRecognizer() }
+        if (hasMic && !isDictating && FastSpeechCaptureHelper.isAnyInlineRecognitionAvailable(applicationContext)) {
+            val preferOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
+            runCatching {
+                val recognizer = ensureSpeechRecognizer(
+                    useOnDevice = preferOnDevice,
+                    forceRecreate = !dictationLastEndedCleanly
+                )
+                FastSpeechCaptureHelper.prebindAndVerifySupport(
+                    context = applicationContext,
+                    recognizer = recognizer,
+                    isOnDeviceRecognizer = preferOnDevice,
+                    onOnDeviceLocaleUnavailable = {
+                        if (!isFinishing && !isDestroyed && !isDictating &&
+                            FastSpeechCaptureHelper.isDefaultRecognitionAvailable(applicationContext)
+                        ) {
+                            runCatching {
+                                val fallback = ensureSpeechRecognizer(
+                                    useOnDevice = false,
+                                    forceRecreate = true
+                                )
+                                FastSpeechCaptureHelper.prebindAndVerifySupport(
+                                    context = applicationContext,
+                                    recognizer = fallback,
+                                    isOnDeviceRecognizer = false
+                                )
+                            }
+                        }
+                    }
+                )
             }
         }
     }
@@ -2667,22 +2716,45 @@ class LockScreenPttActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun buildDictationSpeechIntent(): Intent {
-        val langTag = Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1_500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_300L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_000L)
-        }
+    private fun buildDictationSpeechIntent(
+        useOnDevice: Boolean = dictationUseOnDevice,
+        audioSourceReadFd: android.os.ParcelFileDescriptor? = null
+    ): Intent {
+        return FastSpeechCaptureHelper.buildFastSpeechIntent(
+            context = applicationContext,
+            useOnDevice = useOnDevice,
+            audioSourceReadFd = audioSourceReadFd
+        )
+    }
+
+    private fun stopDictationAudioPipe() {
+        val pipe = dictationAudioPipe
+        dictationAudioPipe = null
+        pipe?.stopAndCloseWriteEnd()
+    }
+
+    private fun cancelDictationPipeWatchdog() {
+        dictationPipeWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        dictationPipeWatchdogRunnable = null
+    }
+
+    private fun restartDictationWithoutAudioPipe(sessionToken: Long): Boolean {
+        if (!isDictating || dictationSessionToken != sessionToken) return false
+        if (dictationRetriedWithoutPipe || liveTranscript.isNotBlank()) return false
+        dictationRetriedWithoutPipe = true
+        FastSpeechCaptureHelper.markAudioSourcePipeUnsupported()
+        stopDictationAudioPipe()
+        cancelDictationPipeWatchdog()
+        isDictationReady = false
+        dictationServiceConfirmed = false
+        dictationReadyAtMs = 0L
+        return runCatching {
+            val useOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
+            val fresh = ensureSpeechRecognizer(useOnDevice = useOnDevice, forceRecreate = true)
+            dictationLastEndedCleanly = false
+            fresh.startListening(buildDictationSpeechIntent(useOnDevice = useOnDevice, audioSourceReadFd = null))
+            true
+        }.getOrDefault(false)
     }
 
     private fun startVoiceToTextDictation(targetDm: LockScreenRecentDm) {
@@ -2696,7 +2768,7 @@ class LockScreenPttActivity : ComponentActivity() {
             replyFeedbackMessage = "Microphone permission is required in VOX to send voice-to-text replies."
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (!FastSpeechCaptureHelper.isAnyInlineRecognitionAvailable(applicationContext)) {
             replyFeedbackIsError = true
             replyFeedbackMessage = "On-device voice-to-text recognition is unavailable on this device."
             return
@@ -2720,25 +2792,75 @@ class LockScreenPttActivity : ComponentActivity() {
             }
         }
 
+        val sessionToken = ++dictationSessionToken
         cancelStopGrace()
         cancelFallbackCommit()
+        cancelDictationPipeWatchdog()
+        stopDictationAudioPipe()
         dictationTargetDm = targetDm
         liveTranscript = ""
         replyFeedbackMessage = null
         replyFeedbackIsError = false
         isDictationReady = false
+        dictationServiceConfirmed = false
         dictationReadyAtMs = 0L
         dictationRetriedBusy = false
+        dictationRetriedOnDevice = false
+        dictationRetriedWithoutPipe = false
         isDictating = true
 
         try {
-            val recognizer = ensureSpeechRecognizer(forceRecreate = !dictationLastEndedCleanly)
+            val useOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
+            val instantPipe = if (FastSpeechCaptureHelper.canUseInstantAudioPipe(
+                    isVttOnly = true,
+                    useBluetoothMic = routedBluetoothMic
+                )
+            ) {
+                FastSpeechCaptureHelper.startInstantAudioPipe(
+                    onRmsLevel = {},
+                    onPipeRejectedByRecognizer = {
+                        if (isDictating && dictationSessionToken == sessionToken) {
+                            restartDictationWithoutAudioPipe(sessionToken)
+                        }
+                    }
+                )
+            } else {
+                null
+            }
+            dictationAudioPipe = instantPipe
+            if (instantPipe != null) {
+                isDictationReady = true
+                dictationReadyAtMs = SystemClock.elapsedRealtime()
+            }
+
+            val recognizer = ensureSpeechRecognizer(
+                useOnDevice = useOnDevice,
+                forceRecreate = !dictationLastEndedCleanly
+            )
             dictationLastEndedCleanly = false
-            recognizer.startListening(buildDictationSpeechIntent())
+            recognizer.startListening(
+                buildDictationSpeechIntent(
+                    useOnDevice = useOnDevice,
+                    audioSourceReadFd = instantPipe?.readFd
+                )
+            )
+            instantPipe?.closeLocalReadEnd()
+            if (instantPipe != null) {
+                val watchdog = Runnable {
+                    if (isDictating && dictationSessionToken == sessionToken && !dictationServiceConfirmed) {
+                        restartDictationWithoutAudioPipe(sessionToken)
+                    }
+                }
+                dictationPipeWatchdogRunnable = watchdog
+                mainHandler.postDelayed(watchdog, 1_800L)
+            }
         } catch (err: Exception) {
             Log.w(TAG, "Failed to start lock-screen SpeechRecognizer", err)
+            stopDictationAudioPipe()
+            cancelDictationPipeWatchdog()
             isDictating = false
             isDictationReady = false
+            dictationServiceConfirmed = false
             dictationReadyAtMs = 0L
             dictationTargetDm = null
             destroySpeechRecognizer()
@@ -2754,18 +2876,21 @@ class LockScreenPttActivity : ComponentActivity() {
         } else {
             0L
         }
+        val pipeDetectedSpeech = dictationAudioPipe?.hadVoiceEnergy == true
         if (keepListeningIfNotReady &&
-            (!isDictationReady || readyElapsedMs < 350L) &&
+            (!isDictationReady || (!pipeDetectedSpeech && readyElapsedMs < 300L)) &&
             liveTranscript.isBlank()
         ) {
             // Mic was still starting up or had just opened — stay hands-free so we don't drop the user's words
             return
         }
         cancelStopGrace()
-        // Keep mic capture open 240ms after finger/key release to capture the final syllable cleanly
+        cancelDictationPipeWatchdog()
+        val graceDelayMs = if (keepListeningIfNotReady) 160L else 40L
         val grace = Runnable {
             stopGraceRunnable = null
             if (!isDictating) return@Runnable
+            stopDictationAudioPipe()
             try {
                 speechRecognizer?.stopListening()
             } catch (err: Exception) {
@@ -2779,10 +2904,11 @@ class LockScreenPttActivity : ComponentActivity() {
                     val captured = liveTranscript.trim()
                     isDictating = false
                     isDictationReady = false
+                    dictationServiceConfirmed = false
                     dictationReadyAtMs = 0L
                     dictationTargetDm = null
                     destroySpeechRecognizer()
-                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 250L)
+                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 200L)
                     if (target != null && captured.isNotBlank()) {
                         sendVoiceToTextDmReply(target, captured)
                     } else {
@@ -2792,17 +2918,21 @@ class LockScreenPttActivity : ComponentActivity() {
                 }
             }
             fallbackCommitRunnable = runnable
-            mainHandler.postDelayed(runnable, 1_800L)
+            mainHandler.postDelayed(runnable, 1_200L)
         }
         stopGraceRunnable = grace
-        mainHandler.postDelayed(grace, 240L)
+        mainHandler.postDelayed(grace, graceDelayMs)
     }
 
     private fun cancelDictation() {
+        dictationSessionToken++
         cancelStopGrace()
         cancelFallbackCommit()
+        cancelDictationPipeWatchdog()
+        stopDictationAudioPipe()
         isDictating = false
         isDictationReady = false
+        dictationServiceConfirmed = false
         dictationReadyAtMs = 0L
         dictationTargetDm = null
         dictationLastEndedCleanly = false
@@ -2824,6 +2954,8 @@ class LockScreenPttActivity : ComponentActivity() {
     }
 
     private fun destroySpeechRecognizer() {
+        cancelDictationPipeWatchdog()
+        stopDictationAudioPipe()
         try {
             speechRecognizer?.destroy()
         } catch (_: Exception) {
@@ -2833,26 +2965,39 @@ class LockScreenPttActivity : ComponentActivity() {
         dictationLastEndedCleanly = true
     }
 
-    private fun ensureSpeechRecognizer(forceRecreate: Boolean = false): SpeechRecognizer {
-        if (!forceRecreate) {
+    private fun ensureSpeechRecognizer(
+        useOnDevice: Boolean = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext),
+        forceRecreate: Boolean = false
+    ): SpeechRecognizer {
+        if (!forceRecreate && dictationUseOnDevice == useOnDevice) {
             speechRecognizer?.let { return it }
         } else {
-            destroySpeechRecognizer()
+            runCatching { speechRecognizer?.cancel() }
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
         }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext)
+        val recognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(applicationContext)
+        }
+        dictationUseOnDevice = useOnDevice
         dictationLastEndedCleanly = true
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (!isDictating) return
+                cancelDictationPipeWatchdog()
+                dictationServiceConfirmed = true
                 if (!isDictationReady) {
                     isDictationReady = true
                     dictationReadyAtMs = SystemClock.elapsedRealtime()
-                    LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
                 }
             }
 
             override fun onBeginningOfSpeech() {
                 if (!isDictating) return
+                cancelDictationPipeWatchdog()
+                dictationServiceConfirmed = true
                 isDictationReady = true
                 if (dictationReadyAtMs == 0L) {
                     dictationReadyAtMs = SystemClock.elapsedRealtime()
@@ -2861,10 +3006,15 @@ class LockScreenPttActivity : ComponentActivity() {
 
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() {
+                if (!isDictating) return
+                stopDictationAudioPipe()
+            }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (!isDictating) return
+                cancelDictationPipeWatchdog()
+                dictationServiceConfirmed = true
                 isDictationReady = true
                 if (dictationReadyAtMs == 0L) {
                     dictationReadyAtMs = SystemClock.elapsedRealtime()
@@ -2883,6 +3033,8 @@ class LockScreenPttActivity : ComponentActivity() {
                 if (!isDictating) return
                 cancelStopGrace()
                 cancelFallbackCommit()
+                cancelDictationPipeWatchdog()
+                stopDictationAudioPipe()
                 val target = dictationTargetDm
                 val spoken = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -2892,6 +3044,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     .ifBlank { liveTranscript.trim() }
                 isDictating = false
                 isDictationReady = false
+                dictationServiceConfirmed = false
                 dictationReadyAtMs = 0L
                 dictationLastEndedCleanly = true
                 dictationTargetDm = null
@@ -2908,18 +3061,72 @@ class LockScreenPttActivity : ComponentActivity() {
                 if (!isDictating) return
                 cancelStopGrace()
                 cancelFallbackCommit()
+                cancelDictationPipeWatchdog()
+                val currentToken = dictationSessionToken
+                val activePipe = dictationAudioPipe
+                val pipeHadVoice = activePipe?.hadVoiceEnergy == true
+                stopDictationAudioPipe()
+
+                if (activePipe != null &&
+                    FastSpeechCaptureHelper.isPipeFailureError(error, pipeHadVoice) &&
+                    restartDictationWithoutAudioPipe(currentToken)
+                ) {
+                    return
+                }
+
+                if (dictationUseOnDevice && FastSpeechCaptureHelper.isOnDevicePermanentError(error)) {
+                    FastSpeechCaptureHelper.markOnDeviceUnsupported()
+                }
+                if (!dictationUseOnDevice &&
+                    (error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        FastSpeechCaptureHelper.isOnDevicePermanentError(error))
+                ) {
+                    FastSpeechCaptureHelper.markOfflineExtraUnsupported()
+                }
+
                 if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY &&
                     !dictationRetriedBusy &&
                     liveTranscript.isBlank()
                 ) {
                     dictationRetriedBusy = true
                     runCatching {
-                        val fresh = ensureSpeechRecognizer(forceRecreate = true)
+                        val fresh = ensureSpeechRecognizer(
+                            useOnDevice = dictationUseOnDevice,
+                            forceRecreate = true
+                        )
                         dictationLastEndedCleanly = false
-                        fresh.startListening(buildDictationSpeechIntent())
+                        fresh.startListening(buildDictationSpeechIntent(useOnDevice = dictationUseOnDevice))
                         return
                     }
                 }
+
+                val onDeviceAvailableForRetry = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
+                val defaultAvailableForRetry = FastSpeechCaptureHelper.isDefaultRecognitionAvailable(applicationContext)
+                val targetRetryOnDevice: Boolean? = when {
+                    !dictationUseOnDevice && onDeviceAvailableForRetry -> true
+                    dictationUseOnDevice && defaultAvailableForRetry -> false
+                    else -> null
+                }
+                if (targetRetryOnDevice != null &&
+                    !dictationRetriedOnDevice &&
+                    liveTranscript.isBlank() &&
+                    error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                    error != SpeechRecognizer.ERROR_NO_MATCH &&
+                    error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                ) {
+                    dictationRetriedOnDevice = true
+                    runCatching {
+                        val alternate = ensureSpeechRecognizer(
+                            useOnDevice = targetRetryOnDevice,
+                            forceRecreate = true
+                        )
+                        dictationLastEndedCleanly = false
+                        alternate.startListening(buildDictationSpeechIntent(useOnDevice = targetRetryOnDevice))
+                        return
+                    }
+                }
+
                 val target = dictationTargetDm
                 val partial = liveTranscript.trim()
                 val isSilenceError =
@@ -2927,13 +3134,14 @@ class LockScreenPttActivity : ComponentActivity() {
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 isDictating = false
                 isDictationReady = false
+                dictationServiceConfirmed = false
                 dictationReadyAtMs = 0L
                 dictationTargetDm = null
                 if (isSilenceError) {
                     dictationLastEndedCleanly = true
                 } else {
                     destroySpeechRecognizer()
-                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 250L)
+                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 200L)
                 }
                 // If user released button after speaking and we already have partial text, send it!
                 if (target != null && partial.isNotBlank() && isSilenceError) {

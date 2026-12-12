@@ -46,22 +46,38 @@ object AudioOutputRouteManager {
     @Volatile
     private var appContextRef: Context? = null
 
+    /** True if the user explicitly switched away from Bluetooth while the current BT device stayed connected. */
+    @Volatile
+    private var userManuallyOverrodeBluetooth: Boolean = false
+
+    @Volatile
+    private var hadBluetoothAvailable: Boolean = false
+
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             val ctx = appContextRef ?: return
-            refreshAvailableDevices(ctx)
+            val wasBtAvailable = hadBluetoothAvailable
+            val hasBtNow = refreshAvailableDevices(ctx)
+            if (hasBtNow && !wasBtAvailable) {
+                // Bluetooth headset/audio just connected — automatically switch active route to Bluetooth.
+                userManuallyOverrodeBluetooth = false
+                setRoute(ctx, AudioOutputRoute.BLUETOOTH)
+            }
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             val ctx = appContextRef ?: return
             val btStillAvailable = refreshAvailableDevices(ctx)
-            if (!btStillAvailable && _currentRoute.value == AudioOutputRoute.BLUETOOTH) {
-                val fallback = if (DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(ctx)) {
-                    AudioOutputRoute.SPEAKER
-                } else {
-                    AudioOutputRoute.EARPIECE
+            if (!btStillAvailable) {
+                userManuallyOverrodeBluetooth = false
+                if (_currentRoute.value == AudioOutputRoute.BLUETOOTH) {
+                    val fallback = if (DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(ctx)) {
+                        AudioOutputRoute.SPEAKER
+                    } else {
+                        AudioOutputRoute.EARPIECE
+                    }
+                    setRoute(ctx, fallback)
                 }
-                setRoute(ctx, fallback)
             }
         }
     }
@@ -69,18 +85,37 @@ object AudioOutputRouteManager {
     fun ensureInitialized(context: Context) {
         val appContext = context.applicationContext
         appContextRef = appContext
+        registerAudioDeviceCallbackIfNeeded(appContext)
+        val hasBluetooth = refreshAvailableDevices(appContext)
         if (initialized.compareAndSet(false, true)) {
-            val savedLoudspeaker = runCatching {
-                DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(appContext)
-            }.getOrDefault(true)
-            _currentRoute.value = if (savedLoudspeaker) {
-                AudioOutputRoute.SPEAKER
+            if (hasBluetooth) {
+                userManuallyOverrodeBluetooth = false
+                _currentRoute.value = AudioOutputRoute.BLUETOOTH
             } else {
-                AudioOutputRoute.EARPIECE
+                val savedLoudspeaker = runCatching {
+                    DirectMessageNotificationPrefs.isPttLoudspeakerEnabled(appContext)
+                }.getOrDefault(true)
+                _currentRoute.value = if (savedLoudspeaker) {
+                    AudioOutputRoute.SPEAKER
+                } else {
+                    AudioOutputRoute.EARPIECE
+                }
             }
         }
-        registerAudioDeviceCallbackIfNeeded(appContext)
-        refreshAvailableDevices(appContext)
+    }
+
+    /**
+     * Automatically selects [AudioOutputRoute.BLUETOOTH] when a Bluetooth headset/audio device
+     * is connected and the user has not explicitly switched away to Loudspeaker/Phone Speaker.
+     */
+    fun autoSelectBluetoothIfAvailable(context: Context): AudioOutputRoute {
+        val appContext = context.applicationContext
+        ensureInitialized(appContext)
+        val hasBluetooth = refreshAvailableDevices(appContext)
+        if (hasBluetooth && !userManuallyOverrodeBluetooth && _currentRoute.value != AudioOutputRoute.BLUETOOTH) {
+            return setRoute(appContext, AudioOutputRoute.BLUETOOTH)
+        }
+        return _currentRoute.value
     }
 
     private fun registerAudioDeviceCallbackIfNeeded(appContext: Context) {
@@ -123,6 +158,7 @@ object AudioOutputRouteManager {
             hasCommBluetooth || hasOutputBluetooth
         }.getOrDefault(false)
 
+        hadBluetoothAvailable = hasBluetooth
         _isBluetoothAvailable.value = hasBluetooth
         return hasBluetooth
     }
@@ -166,6 +202,7 @@ object AudioOutputRouteManager {
         }
 
         _currentRoute.value = resolvedRoute
+        userManuallyOverrodeBluetooth = btAvailable && resolvedRoute != AudioOutputRoute.BLUETOOTH
 
         if (resolvedRoute != AudioOutputRoute.BLUETOOTH) {
             runCatching {
@@ -347,9 +384,10 @@ object AudioOutputRouteManager {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) btCommDevice != null
                 else hasBluetoothCommunicationDevice(appContext)
                 )
+            val btAvailableNow = _isBluetoothAvailable.value || hasBtComm
             val keepNormalModeForBgVolumePtt =
-                route != AudioOutputRoute.EARPIECE &&
-                    !hasBtComm && (
+                route == AudioOutputRoute.SPEAKER &&
+                    !btAvailableNow && (
                         !forceInCommunicationMode ||
                             LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
                         )
@@ -357,7 +395,7 @@ object AudioOutputRouteManager {
                 if (audioManager.mode != AudioManager.MODE_NORMAL) {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
-            } else if (forceInCommunicationMode || hasBtComm || route == AudioOutputRoute.EARPIECE) {
+            } else if (forceInCommunicationMode || hasBtComm || btAvailableNow || route == AudioOutputRoute.EARPIECE) {
                 if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                 }

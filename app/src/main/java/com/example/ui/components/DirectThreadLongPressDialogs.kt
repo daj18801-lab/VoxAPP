@@ -83,6 +83,7 @@ fun DirectThreadLongPressDialog(
     thread: DirectThread,
     currentUserId: String,
     isAppAdmin: Boolean,
+    myStaffTier: StaffTier = if (isAppAdmin) StaffTier.ADMIN else StaffTier.USER,
     activePttThreadId: String?,
     directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
     isVoiceCallActiveOnThread: Boolean = false,
@@ -133,8 +134,48 @@ fun DirectThreadLongPressDialog(
     }
     val pttEnabledForMe = thread.isPttEnabledFor(currentUserId)
     val pttLiveConnected = activePttThreadId == thread.id
-    // Only the creator who started the DM group can remove a user from it.
-    val canRemoveGroupUser = thread.isGroup && thread.isGroupAdmin(currentUserId)
+    val effectiveStaffTier = if (isAppAdmin) StaffTier.ADMIN else myStaffTier
+    val removableGroupMembers = remember(
+        thread.isGroup,
+        thread.participantIds,
+        thread.companyOwnerId,
+        thread.groupAdminId,
+        thread.invitedByUserId,
+        currentUserId,
+        effectiveStaffTier,
+        directoryByUid
+    ) {
+        if (!thread.isGroup) {
+            emptyList()
+        } else {
+            thread.participantIds.filter { uid ->
+                val memberTier = directoryByUid[uid]?.tierEnum() ?: StaffTier.USER
+                thread.canRemoveMember(
+                    actorUid = currentUserId,
+                    targetUid = uid,
+                    actorTier = effectiveStaffTier,
+                    targetTier = memberTier
+                )
+            }
+        }
+    }
+    val canRemoveGroupUser = thread.isGroup && removableGroupMembers.isNotEmpty()
+    val removeUserSubtitle = when {
+        canRemoveGroupUser && effectiveStaffTier == StaffTier.ADMIN ->
+            "Admin: remove any user from this group"
+        canRemoveGroupUser && effectiveStaffTier == StaffTier.SUPPORT ->
+            "Staff: remove a user (admins protected)"
+        canRemoveGroupUser && thread.isGroupAdmin(currentUserId) ->
+            "Remove a member from this group"
+        canRemoveGroupUser ->
+            "Remove a user you invited (${removableGroupMembers.size})"
+        !thread.isGroup ->
+            "Available for group DMs"
+        effectiveStaffTier == StaffTier.SUPPORT ->
+            "No removable users (staff cannot remove admins)"
+        else ->
+            "Only admins, staff, group starter, or inviter can remove users"
+    }
     val canReplyInThread = !isOfficial &&
         !thread.hasAnyBlock() &&
         !thread.isUserKicked(currentUserId) &&
@@ -639,15 +680,11 @@ fun DirectThreadLongPressDialog(
                                 onClick = onAddUserToGroup
                             )
 
-                            // 5. Remove User (only enabled if you started the DM group)
+                            // 5. Remove User (Admins, Staff on non-Admins, group starter, or inviter)
                             LongPressOptionRow(
                                 icon = Icons.Rounded.PersonRemove,
                                 title = "Remove User",
-                                subtitle = if (canRemoveGroupUser) {
-                                    "Remove a member from this group"
-                                } else {
-                                    "Only the group starter can remove users"
-                                },
+                                subtitle = removeUserSubtitle,
                                 tint = ModAmber,
                                 enabled = canRemoveGroupUser,
                                 tag = "dm_longpress_remove_user",
@@ -960,6 +997,7 @@ fun RemoveUserFromDirectThreadDialog(
     thread: DirectThread,
     currentUserId: String,
     directoryByUid: Map<String, DirectoryEntry>,
+    myStaffTier: StaffTier = StaffTier.USER,
     onDismiss: () -> Unit,
     onConfirmRemoveUser: (targetUserId: String, targetName: String) -> Unit
 ) {
@@ -1000,9 +1038,23 @@ fun RemoveUserFromDirectThreadDialog(
         return
     }
 
-    val removableMembers = remember(thread.participantIds, thread.companyOwnerId, currentUserId) {
+    val removableMembers = remember(
+        thread.participantIds,
+        thread.companyOwnerId,
+        thread.groupAdminId,
+        thread.invitedByUserId,
+        currentUserId,
+        myStaffTier,
+        directoryByUid
+    ) {
         thread.participantIds.filter { uid ->
-            uid != currentUserId && (thread.companyOwnerId.isBlank() || uid != thread.companyOwnerId)
+            val memberTier = directoryByUid[uid]?.tierEnum() ?: StaffTier.USER
+            thread.canRemoveMember(
+                actorUid = currentUserId,
+                targetUid = uid,
+                actorTier = myStaffTier,
+                targetTier = memberTier
+            )
         }
     }
 
@@ -1077,11 +1129,19 @@ fun RemoveUserFromDirectThreadDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (thread.isGroupAdmin(memberUid)) {
+                                    val memberTier = entry?.tierEnum() ?: StaffTier.USER
+                                    val memberBadge = when {
+                                        memberTier == StaffTier.ADMIN -> "Administrator" to LiveCoral
+                                        memberTier == StaffTier.SUPPORT -> "Support Staff" to SnapBlue
+                                        thread.isGroupAdmin(memberUid) -> "Group Admin" to ModAmber
+                                        thread.wasInvitedBy(memberUid, currentUserId) -> "Invited by you" to SafetyEmerald
+                                        else -> null
+                                    }
+                                    if (memberBadge != null) {
                                         Text(
-                                            text = "Group Admin",
+                                            text = memberBadge.first,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = ModAmber
+                                            color = memberBadge.second
                                         )
                                     }
                                 }

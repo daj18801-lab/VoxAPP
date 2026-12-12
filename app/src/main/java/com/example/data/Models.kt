@@ -1934,6 +1934,9 @@ data class DirectThread(
     val groupDisabledByName: String = "",
     val pttAllowedUserIds: List<String> = emptyList(),
     val participantNamesById: Map<String, String> = emptyMap(),
+    val invitedByUserId: Map<String, String> = emptyMap(),
+    val lastInvitedUserId: String = "",
+    val lastRemovedUserId: String = "",
     val kickedUserIds: List<String> = emptyList(),
     val mutedUserIds: List<String> = emptyList(),
     val bouncedUntilByUserId: Map<String, Long> = emptyMap(),
@@ -2134,6 +2137,32 @@ data class DirectThread(
     fun hasStaffAccessOpen(): Boolean = staffHelpRequested || reportStaffAccessOpen
     fun isAdminEscalationRequested(): Boolean =
         staffHelpRequested && staffHelpReason.startsWith("[ADMIN REQUESTED", ignoreCase = true)
+    fun inviterOf(targetUid: String): String =
+        if (targetUid.isBlank()) "" else invitedByUserId[targetUid].orEmpty()
+
+    fun wasInvitedBy(targetUid: String, actorUid: String): Boolean =
+        targetUid.isNotBlank() && actorUid.isNotBlank() && invitedByUserId[targetUid] == actorUid
+
+    fun canRemoveMember(
+        actorUid: String,
+        targetUid: String,
+        actorTier: StaffTier,
+        targetTier: StaffTier
+    ): Boolean {
+        if (!isGroup || actorUid.isBlank() || targetUid.isBlank() || targetUid == actorUid) return false
+        if (!participantIds.contains(targetUid)) return false
+        if (companyOwnerId.isNotBlank() && targetUid == companyOwnerId) return false
+        if (participantIds.size <= 1) return false
+        if (actorTier == StaffTier.SUPPORT && targetTier == StaffTier.ADMIN) return false
+        return when {
+            actorTier == StaffTier.ADMIN -> true
+            actorTier == StaffTier.SUPPORT -> true
+            isGroupAdmin(actorUid) -> true
+            wasInvitedBy(targetUid, actorUid) -> true
+            else -> false
+        }
+    }
+
     fun canModerateGroup(uid: String): Boolean = isGroupAdmin(uid) || isGroupSupport(uid) || isGroupSupervisor(uid)
     fun canManageWorkOrders(uid: String, isAppAdmin: Boolean = false): Boolean =
         isGroup && uid.isNotBlank() && (isGroupAdmin(uid) || isGroupSupervisor(uid) || (companyOwnerId == uid) || isAppAdmin)

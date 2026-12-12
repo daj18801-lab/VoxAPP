@@ -180,7 +180,10 @@ class LiveKitRoomManager(
     private var reconcilingAudioDevice: Boolean = false
 
     private fun shouldKeepNormalMediaModeForCurrentRoute(): Boolean {
-        if (audioOutputRoute == AudioOutputRoute.EARPIECE || audioOutputRoute == AudioOutputRoute.BLUETOOTH) {
+        if (audioOutputRoute == AudioOutputRoute.EARPIECE ||
+            audioOutputRoute == AudioOutputRoute.BLUETOOTH ||
+            AudioOutputRouteManager.isBluetoothAvailable.value
+        ) {
             return false
         }
         return useMediaAudioType || LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()

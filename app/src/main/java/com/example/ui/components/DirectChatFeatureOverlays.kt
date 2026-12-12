@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -724,20 +725,19 @@ fun PriorityChirpPinnedInboxCard(
         ) }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RectangleShape,
         color = cardColor,
         tonalElevation = 0.dp,
-        border = if (isActiveVoiceOrPtt) BorderStroke(2.5.dp, SafetyEmerald) else BorderStroke(1.5.dp, accent),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
             .combinedClickable(
                 onClick = onOpenThread,
                 onLongClick = onLongClick
             )
             .testTag("priority_chirp_inbox_card_${thread.id}")
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -749,7 +749,7 @@ fun PriorityChirpPinnedInboxCard(
                         )
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -915,6 +915,11 @@ fun PriorityChirpPinnedInboxCard(
                     }
                 }
             }
+        }
+        HorizontalDivider(
+            thickness = 1.25.dp,
+            color = if (isActiveVoiceOrPtt) SafetyEmerald.copy(alpha = 0.75f) else accent.copy(alpha = 0.6f)
+        )
         }
     }
 }

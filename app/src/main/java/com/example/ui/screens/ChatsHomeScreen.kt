@@ -124,6 +124,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -2980,50 +2981,6 @@ fun ChatsHomeScreen(
                 }
             }
         }
-
-        if (!isSubAccount) {
-            val voxFab = VoxTheme.colors
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = {
-                        quickCreateInitialMode = QuickCreateMode.POST
-                        showQuickCreateSheet = true
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    color = voxFab.cardSurface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.dp, voxFab.cardBorder),
-                    modifier = Modifier
-                        .height(42.dp)
-                        .testTag("chats_quick_create_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add post or 24-hour story",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Create",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
     }
 
     if (showWelcomeGuide && !suppressAutoWelcomeGuide) {
@@ -3186,6 +3143,7 @@ fun ChatsHomeScreen(
             thread = freshThread,
             currentUserId = currentUserId,
             isAppAdmin = staffCapabilities.isAdmin,
+            myStaffTier = staffCapabilities.tier,
             activePttThreadId = effectiveLivePttThreadId,
             directoryByUid = directoryByUid,
             isVoiceCallActiveOnThread = isVoiceCallActive && activeVoiceCallThreadId == freshThread.id,
@@ -3365,6 +3323,7 @@ fun ChatsHomeScreen(
             thread = freshThread,
             currentUserId = currentUserId,
             directoryByUid = directoryByUid,
+            myStaffTier = staffCapabilities.tier,
             onDismiss = { removeUserTargetThread = null },
             onConfirmRemoveUser = { uid, name ->
                 removeUserTargetThread = null
@@ -4224,9 +4183,7 @@ private fun SwipeToRevealDeleteDmRow(
     Box(modifier = Modifier.fillMaxWidth()) {
         if (enabled && revealFraction > 0.04f) {
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.matchParentSize(),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Surface(
@@ -4234,10 +4191,10 @@ private fun SwipeToRevealDeleteDmRow(
                         onRevealChange(false)
                         onDeleteClick()
                     },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RectangleShape,
                     color = LiveCoral,
                     modifier = Modifier
-                        .width(84.dp)
+                        .width(92.dp)
                         .fillMaxHeight()
                         .alpha(revealFraction)
                         .testTag("chat_swipe_delete_button_$threadId")
@@ -4401,36 +4358,23 @@ private fun SnapChatFeedRow(
         isVolumeDownVoiceNoteTarget ||
         (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp)
 
+    val dividerColor = when {
+        isGiftReceived -> vox.streakBadge.border
+        isVoxOfficial -> vox.dangerBadge.border
+        isActiveVoiceOrPtt -> SafetyEmerald.copy(alpha = 0.7f)
+        isVolumeDownVoiceNoteTarget -> vox.dangerBadge.border
+        isVolumeDownVttTarget -> vox.proBadge.border
+        hasFreshChirp -> vox.streakBadge.border
+        else -> vox.cardBorder
+    }
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RectangleShape,
         color = cardColor,
         tonalElevation = 0.dp,
-        shadowElevation = if (isActiveVoiceOrPtt || isVoxOfficial) 3.dp else 1.dp,
-        border = BorderStroke(
-            width = when {
-                isVoxOfficial -> 1.6.dp
-                isActiveVoiceOrPtt -> 1.8.dp
-                isVolumeDownVttTarget || isVolumeDownVoiceNoteTarget -> 1.5.dp
-                hasFreshChirp -> 1.4.dp
-                isUnread -> 1.2.dp
-                isPinned -> 1.1.dp
-                else -> 0.9.dp
-            },
-            color = when {
-                isGiftReceived -> vox.streakBadge.border
-                isVoxOfficial -> vox.dangerBadge.border
-                isActiveVoiceOrPtt -> SafetyEmerald
-                isVolumeDownVoiceNoteTarget -> vox.dangerBadge.border
-                isVolumeDownVttTarget -> vox.proBadge.border
-                hasFreshChirp -> vox.streakBadge.border
-                isUnread -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                isPinned -> vox.streakBadge.border
-                else -> vox.cardBorder
-            }
-        ),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
             .testTag(
                 when {
                     isVoxOfficial -> "vox_official_pinned_row_${thread.id}"
@@ -4439,6 +4383,7 @@ private fun SnapChatFeedRow(
                 }
             )
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4446,7 +4391,7 @@ private fun SnapChatFeedRow(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
-                .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isVoxOfficial) {
@@ -4935,6 +4880,11 @@ private fun SnapChatFeedRow(
                 }
             }
         }
+        HorizontalDivider(
+            thickness = if (isActiveVoiceOrPtt || isVoxOfficial) 1.25.dp else 1.dp,
+            color = dividerColor
+        )
+        }
     }
 }
 
@@ -4947,47 +4897,57 @@ private fun ChatsGroupSectionHeader(
     isStarIcon: Boolean = false,
     testTag: String
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    val vox = VoxTheme.colors
+    Surface(
+        shape = RectangleShape,
+        color = vox.cardSurface,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        if (showLiveDot) {
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-        } else if (isStarIcon) {
-            Icon(
-                imageVector = Icons.Rounded.Star,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(14.dp)
-            )
-        }
-        Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.7.sp
-            ),
-            color = accentColor
-        )
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = accentColor.copy(alpha = 0.14f)
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = accentColor,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag(testTag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showLiveDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                } else if (isStarIcon) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.7.sp
+                    ),
+                    color = accentColor
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            HorizontalDivider(color = vox.cardBorder)
         }
     }
 }

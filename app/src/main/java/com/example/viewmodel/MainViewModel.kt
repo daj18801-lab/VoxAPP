@@ -1511,6 +1511,7 @@ class MainViewModel(
         targetName: String
     ) {
         viewModelScope.launch {
+            val staffTier = staffCapabilities.value.tier
             val isAdmin = staffCapabilities.value.isAdmin
             val myName = effectiveMyProfile().effectiveDisplayName()
             repository.removeUserFromDirectThread(
@@ -1518,7 +1519,8 @@ class MainViewModel(
                 targetUserId = targetUserId,
                 targetName = targetName,
                 actorName = myName,
-                isAppAdmin = isAdmin
+                isAppAdmin = isAdmin,
+                actorTier = staffTier
             ).onSuccess {
                 if (!thread.isGroup && com.example.media.LivePttSessionManager.activeThreadId.value == thread.id) {
                     com.example.media.LivePttSessionManager.disconnect(context)
@@ -1642,6 +1644,9 @@ class MainViewModel(
         thread: DirectThread
     ) {
         val title = thread.displayTitle(currentUserId)
+        val isAdmin = staffCapabilities.value.isAdmin
+        com.example.media.LivePttSessionManager.markUserEndedCurrentPttSession(thread.id)
+        com.example.media.LivePttSessionManager.markPendingDisableForThread(thread.id)
         com.example.media.LivePttSessionManager.clearUserOptedInPttForThread(thread.id)
         viewModelScope.launch {
             if (com.example.media.LivePttSessionManager.isThreadActiveOrConnected(thread.id)) {
@@ -1649,10 +1654,12 @@ class MainViewModel(
             }
             repository.setDirectThreadPttEnabled(
                 thread = thread,
-                enabled = false
+                enabled = false,
+                isAppAdmin = isAdmin
             ).onSuccess {
                 _snackbarEvents.tryEmit("Push-to-Talk disconnected for $title")
             }.onFailure { err ->
+                com.example.media.LivePttSessionManager.clearPendingDisableForThread(thread.id)
                 _snackbarEvents.tryEmit(err.message ?: "Could not disconnect PTT")
             }
         }
@@ -3623,6 +3630,34 @@ class MainViewModel(
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not delete official VOX message")
             }
+        }
+    }
+
+    fun clearMassVoxMessageHistory(
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        if (!staffCapabilities.value.isAdmin) {
+            _snackbarEvents.tryEmit("Only Administrators can clear mass VOX message history.")
+            onFinished(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.clearAllVoxOfficialMessageHistory()
+                .onSuccess { (deletedMessages, clearedThreads) ->
+                    val feedback = if (deletedMessages == 0) {
+                        "Mass VOX message history is already clear."
+                    } else {
+                        val msgLabel = if (deletedMessages == 1) "message" else "messages"
+                        val inboxLabel = if (clearedThreads == 1) "inbox" else "inboxes"
+                        "Cleared $deletedMessages mass VOX $msgLabel across $clearedThreads $inboxLabel."
+                    }
+                    _snackbarEvents.tryEmit(feedback)
+                    onFinished(true)
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not clear mass VOX message history")
+                    onFinished(false)
+                }
         }
     }
 
