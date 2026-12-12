@@ -2001,7 +2001,7 @@ fun ChatsHomeScreen(
                             items = friendStoryGroups,
                             key = { idx, group -> "chat_friend_story_${idx}_${group.authorId}" }
                         ) { idx, group ->
-                            val latestStory = group.stories.last()
+                            val latestStory = group.stories.lastOrNull() ?: return@itemsIndexed
                             val storyCount = group.stories.size
                             val captionSnippet = latestStory.storyDisplayText()
                                 .replace(Regex("\\s+"), " ")

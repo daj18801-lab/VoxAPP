@@ -1235,14 +1235,14 @@ internal fun AuthenticatedVoxStageApp(
     DisposableEffect(playBillingManager) {
         try {
             playBillingManager.startConnection()
-        } catch (e: Exception) {
-            Log.e("MainActivity", "PlayBilling startConnection failed", e)
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "PlayBilling startConnection failed", t)
         }
         onDispose {
             try {
                 playBillingManager.endConnection()
-            } catch (e: Exception) {
-                Log.e("MainActivity", "PlayBilling endConnection failed", e)
+            } catch (t: Throwable) {
+                Log.e("MainActivity", "PlayBilling endConnection failed", t)
             }
         }
     }

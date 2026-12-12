@@ -30,8 +30,8 @@ class VoxStageApplication : Application() {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
             }
-        } catch (e: Exception) {
-            Log.e("VoxStageApp", "Firebase init failed", e)
+        } catch (t: Throwable) {
+            Log.e("VoxStageApp", "Firebase init failed", t)
         }
 
         try {
@@ -39,8 +39,8 @@ class VoxStageApplication : Application() {
             KeepAliveNotificationService.ensureKeepAliveChannel(this)
             PresenceCoordinator.registerProcessReceiver(this)
             com.example.media.LivePttSessionManager.registerProcessLockScreenReceiver(this)
-        } catch (e: Exception) {
-            Log.e("VoxStageApp", "Notification channel setup failed", e)
+        } catch (t: Throwable) {
+            Log.e("VoxStageApp", "Notification channel setup failed", t)
         }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -58,7 +58,9 @@ class VoxStageApplication : Application() {
                             openedExplicitly = false
                         )
                     }
-                    startDmMonitorIfSignedIn(syncKeepAlive = true)
+                    // Start the DM monitor right away, and defer KeepAliveNotificationService
+                    // promotion to onActivityResumed once the activity is fully interactive.
+                    startDmMonitorIfSignedIn(syncKeepAlive = false)
                 }.onFailure { err ->
                     Log.w("VoxStageApp", "onActivityStarted startup hook handled safely", err)
                 }

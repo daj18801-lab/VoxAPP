@@ -53,11 +53,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -352,40 +353,44 @@ fun VoxLayoutAccentFrame(
     val style = VoxTheme.popupStyle
     val vox = VoxTheme.colors
     if (style.useLeftAccentRail || style.useRightAccentRail) {
-        Row(
+        val railWidth = 3.5.dp
+        val gradientColors = listOf(accentColor, vox.signatureGradientEnd)
+        val drawLeft = style.useLeftAccentRail
+        val drawRight = style.useRightAccentRail
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-        ) {
-            if (style.useLeftAccentRail) {
-                Box(
-                    modifier = Modifier
-                        .width(3.5.dp)
-                        .fillMaxHeight()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(accentColor, vox.signatureGradientEnd)
-                            )
+                .drawWithContent {
+                    drawContent()
+                    val railPx = railWidth.toPx().coerceAtMost(size.width)
+                    if (railPx > 0f && size.height > 0f) {
+                        val brush = Brush.verticalGradient(
+                            colors = gradientColors,
+                            startY = 0f,
+                            endY = size.height
                         )
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                content = content
-            )
-            if (style.useRightAccentRail) {
-                Box(
-                    modifier = Modifier
-                        .width(3.5.dp)
-                        .fillMaxHeight()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(accentColor, vox.signatureGradientEnd)
+                        if (drawLeft) {
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset.Zero,
+                                size = Size(railPx, size.height)
                             )
-                        )
-                )
-            }
-        }
+                        }
+                        if (drawRight) {
+                            drawRect(
+                                brush = brush,
+                                topLeft = Offset((size.width - railPx).coerceAtLeast(0f), 0f),
+                                size = Size(railPx, size.height)
+                            )
+                        }
+                    }
+                }
+                .padding(
+                    start = if (drawLeft) railWidth else 0.dp,
+                    end = if (drawRight) railWidth else 0.dp
+                ),
+            content = content
+        )
     } else {
         Column(modifier = Modifier.fillMaxWidth()) {
             VoxLayoutTopAccentStrip(accentColor = accentColor)

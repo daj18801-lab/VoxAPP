@@ -146,17 +146,27 @@ class PlayBillingManager(
 
     private val processedTokens = mutableSetOf<String>()
 
-    private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
-        .setListener(this)
-        .enablePendingPurchases(
-            PendingPurchasesParams.newBuilder()
-                .enableOneTimeProducts()
-                .build()
-        )
-        .build()
+    private val billingClient: BillingClient? = runCatching {
+        BillingClient.newBuilder(appContext)
+            .setListener(this)
+            .enablePendingPurchases(
+                PendingPurchasesParams.newBuilder()
+                    .enableOneTimeProducts()
+                    .build()
+            )
+            .build()
+    }.onFailure { err ->
+        Log.w(TAG, "Unable to initialize Google Play BillingClient", err)
+    }.getOrNull()
 
     fun startConnection() {
-        if (billingClient.isReady) {
+        val client = billingClient
+        if (client == null) {
+            _connectionState.value = PlayBillingConnectionState.UNAVAILABLE
+            _statusBanner.value = "Google Play Billing is unavailable on this device."
+            return
+        }
+        if (client.isReady) {
             _connectionState.value = PlayBillingConnectionState.CONNECTED
             scope.launch {
                 queryCatalogProducts()
@@ -167,36 +177,42 @@ class PlayBillingManager(
         if (_connectionState.value == PlayBillingConnectionState.CONNECTING) return
         _connectionState.value = PlayBillingConnectionState.CONNECTING
 
-        billingClient.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(billingResult: BillingResult) {
-                when (billingResult.responseCode) {
-                    BillingClient.BillingResponseCode.OK -> {
-                        _connectionState.value = PlayBillingConnectionState.CONNECTED
-                        _statusBanner.value = null
-                        scope.launch {
-                            queryCatalogProducts()
-                            reconcilePendingPurchases()
+        runCatching {
+            client.startConnection(object : BillingClientStateListener {
+                override fun onBillingSetupFinished(billingResult: BillingResult) {
+                    when (billingResult.responseCode) {
+                        BillingClient.BillingResponseCode.OK -> {
+                            _connectionState.value = PlayBillingConnectionState.CONNECTED
+                            _statusBanner.value = null
+                            scope.launch {
+                                queryCatalogProducts()
+                                reconcilePendingPurchases()
+                            }
+                        }
+                        BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> {
+                            _connectionState.value = PlayBillingConnectionState.UNAVAILABLE
+                            _statusBanner.value = "Google Play Billing is unavailable on this device. Install or sign into Google Play Store."
+                        }
+                        else -> {
+                            _connectionState.value = PlayBillingConnectionState.DISCONNECTED
+                            _statusBanner.value = "Google Play Store connection paused (${billingResult.debugMessage.ifBlank { "code ${billingResult.responseCode}" }})."
                         }
                     }
-                    BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> {
-                        _connectionState.value = PlayBillingConnectionState.UNAVAILABLE
-                        _statusBanner.value = "Google Play Billing is unavailable on this device. Install or sign into Google Play Store."
-                    }
-                    else -> {
-                        _connectionState.value = PlayBillingConnectionState.DISCONNECTED
-                        _statusBanner.value = "Google Play Store connection paused (${billingResult.debugMessage.ifBlank { "code ${billingResult.responseCode}" }})."
-                    }
                 }
-            }
 
-            override fun onBillingServiceDisconnected() {
-                _connectionState.value = PlayBillingConnectionState.DISCONNECTED
-            }
-        })
+                override fun onBillingServiceDisconnected() {
+                    _connectionState.value = PlayBillingConnectionState.DISCONNECTED
+                }
+            })
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to start Google Play BillingClient connection", err)
+            _connectionState.value = PlayBillingConnectionState.UNAVAILABLE
+        }
     }
 
     private suspend fun queryCatalogProducts() {
-        if (!billingClient.isReady) return
+        val client = billingClient ?: return
+        if (!client.isReady) return
         val inAppIds = POINTS_CATALOG.map { it.productId } + MinutePackType.entries.map { it.playProductId }
         val productList = inAppIds.map { skuId ->
             QueryProductDetailsParams.Product.newBuilder()
@@ -207,7 +223,7 @@ class PlayBillingManager(
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(productList)
             .build()
-        val result = billingClient.queryProductDetails(params)
+        val result = client.queryProductDetails(params)
         if (result.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
             val detailsMap = buildMap<Long, ProductDetails> {
                 result.productDetailsList.orEmpty().forEach { details ->
@@ -242,7 +258,7 @@ class PlayBillingManager(
         val subsParams = QueryProductDetailsParams.newBuilder()
             .setProductList(subsProducts)
             .build()
-        val subsResult = billingClient.queryProductDetails(subsParams)
+        val subsResult = client.queryProductDetails(subsParams)
         if (subsResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
             val subMap = subsResult.productDetailsList.orEmpty().associateBy { it.productId }
             _subscriptionDetailsByProductId.value = subMap
@@ -251,11 +267,12 @@ class PlayBillingManager(
     }
 
     private suspend fun reconcilePendingPurchases() {
-        if (!billingClient.isReady) return
+        val client = billingClient ?: return
+        if (!client.isReady) return
         val inAppParams = QueryPurchasesParams.newBuilder()
             .setProductType(BillingClient.ProductType.INAPP)
             .build()
-        val inAppResult = billingClient.queryPurchasesAsync(inAppParams)
+        val inAppResult = client.queryPurchasesAsync(inAppParams)
         if (inAppResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
             inAppResult.purchasesList.forEach { purchase ->
                 handlePurchase(purchase)
@@ -264,7 +281,7 @@ class PlayBillingManager(
         val subsParams = QueryPurchasesParams.newBuilder()
             .setProductType(BillingClient.ProductType.SUBS)
             .build()
-        val subsResult = billingClient.queryPurchasesAsync(subsParams)
+        val subsResult = client.queryPurchasesAsync(subsParams)
         if (subsResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
             subsResult.purchasesList.forEach { purchase ->
                 handlePurchase(purchase)
@@ -292,7 +309,8 @@ class PlayBillingManager(
     fun launchSubscription(activity: Activity, tier: com.example.data.ProTier) {
         val productId = tier.playProductId
         if (productId.isBlank()) return
-        if (!billingClient.isReady) {
+        val client = billingClient
+        if (client == null || !client.isReady) {
             startConnection()
             _events.tryEmit(
                 PlayBillingEvent.Message(
@@ -325,7 +343,7 @@ class PlayBillingManager(
             .setProductDetailsParamsList(listOf(productParams))
             .build()
         _isPurchaseInFlight.value = true
-        val launchResult = billingClient.launchBillingFlow(activity, flowParams)
+        val launchResult = client.launchBillingFlow(activity, flowParams)
         if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
             _isPurchaseInFlight.value = false
             _events.tryEmit(
@@ -353,7 +371,8 @@ class PlayBillingManager(
         recipientUserId: String? = null,
         recipientDisplayName: String? = null
     ) {
-        if (!billingClient.isReady) {
+        val client = billingClient
+        if (client == null || !client.isReady) {
             startConnection()
             _events.tryEmit(
                 PlayBillingEvent.Message(
@@ -384,7 +403,7 @@ class PlayBillingManager(
             .setProductDetailsParamsList(listOf(productParams))
             .build()
         _isPurchaseInFlight.value = true
-        val launchResult = billingClient.launchBillingFlow(activity, flowParams)
+        val launchResult = client.launchBillingFlow(activity, flowParams)
         if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
             pendingMinutePackGiftTarget = null
             _isPurchaseInFlight.value = false
@@ -405,7 +424,8 @@ class PlayBillingManager(
             _events.tryEmit(PlayBillingEvent.Message("Unsupported points package."))
             return
         }
-        if (!billingClient.isReady) {
+        val client = billingClient
+        if (client == null || !client.isReady) {
             startConnection()
             _events.tryEmit(
                 PlayBillingEvent.Message(
@@ -433,7 +453,7 @@ class PlayBillingManager(
             .build()
 
         _isPurchaseInFlight.value = true
-        val launchResult = billingClient.launchBillingFlow(activity, flowParams)
+        val launchResult = client.launchBillingFlow(activity, flowParams)
         if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
             _isPurchaseInFlight.value = false
             _events.tryEmit(
@@ -482,6 +502,7 @@ class PlayBillingManager(
     }
 
     private suspend fun handlePurchase(purchase: Purchase) {
+        val client = billingClient ?: return
         when (purchase.purchaseState) {
             Purchase.PurchaseState.PENDING -> {
                 _events.tryEmit(
@@ -502,7 +523,7 @@ class PlayBillingManager(
                         val ackParams = AcknowledgePurchaseParams.newBuilder()
                             .setPurchaseToken(token)
                             .build()
-                        val ackResult = billingClient.acknowledgePurchase(ackParams)
+                        val ackResult = client.acknowledgePurchase(ackParams)
                         if (ackResult.responseCode != BillingClient.BillingResponseCode.OK) {
                             processedTokens.remove(token)
                             _events.tryEmit(
@@ -527,7 +548,7 @@ class PlayBillingManager(
                     val consumeParams = ConsumeParams.newBuilder()
                         .setPurchaseToken(token)
                         .build()
-                    val consumeResult = billingClient.consumePurchase(consumeParams)
+                    val consumeResult = client.consumePurchase(consumeParams)
                     if (consumeResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                         val orderId = purchase.orderId.orEmpty().ifBlank { token.take(36) }
                         val giftTarget = pendingMinutePackGiftTarget
@@ -562,7 +583,7 @@ class PlayBillingManager(
                 val consumeParams = ConsumeParams.newBuilder()
                     .setPurchaseToken(token)
                     .build()
-                val consumeResult = billingClient.consumePurchase(consumeParams)
+                val consumeResult = client.consumePurchase(consumeParams)
                 if (consumeResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     val orderId = purchase.orderId.orEmpty().ifBlank { token.take(36) }
                     _events.tryEmit(
@@ -587,8 +608,11 @@ class PlayBillingManager(
 
     fun endConnection() {
         scope.cancel()
-        if (billingClient.isReady) {
-            billingClient.endConnection()
+        val client = billingClient ?: return
+        runCatching {
+            if (client.isReady) {
+                client.endConnection()
+            }
         }
     }
 }

@@ -126,55 +126,72 @@ class KeepAliveNotificationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Always satisfy Android's foreground service contract immediately before checking actions
-        // so startForegroundService() can never throw ForegroundServiceDidNotStartInTimeException.
-        val enteredForeground = enterForegroundCompat(buildKeepAliveNotification())
-        if (!enteredForeground) {
-            shutdownAndStop()
-            // Keep in-process fallback loops active if the OS refused foreground promotion.
-            startFallbackProcessLoops(applicationContext)
-            return START_NOT_STICKY
+        serviceStartPendingUntilElapsedMs = 0L
+        return try {
+            // Always satisfy Android's foreground service contract immediately before checking actions
+            // so startForegroundService() can never throw ForegroundServiceDidNotStartInTimeException.
+            val notification = runCatching { buildKeepAliveNotification() }
+                .onFailure { err ->
+                    Log.w(TAG, "Unable to build KeepAliveNotificationService notification", err)
+                }
+                .getOrNull()
+            val enteredForeground = notification != null && enterForegroundCompat(notification)
+            if (!enteredForeground) {
+                shutdownAndStop()
+                // Keep in-process fallback loops active if the OS refused foreground promotion.
+                startFallbackProcessLoops(applicationContext)
+                return START_NOT_STICKY
+            }
+
+            val action = intent?.action
+            if (action == ACTION_PAUSE_KEEP_AWAKE) {
+                DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false)
+                shutdownAndStop()
+                return START_NOT_STICKY
+            }
+            if (action == ACTION_STOP) {
+                shutdownAndStop()
+                return START_NOT_STICKY
+            }
+
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(this)
+            if (uid.isNullOrBlank() || !keepAwakeOn) {
+                shutdownAndStop()
+                return START_NOT_STICKY
+            }
+
+            // Foreground service now owns all keep-awake locks and loops; tear down any fallback in-process loop.
+            stopFallbackProcessLoopsOnly(applicationContext)
+            isServiceForegroundActive = true
+            isRunning = true
+
+            runCatching {
+                VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
+                DirectMessageSyncWorker.schedule(applicationContext)
+                PresenceCoordinator.registerProcessReceiver(applicationContext)
+                PresenceCoordinator.ensureHeartbeatLoop(applicationContext)
+                PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
+            }.onFailure { err ->
+                Log.w(TAG, "Non-fatal startup hook error in KeepAliveNotificationService", err)
+            }
+
+            runCatching {
+                acquireOrRenewServiceLocks()
+                startServiceWakeLockRenewalLoop()
+                registerServiceNetworkRecoveryCallback()
+                startServiceHeartbeatLoop()
+            }.onFailure { err ->
+                Log.w(TAG, "Non-fatal lock/loop setup error in KeepAliveNotificationService", err)
+            }
+
+            START_STICKY
+        } catch (t: Throwable) {
+            Log.e(TAG, "KeepAliveNotificationService onStartCommand failed safely; falling back", t)
+            runCatching { shutdownAndStop() }
+            runCatching { startFallbackProcessLoops(applicationContext) }
+            START_NOT_STICKY
         }
-
-        val action = intent?.action
-        if (action == ACTION_PAUSE_KEEP_AWAKE) {
-            DirectMessageNotificationPrefs.setKeepCpuAwakeEnabled(this, false)
-            shutdownAndStop()
-            return START_NOT_STICKY
-        }
-        if (action == ACTION_STOP) {
-            shutdownAndStop()
-            return START_NOT_STICKY
-        }
-
-        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-        val keepAwakeOn = DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(this)
-        if (uid.isNullOrBlank() || !keepAwakeOn) {
-            shutdownAndStop()
-            return START_NOT_STICKY
-        }
-
-        // Foreground service now owns all keep-awake locks and loops; tear down any fallback in-process loop.
-        stopFallbackProcessLoopsOnly(applicationContext)
-        isServiceForegroundActive = true
-        isRunning = true
-
-        runCatching {
-            VoxStageApplication.ensureNotificationMonitorAlive(applicationContext, forceRebind = false)
-            DirectMessageSyncWorker.schedule(applicationContext)
-            PresenceCoordinator.registerProcessReceiver(applicationContext)
-            PresenceCoordinator.ensureHeartbeatLoop(applicationContext)
-            PresenceCoordinator.evaluateAndSyncAsync(applicationContext)
-        }.onFailure { err ->
-            Log.w(TAG, "Non-fatal startup hook error in KeepAliveNotificationService", err)
-        }
-
-        acquireOrRenewServiceLocks()
-        startServiceWakeLockRenewalLoop()
-        registerServiceNetworkRecoveryCallback()
-        startServiceHeartbeatLoop()
-
-        return START_STICKY
     }
 
     @SuppressLint("WakelockTimeout")
@@ -329,6 +346,7 @@ class KeepAliveNotificationService : Service() {
     }
 
     private fun shutdownAndStop() {
+        serviceStartPendingUntilElapsedMs = 0L
         isServiceForegroundActive = false
         isRunning = false
         unregisterNetworkRecoveryCallback()
@@ -340,7 +358,7 @@ class KeepAliveNotificationService : Service() {
             val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIFICATION_ID)
         }
-        stopSelf()
+        runCatching { stopSelf() }
     }
 
     private fun unregisterNetworkRecoveryCallback() {
@@ -370,21 +388,24 @@ class KeepAliveNotificationService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        AppConnectionShutdownManager.disconnectAllOnAppClose(
-            context = applicationContext,
-            reason = "keep_alive_service_task_removed",
-            waitForCloudCleanup = true
-        )
+        runCatching {
+            AppConnectionShutdownManager.disconnectAllOnAppClose(
+                context = applicationContext,
+                reason = "keep_alive_service_task_removed",
+                waitForCloudCleanup = true
+            )
+        }
         shutdownAndStop()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
+        serviceStartPendingUntilElapsedMs = 0L
         isServiceForegroundActive = false
         isRunning = false
         unregisterNetworkRecoveryCallback()
         releaseLocks()
-        serviceScope.cancel()
+        runCatching { serviceScope.cancel() }
         super.onDestroy()
     }
 
@@ -408,6 +429,9 @@ class KeepAliveNotificationService : Service() {
         @Volatile
         var isServiceForegroundActive: Boolean = false
             private set
+
+        @Volatile
+        private var serviceStartPendingUntilElapsedMs: Long = 0L
 
         private val processExceptionHandler = CoroutineExceptionHandler { _, throwable ->
             Log.w(TAG, "Suppressed unhandled in-process keep-awake coroutine error", throwable)
@@ -481,10 +505,16 @@ class KeepAliveNotificationService : Service() {
                     return
                 }
 
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (nowElapsed < serviceStartPendingUntilElapsedMs) {
+                    return
+                }
+
                 val isInForeground = VoxStageNotificationState.isAppInForeground
                 val canStartService = isInForeground
 
                 if (canStartService) {
+                    serviceStartPendingUntilElapsedMs = nowElapsed + 3_000L
                     val started = runCatching {
                         val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
                             action = ACTION_START
@@ -495,6 +525,7 @@ class KeepAliveNotificationService : Service() {
                         appContext.startService(intent)
                         true
                     }.onFailure { err ->
+                        serviceStartPendingUntilElapsedMs = 0L
                         Log.w(TAG, "Foreground keep-alive start deferred; using fallback loop until foregrounded", err)
                     }.getOrDefault(false)
                     if (started) {
@@ -506,6 +537,8 @@ class KeepAliveNotificationService : Service() {
                 // Fallback while backgrounded or restricted: keep in-process loops + WorkManager active
                 // until the app next enters foreground and promotes KeepAliveNotificationService.
                 startFallbackProcessLoops(appContext)
+            } catch (t: Throwable) {
+                Log.w(TAG, "KeepAliveNotificationService syncWithPrefs handled safely", t)
             } finally {
                 syncInProgress.set(false)
             }
@@ -549,6 +582,7 @@ class KeepAliveNotificationService : Service() {
         }
 
         fun stop(context: Context) {
+            serviceStartPendingUntilElapsedMs = 0L
             val appContext = context.applicationContext
             stopFallbackProcessLoopsOnly(appContext)
             runCatching {
