@@ -623,7 +623,7 @@ class KeepAliveNotificationService : Service() {
                     delay(WAKE_LOCK_RENEW_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext) }.getOrDefault(false)
                         if (!signedIn || !keepAwakeOn) {
                             stop(appContext)
                             break
@@ -646,7 +646,7 @@ class KeepAliveNotificationService : Service() {
                     delay(HEARTBEAT_INTERVAL_MS)
                     try {
                         val signedIn = !runCatching { Firebase.auth.currentUser?.uid }.getOrNull().isNullOrBlank()
-                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(applicationContext) }.getOrDefault(false)
+                        val keepAwakeOn = runCatching { DirectMessageNotificationPrefs.isKeepCpuAwakeEnabled(appContext) }.getOrDefault(false)
                         if (!signedIn || !keepAwakeOn) {
                             stop(appContext)
                             break
