@@ -105,6 +105,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 /**
  * Allows hardware Volume Down Push-to-Talk to keep working while a Compose [Dialog] or
@@ -428,21 +429,21 @@ fun UserListLongPressMenuDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 14.dp,
-            border = BorderStroke(
-                1.dp,
-                panelAccent.copy(alpha = 0.28f)
-            ),
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            tonalElevation = if (popup.useGlassSurface) 2.dp else 6.dp,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = panelAccent),
             modifier = Modifier
                 .fillMaxWidth(if (hasElevatedPanel) 0.89f else 0.84f)
                 .widthIn(max = if (hasElevatedPanel) 370.dp else 318.dp)
                 .padding(vertical = 8.dp)
                 .testTag("user_list_long_press_popup")
         ) {
+            VoxLayoutAccentFrame(accentColor = panelAccent) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -728,6 +729,7 @@ fun UserListLongPressMenuDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

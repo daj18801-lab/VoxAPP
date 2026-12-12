@@ -53,11 +53,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -211,7 +214,188 @@ fun VoxProfileCoverBanner(
 }
 
 /**
- * Unified elevated empty state card with glowing icon halo, friendly copy, and optional pill CTA.
+ * Unified chat-tab-style edge-to-edge rectangular block with hairline bottom divider.
+ * Matches [com.example.ui.screens.SnapChatFeedRow] so lists and sections across the app
+ * share one cohesive visual rhythm driven by the active theme.
+ */
+@Composable
+fun VoxChatBlockRow(
+    modifier: Modifier = Modifier,
+    backgroundColor: Color = VoxTheme.colors.cardSurface,
+    dividerColor: Color = VoxTheme.colors.cardBorder,
+    dividerThickness: Dp = 1.dp,
+    showDivider: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RectangleShape,
+        color = backgroundColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+            if (showDivider) {
+                HorizontalDivider(
+                    thickness = dividerThickness,
+                    color = dividerColor
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Unified chat-tab-style edge-to-edge section header matching `ChatsGroupSectionHeader`.
+ */
+@Composable
+fun VoxChatBlockSectionHeader(
+    title: String,
+    count: Int? = null,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null
+) {
+    val vox = VoxTheme.colors
+    Surface(
+        shape = RectangleShape,
+        color = vox.cardSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.7.sp
+                    ),
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (count != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accentColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = count.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    trailing()
+                }
+            }
+            HorizontalDivider(color = vox.cardBorder)
+        }
+    }
+}
+
+/**
+ * Renders the active layout's subtle chrome accent bar (top studio accent bar for Executive/Top Tabs,
+ * or subtle tinted strip for glass/rail layouts) inside popup banners, dialogs, menus, and sheets.
+ */
+@Composable
+fun VoxLayoutTopAccentStrip(
+    accentColor: Color = MaterialTheme.colorScheme.primary
+) {
+    val style = VoxTheme.popupStyle
+    val vox = VoxTheme.colors
+    if (style.useTopAccentBar) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(accentColor, vox.signatureGradientEnd)
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * Wraps popup/banner/menu content with an optional left or right accent rail when the user's
+ * active app layout is Side Rail or Right Thumb Rail, plus a top accent bar for Executive/Top Tabs.
+ */
+@Composable
+fun VoxLayoutAccentFrame(
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val style = VoxTheme.popupStyle
+    val vox = VoxTheme.colors
+    if (style.useLeftAccentRail || style.useRightAccentRail) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            if (style.useLeftAccentRail) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(accentColor, vox.signatureGradientEnd)
+                            )
+                        )
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                content = content
+            )
+            if (style.useRightAccentRail) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(accentColor, vox.signatureGradientEnd)
+                            )
+                        )
+                )
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            VoxLayoutTopAccentStrip(accentColor = accentColor)
+            content()
+        }
+    }
+}
+
+/**
+ * Unified chat-tab-style empty state block with glowing icon halo, friendly copy, and optional pill CTA.
  */
 @Composable
 fun VoxEmptyStateCard(
@@ -227,14 +411,15 @@ fun VoxEmptyStateCard(
     secondaryActionLabel: String? = null,
     onSecondaryActionClick: (() -> Unit)? = null
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        shape = RectangleShape,
+        color = vox.cardSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -326,12 +511,13 @@ fun VoxEmptyStateCard(
                 }
             }
         }
+        HorizontalDivider(color = vox.cardBorder)
+        }
     }
 }
 
 /**
- * Dismissible Quick-Start welcome card shown to new users on the Chats screen so they can
- * immediately jump into chatting, live rooms, or the interactive 3-step guide.
+ * Dismissible Quick-Start welcome block shown to new users on the Chats screen.
  */
 @Composable
 fun NewUserQuickStartBanner(
@@ -343,12 +529,12 @@ fun NewUserQuickStartBanner(
     modifier: Modifier = Modifier
 ) {
     val firstName = displayName.trim().substringBefore(" ").ifBlank { "there" }
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        shape = RectangleShape,
+        color = vox.cardSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("new_user_quick_start_banner")
@@ -452,6 +638,7 @@ fun NewUserQuickStartBanner(
                         .testTag("quick_start_tour")
                 )
             }
+            HorizontalDivider(color = vox.cardBorder)
         }
     }
 }
@@ -520,27 +707,25 @@ fun VoxCompactDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val vox = VoxTheme.colors
+    val popupStyle = VoxTheme.popupStyle
+    val accent = accentBorderColor ?: MaterialTheme.colorScheme.primary
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = vox.cardSurface,
-            tonalElevation = 2.dp,
-            shadowElevation = 14.dp,
-            border = BorderStroke(
-                1.dp,
-                accentBorderColor?.copy(alpha = 0.38f)
-                    ?: vox.cardBorder
-            ),
+            shape = popupStyle.dialogShape,
+            color = popupStyle.surfaceColor(vox),
+            tonalElevation = if (popupStyle.useGlassSurface) 4.dp else 2.dp,
+            shadowElevation = popupStyle.shadowElevation,
+            border = popupStyle.borderStroke(vox, accentBorderColor),
             modifier = modifier
                 .fillMaxWidth(widthFraction)
                 .widthIn(max = maxWidth)
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
+            VoxLayoutAccentFrame(
+                accentColor = accent,
                 content = content
             )
         }

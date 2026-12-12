@@ -482,25 +482,17 @@ class KeepAliveNotificationService : Service() {
                 }
 
                 val isInForeground = VoxStageNotificationState.isAppInForeground
-                val pm = appContext.getSystemService(POWER_SERVICE) as? PowerManager
-                val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
-                val hasNotifPermission = DirectMessageNotificationHelper.hasNotificationPermission(appContext)
-                val canStartService = isInForeground ||
-                    (hasNotifPermission && (batteryUnrestricted || Build.VERSION.SDK_INT < Build.VERSION_CODES.S))
+                val canStartService = isInForeground
 
                 if (canStartService) {
                     val started = runCatching {
                         val intent = Intent(appContext, KeepAliveNotificationService::class.java).apply {
                             action = ACTION_START
                         }
-                        if (isInForeground) {
-                            // Prefer regular startService() while foregrounded so onStartCommand()
-                            // can promote to foreground without risking ForegroundServiceDidNotStartInTimeException
-                            // if an OEM refuses FGS promotion.
-                            appContext.startService(intent)
-                        } else {
-                            ContextCompat.startForegroundService(appContext, intent)
-                        }
+                        // Always use regular startService() while foregrounded so onStartCommand()
+                        // can promote to foreground without risking ForegroundServiceDidNotStartInTimeException
+                        // if Android 12-16 or an OEM refuses FGS promotion.
+                        appContext.startService(intent)
                         true
                     }.onFailure { err ->
                         Log.w(TAG, "Foreground keep-alive start deferred; using fallback loop until foregrounded", err)
@@ -511,7 +503,7 @@ class KeepAliveNotificationService : Service() {
                     }
                 }
 
-                // Fallback while background-restricted on Android 12+: keep in-process loops + WorkManager active
+                // Fallback while backgrounded or restricted: keep in-process loops + WorkManager active
                 // until the app next enters foreground and promotes KeepAliveNotificationService.
                 startFallbackProcessLoops(appContext)
             } finally {

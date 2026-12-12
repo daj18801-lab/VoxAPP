@@ -77,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -117,22 +118,17 @@ fun AdminNotificationsCard(
 ) {
     val unreadCount = remember(notifications) { notifications.count { !it.read } }
     var expanded by remember(collapsible, initiallyExpanded) { mutableStateOf(!collapsible || initiallyExpanded) }
-    Card(
+    val vox = com.example.ui.theme.VoxTheme.colors
+    VoxChatBlockRow(
+        backgroundColor = if (unreadCount > 0) {
+            LiveCoral.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
+        } else {
+            vox.cardSurface
+        },
+        dividerColor = if (unreadCount > 0) LiveCoral.copy(alpha = 0.4f) else vox.cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .testTag("admin_notifications_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (unreadCount > 0) {
-                LiveCoral.copy(alpha = 0.08f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            }
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (unreadCount > 0) LiveCoral.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
-        )
+            .testTag("admin_notifications_card")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -520,16 +516,11 @@ fun RefundsManagementSection(
         mutableStateOf(!collapsible || pendingAdminAckCount > 0)
     }
 
-    Card(
+    VoxChatBlockRow(
+        dividerColor = if (pendingAdminAckCount > 0) ModAmber.copy(alpha = 0.6f) else com.example.ui.theme.VoxTheme.colors.cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .testTag("refunds_management_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (pendingAdminAckCount > 0) 1.4.dp else 1.dp,
-            color = if (pendingAdminAckCount > 0) ModAmber.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-        )
+            .testTag("refunds_management_card")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -905,16 +896,11 @@ fun AppPerkGrantsSection(
     var logExpanded by remember(collapsible) { mutableStateOf(!collapsible) }
     val headerAccent = if (thresholdReached) LiveCoral else VoiceCyan
 
-    Card(
+    VoxChatBlockRow(
+        dividerColor = if (thresholdReached) LiveCoral.copy(alpha = 0.6f) else com.example.ui.theme.VoxTheme.colors.cardBorder,
         modifier = modifier
             .fillMaxWidth()
-            .testTag("app_perk_grants_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (thresholdReached) 1.4.dp else 1.dp,
-            color = if (thresholdReached) LiveCoral.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-        )
+            .testTag("app_perk_grants_card")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -2044,9 +2030,15 @@ fun GrantAppPerkDialog(
                                             }
                                         }
 
+                                        val perkMenuVox = com.example.ui.theme.VoxTheme.colors
+                                        val perkMenuPopup = com.example.ui.theme.VoxTheme.popupStyle
                                         DropdownMenu(
                                             expanded = isMenuOpen,
                                             onDismissRequest = { menuOpenUserId = null },
+                                            shape = perkMenuPopup.menuShape,
+                                            containerColor = perkMenuPopup.surfaceColor(perkMenuVox),
+                                            shadowElevation = perkMenuPopup.shadowElevation,
+                                            border = perkMenuPopup.borderStroke(perkMenuVox),
                                             modifier = Modifier.testTag("perk_user_context_menu_${entry.userId}")
                                         ) {
                                             grantablePerks.forEach { perk ->

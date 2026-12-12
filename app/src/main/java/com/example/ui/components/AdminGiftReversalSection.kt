@@ -132,12 +132,7 @@ fun AdminGiftReversalCard(
 
     val isBodyVisible = !collapsible || expanded
 
-    val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_gift_reversal_card")
@@ -456,7 +451,7 @@ fun AdminGiftReversalCard(
                                                 onClick = { onRequestReverseGift(tx) },
                                                 shape = RoundedCornerShape(999.dp),
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = vox.streakBadge.content,
+                                                    containerColor = VoxTheme.colors.streakBadge.content,
                                                     contentColor = Color.White
                                                 ),
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),

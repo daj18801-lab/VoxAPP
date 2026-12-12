@@ -77,16 +77,11 @@ fun PttCustomizationShopCard(
         label = "ptt_shop_pulse_scale"
     )
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("ptt_customization_shop_card")
+    VoxChatBlockRow(
+        modifier = modifier.testTag("ptt_customization_shop_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

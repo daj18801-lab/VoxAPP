@@ -116,11 +116,13 @@ fun AdminPreviewFloatingBanner(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 
+    val vox = com.example.ui.theme.VoxTheme.colors
+    val popup = com.example.ui.theme.VoxTheme.popupStyle
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xF01A1033),
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.5.dp, ModAmber.copy(alpha = 0.85f)),
+        shape = popup.bannerShape,
+        color = vox.activePillStart.copy(alpha = if (popup.useGlassSurface) 0.90f else 0.96f),
+        shadowElevation = popup.shadowElevation,
+        border = popup.borderStroke(vox, accent = ModAmber),
         modifier = modifier
             .statusBarsPadding()
             .padding(end = 8.dp)
@@ -135,6 +137,7 @@ fun AdminPreviewFloatingBanner(
             .widthIn(min = 168.dp, max = 236.dp)
             .testTag("admin_preview_banner")
     ) {
+        VoxLayoutAccentFrame(accentColor = ModAmber) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -247,6 +250,7 @@ fun AdminPreviewFloatingBanner(
                     }
                 }
             }
+        }
         }
     }
 
@@ -363,10 +367,8 @@ fun AdminSandboxControlCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.5f)),
+    VoxChatBlockRow(
+        dividerColor = ModAmber.copy(alpha = 0.5f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_sandbox_control_card")

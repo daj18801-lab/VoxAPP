@@ -68,6 +68,7 @@ fun VolumeDownVttTargetPill(
     modifier: Modifier = Modifier
 ) {
     val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     val activeDictation = isListening || isFinalizing
     val accent = when {
         activeDictation -> SafetyEmerald
@@ -79,20 +80,25 @@ fun VolumeDownVttTargetPill(
         exit = fadeOut() + slideOutVertically { it / 2 },
         modifier = modifier
             .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, bottom = bottomPadding)
+            .padding(
+                start = popup.bannerHorizontalPadding,
+                end = popup.bannerHorizontalPadding,
+                bottom = bottomPadding
+            )
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = vox.cardSurface.copy(alpha = 0.98f),
-            tonalElevation = 2.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
+            shape = popup.bannerShape,
+            color = popup.surfaceColor(vox),
+            tonalElevation = if (popup.useGlassSurface) 2.dp else 4.dp,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = accent),
             modifier = Modifier
                 .widthIn(max = 360.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(popup.bannerShape)
                 .clickable(enabled = !activeDictation, onClick = onOpenTargetDm)
                 .testTag(if (activeDictation) "global_vol_vtt_listening_pill" else "global_vol_vtt_target_pill")
         ) {
+            VoxLayoutAccentFrame(accentColor = accent) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -212,6 +218,7 @@ fun VolumeDownVttTargetPill(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -234,19 +241,28 @@ fun VolumeDownVoiceNoteTargetPill(
     onCancelRecording: () -> Unit,
     onHideBanner: (() -> Unit)? = null,
     onClearTarget: (() -> Unit)? = null,
+    maxDurationSec: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     val activeCapture = isRecording || isSending
     val accent = when {
         isRecording -> LiveCoral
         isSending -> SafetyEmerald
         else -> vox.signatureGradientEnd
     }
-    val formattedTimer = remember(elapsedSec) {
+    val formattedTimer = remember(elapsedSec, maxDurationSec) {
         val m = elapsedSec / 60
         val s = elapsedSec % 60
-        "$m:${s.toString().padStart(2, '0')}"
+        val cur = "$m:${s.toString().padStart(2, '0')}"
+        if (maxDurationSec != null) {
+            val mm = maxDurationSec / 60
+            val ms = maxDurationSec % 60
+            "$cur / $mm:${ms.toString().padStart(2, '0')}"
+        } else {
+            "$cur · Unlimited"
+        }
     }
     AnimatedVisibility(
         visible = visible,
@@ -254,22 +270,27 @@ fun VolumeDownVoiceNoteTargetPill(
         exit = fadeOut() + slideOutVertically { it / 2 },
         modifier = modifier
             .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, bottom = bottomPadding)
+            .padding(
+                start = popup.bannerHorizontalPadding,
+                end = popup.bannerHorizontalPadding,
+                bottom = bottomPadding
+            )
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = vox.cardSurface.copy(alpha = 0.98f),
-            tonalElevation = 2.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.58f)),
+            shape = popup.bannerShape,
+            color = popup.surfaceColor(vox),
+            tonalElevation = if (popup.useGlassSurface) 2.dp else 4.dp,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = accent),
             modifier = Modifier
                 .widthIn(max = 360.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(popup.bannerShape)
                 .clickable(enabled = !activeCapture && onOpenTargetDm != null) {
                     onOpenTargetDm?.invoke()
                 }
                 .testTag(if (activeCapture) "global_vol_voice_note_recording_pill" else "global_vol_voice_note_target_pill")
         ) {
+            VoxLayoutAccentFrame(accentColor = accent) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -389,6 +410,7 @@ fun VolumeDownVoiceNoteTargetPill(
                         }
                     }
                 }
+            }
             }
         }
     }

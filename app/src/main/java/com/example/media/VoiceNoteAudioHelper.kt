@@ -24,23 +24,32 @@ data class RecordedVoiceNote(
 )
 
 /**
- * Lightweight AAC/M4A voice note recorder for Private Messages.
- * Targets compact mono 16kHz / 24kbps (~3 KB/sec) so voice notes up to 30 seconds
- * stay well under Firestore document size limits without requiring external file storage.
+ * Lightweight AAC/M4A voice note recorder for Private Messages & Rooms.
+ * Targets compact mono 16kHz / 16kbps (or 12kbps for >2m Staff/Admin recordings)
+ * so Free (15s), VOX Pro (1m), VIP Pro (2m), and Staff/Admin unlimited voice notes
+ * stay safely under Firestore's 1 MiB document size limit.
  */
 class VoiceNoteRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
     private var startMillis: Long = 0L
-    private var activeMaxDurationSeconds: Int = FREE_MAX_DURATION_SECONDS
+    private var activeMaxDurationSeconds: Int? = FREE_MAX_DURATION_SECONDS
     private var usedBluetoothMic: Boolean = false
 
     val isRecording: Boolean
         get() = recorder != null
 
-    fun startRecording(maxDurationSeconds: Int = FREE_MAX_DURATION_SECONDS): Boolean {
+    fun startRecording(
+        maxDurationSeconds: Int? = FREE_MAX_DURATION_SECONDS,
+        onMaxLimitReached: (() -> Unit)? = null
+    ): Boolean {
         cancel()
-        val boundedMax = maxDurationSeconds.coerceIn(1, PRO_MAX_DURATION_SECONDS)
+        val boundedMax = maxDurationSeconds?.coerceIn(1, VIP_PRO_MAX_DURATION_SECONDS)
+        val encodingBitRate = if (boundedMax == null || boundedMax > PRO_MAX_DURATION_SECONDS) {
+            12_000
+        } else {
+            16_000
+        }
         return try {
             val useBluetoothMic = AudioOutputRouteManager.activateBluetoothMicIfSelected(context)
             val btInputDevice = if (useBluetoothMic) {
@@ -67,8 +76,21 @@ class VoiceNoteRecorder(private val context: Context) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioChannels(1)
                 setAudioSamplingRate(16_000)
-                setAudioEncodingBitRate(16_000)
-                setMaxDuration(boundedMax * 1000)
+                setAudioEncodingBitRate(encodingBitRate)
+                if (boundedMax != null) {
+                    setMaxDuration(boundedMax * 1000)
+                }
+                setMaxFileSize(SAFE_RECORDING_MAX_BYTES)
+                if (onMaxLimitReached != null) {
+                    setOnInfoListener { _, what, _ ->
+                        if (
+                            what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED ||
+                            what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED
+                        ) {
+                            onMaxLimitReached()
+                        }
+                    }
+                }
                 setOutputFile(file.absolutePath)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && btInputDevice != null) {
                     runCatching { preferredDevice = btInputDevice }
@@ -92,7 +114,7 @@ class VoiceNoteRecorder(private val context: Context) {
     suspend fun stopAndEncode(): RecordedVoiceNote? = withContext(Dispatchers.IO) {
         val activeRecorder = recorder ?: return@withContext null
         val file = outputFile
-        val maxSec = activeMaxDurationSeconds.toLong()
+        val maxSec = activeMaxDurationSeconds?.toLong() ?: STAFF_SAFETY_MAX_DURATION_SECONDS.toLong()
         val elapsedSec = (((System.currentTimeMillis() - startMillis) + 500L) / 1000L)
             .coerceIn(1L, maxSec)
         val hadBluetoothMic = usedBluetoothMic
@@ -156,11 +178,14 @@ class VoiceNoteRecorder(private val context: Context) {
 
     companion object {
         private const val TAG = "VoiceNoteRecorder"
-        const val FREE_MAX_DURATION_SECONDS = 5
+        const val FREE_MAX_DURATION_SECONDS = 15
         const val PRO_MAX_DURATION_SECONDS = 60
-        const val MAX_DURATION_SECONDS = PRO_MAX_DURATION_SECONDS
-        private const val MAX_RAW_BYTES = 260_000
-        private const val MAX_BASE64_CHARS = 350_000
+        const val VIP_PRO_MAX_DURATION_SECONDS = 120
+        const val STAFF_SAFETY_MAX_DURATION_SECONDS = 3600
+        const val MAX_DURATION_SECONDS = VIP_PRO_MAX_DURATION_SECONDS
+        private const val SAFE_RECORDING_MAX_BYTES = 540_000L
+        private const val MAX_RAW_BYTES = 565_000
+        const val MAX_BASE64_CHARS = 760_000
     }
 }
 

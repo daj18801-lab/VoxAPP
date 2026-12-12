@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,12 +79,16 @@ import com.example.data.UserProfile
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.VoxChatBlockRow
+import com.example.ui.components.VoxChatBlockSectionHeader
 import com.example.ui.components.VoxEmptyStateCard
+import com.example.ui.components.VoxLayoutAccentFrame
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
+import com.example.ui.theme.VoxTheme
 
 @Composable
 fun FriendsScreen(
@@ -127,18 +132,13 @@ fun FriendsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 840.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 item(key = "company_roster_header") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    VoxChatBlockRow {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -190,17 +190,12 @@ fun FriendsScreen(
 
                 if (teamMemberIds.isEmpty()) {
                     item(key = "company_roster_empty") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        VoxChatBlockRow {
                             Text(
                                 text = "Syncing your company group members…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(18.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                             )
                         }
                     }
@@ -215,16 +210,11 @@ fun FriendsScreen(
                         val isDnd = entry?.doNotDisturb == true
                         val status = entry?.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMillis) ?: PresenceStatus.OFFLINE
 
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("company_team_member_$memberUid")
+                        VoxChatBlockRow(
+                            modifier = Modifier.testTag("company_team_member_$memberUid")
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -416,89 +406,98 @@ fun FriendsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             item(key = "friends_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Friends",
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "${friendships.count { it.isAccepted() }} friends · ${incomingRequests.size} pending requests",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(46.dp)
+                val vox = VoxTheme.colors
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    VoxChatBlockRow {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Group,
-                                    contentDescription = "Friends hub",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Friends",
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = "${friendships.count { it.isAccepted() }} friends · ${incomingRequests.size} pending requests",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Group,
+                                            contentDescription = "Friends hub",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
                             }
+
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it.take(40) },
+                                placeholder = { Text(stringResource(R.string.hint_search_friends)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search friends",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("friends_search_input")
+                            )
                         }
                     }
 
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it.take(40) },
-                        placeholder = { Text(stringResource(R.string.hint_search_friends)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search friends",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                                }
+                    VoxChatBlockRow(
+                        backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            .compositeOver(vox.cardSurface),
+                        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                        modifier = Modifier
+                            .clickable {
+                                exactHandleInput = searchQuery.trim().removePrefix("@")
+                                showAddByHandleDialog = true
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("friends_search_input")
-                    )
-
-                    Surface(
-                        onClick = {
-                            exactHandleInput = searchQuery.trim().removePrefix("@")
-                            showAddByHandleDialog = true
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
                             .testTag("friends_add_by_handle_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -541,10 +540,10 @@ fun FriendsScreen(
             // Incoming Friend Requests
             if (incomingRequests.isNotEmpty()) {
                 item(key = "incoming_header") {
-                    Text(
-                        text = "Friend Requests (${incomingRequests.size})",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
+                    VoxChatBlockSectionHeader(
+                        title = "Friend Requests",
+                        count = incomingRequests.size,
+                        accentColor = MaterialTheme.colorScheme.primary
                     )
                 }
                 items(incomingRequests, key = { "in_${it.id}" }) { req ->
@@ -556,20 +555,17 @@ fun FriendsScreen(
                     val resolvedReqName = name.ifBlank {
                         handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenUserProfile(otherId) }
+                    val vox = VoxTheme.colors
+                    VoxChatBlockRow(
+                        backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
+                            .compositeOver(vox.cardSurface),
+                        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                        modifier = Modifier.clickable { onOpenUserProfile(otherId) }
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -670,41 +666,37 @@ fun FriendsScreen(
 
             // Accepted Friends List
             item(key = "my_friends_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "My Friends (${acceptedFriends.size})",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (favoriteFriendsCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ModAmber.copy(alpha = 0.16f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                VoxChatBlockSectionHeader(
+                    title = "My Friends",
+                    count = acceptedFriends.size,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    trailing = if (favoriteFriendsCount > 0) {
+                        {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ModAmber.copy(alpha = 0.16f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = null,
-                                    tint = ModAmber,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "$favoriteFriendsCount Favorite${if (favoriteFriendsCount == 1) "" else "s"} pinned first",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = ModAmber
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = null,
+                                        tint = ModAmber,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "$favoriteFriendsCount Favorite${if (favoriteFriendsCount == 1) "" else "s"} pinned",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = ModAmber
+                                    )
+                                }
                             }
                         }
-                    }
-                }
+                    } else null
+                )
             }
 
             if (acceptedFriends.isEmpty()) {
@@ -736,21 +728,20 @@ fun FriendsScreen(
                     val resolvedFriendName = name.ifBlank {
                         handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isFavoriteFriend) 1.4.dp else 1.dp,
-                            color = if (isFavoriteFriend) ModAmber.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenUserProfile(otherId) }
+                    val vox = VoxTheme.colors
+                    VoxChatBlockRow(
+                        backgroundColor = if (isFavoriteFriend) {
+                            ModAmber.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
+                        } else {
+                            vox.cardSurface
+                        },
+                        dividerColor = if (isFavoriteFriend) ModAmber.copy(alpha = 0.45f) else vox.cardBorder,
+                        modifier = Modifier.clickable { onOpenUserProfile(otherId) }
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -888,10 +879,10 @@ fun FriendsScreen(
             // Outgoing Sent Requests
             if (outgoingRequests.isNotEmpty()) {
                 item(key = "outgoing_header") {
-                    Text(
-                        text = "Sent Requests (${outgoingRequests.size})",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    VoxChatBlockSectionHeader(
+                        title = "Sent Requests",
+                        count = outgoingRequests.size,
+                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 items(outgoingRequests, key = { "out_${it.id}" }) { req ->
@@ -905,14 +896,9 @@ fun FriendsScreen(
                         nowMillis = nowMillis
                     ) ?: PresenceStatus.OFFLINE
 
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    VoxChatBlockRow {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             SpeakingAvatarCircle(
@@ -964,27 +950,21 @@ fun FriendsScreen(
 
             // Find & Add Friends (Directory)
             item(key = "discover_header") {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Add Friends (${discoverPeople.size})",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
+                VoxChatBlockSectionHeader(
+                    title = "Add Friends",
+                    count = discoverPeople.size,
+                    accentColor = MaterialTheme.colorScheme.primary
                 )
             }
 
             if (discoverPeople.isEmpty()) {
                 item(key = "discover_empty") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    VoxChatBlockRow {
                         Text(
                             text = "No new people match your search right now. Anyone who signs into VOX appears here automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                         )
                     }
                 }
@@ -994,18 +974,13 @@ fun FriendsScreen(
                     val resolvedPersonName = person.effectiveDisplayName()
                         .ifBlank { person.displayName }
                         .ifBlank { person.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenUserProfile(person.userId) }
+                    VoxChatBlockRow(
+                        modifier = Modifier.clickable { onOpenUserProfile(person.userId) }
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
@@ -1143,16 +1118,20 @@ fun FriendsScreen(
             onDismissRequest = { showAddByHandleDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val vox = VoxTheme.colors
+            val popupStyle = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = popupStyle.dialogShape,
+                color = popupStyle.surfaceColor(vox),
+                tonalElevation = 0.dp,
+                shadowElevation = popupStyle.shadowElevation,
+                border = popupStyle.borderStroke(vox, MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .widthIn(max = 520.dp)
                     .testTag("add_by_handle_dialog")
             ) {
+                VoxLayoutAccentFrame(accentColor = MaterialTheme.colorScheme.primary) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1211,18 +1190,15 @@ fun FriendsScreen(
                                 .fillMaxWidth()
                                 .heightIn(max = 260.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             matchingPeople.forEach { person ->
                                 val tier = person.tierEnum()
                                 val resolvedName = person.effectiveDisplayName()
                                     .ifBlank { person.displayName }
                                     .ifBlank { person.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                VoxChatBlockRow(
                                     modifier = Modifier
-                                        .fillMaxWidth()
                                         .clickable {
                                             onSendFriendRequest(person)
                                             showAddByHandleDialog = false
@@ -1233,7 +1209,7 @@ fun FriendsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -1301,6 +1277,7 @@ fun FriendsScreen(
                             Text("Send Request")
                         }
                     }
+                }
                 }
             }
         }

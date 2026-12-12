@@ -645,10 +645,7 @@ fun UserModerationFilesCard(
     onInspectFile: (UserModerationFile) -> Unit,
     onResolveFile: (UserModerationFile) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("staff_moderation_files_card")
@@ -1546,13 +1543,8 @@ fun PendingSuspensionRequestsCard(
 ) {
     val pendingCount = requests.count { it.statusEnum() == SuspensionRequestStatus.PENDING }
     val businessGold = usernameColor(StaffTier.USER, isBusiness = true)
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (pendingCount > 0) LiveCoral.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
-        ),
+    VoxChatBlockRow(
+        dividerColor = if (pendingCount > 0) LiveCoral.copy(alpha = 0.55f) else com.example.ui.theme.VoxTheme.colors.cardBorder,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("suspension_requests_queue_card")

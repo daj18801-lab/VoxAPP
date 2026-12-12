@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -104,6 +105,8 @@ import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.VoxChatBlockRow
+import com.example.ui.components.VoxChatBlockSectionHeader
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -427,14 +430,11 @@ internal fun LazyListScope.discoverPeopleTabItems(
 
     if (derived.browseUsers.isEmpty()) {
         item(key = "discover_people_empty") {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -452,7 +452,8 @@ internal fun LazyListScope.discoverPeopleTabItems(
                     Text(
                         text = "Try adjusting your Age, Male/Female, or Online/Offline filters.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -600,14 +601,11 @@ internal fun LazyListScope.discoverRecentPhotosTabItems(
         is UiState.Success -> {
             if (derived.filteredRecentPhotoRows.isEmpty()) {
                 item(key = "discover_photos_empty") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    VoxChatBlockRow {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -624,7 +622,8 @@ internal fun LazyListScope.discoverRecentPhotosTabItems(
                             Text(
                                 text = "Tap \"Post Photo to Discovery\" above to share a photo, or adjust your Age and Sex filters.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -891,22 +890,19 @@ internal fun LazyListScope.discoverSuggestedTabItems(
     nowMillis: Long
 ) {
     item(key = "discover_suggested_header") {
-        Text(
-            text = "Suggested Friends (${derived.suggestedFriends.size})",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
+        VoxChatBlockSectionHeader(
+            title = "Suggested Friends",
+            count = derived.suggestedFriends.size,
+            icon = Icons.Rounded.PersonSearch
         )
     }
     if (derived.suggestedFriends.isEmpty()) {
         item(key = "discover_suggested_empty") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -923,7 +919,8 @@ internal fun LazyListScope.discoverSuggestedTabItems(
                     Text(
                         text = "Friends of your accepted friends will appear here automatically so you can connect through mutual friends.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -965,10 +962,11 @@ internal fun LazyListScope.discoverFriendsTabItems(
 ) {
     if (derived.incomingRequests.isNotEmpty()) {
         item(key = "disc_in_header") {
-            Text(
-                text = "Friend Requests (${derived.incomingRequests.size})",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
+            VoxChatBlockSectionHeader(
+                title = "Friend Requests",
+                count = derived.incomingRequests.size,
+                accentColor = MaterialTheme.colorScheme.primary,
+                icon = Icons.Rounded.PersonAdd
             )
         }
         itemsIndexed(
@@ -988,26 +986,21 @@ internal fun LazyListScope.discoverFriendsTabItems(
     }
 
     item(key = "disc_friends_header") {
-        Text(
-            text = "My Friends (${derived.acceptedFriends.size})",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
+        VoxChatBlockSectionHeader(
+            title = "My Friends",
+            count = derived.acceptedFriends.size,
+            icon = Icons.Rounded.Group
         )
     }
 
     if (derived.acceptedFriends.isEmpty()) {
         item(key = "disc_friends_empty") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Text(
                     text = "You haven't added friends yet. Switch to People to browse profiles and send friend requests!",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                 )
             }
         }
@@ -1030,10 +1023,11 @@ internal fun LazyListScope.discoverFriendsTabItems(
 
     if (derived.outgoingRequests.isNotEmpty()) {
         item(key = "disc_out_header") {
-            Text(
-                text = "Sent Requests (${derived.outgoingRequests.size})",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            VoxChatBlockSectionHeader(
+                title = "Sent Requests",
+                count = derived.outgoingRequests.size,
+                accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                icon = Icons.Rounded.HourglassTop
             )
         }
         itemsIndexed(
@@ -1075,23 +1069,23 @@ private fun DiscoverIncomingRequestCard(
     val photo = entry?.photoBase64.orEmpty()
     val giftController = LocalMinutePackGiftController.current
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { uiState.profilePeekUserId = otherId },
-                onLongClick = {
-                    if (otherId != data.currentUserId) {
-                        giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
-                    }
+    val vox = VoxTheme.colors
+    val rowBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.055f).compositeOver(vox.cardSurface)
+
+    VoxChatBlockRow(
+        backgroundColor = rowBg,
+        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+        modifier = Modifier.combinedClickable(
+            onClick = { uiState.profilePeekUserId = otherId },
+            onLongClick = {
+                if (otherId != data.currentUserId) {
+                    giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
                 }
-            )
+            }
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val presenceStatus = entry?.displayedStatusFor(
@@ -1210,23 +1204,18 @@ private fun DiscoverAcceptedFriendCard(
     val photo = entry?.photoBase64.orEmpty()
     val giftController = LocalMinutePackGiftController.current
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { uiState.profilePeekUserId = otherId },
-                onLongClick = {
-                    if (otherId != data.currentUserId) {
-                        giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
-                    }
+    VoxChatBlockRow(
+        modifier = Modifier.combinedClickable(
+            onClick = { uiState.profilePeekUserId = otherId },
+            onLongClick = {
+                if (otherId != data.currentUserId) {
+                    giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
                 }
-            )
+            }
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val presenceStatus = entry?.displayedStatusFor(
@@ -1352,23 +1341,18 @@ private fun DiscoverOutgoingRequestCard(
     val photo = entry?.photoBase64.orEmpty()
     val giftController = LocalMinutePackGiftController.current
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { uiState.profilePeekUserId = otherId },
-                onLongClick = {
-                    if (otherId != data.currentUserId) {
-                        giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
-                    }
+    VoxChatBlockRow(
+        modifier = Modifier.combinedClickable(
+            onClick = { uiState.profilePeekUserId = otherId },
+            onLongClick = {
+                if (otherId != data.currentUserId) {
+                    giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
                 }
-            )
+            }
+        )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val presenceStatus = entry?.displayedStatusFor(
@@ -1474,12 +1458,7 @@ internal fun LazyListScope.discoverSupportTabItems(
     }
 
     item(key = "discover_support_banner") {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        VoxChatBlockRow {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1530,8 +1509,11 @@ internal fun LazyListScope.discoverSupportTabItems(
     }
 
     item(key = "discover_support_subfilters") {
+        VoxChatBlockRow {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1610,22 +1592,18 @@ internal fun LazyListScope.discoverSupportTabItems(
                 }
             }
         }
+        }
     }
 
     if (uiState.supportSubFilter == 3) {
         if (derived.staffMembers.isEmpty()) {
             item(key = "discover_staff_empty") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                VoxChatBlockRow {
                     Text(
                         text = "No Admin or Support members matched your search. You can still open a support ticket above.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                     )
                 }
             }
@@ -1655,12 +1633,7 @@ internal fun LazyListScope.discoverSupportTabItems(
     } else {
         if (displayedTickets.isEmpty()) {
             item(key = "discover_tickets_empty") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                VoxChatBlockRow {
                     Text(
                         text = when {
                             uiState.supportSubFilter == 1 -> "No open support tickets right now."
@@ -1670,7 +1643,7 @@ internal fun LazyListScope.discoverSupportTabItems(
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                     )
                 }
             }
@@ -1728,71 +1701,73 @@ internal fun LazyListScope.discoverTop10TabItems(
     }
 
     item(key = "discover_top10_mode_buttons") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            DiscoverChatStylePill(
-                label = "Followed",
-                selected = uiState.selectedTop10Mode == 0,
-                icon = Icons.Rounded.Group,
-                selectedColor = ModAmber,
-                compact = true,
-                onClick = { uiState.selectedTop10Mode = 0 },
+        VoxChatBlockRow {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("discover_top10_btn_followed")
-            )
-            DiscoverChatStylePill(
-                label = "PTT Time",
-                selected = uiState.selectedTop10Mode == 1,
-                icon = Icons.Rounded.Mic,
-                selectedColor = VoiceCyan,
-                compact = true,
-                onClick = { uiState.selectedTop10Mode = 1 },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("discover_top10_btn_ptt")
-            )
-            DiscoverChatStylePill(
-                label = "Newest",
-                selected = uiState.selectedTop10Mode == 2,
-                icon = Icons.Rounded.PersonAdd,
-                selectedColor = SafetyEmerald,
-                compact = true,
-                onClick = { uiState.selectedTop10Mode = 2 },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("discover_top10_btn_newest")
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                DiscoverChatStylePill(
+                    label = "Followed",
+                    selected = uiState.selectedTop10Mode == 0,
+                    icon = Icons.Rounded.Group,
+                    selectedColor = ModAmber,
+                    compact = true,
+                    onClick = { uiState.selectedTop10Mode = 0 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("discover_top10_btn_followed")
+                )
+                DiscoverChatStylePill(
+                    label = "PTT Time",
+                    selected = uiState.selectedTop10Mode == 1,
+                    icon = Icons.Rounded.Mic,
+                    selectedColor = VoiceCyan,
+                    compact = true,
+                    onClick = { uiState.selectedTop10Mode = 1 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("discover_top10_btn_ptt")
+                )
+                DiscoverChatStylePill(
+                    label = "Newest",
+                    selected = uiState.selectedTop10Mode == 2,
+                    icon = Icons.Rounded.PersonAdd,
+                    selectedColor = SafetyEmerald,
+                    compact = true,
+                    onClick = { uiState.selectedTop10Mode = 2 },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("discover_top10_btn_newest")
+                )
+            }
         }
     }
 
     item(key = "discover_top10_header") {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = top10Accent.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, top10Accent.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("discover_top10_banner")
+        val vox = VoxTheme.colors
+        VoxChatBlockRow(
+            backgroundColor = top10Accent.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
+            dividerColor = top10Accent.copy(alpha = 0.35f),
+            modifier = Modifier.testTag("discover_top10_banner")
         ) {
             Row(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = top10Accent,
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = top10BannerIcon,
                             contentDescription = top10BannerTitle,
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -1814,17 +1789,12 @@ internal fun LazyListScope.discoverTop10TabItems(
 
     if (activeTop10Users.isEmpty()) {
         item(key = "discover_top10_empty") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Text(
                     text = "No members found yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
                 )
             }
         }
@@ -1901,16 +1871,18 @@ private fun DiscoverTop10MemberCard(
         else -> MaterialTheme.colorScheme.primary
     }
     val giftController = LocalMinutePackGiftController.current
+    val vox = VoxTheme.colors
+    val rowBg = if (rank <= 3) {
+        rankBadgeColor.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
+    } else {
+        vox.cardSurface
+    }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (rank <= 3) 1.5.dp else 1.dp,
-            color = if (rank <= 3) rankBadgeColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
-        ),
+    VoxChatBlockRow(
+        backgroundColor = rowBg,
+        dividerColor = if (rank <= 3) rankBadgeColor.copy(alpha = 0.36f) else vox.cardBorder,
+        dividerThickness = if (rank <= 3) 1.25.dp else 1.dp,
         modifier = Modifier
-            .fillMaxWidth()
             .combinedClickable(
                 onClick = { uiState.profilePeekUserId = entry.userId },
                 onLongClick = {
@@ -1930,7 +1902,7 @@ private fun DiscoverTop10MemberCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -2084,11 +2056,8 @@ internal fun LazyListScope.discoverStoriesTabItems(
     derived: DiscoverUsersDerived
 ) {
     item(key = "discover_stories_header") {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
+        VoxChatBlockRow(
+            dividerColor = LiveCoral.copy(alpha = 0.35f)
         ) {
             Row(
                 modifier = Modifier
@@ -2140,16 +2109,15 @@ internal fun LazyListScope.discoverStoriesTabItems(
 
     if (data.myUserProfile?.storyFriendsOnly == true) {
         item(key = "discover_stories_privacy_notice") {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ModAmber.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
+            val vox = VoxTheme.colors
+            VoxChatBlockRow(
+                backgroundColor = ModAmber.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
+                dividerColor = ModAmber.copy(alpha = 0.4f)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -2171,12 +2139,7 @@ internal fun LazyListScope.discoverStoriesTabItems(
 
     if (derived.discoveryStoryGroups.isEmpty()) {
         item(key = "discover_stories_empty") {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2224,7 +2187,9 @@ internal fun LazyListScope.discoverStoriesTabItems(
             }
         ) { rowIdx, rowGroups ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 rowGroups.forEachIndexed { colIdx, group ->
@@ -2277,20 +2242,16 @@ internal fun DiscoverUserCard(
     val isPromoted = entry.isProfileBoosted()
     val giftController = LocalMinutePackGiftController.current
     val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
-        border = BorderStroke(
-            width = if (isPromoted) 1.25.dp else 1.dp,
-            color = if (isPromoted) {
-                ModAmber.copy(alpha = 0.72f)
-            } else {
-                vox.cardBorder
-            }
-        ),
+    val rowBg = if (isPromoted) {
+        vox.streakBadge.container.copy(alpha = 0.32f).compositeOver(vox.cardSurface)
+    } else {
+        vox.cardSurface
+    }
+    VoxChatBlockRow(
+        backgroundColor = rowBg,
+        dividerColor = if (isPromoted) vox.streakBadge.border else vox.cardBorder,
+        dividerThickness = if (isPromoted) 1.25.dp else 1.dp,
         modifier = Modifier
-            .fillMaxWidth()
             .combinedClickable(
                 onClick = onClickProfile,
                 onLongClick = {
@@ -2308,7 +2269,7 @@ internal fun DiscoverUserCard(
             .testTag("discover_user_card_${entry.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -2603,25 +2564,20 @@ internal fun DiscoverCollapsibleFilterSection(
     clearTestTag: String,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (activeFilterCount > 0) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-            }
-        ),
-        modifier = Modifier.fillMaxWidth()
+    val vox = VoxTheme.colors
+    VoxChatBlockRow(
+        dividerColor = if (activeFilterCount > 0) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        } else {
+            vox.cardBorder
+        }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 11.dp, vertical = 7.dp)
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
                     .testTag(toggleTestTag),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

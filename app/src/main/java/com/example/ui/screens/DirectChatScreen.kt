@@ -516,6 +516,8 @@ fun DirectChatScreen(
     val myEffectiveName = userProfile.effectiveDisplayName().ifBlank { "Member" }
     val myDisplayedStaffTier = userProfile.displayedStaffTier(myStaffTier)
     val myMaxPttSeconds = userProfile.pttMaxDurationSeconds(myStaffTier)
+    val myMaxVoiceNoteSeconds: Int? = userProfile.voiceNoteMaxDurationSeconds(myStaffTier)
+    val myVoiceNoteBadgeLabel = userProfile.voiceNoteDurationBadgeLabel(myStaffTier)
     val isThisThreadLivePttConnected = (pttActiveThreadId == viewModel.threadId && pttIsConnected) ||
         (thisThreadPttSession?.isConnected == true)
     val isThisThreadLivePttConnecting = (pttActiveThreadId == viewModel.threadId && pttIsConnecting) ||
@@ -557,18 +559,6 @@ fun DirectChatScreen(
     val playingVoiceDurationMs by voicePlayer.playingDurationMs.collectAsStateWithLifecycle()
     val voicePlaybackProgress by voicePlayer.progressFraction.collectAsStateWithLifecycle()
 
-    fun startVoiceNoteRecording() {
-        voicePlayer.stop()
-        if (voiceRecorder.startRecording(maxDurationSeconds = myMaxPttSeconds)) {
-            recordingSeconds = 0
-            isRecordingVoiceNote = true
-        } else {
-            scope.launch {
-                snackbarHostState.showTopMessage("Could not start voice note recording.")
-            }
-        }
-    }
-
     fun cancelVoiceNoteRecording() {
         voiceRecorder.cancel()
         isRecordingVoiceNote = false
@@ -599,17 +589,49 @@ fun DirectChatScreen(
         }
     }
 
-    LaunchedEffect(isRecordingVoiceNote, myMaxPttSeconds) {
+    fun startVoiceNoteRecording() {
+        val (canSendVn, vnReason) = com.example.media.UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+        if (!canSendVn) {
+            scope.launch {
+                snackbarHostState.showTopMessage(vnReason ?: "You've reached your monthly voice note limit.")
+            }
+            return
+        }
+        voicePlayer.stop()
+        if (voiceRecorder.startRecording(
+                maxDurationSeconds = myMaxVoiceNoteSeconds,
+                onMaxLimitReached = { stopAndSendVoiceNote() }
+            )
+        ) {
+            recordingSeconds = 0
+            isRecordingVoiceNote = true
+        } else {
+            scope.launch {
+                snackbarHostState.showTopMessage("Could not start voice note recording.")
+            }
+        }
+    }
+
+    LaunchedEffect(isRecordingVoiceNote, myMaxVoiceNoteSeconds) {
         if (isRecordingVoiceNote) {
-            while (isRecordingVoiceNote && recordingSeconds < myMaxPttSeconds) {
+            val maxSec = myMaxVoiceNoteSeconds
+            while (isRecordingVoiceNote && (maxSec == null || recordingSeconds < maxSec)) {
                 delay(1000L)
                 if (isRecordingVoiceNote) {
                     recordingSeconds += 1
                 }
             }
-            if (isRecordingVoiceNote) {
-                if (myMaxPttSeconds <= UserProfile.FREE_PTT_MAX_SECONDS) {
-                    snackbarHostState.showTopMessage("Free members have 5s PTT clips. Upgrade to Pro ($7.99/mo) for 1-minute clips!")
+            if (isRecordingVoiceNote && maxSec != null) {
+                when {
+                    maxSec <= UserProfile.FREE_VOICE_NOTE_MAX_SECONDS -> {
+                        snackbarHostState.showTopMessage("Free members have 15s voice notes (500/mo). Upgrade to VOX Pro for 1-min or VIP Pro for 2-min unlimited voice notes!")
+                    }
+                    maxSec <= UserProfile.PRO_VOICE_NOTE_MAX_SECONDS -> {
+                        snackbarHostState.showTopMessage("VOX Pro voice notes are up to 1 minute (1,500/mo). Upgrade to VIP Pro for 2-minute unlimited voice notes!")
+                    }
+                    else -> {
+                        snackbarHostState.showTopMessage("2-minute VIP Pro voice note limit reached — sending now.")
+                    }
                 }
                 stopAndSendVoiceNote()
             }
@@ -2582,6 +2604,8 @@ fun DirectChatScreen(
                     pttElapsedSec = pttElapsedSec,
                     pttMaxSec = pttMaxSec,
                     myMaxPttSeconds = myMaxPttSeconds,
+                    myMaxVoiceNoteSeconds = myMaxVoiceNoteSeconds,
+                    myVoiceNoteBadgeLabel = myVoiceNoteBadgeLabel,
                     livePttTranscript = livePttTranscript,
                     isSpeechRecognizerReady = isSpeechRecognizerReady,
                     speechRmsLevel = speechRmsLevel,
@@ -7404,6 +7428,8 @@ private fun DmChatBottomBar(
     pttElapsedSec: Int,
     pttMaxSec: Int,
     myMaxPttSeconds: Int,
+    myMaxVoiceNoteSeconds: Int?,
+    myVoiceNoteBadgeLabel: String,
     livePttTranscript: String,
     isSpeechRecognizerReady: Boolean,
     speechRmsLevel: Float,
@@ -8198,8 +8224,13 @@ private fun DmChatBottomBar(
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = LiveCoral
                             )
+                            val voiceDurationIndicator = if (myMaxVoiceNoteSeconds != null) {
+                                "${formatVoiceDuration(recordingSeconds.toLong())} / ${formatVoiceDuration(myMaxVoiceNoteSeconds.toLong())} · $myVoiceNoteBadgeLabel"
+                            } else {
+                                "${formatVoiceDuration(recordingSeconds.toLong())} · $myVoiceNoteBadgeLabel"
+                            }
                             Text(
-                                text = "${formatVoiceDuration(recordingSeconds.toLong())} / ${formatVoiceDuration(myMaxPttSeconds.toLong())} · ${if (myMaxPttSeconds >= 60) "Pro 1m" else "Free 5s max"}",
+                                text = voiceDurationIndicator,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -10541,10 +10572,14 @@ private fun DmAddPersonBottomSheet(
         }
     }
 
+    val vox = com.example.ui.theme.VoxTheme.colors
+    val popup = com.example.ui.theme.VoxTheme.popupStyle
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
+        shape = popup.sheetShape,
+        containerColor = popup.surfaceColor(vox)
     ) {
+        com.example.ui.components.VoxLayoutTopAccentStrip()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

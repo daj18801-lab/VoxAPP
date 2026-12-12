@@ -5620,7 +5620,20 @@ class VoxStageRepository(
             val uid = requireUserId()
             val cleanAudio = audioBase64.trim()
             val hasAudio = cleanAudio.isNotEmpty()
-            val safeDuration = audioDurationSec.coerceIn(0L, 60L)
+            val maxVoiceNoteDurSec = if (senderTier.isStaff()) {
+                com.example.media.VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS.toLong()
+            } else {
+                (com.example.media.UsageQuotaManager.snapshot.value.voiceNoteMaxDurationSec
+                    ?: com.example.media.VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS).toLong()
+            }
+            val safeDuration = audioDurationSec.coerceIn(0L, maxVoiceNoteDurSec)
+            if (hasAudio) {
+                val (canSendVn, vnReason) = com.example.media.UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+                require(canSendVn) { vnReason ?: "You've reached your monthly voice note limit." }
+                require(cleanAudio.length <= com.example.media.VoiceNoteRecorder.MAX_BASE64_CHARS) {
+                    "Voice note is too large to send. Please keep it within your plan limit."
+                }
+            }
             val fallbackText = if (hasAudio) {
                 val mins = safeDuration / 60L
                 val secs = (safeDuration % 60L).toString().padStart(2, '0')
@@ -5653,13 +5666,13 @@ class VoxStageRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (hasAudio && cleanAudio.length <= 360_000) {
+            if (hasAudio) {
                 payload["audioBase64"] = cleanAudio
                 payload["audioDurationSec"] = safeDuration
             }
             docRef.set(payload).await()
-            if (hasAudio && cleanAudio.length <= 360_000) {
-                com.example.media.UsageQuotaManager.recordPttSeconds(safeDuration.coerceAtLeast(1L))
+            if (hasAudio) {
+                com.example.media.UsageQuotaManager.recordVoiceNoteSent()
             }
             onMessageCreated(
                 ChatMessage(
@@ -5672,8 +5685,8 @@ class VoxStageRepository(
                     text = cleanText,
                     messageType = messageType.name,
                     flaggedByAutoMod = flaggedByAutoMod,
-                    audioBase64 = if (hasAudio && cleanAudio.length <= 360_000) cleanAudio else "",
-                    audioDurationSec = if (hasAudio && cleanAudio.length <= 360_000) safeDuration else 0L
+                    audioBase64 = if (hasAudio) cleanAudio else "",
+                    audioDurationSec = if (hasAudio) safeDuration else 0L
                 )
             )
             Result.success(Unit)
@@ -7114,7 +7127,19 @@ class VoxStageRepository(
         val cleanText = text.trim().take(DirectMessage.maxMessageLengthFor(senderTier))
         val cleanImage = imageBase64.trim()
         val cleanAudio = audioBase64.trim()
-        val safeAudioDuration = audioDurationSec.coerceIn(0L, 60L)
+        val isQuickVideoMsg = cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.QUICK_VIDEO_MARKER)
+        val isVoiceNoteMsg = cleanAudio.isNotEmpty() && !isQuickVideoMsg
+        val maxVoiceNoteDurSec = if (senderTier.isStaff()) {
+            com.example.media.VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS.toLong()
+        } else {
+            (com.example.media.UsageQuotaManager.snapshot.value.voiceNoteMaxDurationSec
+                ?: com.example.media.VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS).toLong()
+        }
+        val safeAudioDuration = if (isQuickVideoMsg) {
+            audioDurationSec.coerceIn(0L, 15L)
+        } else {
+            audioDurationSec.coerceIn(0L, maxVoiceNoteDurSec)
+        }
         if (cleanText.isEmpty() && cleanImage.isEmpty() && cleanAudio.isEmpty()) return Result.success(Unit)
         val msgRef = db.collection("directThreads").document(thread.id)
             .collection("messages").document()
@@ -7134,14 +7159,20 @@ class VoxStageRepository(
                     senderTier = senderTier
                 )
             }
-            if (cleanAudio.isNotEmpty() && thread.requiresAdminPttSelection()) {
+            if (isVoiceNoteMsg && thread.requiresAdminPttSelection()) {
                 require(thread.isPttAllowedInGroup(uid, isAppAdmin = senderTier == StaffTier.ADMIN)) {
                     "Only members selected by the Group DM Administrator can use Push-to-Talk in groups with more than 15 users."
                 }
             }
+            if (isVoiceNoteMsg) {
+                val (canSendVn, vnReason) = com.example.media.UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+                require(canSendVn) { vnReason ?: "You've reached your monthly voice note limit." }
+            }
             require(thread.isGroup || !thread.hasAnyBlock() || (senderTier.isStaff() && thread.hasStaffAccessOpen())) { "Messaging is blocked in this conversation." }
             require(cleanImage.length <= 460_000) { "Picture is too large to send. Please try again." }
-            require(cleanAudio.length <= 300_000) { "Voice note is too long. Please keep voice notes under 30 seconds." }
+            require(cleanAudio.length <= com.example.media.VoiceNoteRecorder.MAX_BASE64_CHARS) {
+                "Voice note is too large to send. Please keep it within your plan limit."
+            }
             val updatedPicTimestamps = if (cleanImage.isNotEmpty()) {
                 reservePictureUploadSlot(uid)
             } else null
@@ -7181,7 +7212,6 @@ class VoxStageRepository(
             if (effectiveHideName) {
                 payload["hideSenderName"] = true
             }
-            val isQuickVideoMsg = cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.QUICK_VIDEO_MARKER)
             if (cleanImage.isNotEmpty()) {
                 payload["imageBase64"] = cleanImage
             }
@@ -7199,7 +7229,7 @@ class VoxStageRepository(
                 safeType == DirectMessage.TYPE_SCREENSHOT -> "📸 $cleanText"
                 isQuickVideoMsg -> "🎬 Video (${safeAudioDuration.coerceIn(1L, 15L)}s)"
                 cleanAudio.isNotEmpty() && cleanText.isNotEmpty() -> "🎤 $cleanText"
-                cleanAudio.isNotEmpty() -> "🎤 Voice note (${safeAudioDuration.coerceAtLeast(1L)}s)"
+                cleanAudio.isNotEmpty() -> "🎤 Voice note (${com.example.media.formatVoiceDuration(safeAudioDuration.coerceAtLeast(1L))})"
                 cleanImage.isNotEmpty() && cleanText.startsWith(DirectMessage.VIEW_ONCE_SNAP_MARKER) -> "🔥 View-once snap"
                 cleanImage.isNotEmpty() && cleanText.isNotEmpty() -> "📷 $cleanText"
                 cleanImage.isNotEmpty() -> "📷 Sent a snap"
@@ -7262,8 +7292,8 @@ class VoxStageRepository(
                     )
                 }
             }
-            if (cleanAudio.isNotEmpty() && !isQuickVideoMsg) {
-                com.example.media.UsageQuotaManager.recordPttSeconds(safeAudioDuration.coerceAtLeast(1L))
+            if (isVoiceNoteMsg) {
+                com.example.media.UsageQuotaManager.recordVoiceNoteSent()
             }
             // Youth Safety Monitoring: if an 18+ user sends a private DM to an under-18 user
             // on an unflagged 1:1 thread, immediately flag for Staff monitoring & alert Staff.
@@ -21051,6 +21081,10 @@ class VoxStageRepository(
                     if (qMonth == nowMonthKey) (q["videoMonthSec"] ?: 0L).coerceAtLeast(0L) else 0L,
                     if (localQuota?.monthKey == nowMonthKey) localQuota.videoMonthSec.coerceAtLeast(0L) else 0L
                 )
+                val voiceNotesMonthUsed = maxOf(
+                    if (qMonth == nowMonthKey) (q["voiceNotesMonthCount"] ?: 0L).coerceAtLeast(0L).toInt() else 0,
+                    if (localQuota?.monthKey == nowMonthKey) localQuota.voiceNotesMonthCount.coerceAtLeast(0) else 0
+                )
 
                 val pttUntil = profile?.unlimitedPttUntilMillis() ?: 0L
                 val voiceUntil = profile?.unlimitedVoiceUntilMillis() ?: 0L
@@ -21136,6 +21170,9 @@ class VoxStageRepository(
                     videoMonthUsedMin = (videoMonthSec / 60L).toInt(),
                     videoMonthUsedSec = videoMonthSec,
                     videoMonthLimitMin = if (isUnlimitedStaff || videoUntil > nowMs) null else effTier.videoMonthlyLimitMinutes,
+                    voiceNotesMonthUsed = voiceNotesMonthUsed,
+                    voiceNotesMonthLimit = if (isUnlimitedStaff) null else (profile?.voiceNoteMonthlyLimit(targetStaffTier, nowMs) ?: effTier.voiceNoteMonthlyLimit),
+                    voiceNoteMaxDurationSec = if (isUnlimitedStaff) null else (profile?.voiceNoteMaxDurationSeconds(targetStaffTier, nowMs) ?: effTier.voiceNoteMaxDurationSeconds),
                     storiesUsedThisWeek = storiesUsed,
                     storiesWeeklyLimit = storiesLimit,
                     recentPicUploads10m = picUploads10m,

@@ -567,10 +567,15 @@ fun ReelsScreen(
     val activeCommentsReel = commentsReel
     if (activeCommentsReel != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = com.example.ui.theme.VoxTheme.colors
+        val popup = com.example.ui.theme.VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { commentsReel = null },
-            sheetState = sheetState
+            sheetState = sheetState,
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
         ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
             ReelCommentsSheetContent(
                 reel = activeCommentsReel,
                 currentUserId = currentUserId,

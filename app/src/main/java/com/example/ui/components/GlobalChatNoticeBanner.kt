@@ -61,10 +61,12 @@ import androidx.compose.ui.unit.dp
 import com.example.data.GlobalChatNotice
 import com.example.data.GlobalNoticeCategory
 import com.example.data.GlobalNoticeTarget
+import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 @Stable
 data class GlobalChatNoticeState(
@@ -110,15 +112,22 @@ fun GlobalChatNoticeBanner(
         if (notice != null) {
             val cat = notice.categoryEnum()
             val (accent, icon) = noticeAccentAndIcon(cat)
+            val vox = VoxTheme.colors
+            val popup = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = accent.copy(alpha = 0.14f),
-                border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
+                shape = popup.bannerShape,
+                color = accent.copy(alpha = 0.14f).compositeOver(popup.surfaceColor(vox)),
+                shadowElevation = (popup.shadowElevation / 2).coerceAtLeast(1.dp),
+                border = popup.borderStroke(vox, accent = accent),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(
+                        horizontal = popup.bannerHorizontalPadding,
+                        vertical = if (popup.isCompact) 3.dp else 5.dp
+                    )
                     .testTag(if (isRoomContext) "room_global_notice_banner" else "dm_global_notice_banner")
             ) {
+                VoxLayoutAccentFrame(accentColor = accent) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -205,6 +214,7 @@ fun GlobalChatNoticeBanner(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -257,10 +267,8 @@ fun BroadcastRoomsNoticeComposerCard(
         Triple(GlobalNoticeCategory.EVENT, "Live Event", "Community live event is starting now in Vox Chat — jump in!")
     )
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.2.dp, VoiceCyan.copy(alpha = 0.42f)),
+    VoxChatBlockRow(
+        dividerColor = VoiceCyan.copy(alpha = 0.42f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("broadcast_all_rooms_notice_card")

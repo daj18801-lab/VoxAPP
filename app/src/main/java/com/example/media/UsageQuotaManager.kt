@@ -52,6 +52,7 @@ data class UsageQuotaSnapshot(
     val voiceMonthSec: Long = 0L,
     val videoDaySec: Long = 0L,
     val videoMonthSec: Long = 0L,
+    val voiceNotesMonthCount: Int = 0,
     val unlimitedPttUntilMs: Long = 0L,
     val unlimitedVoiceUntilMs: Long = 0L,
     val unlimitedVideoUntilMs: Long = 0L,
@@ -100,6 +101,12 @@ data class UsageQuotaSnapshot(
     val videoMonthlyLimitMin: Int?
         get() = if (isUnlimitedStaff || hasUnlimitedVideoPass) null else proTier.videoMonthlyLimitMinutes
 
+    val voiceNotesMonthlyLimit: Int?
+        get() = if (isUnlimitedStaff) null else proTier.voiceNoteMonthlyLimit
+
+    val voiceNoteMaxDurationSec: Int?
+        get() = if (isUnlimitedStaff) null else proTier.voiceNoteMaxDurationSeconds
+
     val pttMonthUsedMin: Int get() = (pttMonthSec / 60L).toInt()
     val voiceDayUsedMin: Int get() = (voiceDaySec / 60L).toInt()
     val voiceMonthUsedMin: Int get() = (voiceMonthSec / 60L).toInt()
@@ -107,6 +114,7 @@ data class UsageQuotaSnapshot(
     val videoMonthUsedMin: Int get() = (videoMonthSec / 60L).toInt()
 
     fun pttRemainingMin(): Int? = pttMonthlyLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) + bonusPttMin }
+    fun voiceNotesRemaining(): Int? = voiceNotesMonthlyLimit?.let { (it - voiceNotesMonthCount).coerceAtLeast(0) }
     fun voiceDayRemainingMin(): Int? = voiceDailyLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) + bonusVoiceMin }
     fun voiceMonthRemainingMin(): Int? = voiceMonthlyLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) + bonusVoiceMin }
     fun videoDayRemainingMin(): Int? = videoDailyLimitMin?.let { (it - videoDayUsedMin).coerceAtLeast(0) }
@@ -133,6 +141,7 @@ object UsageQuotaManager {
     private const val KEY_VOICE_MONTH = "voiceMonthSec"
     private const val KEY_VIDEO_DAY = "videoDaySec"
     private const val KEY_VIDEO_MONTH = "videoMonthSec"
+    const val KEY_VOICE_NOTES_MONTH = "voiceNotesMonthCount"
 
     private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
         Log.w(TAG, "Suppressed unhandled UsageQuotaManager coroutine error", throwable)
@@ -195,6 +204,7 @@ object UsageQuotaManager {
 
     fun suppressBucketKey(limitType: UsageLimitType): String = when (limitType) {
         UsageLimitType.PTT_MONTHLY -> "PTT"
+        UsageLimitType.VOICE_NOTE_MONTHLY -> "VOICE_NOTES"
         UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> "VOICE"
         UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> "VIDEO"
         UsageLimitType.STORIES_WEEKLY -> "STORIES"
@@ -269,6 +279,7 @@ object UsageQuotaManager {
         val remoteVideoMonth = if (remoteMonth == nowMonth) (remote[KEY_VIDEO_MONTH] ?: 0L).coerceAtLeast(0L) else 0L
         val remoteVoiceDay = if (remoteDay == nowDay) (remote[KEY_VOICE_DAY] ?: 0L).coerceAtLeast(0L) else 0L
         val remoteVideoDay = if (remoteDay == nowDay) (remote[KEY_VIDEO_DAY] ?: 0L).coerceAtLeast(0L) else 0L
+        val remoteVoiceNotesMonth = if (remoteMonth == nowMonth) (remote[KEY_VOICE_NOTES_MONTH] ?: 0L).coerceAtLeast(0L).toInt() else 0
 
         val prev = _snapshot.value
         val sameUser = prev.userId == userId && userId.isNotBlank()
@@ -280,6 +291,7 @@ object UsageQuotaManager {
         val localVideoMonth = if (sameUser && prev.monthKey == nowMonth) prev.videoMonthSec else 0L
         val localVoiceDay = if (sameUser && prev.dayKey == nowDay) prev.voiceDaySec else 0L
         val localVideoDay = if (sameUser && prev.dayKey == nowDay) prev.videoDaySec else 0L
+        val localVoiceNotesMonth = if (sameUser && prev.monthKey == nowMonth) prev.voiceNotesMonthCount else 0
 
         if (userId.isNotBlank() && profile != null) {
             hasSyncedRemoteForUserId = userId
@@ -300,6 +312,7 @@ object UsageQuotaManager {
             voiceMonthSec = maxOf(remoteVoiceMonth, localVoiceMonth),
             videoDaySec = maxOf(remoteVideoDay, localVideoDay),
             videoMonthSec = maxOf(remoteVideoMonth, localVideoMonth),
+            voiceNotesMonthCount = maxOf(remoteVoiceNotesMonth, localVoiceNotesMonth),
             unlimitedPttUntilMs = profile?.unlimitedPttUntilMillis() ?: 0L,
             unlimitedVoiceUntilMs = profile?.unlimitedVoiceUntilMillis() ?: 0L,
             unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L,
@@ -328,6 +341,51 @@ object UsageQuotaManager {
         val snap = rolledOverSnapshot()
         val base = if (snap.userId == uid) snap else snap.copy(userId = uid)
         _snapshot.value = base.copy(pttMonthSec = base.pttMonthSec + addSec)
+        hasDirtyUsage = true
+        flushNow()
+    }
+
+    /**
+     * Checks whether the current user is within their monthly voice note send limit:
+     * - Free: max 500 voice notes/month (15s max)
+     * - VOX Pro: max 1,500 voice notes/month (1m max)
+     * - VIP Pro / Business: Unlimited voice notes (2m max)
+     * - Staff & Admins: Unlimited
+     */
+    fun canSendVoiceNote(triggerPrompt: Boolean = false): Pair<Boolean, String?> {
+        val snap = rolledOverSnapshot()
+        if (snap.isUnlimitedStaff) return true to null
+        val monthlyLimit = snap.voiceNotesMonthlyLimit ?: return true to null
+        if (snap.voiceNotesMonthCount >= monthlyLimit) {
+            if (triggerPrompt) {
+                recordAndPromptLimitHit(
+                    limitType = UsageLimitType.VOICE_NOTE_MONTHLY,
+                    showPopup = true,
+                    customUsed = snap.voiceNotesMonthCount.toLong(),
+                    customLimit = monthlyLimit.toLong()
+                )
+            }
+            val upgradeHint = if (snap.proTier == ProTier.FREE) {
+                "Upgrade to VOX Pro (\$7.99/mo) for 1-minute voice notes & 1,500/month, or VIP Pro (\$15.99/mo) for 2-minute unlimited voice notes!"
+            } else {
+                "Upgrade to VIP Pro (\$15.99/mo) for 2-minute voice notes & unlimited monthly voice notes!"
+            }
+            return false to "${snap.proTier.label} monthly voice note limit reached ($monthlyLimit voice notes/month). $upgradeHint"
+        }
+        return true to null
+    }
+
+    /**
+     * Increments the current user's monthly sent voice note count and persists immediately
+     * to Firestore `users/{uid}.usageQuota` so quotas survive reinstalls & device switches.
+     */
+    fun recordVoiceNoteSent(context: Context? = null) {
+        context?.applicationContext?.let { cachedAppContext = it }
+        val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: _snapshot.value.userId
+        if (uid.isBlank()) return
+        val snap = rolledOverSnapshot()
+        val base = if (snap.userId == uid) snap else snap.copy(userId = uid)
+        _snapshot.value = base.copy(voiceNotesMonthCount = base.voiceNotesMonthCount + 1)
         hasDirtyUsage = true
         flushNow()
     }
@@ -502,6 +560,7 @@ object UsageQuotaManager {
 
     private fun defaultUsedValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
         UsageLimitType.PTT_MONTHLY -> snap.pttMonthUsedMin.toLong()
+        UsageLimitType.VOICE_NOTE_MONTHLY -> snap.voiceNotesMonthCount.toLong()
         UsageLimitType.VOICE_DAILY -> snap.voiceDayUsedMin.toLong()
         UsageLimitType.VOICE_MONTHLY -> snap.voiceMonthUsedMin.toLong()
         UsageLimitType.VIDEO_DAILY -> snap.videoDayUsedMin.toLong()
@@ -512,6 +571,7 @@ object UsageQuotaManager {
 
     private fun defaultLimitValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
         UsageLimitType.PTT_MONTHLY -> (snap.pttMonthlyLimitMin ?: 500).toLong()
+        UsageLimitType.VOICE_NOTE_MONTHLY -> (snap.voiceNotesMonthlyLimit ?: 500).toLong()
         UsageLimitType.VOICE_DAILY -> (snap.voiceDailyLimitMin ?: 30).toLong()
         UsageLimitType.VOICE_MONTHLY -> (snap.voiceMonthlyLimitMin ?: 150).toLong()
         UsageLimitType.VIDEO_DAILY -> (snap.videoDailyLimitMin ?: 15).toLong()
@@ -546,6 +606,44 @@ object UsageQuotaManager {
                 usageBadgeText = "$used / $limit min this month",
                 limitLabel = "$limit min/month"
             )
+            UsageLimitType.VOICE_NOTE_MONTHLY -> {
+                val upgradeTo = if (tier == ProTier.FREE) ProTier.PRO else ProTier.VIP_PRO
+                val title = if (tier == ProTier.FREE) {
+                    "Monthly Voice Note Limit Reached"
+                } else {
+                    "VOX Pro Voice Note Limit Reached"
+                }
+                val explanation = if (tier == ProTier.FREE) {
+                    "You've sent all $limit Free voice notes (15s max) this month. Upgrade to VOX Pro for 1-minute voice notes & 1,500/month, or VIP Pro for 2-minute unlimited voice notes."
+                } else {
+                    "You've sent all $limit VOX Pro voice notes (1 min max) this month. Upgrade to VIP Pro for 2-minute voice notes and unlimited monthly voice notes."
+                }
+                val benefits = if (upgradeTo == ProTier.PRO) {
+                    listOf(
+                        "1-minute voice notes & 1,500 voice notes/month",
+                        "Unlimited PTT Live walkie-talkie minutes",
+                        "600 min/month voice calls + 120 min/month video",
+                        "Or go VIP Pro for 2-minute & unlimited voice notes"
+                    )
+                } else {
+                    listOf(
+                        "2-minute voice notes & Unlimited voice notes/month",
+                        "Unlimited PTT Live & Phone Voice Calls",
+                        "500 min/month video calls + HD video/audio priority",
+                        "Exclusive VIP Pro profile badge & 12 name colors"
+                    )
+                }
+                UsageLimitHitPrompt(
+                    limitType = limitType,
+                    currentTier = tier,
+                    recommendedTier = upgradeTo,
+                    title = title,
+                    explanation = explanation,
+                    upgradeBenefits = benefits,
+                    usageBadgeText = "$used / $limit voice notes",
+                    limitLabel = "$limit voice notes/month"
+                )
+            }
             UsageLimitType.VOICE_DAILY -> {
                 val upgradeTo = if (tier == ProTier.FREE) ProTier.PRO else ProTier.VIP_PRO
                 val title = if (tier == ProTier.FREE) "Daily Voice Call Limit Reached" else "VOX Pro Daily Voice Cap Reached"
@@ -726,7 +824,8 @@ object UsageQuotaManager {
             voiceMonthSec = if (cur.monthKey == nowMonth) cur.voiceMonthSec else 0L,
             videoMonthSec = if (cur.monthKey == nowMonth) cur.videoMonthSec else 0L,
             voiceDaySec = if (cur.dayKey == nowDay) cur.voiceDaySec else 0L,
-            videoDaySec = if (cur.dayKey == nowDay) cur.videoDaySec else 0L
+            videoDaySec = if (cur.dayKey == nowDay) cur.videoDaySec else 0L,
+            voiceNotesMonthCount = if (cur.monthKey == nowMonth) cur.voiceNotesMonthCount else 0
         )
         _snapshot.value = updated
         return updated
@@ -874,9 +973,10 @@ object UsageQuotaManager {
                 var mergedVoiceMonth = localSnap.voiceMonthSec
                 var mergedVideoDay = localSnap.videoDaySec
                 var mergedVideoMonth = localSnap.videoMonthSec
+                var mergedVoiceNotesMonth = localSnap.voiceNotesMonthCount.toLong()
 
                 // If we haven't synced this user's remote usageQuota yet (e.g. LockScreen launch),
-                // read existing totals first so we never overwrite previously recorded minutes.
+                // read existing totals first so we never overwrite previously recorded minutes/counts.
                 if (hasSyncedRemoteForUserId != uid) {
                     val existingDoc = runCatching { userRef.get().await() }.getOrNull()
                     val existingProfile = existingDoc?.toObject(UserProfile::class.java)
@@ -887,6 +987,10 @@ object UsageQuotaManager {
                         mergedPttMonth = maxOf(mergedPttMonth, (remote[KEY_PTT_MONTH] ?: 0L) + localSnap.pttMonthSec)
                         mergedVoiceMonth = maxOf(mergedVoiceMonth, (remote[KEY_VOICE_MONTH] ?: 0L) + localSnap.voiceMonthSec)
                         mergedVideoMonth = maxOf(mergedVideoMonth, (remote[KEY_VIDEO_MONTH] ?: 0L) + localSnap.videoMonthSec)
+                        mergedVoiceNotesMonth = maxOf(
+                            mergedVoiceNotesMonth,
+                            (remote[KEY_VOICE_NOTES_MONTH] ?: 0L) + localSnap.voiceNotesMonthCount.toLong()
+                        )
                     }
                     if (remoteDay == localSnap.dayKey) {
                         mergedVoiceDay = maxOf(mergedVoiceDay, (remote[KEY_VOICE_DAY] ?: 0L) + localSnap.voiceDaySec)
@@ -899,7 +1003,8 @@ object UsageQuotaManager {
                         voiceDaySec = maxOf(_snapshot.value.voiceDaySec, mergedVoiceDay),
                         voiceMonthSec = maxOf(_snapshot.value.voiceMonthSec, mergedVoiceMonth),
                         videoDaySec = maxOf(_snapshot.value.videoDaySec, mergedVideoDay),
-                        videoMonthSec = maxOf(_snapshot.value.videoMonthSec, mergedVideoMonth)
+                        videoMonthSec = maxOf(_snapshot.value.videoMonthSec, mergedVideoMonth),
+                        voiceNotesMonthCount = maxOf(_snapshot.value.voiceNotesMonthCount, mergedVoiceNotesMonth.toInt())
                     )
                 }
 
@@ -910,7 +1015,8 @@ object UsageQuotaManager {
                     KEY_VOICE_DAY to mergedVoiceDay,
                     KEY_VOICE_MONTH to mergedVoiceMonth,
                     KEY_VIDEO_DAY to mergedVideoDay,
-                    KEY_VIDEO_MONTH to mergedVideoMonth
+                    KEY_VIDEO_MONTH to mergedVideoMonth,
+                    KEY_VOICE_NOTES_MONTH to mergedVoiceNotesMonth
                 )
                 val updateMap = mutableMapOf<String, Any>(
                     "usageQuota" to payload,

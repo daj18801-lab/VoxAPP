@@ -356,18 +356,12 @@ fun UserProfileScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 // Profile Hero Header
                 item(key = "user_profile_hero") {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = vox.cardSurface,
-                        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
-                        border = BorderStroke(1.dp, vox.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    com.example.ui.components.VoxChatBlockRow {
                         when (entryState) {
                             is UiState.Loading -> {
                                 Box(
@@ -1116,59 +1110,63 @@ fun UserProfileScreen(
 
                 // Segmented Posts / Photos Tabs
                 item(key = "profile_content_tabs") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = selectedProfileTab == 0,
-                            onClick = { selectProfileTab(0) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.DynamicFeed,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "Posts (${displayedPosts.size})",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("user_profile_tab_posts")
-                        )
-                        FilterChip(
-                            selected = selectedProfileTab == 1,
-                            onClick = { selectProfileTab(1) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "Photos (${displayedPhotoPosts.size})",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("user_profile_tab_photos")
-                        )
+                    com.example.ui.components.VoxChatBlockRow {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = selectedProfileTab == 0,
+                                onClick = { selectProfileTab(0) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DynamicFeed,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "Posts (${displayedPosts.size})",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("user_profile_tab_posts")
+                            )
+                            FilterChip(
+                                selected = selectedProfileTab == 1,
+                                onClick = { selectProfileTab(1) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "Photos (${displayedPhotoPosts.size})",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.testTag("user_profile_tab_photos")
+                            )
+                        }
                     }
                 }
 
@@ -1191,11 +1189,14 @@ fun UserProfileScreen(
                     is UiState.Error -> {
                         if (!isDisguisedAdminForViewer) {
                             item(key = "posts_error") {
-                                Text(
-                                    text = (postsState as UiState.Error).message,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                com.example.ui.components.VoxChatBlockRow {
+                                    Text(
+                                        text = (postsState as UiState.Error).message,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1205,14 +1206,11 @@ fun UserProfileScreen(
                             // PHOTOS GALLERY TAB (2-column grid with blurred locked photos + pay to unlock)
                             if (displayedPhotoPosts.isEmpty()) {
                                 item(key = "photos_empty") {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
+                                    com.example.ui.components.VoxChatBlockRow {
                                         Column(
-                                            modifier = Modifier.padding(24.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(24.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
@@ -1239,7 +1237,9 @@ fun UserProfileScreen(
                                 val photoRows = displayedPhotoPosts.chunked(2)
                                 items(photoRows, key = { row -> "photo_row_${row.first().id}" }) { rowPosts ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 5.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         rowPosts.forEach { photoPost ->
@@ -1270,14 +1270,11 @@ fun UserProfileScreen(
                             }
                         } else if (displayedPosts.isEmpty()) {
                             item(key = "posts_empty") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                com.example.ui.components.VoxChatBlockRow {
                                     Column(
-                                        modifier = Modifier.padding(24.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
@@ -1314,6 +1311,7 @@ fun UserProfileScreen(
                                     isUnlocked = unlocked,
                                     viewerIsAdultVerified = viewerIsAdultVerified,
                                     isProcessingUnlock = isProcessingWallet,
+                                    edgeToEdge = true,
                                     onAuthorClick = null,
                                     onOriginalAuthorClick = onOpenUserProfile,
                                     onRequestAgeVerification = onRequestAgeVerification,

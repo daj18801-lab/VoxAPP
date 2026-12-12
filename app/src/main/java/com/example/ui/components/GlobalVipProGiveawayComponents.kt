@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -64,6 +65,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -149,20 +151,18 @@ fun GlobalVipProGiveawayAdminCard(
 
     val contentVisible = if (collapsible) expanded else true
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) ModAmber.copy(alpha = 0.8f) else MaterialTheme.colorScheme.outlineVariant
-        ),
-        tonalElevation = if (isActive) 2.dp else 0.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("admin_global_vip_pro_giveaway_card")
+    val vox = VoxTheme.colors
+    VoxChatBlockRow(
+        backgroundColor = if (isActive) {
+            ModAmber.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
+        } else {
+            vox.cardSurface
+        },
+        dividerColor = if (isActive) ModAmber.copy(alpha = 0.50f) else vox.cardBorder,
+        modifier = modifier.testTag("admin_global_vip_pro_giveaway_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -516,21 +516,11 @@ fun GlobalVipProEventBannerCard(
 
     val remaining = remember(untilMillis, nowMs) { formatGiveawayCountdown(untilMillis, nowMs) }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.2.dp, ModAmber.copy(alpha = 0.65f)),
+    val vox = VoxTheme.colors
+    VoxChatBlockRow(
+        backgroundColor = ModAmber.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
+        dividerColor = ModAmber.copy(alpha = 0.45f),
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        ModAmber.copy(alpha = 0.18f),
-                        VoiceCyan.copy(alpha = 0.14f)
-                    )
-                )
-            )
             .then(
                 if (onExplorePerks != null) {
                     Modifier.clickable(onClick = onExplorePerks)
@@ -543,7 +533,15 @@ fun GlobalVipProEventBannerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            ModAmber.copy(alpha = 0.14f),
+                            VoiceCyan.copy(alpha = 0.10f)
+                        )
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {

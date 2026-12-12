@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -106,7 +107,9 @@ import com.example.ui.components.LivePulseBadge
 import com.example.ui.components.SafetyTagChip
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
+import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxEmptyStateCard
+import com.example.ui.components.VoxLayoutTopAccentStrip
 import com.example.ui.components.coverDrawableRes
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -235,53 +238,48 @@ fun LobbyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(
-                horizontal = if (isNarrowPane) 10.dp else 16.dp,
-                vertical = 12.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             item(key = "header") {
                 val livePublicCount = (publicRoomsState as? UiState.Success)?.data?.size ?: 0
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                val vox = VoxTheme.colors
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    VoxChatBlockRow {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Live Rooms",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    StaffTierBadge(tier = staffCapabilities.tier)
+                                }
                                 Text(
-                                    text = "Live Rooms",
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    text = "Voice, video & moderated chat lounges",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                StaffTierBadge(tier = staffCapabilities.tier)
                             }
-                            Text(
-                                text = "Voice, video & moderated chat lounges",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            TopBarSafetyShieldButton(
+                                badgeCount = safetyBadgeCount,
+                                onClick = onOpenSafety
                             )
                         }
-                        TopBarSafetyShieldButton(
-                            badgeCount = safetyBadgeCount,
-                            onClick = onOpenSafety
-                        )
                     }
 
-                    // Compact Featured Live Stage Hero Banner
-                    val vox = VoxTheme.colors
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = vox.cardSurface,
-                        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
-                        border = BorderStroke(1.dp, vox.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    // Compact Featured Live Stage Hero Banner (edge-to-edge chat-tab block)
+                    VoxChatBlockRow {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -414,28 +412,22 @@ fun LobbyScreen(
 
                     // Stealth Ghost Entry toggle for Main Admin & Authorized Support Staff
                     if (staffCapabilities.effectiveCanEnterInvisible) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (invisibleActive) {
-                                usernameColor(staffCapabilities.tier).copy(alpha = 0.14f)
+                        val ghostAccent = usernameColor(staffCapabilities.tier)
+                        VoxChatBlockRow(
+                            backgroundColor = if (invisibleActive) {
+                                ghostAccent.copy(alpha = 0.10f).compositeOver(vox.cardSurface)
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                vox.cardSurface
                             },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (invisibleActive) {
-                                    usernameColor(staffCapabilities.tier).copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
+                            dividerColor = if (invisibleActive) ghostAccent.copy(alpha = 0.45f) else vox.cardBorder,
                             modifier = Modifier
-                                .fillMaxWidth()
                                 .clickable { onToggleInvisiblePreference(!invisibleActive) }
                                 .testTag("lobby_ghost_mode_toggle")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -493,14 +485,12 @@ fun LobbyScreen(
                             if (userProfile.disableVideo) add("Video Disabled")
                         }
                         if (restrictionNotes.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = LiveCoral.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
+                            VoxChatBlockRow(
+                                backgroundColor = LiveCoral.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
+                                dividerColor = LiveCoral.copy(alpha = 0.40f)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(12.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
@@ -528,7 +518,13 @@ fun LobbyScreen(
             }
 
             item(key = "search_and_scope") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                VoxChatBlockRow {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = onSearchChange,
@@ -631,28 +627,34 @@ fun LobbyScreen(
                         }
                     }
                 }
+                }
             }
 
             item(key = "category_chips") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        CompactLobbyPillChip(
-                            label = "All Stages",
-                            selected = selectedCategory == null,
-                            onClick = { onCategorySelected(null) },
-                            modifier = Modifier.testTag("category_all")
-                        )
-                    }
-                    item {
-                        val voiceVideo = RoomCategory.VOICE_VIDEO
-                        CompactLobbyPillChip(
-                            label = voiceVideo.label,
-                            selected = selectedCategory == voiceVideo,
-                            onClick = {
-                                onCategorySelected(if (selectedCategory == voiceVideo) null else voiceVideo)
-                            },
-                            modifier = Modifier.testTag("category_${voiceVideo.name.lowercase()}")
-                        )
+                VoxChatBlockRow {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item {
+                            CompactLobbyPillChip(
+                                label = "All Stages",
+                                selected = selectedCategory == null,
+                                onClick = { onCategorySelected(null) },
+                                modifier = Modifier.testTag("category_all")
+                            )
+                        }
+                        item {
+                            val voiceVideo = RoomCategory.VOICE_VIDEO
+                            CompactLobbyPillChip(
+                                label = voiceVideo.label,
+                                selected = selectedCategory == voiceVideo,
+                                onClick = {
+                                    onCategorySelected(if (selectedCategory == voiceVideo) null else voiceVideo)
+                                },
+                                modifier = Modifier.testTag("category_${voiceVideo.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -673,16 +675,15 @@ fun LobbyScreen(
 
                 is UiState.Error -> {
                     item(key = "error") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
+                        VoxChatBlockRow(
+                            backgroundColor = MaterialTheme.colorScheme.errorContainer,
+                            dividerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
                         ) {
                             Text(
                                 text = activeState.message,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(18.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
                             )
                         }
                     }
@@ -808,11 +809,15 @@ fun LobbyScreen(
 
     if (showCreateSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val popupStyle = VoxTheme.popupStyle
+        val vox = VoxTheme.colors
         ModalBottomSheet(
             onDismissRequest = { if (!isCreatingRoom) showCreateSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            shape = popupStyle.sheetShape,
+            containerColor = popupStyle.surfaceColor(vox)
         ) {
+            VoxLayoutTopAccentStrip()
             val myPrivateRoomCap = userProfile?.maxPrivateRoomUsers(staffCapabilities.tier)
                 ?: ChatRoom.FREE_MAX_PRIVATE_USERS
             CreateRoomSheetContent(
@@ -901,47 +906,48 @@ private fun LobbySectionLabel(
     isStar: Boolean = false,
     testTag: String
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 2.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (showLiveDot) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-        } else if (isStar) {
-            Icon(
-                imageVector = Icons.Rounded.Star,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(14.dp)
-            )
-        }
-        Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.7.sp
-            ),
-            color = accentColor
-        )
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = accentColor.copy(alpha = 0.14f)
+    VoxChatBlockRow(modifier = Modifier.testTag(testTag)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (showLiveDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            } else if (isStar) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = accentColor,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.7.sp
+                ),
+                color = accentColor
             )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accentColor.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accentColor,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
         }
     }
 }
@@ -962,32 +968,33 @@ private fun LiveRoomCard(
 ) {
     val hostTier = room.hostTierEnum()
     val isOfficial = room.isOfficialVoxChatRoom()
+    val vox = VoxTheme.colors
+    val rowBg = when {
+        isBouncedOut -> LiveCoral.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
+        isOfficial -> SnapBlue.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+        isPinned -> ModAmber.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+        isActiveEnergy -> SafetyEmerald.copy(alpha = 0.05f).compositeOver(vox.cardSurface)
+        else -> vox.cardSurface
+    }
+    val rowDivider = when {
+        isBouncedOut -> LiveCoral.copy(alpha = 0.45f)
+        isOfficial -> SnapBlue.copy(alpha = 0.45f)
+        isPinned -> ModAmber.copy(alpha = 0.45f)
+        isActiveEnergy -> SafetyEmerald.copy(alpha = 0.35f)
+        else -> vox.cardBorder
+    }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(
-            width = if (isOfficial || isPinned || isActiveEnergy) 1.5.dp else 1.dp,
-            color = when {
-                isBouncedOut -> LiveCoral.copy(alpha = 0.55f)
-                isOfficial -> SnapBlue.copy(alpha = 0.65f)
-                isPinned -> ModAmber.copy(alpha = 0.68f)
-                isActiveEnergy -> SafetyEmerald.copy(alpha = 0.55f)
-                isHost -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
-            }
-        ),
+    VoxChatBlockRow(
+        backgroundColor = rowBg,
+        dividerColor = rowDivider,
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("room_card_${room.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {

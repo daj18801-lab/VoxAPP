@@ -456,20 +456,15 @@ fun SuspensionAppealsAndActiveCard(
     var replyingAppeal by remember { mutableStateOf<SupportTicket?>(null) }
     var replyDraft by remember { mutableStateOf("") }
 
-    Card(
+    VoxChatBlockRow(
+        dividerColor = if (appeals.any { it.staffResponse.isBlank() } || suspendedUsers.isNotEmpty()) {
+            LiveCoral.copy(alpha = 0.45f)
+        } else {
+            com.example.ui.theme.VoxTheme.colors.cardBorder
+        },
         modifier = modifier
             .fillMaxWidth()
-            .testTag("suspension_appeals_and_active_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(
-            1.dp,
-            if (appeals.any { it.staffResponse.isBlank() } || suspendedUsers.isNotEmpty()) {
-                LiveCoral.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        )
+            .testTag("suspension_appeals_and_active_card")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

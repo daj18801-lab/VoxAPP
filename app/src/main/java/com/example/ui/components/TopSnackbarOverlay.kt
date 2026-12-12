@@ -54,8 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.theme.VoxTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -81,11 +83,16 @@ fun TopSnackbarOverlay(
     hostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     SnackbarHost(
         hostState = hostState,
         modifier = modifier
             .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(
+                horizontal = popup.bannerHorizontalPadding,
+                vertical = if (popup.isCompact) 4.dp else 8.dp
+            )
             .widthIn(max = 520.dp)
             .fillMaxWidth()
     ) { snackbarData ->
@@ -118,22 +125,14 @@ fun TopSnackbarOverlay(
         val scheme = MaterialTheme.colorScheme
         val badgeColor = if (isAlertTone) scheme.error else scheme.primary
         val badgeIconTint = if (isAlertTone) scheme.onError else scheme.onPrimary
+        val baseSurface = popup.surfaceColor(vox)
         val cardStart = if (isAlertTone) {
-            scheme.errorContainer
+            scheme.error.copy(alpha = 0.16f).compositeOver(baseSurface)
         } else {
-            scheme.primaryContainer
+            scheme.primary.copy(alpha = 0.16f).compositeOver(baseSurface)
         }
-        val cardEnd = scheme.surfaceContainerHigh
-        val contentColor = if (isAlertTone) {
-            scheme.onErrorContainer
-        } else {
-            scheme.onPrimaryContainer
-        }
-        val borderColor = if (isAlertTone) {
-            scheme.error.copy(alpha = 0.55f)
-        } else {
-            scheme.primary.copy(alpha = 0.55f)
-        }
+        val cardEnd = baseSurface
+        val contentColor = scheme.onSurface
         val leadingIcon: ImageVector = when {
             isAlertTone -> Icons.Rounded.Warning
             isVoiceTone -> Icons.Rounded.Mic
@@ -142,24 +141,29 @@ fun TopSnackbarOverlay(
         }
 
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = Color.Transparent,
-            shadowElevation = 10.dp,
-            border = BorderStroke(width = 1.5.dp, color = borderColor),
+            shape = popup.bannerShape,
+            color = baseSurface,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = badgeColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("top_snackbar_banner")
         ) {
+            VoxLayoutAccentFrame(accentColor = badgeColor) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         brush = Brush.horizontalGradient(
                             colors = listOf(cardStart, cardEnd)
-                        ),
-                        shape = RoundedCornerShape(28.dp)
+                        )
                     )
-                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(
+                        start = 10.dp,
+                        end = 8.dp,
+                        top = if (popup.isCompact) 6.dp else 8.dp,
+                        bottom = if (popup.isCompact) 6.dp else 8.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start
             ) {
@@ -227,6 +231,7 @@ fun TopSnackbarOverlay(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -252,6 +257,8 @@ fun ThemedInAppNotificationDialog(
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 84.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
@@ -264,11 +271,11 @@ fun ThemedInAppNotificationDialog(
         )
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = scheme.surfaceContainerHigh,
-            tonalElevation = 8.dp,
-            shadowElevation = 18.dp,
-            border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.50f)),
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            tonalElevation = if (popup.useGlassSurface) 2.dp else 6.dp,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = accentColor),
             modifier = Modifier
                 .fillMaxWidth(0.88f)
                 .widthIn(max = 360.dp)
@@ -293,6 +300,7 @@ fun ThemedInAppNotificationDialog(
                 }
                 .testTag("themed_in_app_notification_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = accentColor) {
             Column(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -410,6 +418,7 @@ fun ThemedInAppNotificationDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

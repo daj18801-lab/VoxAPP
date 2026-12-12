@@ -73,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -109,9 +110,11 @@ import com.example.data.WorkOrderStatus
 import com.example.ui.theme.SafetyEmerald
 import com.example.data.WorkOrderType
 import com.example.ui.components.SpeakingAvatarCircle
+import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.text.SimpleDateFormat
@@ -332,19 +335,18 @@ fun CompanyTeamConsoleScreen(
                 0 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         if (canCreateSubAccounts) {
                             item(key = "company_code_pin_card") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.2.dp, ModAmber.copy(alpha = 0.55f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                val vox = VoxTheme.colors
+                                VoxChatBlockRow(
+                                    backgroundColor = ModAmber.copy(alpha = 0.05f).compositeOver(vox.cardSurface),
+                                    dividerColor = ModAmber.copy(alpha = 0.45f)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Row(
@@ -508,14 +510,14 @@ fun CompanyTeamConsoleScreen(
                             }
 
                             item(key = "create_sub_cta") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                val vox = VoxTheme.colors
+                                VoxChatBlockRow(
+                                    backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                                        .compositeOver(vox.cardSurface),
+                                    dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Row(
@@ -563,12 +565,7 @@ fun CompanyTeamConsoleScreen(
 
                         if (allManagedSubs.isEmpty()) {
                             item(key = "empty_roster") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                VoxChatBlockRow {
                                     Column(
                                         modifier = Modifier.padding(24.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -600,23 +597,24 @@ fun CompanyTeamConsoleScreen(
                                 val isSupervisor = sub.supervisor ||
                                     (sub.claimedUserId.isNotBlank() && companyThread?.isGroupSupervisor(sub.claimedUserId) == true)
                                 val isSuspended = sub.isCurrentlySuspended()
+                                val vox = VoxTheme.colors
 
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        when {
-                                            sub.banned -> LiveCoral.copy(alpha = 0.7f)
-                                            isSuspended -> ModAmber.copy(alpha = 0.7f)
-                                            isSupervisor -> ModAmber.copy(alpha = 0.55f)
-                                            else -> MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
+                                VoxChatBlockRow(
+                                    backgroundColor = when {
+                                        sub.banned -> LiveCoral.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
+                                        isSuspended -> ModAmber.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+                                        isSupervisor -> ModAmber.copy(alpha = 0.05f).compositeOver(vox.cardSurface)
+                                        else -> vox.cardSurface
+                                    },
+                                    dividerColor = when {
+                                        sub.banned -> LiveCoral.copy(alpha = 0.55f)
+                                        isSuspended -> ModAmber.copy(alpha = 0.55f)
+                                        isSupervisor -> ModAmber.copy(alpha = 0.45f)
+                                        else -> vox.cardBorder
+                                    }
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Row(
@@ -866,8 +864,8 @@ fun CompanyTeamConsoleScreen(
                 1 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         if (teamWorkOrders.isEmpty()) {
                             item(key = "empty_orders") {
@@ -892,8 +890,8 @@ fun CompanyTeamConsoleScreen(
                 2 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         if (teamEmployeeRequests.isEmpty()) {
                             item(key = "empty_requests") {
@@ -918,8 +916,8 @@ fun CompanyTeamConsoleScreen(
                     // Tab 3: Sub-Account 1-on-1 DMs (Owner Invisible / Visible Access)
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         if (companySubAccountDms.isEmpty()) {
                             item(key = "empty_sub_dms") {
@@ -930,14 +928,9 @@ fun CompanyTeamConsoleScreen(
                             }
                         } else {
                             items(companySubAccountDms, key = { it.id }) { dm ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+                                VoxChatBlockRow {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
@@ -1419,8 +1412,8 @@ fun EmployeeWorkHubScreen(
             if (selectedTab == 0) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (incomingWorkOrders.isEmpty()) {
                         item(key = "no_incoming_orders") {
@@ -1443,21 +1436,24 @@ fun EmployeeWorkHubScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     item(key = "new_request_cta") {
-                        Button(
-                            onClick = { showSubmitRequestDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("submit_employee_request_button")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Submit a Request to Owner / Supervisors")
+                        VoxChatBlockRow {
+                            Button(
+                                onClick = { showSubmitRequestDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .height(50.dp)
+                                    .testTag("submit_employee_request_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Submit a Request to Owner / Supervisors")
+                            }
                         }
                     }
 
@@ -1522,24 +1518,22 @@ fun SubAccountBasicProfileScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            Text(
-                text = "Basic Profile Settings",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            VoxChatBlockRow {
+                Text(
+                    text = "Basic Profile Settings",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                )
+            }
 
             // Company Sub-Account Identity Summary
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -1609,14 +1603,9 @@ fun SubAccountBasicProfileScreen(
             }
 
             // Change Display Name Card
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            VoxChatBlockRow {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -1663,18 +1652,17 @@ fun SubAccountBasicProfileScreen(
             }
 
             // Do Not Disturb Card
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (userProfile.doNotDisturb) LiveCoral.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier.fillMaxWidth()
+            val vox = VoxTheme.colors
+            VoxChatBlockRow(
+                backgroundColor = if (userProfile.doNotDisturb) {
+                    LiveCoral.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
+                } else {
+                    vox.cardSurface
+                },
+                dividerColor = if (userProfile.doNotDisturb) LiveCoral.copy(alpha = 0.45f) else vox.cardBorder
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1704,19 +1692,22 @@ fun SubAccountBasicProfileScreen(
             }
 
             // Sign Out
-            OutlinedButton(
-                onClick = onSignOut,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
-                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("sub_account_sign_out_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out")
+            VoxChatBlockRow {
+                OutlinedButton(
+                    onClick = onSignOut,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .height(50.dp)
+                        .testTag("sub_account_sign_out_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sign Out")
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -1726,14 +1717,11 @@ fun SubAccountBasicProfileScreen(
 
 @Composable
 private fun EmptyWorkspaceCard(title: String, subtitle: String) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    VoxChatBlockRow {
         Column(
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1759,22 +1747,23 @@ private fun WorkOrderCard(
 ) {
     val isUrgent = order.isUrgent()
     val status = order.statusEnum()
-    val borderColor = when {
-        status == WorkOrderStatus.COMPLETED -> PresenceOnlineGreen.copy(alpha = 0.5f)
-        isUrgent -> LiveCoral.copy(alpha = 0.7f)
-        else -> MaterialTheme.colorScheme.outlineVariant
+    val vox = VoxTheme.colors
+    val dividerColor = when {
+        status == WorkOrderStatus.COMPLETED -> PresenceOnlineGreen.copy(alpha = 0.45f)
+        isUrgent -> LiveCoral.copy(alpha = 0.55f)
+        else -> vox.cardBorder
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isUrgent && status != WorkOrderStatus.COMPLETED)
-            LiveCoral.copy(alpha = 0.08f)
-        else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (isUrgent) 1.5.dp else 1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
+    VoxChatBlockRow(
+        backgroundColor = if (isUrgent && status != WorkOrderStatus.COMPLETED) {
+            LiveCoral.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
+        } else {
+            vox.cardSurface
+        },
+        dividerColor = dividerColor
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -1882,18 +1871,18 @@ private fun EmployeeRequestCard(
     onAction: (EmployeeRequestStatus) -> Unit
 ) {
     val status = request.statusEnum()
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            if (request.urgent) 1.5.dp else 1.dp,
-            if (request.urgent && status == EmployeeRequestStatus.PENDING) LiveCoral.copy(alpha = 0.6f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier.fillMaxWidth()
+    val vox = VoxTheme.colors
+    val isUrgentPending = request.urgent && status == EmployeeRequestStatus.PENDING
+    VoxChatBlockRow(
+        backgroundColor = if (isUrgentPending) {
+            LiveCoral.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+        } else {
+            vox.cardSurface
+        },
+        dividerColor = if (isUrgentPending) LiveCoral.copy(alpha = 0.50f) else vox.cardBorder
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(

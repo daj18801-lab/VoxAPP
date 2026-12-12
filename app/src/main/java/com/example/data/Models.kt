@@ -448,7 +448,9 @@ enum class ProTier(
     val hasCustomAppThemes: Boolean,
     val hasHdMediaPriority: Boolean,
     val hasVipProfileBadge: Boolean,
-    val maxAlwaysPttDms: Int
+    val maxAlwaysPttDms: Int,
+    val voiceNoteMaxDurationSeconds: Int,
+    val voiceNoteMonthlyLimit: Int?
 ) {
     FREE(
         label = "Free",
@@ -467,7 +469,9 @@ enum class ProTier(
         hasCustomAppThemes = false,
         hasHdMediaPriority = false,
         hasVipProfileBadge = false,
-        maxAlwaysPttDms = 1
+        maxAlwaysPttDms = 1,
+        voiceNoteMaxDurationSeconds = 15,
+        voiceNoteMonthlyLimit = 500
     ),
     PRO(
         label = "VOX Pro",
@@ -486,7 +490,9 @@ enum class ProTier(
         hasCustomAppThemes = true,
         hasHdMediaPriority = false,
         hasVipProfileBadge = false,
-        maxAlwaysPttDms = 3
+        maxAlwaysPttDms = 3,
+        voiceNoteMaxDurationSeconds = 60,
+        voiceNoteMonthlyLimit = 1500
     ),
     VIP_PRO(
         label = "VIP Pro",
@@ -505,7 +511,9 @@ enum class ProTier(
         hasCustomAppThemes = true,
         hasHdMediaPriority = true,
         hasVipProfileBadge = true,
-        maxAlwaysPttDms = 5
+        maxAlwaysPttDms = 5,
+        voiceNoteMaxDurationSeconds = 120,
+        voiceNoteMonthlyLimit = null
     ),
     BUSINESS(
         label = "Business Account",
@@ -524,7 +532,9 @@ enum class ProTier(
         hasCustomAppThemes = true,
         hasHdMediaPriority = true,
         hasVipProfileBadge = true,
-        maxAlwaysPttDms = 5
+        maxAlwaysPttDms = 5,
+        voiceNoteMaxDurationSeconds = 120,
+        voiceNoteMonthlyLimit = null
     );
 
     fun isPaidPro(): Boolean = this != FREE
@@ -1018,6 +1028,50 @@ data class UserProfile(
         nowMs: Long = System.currentTimeMillis()
     ): Int = if (companySubAccount || isProActive(tier, nowMs)) PRO_PTT_MAX_SECONDS else FREE_PTT_MAX_SECONDS
 
+    /**
+     * Voice Note max recording duration per tier:
+     * - Staff & Admins: null (Unlimited)
+     * - VIP Pro / Business: 120 seconds (2 minutes)
+     * - VOX Pro / Company Sub-Accounts: 60 seconds (1 minute)
+     * - Free: 15 seconds
+     */
+    fun voiceNoteMaxDurationSeconds(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int? = when {
+        tier.isStaff() -> null
+        companySubAccount -> PRO_VOICE_NOTE_MAX_SECONDS
+        else -> effectiveProTier(tier, nowMs).voiceNoteMaxDurationSeconds
+    }
+
+    /**
+     * Monthly voice note send quota per tier:
+     * - Staff & Admins: null (Unlimited)
+     * - VIP Pro / Business: null (Unlimited)
+     * - VOX Pro / Company Sub-Accounts: 1,500 voice notes/month
+     * - Free: 500 voice notes/month
+     */
+    fun voiceNoteMonthlyLimit(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int? = when {
+        tier.isStaff() -> null
+        companySubAccount -> PRO_VOICE_NOTES_MONTHLY_LIMIT
+        else -> effectiveProTier(tier, nowMs).voiceNoteMonthlyLimit
+    }
+
+    fun voiceNoteDurationBadgeLabel(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val maxSec = voiceNoteMaxDurationSeconds(tier, nowMs) ?: return "Unlimited"
+        return when {
+            maxSec >= VIP_PRO_VOICE_NOTE_MAX_SECONDS -> "VIP Pro 2m max"
+            maxSec >= PRO_VOICE_NOTE_MAX_SECONDS -> "VOX Pro 1m max"
+            else -> "Free ${maxSec}s max"
+        }
+    }
+
     fun isPaidMember(tier: StaffTier = StaffTier.USER): Boolean =
         !companySubAccount && (isProActive(tier) || totalSpentCents > 0L || pointsBalance > 0L)
     fun isAdult18Plus(): Boolean {
@@ -1105,6 +1159,11 @@ data class UserProfile(
         const val PICTURE_UPLOAD_WINDOW_MS = 10L * 60L * 1000L
         const val FREE_PTT_MAX_SECONDS = 5
         const val PRO_PTT_MAX_SECONDS = 60
+        const val FREE_VOICE_NOTE_MAX_SECONDS = 15
+        const val PRO_VOICE_NOTE_MAX_SECONDS = 60
+        const val VIP_PRO_VOICE_NOTE_MAX_SECONDS = 120
+        const val FREE_VOICE_NOTES_MONTHLY_LIMIT = 500
+        const val PRO_VOICE_NOTES_MONTHLY_LIMIT = 1500
         const val PRO_PRICE_CENTS = 799L
         const val PRO_DURATION_MILLIS = 30L * 24L * 60L * 60L * 1000L
         const val MEMBERSHIP_CANCEL_COOLDOWN_MS = 30L * 24L * 60L * 60L * 1000L
@@ -4254,6 +4313,7 @@ enum class UsageLimitType(
     val isDaily: Boolean
 ) {
     PTT_MONTHLY("PTT Live (Monthly)", "PTT Live", false),
+    VOICE_NOTE_MONTHLY("Voice Notes (Monthly)", "Voice Notes", false),
     VOICE_DAILY("Phone Voice Calls (Daily)", "Voice Daily", true),
     VOICE_MONTHLY("Phone Voice Calls (Monthly)", "Voice Monthly", false),
     VIDEO_DAILY("Video Calls (Daily)", "Video Daily", true),
@@ -4421,6 +4481,9 @@ data class UserActivityLimitPeek(
     val pttMonthUsedMin: Int = 0,
     val pttMonthUsedSec: Long = 0L,
     val pttMonthLimitMin: Int? = null,
+    val voiceNotesMonthUsed: Int = 0,
+    val voiceNotesMonthLimit: Int? = null,
+    val voiceNoteMaxDurationSec: Int? = null,
     val voiceDayUsedMin: Int = 0,
     val voiceDayUsedSec: Long = 0L,
     val voiceDayLimitMin: Int? = null,
@@ -4451,6 +4514,7 @@ data class UserActivityLimitPeek(
     val totalRecentMessages24h: Int get() = recentRoomMessages24h + recentDmMessages24h
     val totalRecentPttClips24h: Int get() = recentRoomPttClips24h + recentDmPttClips24h
     fun pttMonthRemainingMin(): Int? = pttMonthLimitMin?.let { (it - pttMonthUsedMin).coerceAtLeast(0) }
+    fun voiceNotesMonthRemaining(): Int? = voiceNotesMonthLimit?.let { (it - voiceNotesMonthUsed).coerceAtLeast(0) }
     fun voiceDayRemainingMin(): Int? = voiceDayLimitMin?.let { (it - voiceDayUsedMin).coerceAtLeast(0) }
     fun voiceMonthRemainingMin(): Int? = voiceMonthLimitMin?.let { (it - voiceMonthUsedMin).coerceAtLeast(0) }
     fun videoDayRemainingMin(): Int? = videoDayLimitMin?.let { (it - videoDayUsedMin).coerceAtLeast(0) }

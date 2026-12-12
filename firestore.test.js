@@ -10555,6 +10555,323 @@ test("Public view counts: userDirectory.profileViewCount, profilePosts.viewCount
   );
 });
 
+test("Voice note per-tier duration & monthly count quotas enforced on DMs, Rooms, and usageQuota updates", async () => {
+  const ts = pastDate(10000);
+  const nowUtc = new Date();
+  const curMonthKey = nowUtc.getUTCFullYear() * 100 + (nowUtc.getUTCMonth() + 1);
+  const curDayKey = curMonthKey * 100 + nowUtc.getUTCDate();
+  const futurePro = Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+  const threadFree = "vn_dm_free";
+  const threadPro = "vn_dm_pro";
+  const threadVip = "vn_dm_vip";
+  const threadStaff = "vn_dm_staff";
+  const threadAdmin = "vn_dm_admin";
+  const roomId = "vn_room_1";
+
+  const PRO_UID = "vn_pro_user";
+  const VIP_UID = "vn_vip_user";
+  const SUPPORT_UID = "vn_support_staff";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // Free user (Alice): starts at 499 voice notes in current UTC month
+    await db.collection("users").doc(ALICE_UID).set(
+      validProfilePayload(ALICE_UID, {
+        proMember: false,
+        proTier: "FREE",
+        usageQuota: {
+          monthKey: curMonthKey,
+          dayKey: curDayKey,
+          voiceNotesMonthCount: 499,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    // VOX Pro user: starts at 1499 voice notes in current UTC month
+    await db.collection("users").doc(PRO_UID).set(
+      validProfilePayload(PRO_UID, {
+        proMember: true,
+        proTier: "PRO",
+        proExpiresAtMillis: futurePro,
+        usageQuota: {
+          monthKey: curMonthKey,
+          dayKey: curDayKey,
+          voiceNotesMonthCount: 1499,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    // VIP Pro user: 5000 voice notes sent (unlimited)
+    await db.collection("users").doc(VIP_UID).set(
+      validProfilePayload(VIP_UID, {
+        proMember: true,
+        proTier: "VIP_PRO",
+        proExpiresAtMillis: futurePro,
+        usageQuota: {
+          monthKey: curMonthKey,
+          dayKey: curDayKey,
+          voiceNotesMonthCount: 5000,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    // Support Staff user: 10000 voice notes sent (unlimited duration & count)
+    await db.collection("users").doc(SUPPORT_UID).set(
+      validProfilePayload(SUPPORT_UID, {
+        proMember: false,
+        proTier: "FREE",
+        usageQuota: {
+          monthKey: curMonthKey,
+          dayKey: curDayKey,
+          voiceNotesMonthCount: 10000,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      staffTier: "SUPPORT",
+      assignedBy: ADMIN_UID,
+      updatedAt: ts,
+    });
+    // Admin user: 10000 voice notes sent (unlimited duration & count)
+    await db.collection("users").doc(ADMIN_UID).set(
+      validProfilePayload(ADMIN_UID, {
+        proMember: false,
+        proTier: "FREE",
+        usageQuota: {
+          monthKey: curMonthKey,
+          dayKey: curDayKey,
+          voiceNotesMonthCount: 10000,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      })
+    );
+
+    const seedThread = async (tid, uidA, uidB) => {
+      await db.collection("directThreads").doc(tid).set({
+        participantIds: [uidA, uidB],
+        participantNames: { [uidA]: "Sender", [uidB]: "Bob" },
+        isGroup: false,
+        lastMessageText: "",
+        lastMessageSenderId: "",
+        unreadByUserIds: [],
+        blockedByUserIds: [],
+        kickedUserIds: [],
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    };
+    await seedThread(threadFree, ALICE_UID, BOB_UID);
+    await seedThread(threadPro, PRO_UID, BOB_UID);
+    await seedThread(threadVip, VIP_UID, BOB_UID);
+    await seedThread(threadStaff, SUPPORT_UID, BOB_UID);
+    await seedThread(threadAdmin, ADMIN_UID, BOB_UID);
+
+    await db.collection("rooms").doc(roomId).set({
+      title: "Voice Note Quota Room",
+      topic: "Testing",
+      hostId: BOB_UID,
+      hostName: "Bob",
+      status: "LIVE",
+      isPublic: true,
+      participantCount: 1,
+      moderatorIds: [],
+      bannedUserIds: [],
+      mutedUserIds: [],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const proDb = testEnv.authenticatedContext(PRO_UID).firestore();
+  const vipDb = testEnv.authenticatedContext(VIP_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const makeDmVoiceNote = (tid, uid, durSec, tier = "USER") => ({
+    threadId: tid,
+    participantIds: [uid, BOB_UID],
+    senderId: uid,
+    senderName: "Sender",
+    senderTier: tier,
+    text: "",
+    audioBase64: "AAAAIGZ0eXBNNEEg",
+    audioDurationSec: durSec,
+    messageType: "TEXT",
+    createdAt: pastDate(2000),
+  });
+
+  const makeRoomVoiceNote = (uid, durSec, tier = "USER") => ({
+    roomId,
+    senderId: uid,
+    senderName: "Sender",
+    senderRole: "SPEAKER",
+    senderTier: tier,
+    text: "Voice note",
+    messageType: "TEXT",
+    flaggedByAutoMod: false,
+    deletedByMod: false,
+    audioBase64: "AAAAIGZ0eXBNNEEg",
+    audioDurationSec: durSec,
+    createdAt: pastDate(2000),
+    updatedAt: pastDate(2000),
+  });
+
+  // 1. FREE USER: max 15s, max 500/month
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadFree).collection("messages").doc("f_15s").set(
+      makeDmVoiceNote(threadFree, ALICE_UID, 15)
+    )
+  );
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadFree).collection("messages").doc("f_16s").set(
+      makeDmVoiceNote(threadFree, ALICE_UID, 16)
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(roomId).collection("messages").doc("rf_15s").set(
+      makeRoomVoiceNote(ALICE_UID, 15)
+    )
+  );
+  await assertFails(
+    aliceDb.collection("rooms").doc(roomId).collection("messages").doc("rf_16s").set(
+      makeRoomVoiceNote(ALICE_UID, 16)
+    )
+  );
+
+  // Increment Alice to 500 voice notes in current month
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      usageQuota: {
+        monthKey: curMonthKey,
+        dayKey: curDayKey,
+        voiceNotesMonthCount: 500,
+      },
+      updatedAt: pastDate(1500),
+    })
+  );
+  // Alice CANNOT tamper/decrease her current-month voiceNotesMonthCount
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      usageQuota: {
+        monthKey: curMonthKey,
+        dayKey: curDayKey,
+        voiceNotesMonthCount: 0,
+      },
+      updatedAt: pastDate(1400),
+    })
+  );
+  // At 500/500, Alice's next DM & Room voice note is blocked
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadFree).collection("messages").doc("f_501").set(
+      makeDmVoiceNote(threadFree, ALICE_UID, 5)
+    )
+  );
+  await assertFails(
+    aliceDb.collection("rooms").doc(roomId).collection("messages").doc("rf_501").set(
+      makeRoomVoiceNote(ALICE_UID, 5)
+    )
+  );
+  // Quick video snap in DM (imageBase64 + audioBase64 + [[VOX_DM_VIDEO]]) is NOT blocked by voice note count
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadFree).collection("messages").doc("f_quick_vid").set({
+      threadId: threadFree,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "[[VOX_DM_VIDEO]]",
+      imageBase64: "AAAAIGZ0eXBtcDQy",
+      audioBase64: "AAAAIGZ0eXBtcDQy",
+      audioDurationSec: 10,
+      messageType: "TEXT",
+      createdAt: pastDate(1300),
+    })
+  );
+  // Alice CAN log VOICE_NOTE_MONTHLY limit hit
+  const hitDate = "2026-12-12";
+  await assertSucceeds(
+    aliceDb.collection("usageLimitHits").doc(`${ALICE_UID}_VOICE_NOTE_MONTHLY_${hitDate}`).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      proTier: "FREE",
+      limitType: "VOICE_NOTE_MONTHLY",
+      dateKey: hitDate,
+      limitLabel: "500 voice notes/month",
+      usedMinutes: 500,
+      limitMinutes: 500,
+      createdAt: pastDate(1200),
+    })
+  );
+
+  // 2. VOX PRO USER: max 60s (1m), max 1500/month
+  await assertSucceeds(
+    proDb.collection("directThreads").doc(threadPro).collection("messages").doc("p_60s").set(
+      makeDmVoiceNote(threadPro, PRO_UID, 60)
+    )
+  );
+  await assertFails(
+    proDb.collection("directThreads").doc(threadPro).collection("messages").doc("p_61s").set(
+      makeDmVoiceNote(threadPro, PRO_UID, 61)
+    )
+  );
+  await assertSucceeds(
+    proDb.collection("users").doc(PRO_UID).update({
+      usageQuota: {
+        monthKey: curMonthKey,
+        dayKey: curDayKey,
+        voiceNotesMonthCount: 1500,
+      },
+      updatedAt: pastDate(1100),
+    })
+  );
+  await assertFails(
+    proDb.collection("directThreads").doc(threadPro).collection("messages").doc("p_1501").set(
+      makeDmVoiceNote(threadPro, PRO_UID, 10)
+    )
+  );
+
+  // 3. VIP PRO USER: max 120s (2m), unlimited monthly count
+  await assertSucceeds(
+    vipDb.collection("directThreads").doc(threadVip).collection("messages").doc("v_120s").set(
+      makeDmVoiceNote(threadVip, VIP_UID, 120)
+    )
+  );
+  await assertFails(
+    vipDb.collection("directThreads").doc(threadVip).collection("messages").doc("v_121s").set(
+      makeDmVoiceNote(threadVip, VIP_UID, 121)
+    )
+  );
+
+  // 4. SUPPORT STAFF & ADMIN: unlimited duration & unlimited monthly count
+  await assertSucceeds(
+    supportDb.collection("directThreads").doc(threadStaff).collection("messages").doc("s_300s").set(
+      makeDmVoiceNote(threadStaff, SUPPORT_UID, 300, "SUPPORT")
+    )
+  );
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadAdmin).collection("messages").doc("a_300s").set(
+      makeDmVoiceNote(threadAdmin, ADMIN_UID, 300, "ADMIN")
+    )
+  );
+  await assertSucceeds(
+    adminDb.collection("rooms").doc(roomId).collection("messages").doc("ra_300s").set(
+      makeRoomVoiceNote(ADMIN_UID, 300, "ADMIN")
+    )
+  );
+});
+
+
 
 
 

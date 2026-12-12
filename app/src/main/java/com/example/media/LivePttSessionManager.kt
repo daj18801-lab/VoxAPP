@@ -267,6 +267,10 @@ object LivePttSessionManager {
     private val _maxPttSeconds = MutableStateFlow(5)
     val maxPttSeconds: StateFlow<Int> = _maxPttSeconds.asStateFlow()
 
+    /** Max Voice Note duration: 15s Free, 60s VOX Pro, 120s VIP Pro, null = Unlimited (Staff/Admin). */
+    private val _maxVoiceNoteSeconds = MutableStateFlow<Int?>(UserProfile.FREE_VOICE_NOTE_MAX_SECONDS)
+    val maxVoiceNoteSeconds: StateFlow<Int?> = _maxVoiceNoteSeconds.asStateFlow()
+
     private val _transmittingElapsedSec = MutableStateFlow(0)
     val transmittingElapsedSec: StateFlow<Int> = _transmittingElapsedSec.asStateFlow()
 
@@ -447,7 +451,12 @@ object LivePttSessionManager {
                 else -> realTier
             }
 
-            val safeDur = durationSec.coerceIn(1L, 60L)
+            val (canSaveClip, _) = UsageQuotaManager.canSendVoiceNote(triggerPrompt = false)
+            if (!canSaveClip) return
+            val profileObj = runCatching { profileSnap?.toObject(UserProfile::class.java) }.getOrNull() ?: UserProfile()
+            val maxAllowedSec = (profileObj.voiceNoteMaxDurationSeconds(realTier)
+                ?: VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS).toLong()
+            val safeDur = durationSec.coerceIn(1L, maxAllowedSec)
             val clipLabel = "🎙️ PTT clip (${formatVoiceDuration(safeDur)})"
             val msgRef = threadRef.collection("messages").document()
             val msgPayload = mutableMapOf<String, Any>(
@@ -479,6 +488,7 @@ object LivePttSessionManager {
             batch.set(msgRef, msgPayload)
             batch.update(threadRef, threadUpdate)
             batch.commit().await()
+            UsageQuotaManager.recordVoiceNoteSent(appContext)
         }.onFailure { err ->
             Log.w(TAG, "Failed persisting PTT replay clip to DM", err)
         }
@@ -1536,10 +1546,20 @@ object LivePttSessionManager {
             _voiceNoteErrorEvents.tryEmit("Open or select a chat first to send a voice note.")
             return false
         }
+        val (canSendVn, vnReason) = UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+        if (!canSendVn) {
+            _voiceNoteErrorEvents.tryEmit(vnReason ?: "You've reached your monthly voice note limit.")
+            return false
+        }
         cancelVolumeDownVoiceNote()
-        val maxSec = _maxPttSeconds.value.coerceIn(5, VoiceNoteRecorder.PRO_MAX_DURATION_SECONDS)
+        val maxSec = _maxVoiceNoteSeconds.value
         val recorder = VoiceNoteRecorder(appContext)
-        val started = runCatching { recorder.startRecording(maxDurationSeconds = maxSec) }.getOrDefault(false)
+        val started = runCatching {
+            recorder.startRecording(
+                maxDurationSeconds = maxSec,
+                onMaxLimitReached = { stopAndSendVolumeDownVoiceNote(appContext) }
+            )
+        }.getOrDefault(false)
         if (!started) {
             runCatching { recorder.cancel() }
             _voiceNoteErrorEvents.tryEmit("Could not start voice note recording.")
@@ -1559,13 +1579,13 @@ object LivePttSessionManager {
         volVoiceNoteTickerJob?.cancel()
         volVoiceNoteTickerJob = scope.launch {
             var sec = 0
-            while (isActive && _isRecordingVolVoiceNote.value && sec < maxSec) {
+            while (isActive && _isRecordingVolVoiceNote.value && (maxSec == null || sec < maxSec)) {
                 delay(1_000L)
                 if (!_isRecordingVolVoiceNote.value) break
                 sec += 1
                 _volVoiceNoteElapsedSec.value = sec
             }
-            if (isActive && _isRecordingVolVoiceNote.value) {
+            if (isActive && _isRecordingVolVoiceNote.value && maxSec != null) {
                 stopAndSendVolumeDownVoiceNote(appContext)
             }
         }
@@ -1624,7 +1644,7 @@ object LivePttSessionManager {
                     )
                     if (sentOk) {
                         _voiceNoteSentEvents.tryEmit(label to recorded.durationSec)
-                    } else {
+                    } else if (UsageQuotaManager.canSendVoiceNote(triggerPrompt = false).first) {
                         _voiceNoteErrorEvents.tryEmit("Could not send voice note to $label.")
                     }
                 }
@@ -1693,7 +1713,15 @@ object LivePttSessionManager {
                 else -> realTier
             }
 
-            val safeDur = durationSec.coerceIn(1L, 60L)
+            val (canSendVn, vnReason) = UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+            if (!canSendVn) {
+                _voiceNoteErrorEvents.tryEmit(vnReason ?: "You've reached your monthly voice note limit.")
+                return false
+            }
+            val profileObj = runCatching { profileSnap?.toObject(UserProfile::class.java) }.getOrNull() ?: UserProfile()
+            val maxAllowedSec = (profileObj.voiceNoteMaxDurationSeconds(realTier)
+                ?: VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS).toLong()
+            val safeDur = durationSec.coerceIn(1L, maxAllowedSec)
             val previewLabel = "🎤 Voice note (${formatVoiceDuration(safeDur)})"
             val msgRef = threadRef.collection("messages").document()
             val msgPayload = mutableMapOf<String, Any>(
@@ -1725,6 +1753,7 @@ object LivePttSessionManager {
             batch.set(msgRef, msgPayload)
             batch.update(threadRef, threadUpdate)
             batch.commit().await()
+            UsageQuotaManager.recordVoiceNoteSent(appContext)
             true
         }.onFailure { err ->
             Log.w(TAG, "Failed posting Volume Down voice note to DM", err)
@@ -1829,6 +1858,13 @@ object LivePttSessionManager {
 
     fun setMaxDurationSeconds(seconds: Int) {
         _maxPttSeconds.value = seconds.coerceIn(5, 60)
+    }
+
+    fun setMaxVoiceNoteSeconds(seconds: Int?) {
+        _maxVoiceNoteSeconds.value = seconds?.coerceIn(
+            UserProfile.FREE_VOICE_NOTE_MAX_SECONDS,
+            VoiceNoteRecorder.VIP_PRO_MAX_DURATION_SECONDS
+        )
     }
 
     fun setPttCustomization(theme: PttThemeStyle, chirp: PttChirpStyle) {

@@ -387,6 +387,59 @@ service cloud.firestore {
         : base;
     }
 
+    function currentUtcMonthKey() {
+      return request.time.year() * 100 + request.time.month();
+    }
+
+    function voiceNoteMaxDurationForTier(tier, isSubAccount, staff) {
+      return staff ? 3600
+        : (isSubAccount ? 60
+          : (tier in ['VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'] ? 120
+            : (tier == 'PRO' ? 60 : 15)));
+    }
+
+    function voiceNoteMonthlyLimitForTier(tier, isSubAccount, staff) {
+      return staff ? -1
+        : (isSubAccount ? 1500
+          : (tier in ['VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'] ? -1
+            : (tier == 'PRO' ? 1500 : 500)));
+    }
+
+    function voiceNoteMonthUsedForProfile(u) {
+      let q = u.get('usageQuota', {});
+      return (q is map && existingInt(q, 'monthKey') == currentUtcMonthKey())
+        ? existingInt(q, 'voiceNotesMonthCount')
+        : 0;
+    }
+
+    function canSendVoiceNoteAudio(u, staff, durSec) {
+      let isSub = u.get('companySubAccount', false) == true;
+      let tier = staff ? 'ADMIN' : effectiveProTier(u);
+      let maxDur = voiceNoteMaxDurationForTier(tier, isSub, staff);
+      let maxMonthly = voiceNoteMonthlyLimitForTier(tier, isSub, staff);
+      return durSec is int &&
+             durSec >= 0 &&
+             durSec <= maxDur &&
+             (maxMonthly < 0 || voiceNoteMonthUsedForProfile(u) < maxMonthly);
+    }
+
+    function isDmQuickVideoMessage(m) {
+      return m.get('imageBase64', '').size() > 0 &&
+             m.text.size() >= 16 &&
+             m.text[0:16] == '[[VOX_DM_VIDEO]]';
+    }
+
+    function canSelfUpdateUsageQuota(newQ, oldU) {
+      let oldQ = oldU.get('usageQuota', {});
+      let curMonth = currentUtcMonthKey();
+      let oldSameMonth = (oldQ is map) && existingInt(oldQ, 'monthKey') == curMonth;
+      let oldVn = oldSameMonth ? existingInt(oldQ, 'voiceNotesMonthCount') : 0;
+      let newVn = existingInt(newQ, 'voiceNotesMonthCount');
+      return newQ is map &&
+             newQ.size() <= 12 &&
+             (!oldSameMonth || (existingInt(newQ, 'monthKey') == curMonth && newVn >= oldVn));
+    }
+
     function tierMaxMembers(t) {
       return t == 'BUSINESS' ? 51 : (t in ['ELITE_PRO', 'ELITE'] ? 50 : (t == 'VIP_PRO' ? 20 : (t == 'PRO' ? 10 : 5)));
     }
@@ -639,9 +692,9 @@ service cloud.firestore {
              isOptBool(d, 'edited') &&
              rm is map && rm.size() <= 8 &&
              rm.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
-             isOptStr0(d, 'audioBase64', 360000) &&
+             isOptStr0(d, 'audioBase64', 780000) &&
              isOptNonNeg(d, 'audioDurationSec') &&
-             d.get('audioDurationSec', 0) <= 60 &&
+             d.get('audioDurationSec', 0) <= 3600 &&
              isTs(d.createdAt) &&
              isTs(d.updatedAt);
     }
@@ -996,8 +1049,8 @@ service cloud.firestore {
              d.senderTier in ['USER', 'SUPPORT', 'ADMIN'] &&
              isStr0(d.text, staff ? 500 : 300) &&
              isOptStr0(d, 'imageBase64', 460000) &&
-             isOptStr0(d, 'audioBase64', 360000) &&
-             isOptNonNeg(d, 'audioDurationSec') && d.get('audioDurationSec', 0) <= 60 &&
+             isOptStr0(d, 'audioBase64', 780000) &&
+             isOptNonNeg(d, 'audioDurationSec') && d.get('audioDurationSec', 0) <= 3600 &&
              isOptNonNeg(d, 'expiresAtMillis') &&
              d.get('messageType', 'TEXT') in ['TEXT', 'SCREENSHOT', 'SUPPORT_HANDOFF', 'PRIORITY_CHIRP', 'GROUP_URGENT_ALERT'] &&
              isOptMap(d, 'reactionsByUserId', 51) &&
@@ -1791,7 +1844,7 @@ service cloud.firestore {
                'updatedAt'
              ]) &&
              isValidUserBasicExtraDiff(n, dk) &&
-             (!('usageQuota' in dk) || (n.usageQuota is map && n.usageQuota.size() <= 12)) &&
+             (!('usageQuota' in dk) || canSelfUpdateUsageQuota(n.usageQuota, o)) &&
              (!('bonusPttSeconds' in dk) || (n.bonusPttSeconds is int && n.bonusPttSeconds >= 0 && n.bonusPttSeconds <= o.get('bonusPttSeconds', 0))) &&
              (!('bonusVoiceSeconds' in dk) || (n.bonusVoiceSeconds is int && n.bonusVoiceSeconds >= 0 && n.bonusVoiceSeconds <= o.get('bonusVoiceSeconds', 0))) &&
              (!('customNameColorHex' in dk) ||
@@ -2484,22 +2537,29 @@ service cloud.firestore {
 
         function canCreateRoomMessage(rId, d) {
           let st = myTier();
+          let staff = st in ['ADMIN', 'SUPPORT'];
           let room = roomDoc(rId).data;
           let sTier = d.get('senderTier', 'USER');
+          let up = /databases/$(database)/documents/users/$(request.auth.uid);
+          let hasU = exists(up);
+          let u = hasU ? get(up).data : {};
           return d.roomId == rId &&
                  d.senderId == request.auth.uid &&
                  d.deletedByMod == false &&
                  room.status == 'LIVE' &&
-                 (st in ['ADMIN', 'SUPPORT'] || d.text.size() <= 300) &&
+                 (staff || d.text.size() <= 300) &&
                  (sTier == 'USER' ||
-                  (sTier == 'SUPPORT' && (st in ['ADMIN', 'SUPPORT'])) ||
+                  (sTier == 'SUPPORT' && staff) ||
                   (sTier == 'ADMIN' && st == 'ADMIN')) &&
                  (st == 'ADMIN' || (
-                   callerMsgProfileOk() &&
+                   (!hasU || callerMsgProfileDataOk(u)) &&
+                   !isModFileSuspended(request.auth.uid) &&
                    !(request.auth.uid in room.bannedUserIds) &&
                    !isBouncedFromRoom(room, request.auth.uid) &&
                    !(request.auth.uid in room.mutedUserIds)
-                 ));
+                 )) &&
+                 (!('audioBase64' in d) || d.audioBase64.size() == 0 ||
+                  canSendVoiceNoteAudio(u, staff, d.get('audioDurationSec', 0)));
         }
 
         function canUpdateRoomMessage(rId, inc, old) {
@@ -2784,6 +2844,8 @@ service cloud.firestore {
                   (m.senderTier == 'SUPPORT' && staff)) &&
                  (adm || ((!hasU || callerMsgProfileDataOk(u)) && !isModFileSuspended(request.auth.uid))) &&
                  (!('imageBase64' in m) || m.imageBase64.size() == 0 || !hasU || isUnderPicLimit(u)) &&
+                 (!('audioBase64' in m) || m.audioBase64.size() == 0 || isDmQuickVideoMessage(m) ||
+                  canSendVoiceNoteAudio(u, staff, m.get('audioDurationSec', 0))) &&
                  isValidDirectMessage(m, staff) &&
                  exists(tp) &&
                  canPostDmToThread(tId, get(tp).data, m, adm, staff);
@@ -3875,7 +3937,7 @@ service cloud.firestore {
       return d.userId == request.auth.uid &&
              hitId == request.auth.uid + '_' + d.limitType + '_' + d.dateKey &&
              d.size() == 9 && d.proTier in ['FREE', 'PRO', 'VIP_PRO', 'BUSINESS'] &&
-             d.limitType in ['PTT_MONTHLY', 'VOICE_DAILY', 'VOICE_MONTHLY', 'VIDEO_DAILY', 'VIDEO_MONTHLY', 'STORIES_WEEKLY', 'CUSTOM_THEME'] &&
+             d.limitType in ['PTT_MONTHLY', 'VOICE_NOTE_MONTHLY', 'VOICE_DAILY', 'VOICE_MONTHLY', 'VIDEO_DAILY', 'VIDEO_MONTHLY', 'STORIES_WEEKLY', 'CUSTOM_THEME'] &&
              isNonNeg(d.usedMinutes) && isNonNeg(d.limitMinutes) && isTs(d.createdAt);
     }
 

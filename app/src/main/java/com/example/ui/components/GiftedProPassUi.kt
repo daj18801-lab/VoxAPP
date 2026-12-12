@@ -111,13 +111,8 @@ fun GiftedProPassStoreCard(
             .toList()
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (hasEnoughPoints) 1.5.dp else 1.dp,
-            color = if (hasEnoughPoints) ModAmber.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-        ),
+    VoxChatBlockRow(
+        dividerColor = if (hasEnoughPoints) ModAmber.copy(alpha = 0.5f) else com.example.ui.theme.VoxTheme.colors.cardBorder,
         modifier = modifier
             .fillMaxWidth()
             .testTag("gifted_pro_pass_store_card")

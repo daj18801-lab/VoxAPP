@@ -104,21 +104,14 @@ fun WhoViewedMyProfileCard(
         else -> "LOCKED"
     }
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isUnlocked) ProBlue.copy(alpha = 0.45f) else StageAmber.copy(alpha = 0.45f)
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("who_viewed_profile_card")
+    VoxChatBlockRow(
+        dividerColor = if (isUnlocked) ProBlue.copy(alpha = 0.40f) else StageAmber.copy(alpha = 0.40f),
+        modifier = modifier.testTag("who_viewed_profile_card")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header row

@@ -73,6 +73,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * Popup menu and action confirmation dialogs shown when long-pressing a Private DM row
@@ -351,12 +352,14 @@ fun DirectThreadLongPressDialog(
                 .padding(start = 18.dp, end = 18.dp, top = 72.dp, bottom = 24.dp),
             contentAlignment = Alignment.TopCenter
         ) {
+            val vox = VoxTheme.colors
+            val popup = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                shadowElevation = 14.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                shape = popup.dialogShape,
+                color = popup.surfaceColor(vox),
+                tonalElevation = if (popup.useGlassSurface) 2.dp else 6.dp,
+                shadowElevation = popup.shadowElevation,
+                border = popup.borderStroke(vox),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 332.dp)
@@ -367,6 +370,7 @@ fun DirectThreadLongPressDialog(
                     )
                     .testTag("dm_longpress_options_dialog")
             ) {
+                VoxLayoutAccentFrame {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -741,6 +745,7 @@ fun DirectThreadLongPressDialog(
                             onClick = onRemoveDm
                         )
                     }
+                }
                 }
             }
         }

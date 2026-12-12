@@ -61,6 +61,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import kotlin.math.roundToInt
 
 /**
@@ -114,16 +115,22 @@ fun DmQuickVolumeControlCard(
         .roundToInt()
         .coerceIn(0, 100)
 
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
-        shadowElevation = 6.dp,
+        shape = popup.menuShape,
+        color = popup.surfaceColor(vox),
+        border = popup.borderStroke(vox, accent = VoiceCyan),
+        shadowElevation = popup.shadowElevation,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(
+                horizontal = popup.bannerHorizontalPadding,
+                vertical = if (popup.isCompact) 4.dp else 6.dp
+            )
             .testTag("dm_quick_volume_control_card")
     ) {
+        VoxLayoutAccentFrame(accentColor = VoiceCyan) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -315,6 +322,7 @@ fun DmQuickVolumeControlCard(
                     Text("Max", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
+        }
         }
     }
 }

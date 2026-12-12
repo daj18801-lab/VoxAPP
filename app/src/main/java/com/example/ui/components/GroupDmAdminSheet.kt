@@ -118,11 +118,15 @@ fun GroupDmAdminControlsSheet(
     }
     val activeBounces = thread.activeGroupBounces(nowMs)
 
+    val vox = com.example.ui.theme.VoxTheme.colors
+    val popup = com.example.ui.theme.VoxTheme.popupStyle
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = popup.sheetShape,
+        containerColor = popup.surfaceColor(vox),
         modifier = Modifier.testTag("group_dm_admin_sheet")
     ) {
+        VoxLayoutTopAccentStrip()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

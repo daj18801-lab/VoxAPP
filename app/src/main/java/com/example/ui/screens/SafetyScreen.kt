@@ -110,7 +110,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.example.ui.components.VoxChatBlockRow
+import com.example.ui.components.VoxChatBlockSectionHeader
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -915,16 +918,16 @@ fun SafetyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 840.dp),
-            contentPadding = PaddingValues(
-                horizontal = if (staffCapabilities.isAdmin) 12.dp else 16.dp,
-                vertical = if (staffCapabilities.isAdmin) 10.dp else 14.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (staffCapabilities.isAdmin) 10.dp else 14.dp)
+            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!staffCapabilities.isAdmin) {
                 item(key = "header") {
+                    VoxChatBlockRow {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -960,6 +963,7 @@ fun SafetyScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
                     }
                 }
             }
@@ -1133,10 +1137,7 @@ fun SafetyScreen(
                 when (if (adminConsoleTab == 5) 0 else adminConsoleTab) {
                     2 -> {
                         item(key = "add_support_card") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1331,10 +1332,8 @@ fun SafetyScreen(
                             )
                         if (activeAdmins.isNotEmpty()) {
                             item(key = "active_admins_scrollable_card") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, usernameColor(StaffTier.ADMIN).copy(alpha = 0.3f)),
+                                VoxChatBlockRow(
+                                    dividerColor = usernameColor(StaffTier.ADMIN).copy(alpha = 0.35f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -1448,10 +1447,8 @@ fun SafetyScreen(
                             .sortedBy { it.displayName.lowercase() }
                         if (activeSupport.isNotEmpty()) {
                             item(key = "active_support_scrollable_card") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, usernameColor(StaffTier.SUPPORT).copy(alpha = 0.3f)),
+                                VoxChatBlockRow(
+                                    dividerColor = usernameColor(StaffTier.SUPPORT).copy(alpha = 0.35f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -1584,10 +1581,7 @@ fun SafetyScreen(
 
                         if (staffInvites.isNotEmpty()) {
                             item(key = "pending_invites_scrollable_card") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                VoxChatBlockRow(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -1728,29 +1722,32 @@ fun SafetyScreen(
 
                         item(key = "user_search") {
                             val vox = VoxTheme.colors
-                            OutlinedTextField(
-                                value = userSearch,
-                                onValueChange = { userSearch = it.take(40) },
-                                placeholder = { Text("Search users by name or @handle…", fontSize = 13.sp) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "Search users",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(999.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = vox.searchFieldSurface,
-                                    unfocusedContainerColor = vox.searchFieldSurface,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = vox.searchFieldBorder
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_user_search_input")
-                            )
+                            VoxChatBlockRow {
+                                OutlinedTextField(
+                                    value = userSearch,
+                                    onValueChange = { userSearch = it.take(40) },
+                                    placeholder = { Text("Search users by name or @handle…", fontSize = 13.sp) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Search users",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = vox.searchFieldSurface,
+                                        unfocusedContainerColor = vox.searchFieldSurface,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = vox.searchFieldBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .testTag("admin_user_search_input")
+                                )
+                            }
                         }
 
                         item(key = "user_sort_bar") {
@@ -1761,12 +1758,7 @@ fun SafetyScreen(
                         }
 
                         item(key = "admin_users_scrollable_container") {
-                            val vox = VoxTheme.colors
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = vox.cardSurface,
-                                border = BorderStroke(1.dp, vox.cardBorder),
-                                shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1885,10 +1877,9 @@ fun SafetyScreen(
                             if (unreadPersonalAlerts.isNotEmpty()) {
                                 item(key = "admin_personal_unread_alerts_section") {
                                     var expandPersonalAlerts by remember { mutableStateOf(true) }
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = LiveCoral.copy(alpha = 0.08f),
-                                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                                    VoxChatBlockRow(
+                                        backgroundColor = LiveCoral.copy(alpha = 0.08f).compositeOver(VoxTheme.colors.cardSurface),
+                                        dividerColor = LiveCoral.copy(alpha = 0.45f),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("admin_personal_unread_alerts_card")
@@ -2010,10 +2001,7 @@ fun SafetyScreen(
                                             .thenBy { it.displayName.lowercase() }
                                     )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_alerts_users_card")
@@ -2162,10 +2150,9 @@ fun SafetyScreen(
                         }
                         item(key = "admin_send_app_broadcast_card") {
                             var expandAppBroadcast by remember { mutableStateOf(false) }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            VoxChatBlockRow(
+                                backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.07f).compositeOver(VoxTheme.colors.cardSurface),
+                                dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2247,10 +2234,8 @@ fun SafetyScreen(
 
                         item(key = "admin_mass_vox_dm_card") {
                             var expandMassVoxCard by remember { mutableStateOf(false) }
-                            Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.5f)),
+                            VoxChatBlockRow(
+                                dividerColor = SnapBlue.copy(alpha = 0.45f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2373,10 +2358,8 @@ fun SafetyScreen(
                         if (massVoxMessages.isNotEmpty()) {
                             item(key = "admin_mass_vox_scrollable_card") {
                                 var expandSentMassVox by remember { mutableStateOf(false) }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.35f)),
+                                VoxChatBlockRow(
+                                    dividerColor = SnapBlue.copy(alpha = 0.35f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -2529,10 +2512,7 @@ fun SafetyScreen(
                         if (appBroadcasts.isNotEmpty()) {
                             item(key = "admin_broadcasts_scrollable_card") {
                                 var expandSentBroadcasts by remember { mutableStateOf(false) }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                VoxChatBlockRow(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -2651,10 +2631,7 @@ fun SafetyScreen(
                         }
 
                         item(key = "admin_direct_alerts_scrollable_card") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2845,10 +2822,12 @@ fun SafetyScreen(
                                 Triple("login_banner", "Login & Trials", Icons.Rounded.Campaign),
                                 Triple("app_tabs", "App Tabs", Icons.Rounded.Tune)
                             )
+                            VoxChatBlockRow {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 appSections.forEach { (sectionKey, label, icon) ->
@@ -2893,6 +2872,7 @@ fun SafetyScreen(
                                     }
                                 }
                             }
+                            }
                         }
 
                         item(key = "admin_global_vip_pro_giveaway_app_tab") {
@@ -2915,15 +2895,10 @@ fun SafetyScreen(
                             val isVoxPinLocked = officialVoxChatRoom?.pinLocked == true
                             val voxOnlineCount = officialVoxChatRoom?.participantCount ?: 0L
                             val isExpanded = expandedAppSection == "vox_chat"
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isExpanded) SnapBlue.copy(alpha = 0.7f)
+                            VoxChatBlockRow(
+                                dividerColor = if (isExpanded) SnapBlue.copy(alpha = 0.7f)
                                     else if (isVoxEnabled) SafetyEmerald.copy(alpha = 0.45f)
-                                    else LiveCoral.copy(alpha = 0.45f)
-                                ),
+                                    else LiveCoral.copy(alpha = 0.45f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_vox_chat_control_card")
@@ -3205,13 +3180,8 @@ fun SafetyScreen(
 
                         item(key = "admin_app_banner_and_trial_card") {
                             val isExpanded = expandedAppSection == "login_banner"
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                                ),
+                            VoxChatBlockRow(
+                                dividerColor = if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else VoxTheme.colors.cardBorder,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -3396,13 +3366,8 @@ fun SafetyScreen(
 
                         item(key = "admin_hidden_tabs_card") {
                             val isExpanded = expandedAppSection == "app_tabs"
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                                ),
+                            VoxChatBlockRow(
+                                dividerColor = if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else VoxTheme.colors.cardBorder,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_app_tabs_visibility_card")
@@ -3561,10 +3526,7 @@ fun SafetyScreen(
                         }
                         if (filteredBusinessAccounts.isEmpty()) {
                             item(key = "admin_business_empty") {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                VoxChatBlockRow(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
@@ -3581,10 +3543,7 @@ fun SafetyScreen(
                             }
                         } else {
                             item(key = "admin_business_scrollable_container") {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                VoxChatBlockRow(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -3680,10 +3639,7 @@ fun SafetyScreen(
                         }
 
                         item(key = "admin_support_desk_banner") {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -3768,8 +3724,11 @@ fun SafetyScreen(
                                 Triple("Done", resolvedOnlyTickets.size, 2),
                                 Triple("Staff", adminSupportStaffMembers.size, 3)
                             )
+                            VoxChatBlockRow {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -3847,15 +3806,13 @@ fun SafetyScreen(
                                     }
                                 }
                             }
+                            }
                         }
 
                         if (adminSupportSubFilter == 3) {
                             if (adminSupportStaffMembers.isEmpty()) {
                                 item(key = "admin_support_staff_empty") {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -3868,10 +3825,7 @@ fun SafetyScreen(
                                 }
                             } else {
                                 item(key = "admin_support_staff_scrollable_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
@@ -3923,10 +3877,7 @@ fun SafetyScreen(
                         } else {
                             if (displayedTickets.isEmpty()) {
                                 item(key = "admin_support_tickets_empty") {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -3972,10 +3923,9 @@ fun SafetyScreen(
                 }
                 item(key = "support_console_header") {
                     val supportAccent = usernameColor(StaffTier.SUPPORT)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = supportAccent.copy(alpha = 0.09f),
-                        border = BorderStroke(1.dp, supportAccent.copy(alpha = 0.4f)),
+                    VoxChatBlockRow(
+                        backgroundColor = supportAccent.copy(alpha = 0.08f).compositeOver(VoxTheme.colors.cardSurface),
+                        dividerColor = supportAccent.copy(alpha = 0.4f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -4245,10 +4195,7 @@ fun SafetyScreen(
                 if (supportConsoleTab == 3) {
                     if (adminFlaggedDevicesCount == 0) {
                         item(key = "staff_devices_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -4312,13 +4259,10 @@ fun SafetyScreen(
                         val allStaffPerksExpanded = staffPerksGrantsExpanded &&
                             staffPerksRefundsExpanded &&
                             staffPerksMinutePacksExpanded
-                        Card(
+                        VoxChatBlockRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("staff_perks_control_card"),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                .testTag("staff_perks_control_card")
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -4547,9 +4491,11 @@ fun SafetyScreen(
                         Triple(3, "Devices", adminFlaggedDevicesCount) to
                             (Icons.Rounded.PhonelinkErase to (if (adminFlaggedDevicesCount > 0) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant))
                     )
+                    VoxChatBlockRow {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                             .testTag("admin_reports_subtabs_row"),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -4611,6 +4557,7 @@ fun SafetyScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -4674,10 +4621,7 @@ fun SafetyScreen(
                 if (adminReportsSubTab == 3) {
                     if (adminFlaggedDevicesCount == 0) {
                         item(key = "admin_reports_devices_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -4754,38 +4698,41 @@ fun SafetyScreen(
 
             if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5)) {
                 item(key = "stats_row") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SafetyMetricCard(
-                            label = "Open Reports",
-                            value = "$openCount",
-                            accent = if (openCount > 0) ModAmber else SafetyEmerald,
-                            modifier = Modifier.weight(1f)
-                        )
-                        SafetyMetricCard(
-                            label = "Resolved",
-                            value = "$resolvedCount",
-                            accent = VoiceCyan,
-                            modifier = Modifier.weight(1f)
-                        )
-                        SafetyMetricCard(
-                            label = "Blocked",
-                            value = "${blockedUsers.size}",
-                            accent = LiveCoral,
-                            modifier = Modifier.weight(1f)
-                        )
+                    VoxChatBlockRow {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SafetyMetricCard(
+                                label = "Open Reports",
+                                value = "$openCount",
+                                accent = if (openCount > 0) ModAmber else SafetyEmerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SafetyMetricCard(
+                                label = "Resolved",
+                                value = "$resolvedCount",
+                                accent = VoiceCyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SafetyMetricCard(
+                                label = "Blocked",
+                                value = "${blockedUsers.size}",
+                                accent = LiveCoral,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
 
             if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5) || (staffCapabilities.isAdmin && adminConsoleTab == 6)) {
                 item(key = "guidelines_banner") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SafetyEmerald.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f)),
+                    VoxChatBlockRow(
+                        backgroundColor = SafetyEmerald.copy(alpha = 0.08f).compositeOver(VoxTheme.colors.cardSurface),
+                        dividerColor = SafetyEmerald.copy(alpha = 0.35f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -4827,22 +4774,12 @@ fun SafetyScreen(
             if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 0) || (staffCapabilities.isAdmin && adminConsoleTab == 1 && adminReportsSubTab == 0)) {
             if (staffCapabilities.isStaff && businessHelpThreads.isNotEmpty()) {
                 item(key = "business_help_heading") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SupportAgent,
-                            contentDescription = "Staff DM Monitoring and Help Queue",
-                            tint = SafetyEmerald,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Staff DM Monitoring & Help Queue (${businessHelpThreads.size})",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SafetyEmerald
-                        )
-                    }
+                    VoxChatBlockSectionHeader(
+                        title = "Staff DM Monitoring & Help Queue",
+                        count = businessHelpThreads.size,
+                        accentColor = SafetyEmerald,
+                        icon = Icons.Rounded.SupportAgent
+                    )
                 }
                 items(businessHelpThreads, key = { "biz_help_${it.id}" }) { bizThread ->
                     val isReported = bizThread.reportStaffAccessOpen
@@ -4856,10 +4793,9 @@ fun SafetyScreen(
                         isReported -> ModAmber
                         else -> SafetyEmerald
                     }
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardAccent.copy(alpha = 0.08f)),
-                        border = BorderStroke(1.2.dp, cardAccent.copy(alpha = 0.55f)),
+                    VoxChatBlockRow(
+                        backgroundColor = cardAccent.copy(alpha = 0.07f).compositeOver(VoxTheme.colors.cardSurface),
+                        dividerColor = cardAccent.copy(alpha = 0.45f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -5033,7 +4969,11 @@ fun SafetyScreen(
             }
 
             item(key = "reports_heading") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                VoxChatBlockRow {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -5101,6 +5041,7 @@ fun SafetyScreen(
                         }
                     }
                 }
+                }
             }
 
             when (reportsState) {
@@ -5119,9 +5060,8 @@ fun SafetyScreen(
 
                 is UiState.Error -> {
                     item(key = "reports_error") {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
+                        VoxChatBlockRow(
+                            backgroundColor = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -5142,10 +5082,7 @@ fun SafetyScreen(
                     }
                     if (displayedReports.isEmpty()) {
                         item(key = "reports_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -5273,11 +5210,7 @@ fun SafetyScreen(
 
             if (!staffCapabilities.isStaff || (staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportConsoleTab == 5) || (staffCapabilities.isAdmin && (adminConsoleTab == 6 || (adminConsoleTab == 1 && adminReportsSubTab == 0)))) {
             item(key = "blocked_heading") {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                VoxChatBlockRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { blockedUsersExpanded = !blockedUsersExpanded }
@@ -5317,10 +5250,7 @@ fun SafetyScreen(
             if (blockedUsersExpanded) {
                 if (blockedUsers.isEmpty()) {
                     item(key = "blocked_empty") {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        VoxChatBlockRow(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -5333,10 +5263,7 @@ fun SafetyScreen(
                     }
                 } else {
                     items(blockedUsers, key = { it }) { blockedUid ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        VoxChatBlockRow(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -6827,16 +6754,10 @@ private fun AdminUserDirectoryCard(
     val appearingStatus = profile.appearanceStatusEnum()
 
     val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = vox.subtleCardSurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isBusinessAccount) bizGold.copy(alpha = 0.55f) else vox.cardBorder
-        ),
+    VoxChatBlockRow(
+        dividerColor = if (isBusinessAccount) bizGold.copy(alpha = 0.50f) else vox.cardBorder,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = {
                     if (!isSelf) {
@@ -7068,10 +6989,7 @@ private fun AdminAlertHistoryCard(
         AlertSeverity.WARNING -> ModAmber
         AlertSeverity.INFO -> VoiceCyan
     }
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -7169,10 +7087,9 @@ private fun BusinessAccountsTabHeaderCard(
     onSearchChange: (String) -> Unit
 ) {
     val bizGold = usernameColor(StaffTier.USER, isBusiness = true)
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = bizGold.copy(alpha = 0.11f),
-        border = BorderStroke(1.2.dp, bizGold.copy(alpha = 0.55f)),
+    VoxChatBlockRow(
+        backgroundColor = bizGold.copy(alpha = 0.08f).compositeOver(VoxTheme.colors.cardSurface),
+        dividerColor = bizGold.copy(alpha = 0.55f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("business_accounts_tab_header")
@@ -7239,10 +7156,8 @@ private fun BusinessAccountDirectoryCard(
     val trueOnline = entry.isCurrentlyOnline(nowMillis)
     val msgDisabled = fullProfile?.disableMessaging ?: entry.disableMessaging
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.3.dp, bizGold.copy(alpha = 0.55f)),
+    VoxChatBlockRow(
+        dividerColor = bizGold.copy(alpha = 0.50f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("business_account_card_${entry.userId}")
@@ -7435,10 +7350,7 @@ private fun StaffMessagingControlsCard(
         }
     }
 
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("staff_messaging_controls_card")
@@ -7651,11 +7563,7 @@ private fun SafetyReportCard(
     var toolsExpanded by remember(report.id) { mutableStateOf(false) }
 
     val vox = VoxTheme.colors
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = vox.cardSurface),
-        border = BorderStroke(1.dp, vox.cardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (vox.isDark) 0.dp else 2.dp),
+    VoxChatBlockRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

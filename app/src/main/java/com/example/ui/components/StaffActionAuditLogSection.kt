@@ -157,12 +157,7 @@ fun StaffActionAuditLogSection(
         }
     }
 
-    val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("staff_action_audit_log_section")
@@ -267,9 +262,9 @@ fun StaffActionAuditLogSection(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = vox.activePillStart,
-                            selectedLabelColor = vox.activePillContent,
-                            containerColor = vox.subtleCardSurface
+                            selectedContainerColor = VoxTheme.colors.activePillStart,
+                            selectedLabelColor = VoxTheme.colors.activePillContent,
+                            containerColor = VoxTheme.colors.subtleCardSurface
                         ),
                         modifier = Modifier.testTag("staff_audit_filter_${filter.name.lowercase()}")
                     )

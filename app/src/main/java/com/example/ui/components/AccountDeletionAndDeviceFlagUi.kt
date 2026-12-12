@@ -298,10 +298,8 @@ fun FlaggedReturningDevicesCard(
 
     if (pendingDevices.isEmpty() && bounceSuspendedDevices.isEmpty()) return
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, ModAmber.copy(alpha = 0.65f)),
+    VoxChatBlockRow(
+        dividerColor = ModAmber.copy(alpha = 0.55f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("staff_flagged_returning_devices_card")
@@ -633,10 +631,8 @@ fun DeletedAccountsReportsCard(
 
     if (deletedFiles.isEmpty()) return
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+    VoxChatBlockRow(
+        dividerColor = LiveCoral.copy(alpha = 0.45f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("deleted_accounts_reports_card")

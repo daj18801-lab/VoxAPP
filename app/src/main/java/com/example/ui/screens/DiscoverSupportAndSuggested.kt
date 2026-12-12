@@ -78,11 +78,14 @@ import com.example.data.StaffTier
 import com.example.data.SupportTicket
 import com.example.data.SupportTicketCategory
 import com.example.data.SupportTicketStatus
+import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.components.LocalStaffUserQuickActions
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserQuickControlsSection
+import com.example.ui.components.VoxChatBlockRow
+import com.example.ui.components.VoxLayoutAccentFrame
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -243,12 +246,8 @@ internal fun SuggestedFriendCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
-            .fillMaxWidth()
             .combinedClickable(
                 onClick = onClickProfile,
                 onLongClick = {
@@ -264,7 +263,7 @@ internal fun SuggestedFriendCard(
             .testTag("discover_suggested_card_${entry.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -410,24 +409,17 @@ internal fun SupportStaffMemberCard(
     onOpenTicketWithStaff: () -> Unit
 ) {
     val tier = entry.tierEnum()
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (tier == StaffTier.ADMIN) {
-                LiveCoral.copy(alpha = 0.35f)
-            } else {
-                SafetyEmerald.copy(alpha = 0.35f)
-            }
-        ),
+    val vox = VoxTheme.colors
+    val accent = if (tier == StaffTier.ADMIN) LiveCoral else SafetyEmerald
+    VoxChatBlockRow(
+        backgroundColor = accent.copy(alpha = 0.04f).compositeOver(vox.cardSurface),
+        dividerColor = accent.copy(alpha = 0.32f),
         modifier = Modifier
-            .fillMaxWidth()
             .clickable(onClick = onClickProfile)
             .testTag("discover_staff_card_${entry.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -565,12 +557,8 @@ internal fun SupportTicketCard(
     }
     val ticketBody = ticket.effectiveMessage()
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
-            .fillMaxWidth()
             .combinedClickable(
                 onClick = onViewTicket,
                 onLongClick = {
@@ -581,7 +569,7 @@ internal fun SupportTicketCard(
             .testTag("support_ticket_card_${ticket.id}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -782,18 +770,21 @@ internal fun SupportTicketLongPressMenuDialog(
     }
 
     val ticketPopupScrollState = rememberScrollState()
+    val vox = VoxTheme.colors
+    val popupStyle = VoxTheme.popupStyle
     if (staffQuickActions?.hasActiveSubWindow != true) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 16.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            shape = popupStyle.dialogShape,
+            color = popupStyle.surfaceColor(vox),
+            tonalElevation = if (popupStyle.useGlassSurface) 4.dp else 2.dp,
+            shadowElevation = popupStyle.shadowElevation,
+            border = popupStyle.borderStroke(vox, statusColor.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("support_ticket_long_press_popup")
         ) {
+            VoxLayoutAccentFrame(accentColor = statusColor) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1008,6 +999,7 @@ internal fun SupportTicketLongPressMenuDialog(
                         }
                     )
                 }
+            }
             }
         }
     }

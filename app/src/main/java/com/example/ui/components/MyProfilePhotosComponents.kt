@@ -89,10 +89,7 @@ fun MyProfilePhotosPreviewCard(
     onViewAllPhotos: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("my_profile_photos_preview_card")
@@ -323,10 +320,7 @@ fun MyProfileFeedModeToggle(
     onSelectMode: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("my_profile_feed_mode_toggle")
@@ -334,7 +328,7 @@ fun MyProfileFeedModeToggle(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             MyFeedModePill(
@@ -526,10 +520,7 @@ fun MyProfilePhotosEmptyState(
     onViewProfilePhoto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("my_profile_photos_empty")

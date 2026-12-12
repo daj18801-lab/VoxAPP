@@ -72,10 +72,12 @@ import com.example.data.DirectThread
 import com.example.data.DmBannerColor
 import com.example.data.StaffTier
 import com.example.media.PttChirpSoundEngine
+import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 private fun parseAccentHex(hex: String, fallback: Color = SnapBlue): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
@@ -98,17 +100,26 @@ fun DmScrollingBannerBar(
     val remaining = thread.bannerRemainingLabel()
     val author = thread.bannerAuthorName.ifBlank { "Member" }
 
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     Surface(
-        color = accent.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        shape = popup.bannerShape,
+        color = accent.copy(alpha = 0.16f).compositeOver(popup.surfaceColor(vox)),
+        border = popup.borderStroke(vox, accent = accent),
+        shadowElevation = (popup.shadowElevation / 2).coerceAtLeast(1.dp),
         modifier = modifier
             .fillMaxWidth()
+            .padding(
+                horizontal = popup.bannerHorizontalPadding,
+                vertical = if (popup.isCompact) 3.dp else 4.dp
+            )
             .combinedClickable(
                 onClick = onTapEdit,
                 onLongClick = if (isBannerAuthor) onLongPressAuthor else null
             )
             .testTag("dm_scrolling_banner_bar")
     ) {
+        VoxLayoutAccentFrame(accentColor = accent) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -156,6 +167,7 @@ fun DmScrollingBannerBar(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                 )
             }
+        }
         }
     }
 }

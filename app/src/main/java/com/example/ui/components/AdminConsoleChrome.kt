@@ -230,11 +230,7 @@ fun AdminConsoleCommandChrome(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_console_command_chrome")
@@ -627,10 +623,12 @@ fun AdminUsersSortBar(
     onSelectSort: (AdminUserSortOption) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    VoxChatBlockRow(modifier = modifier.fillMaxWidth()) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -686,6 +684,7 @@ fun AdminUsersSortBar(
             }
         }
     }
+    }
 }
 
 /**
@@ -701,13 +700,18 @@ fun AdminAlertsSubTabBar(
     modifier: Modifier = Modifier
 ) {
     val vox = VoxTheme.colors
+    VoxChatBlockRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("admin_alerts_subtabs_bar")
+    ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = vox.subtleCardSurface,
         border = BorderStroke(1.dp, vox.cardBorder),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .testTag("admin_alerts_subtabs_bar")
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -774,6 +778,7 @@ fun AdminAlertsSubTabBar(
             }
         }
     }
+    }
 }
 
 /**
@@ -800,11 +805,7 @@ fun AdminBillingControlStrip(
     val allExpanded = revenueExpanded && giveawayExpanded && refundsExpanded && perksExpanded
     val vox = VoxTheme.colors
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_billing_control_strip")

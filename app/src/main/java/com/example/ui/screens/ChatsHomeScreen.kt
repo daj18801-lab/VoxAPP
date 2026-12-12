@@ -1410,9 +1410,7 @@ fun ChatsHomeScreen(
             ) {
                 if (recordedCrashReport != null) {
                     item(key = "crash_diagnostics_banner_item") {
-                        com.example.ui.components.CrashDiagnosticsBanner(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+                        com.example.ui.components.CrashDiagnosticsBanner()
                     }
                 }
                 if (!isSubAccount && globalVipEventUntilMs > nowMillis) {
@@ -1422,23 +1420,20 @@ fun ChatsHomeScreen(
                             untilMillis = globalVipEventUntilMs,
                             note = com.example.data.GlobalVipProEventState.currentNote(),
                             isOwnTierAlreadyVipOrStaff = staffCapabilities.isStaff || ownBaseTier == com.example.data.ProTier.VIP_PRO,
-                            onExplorePerks = onOpenBuyPoints,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            onExplorePerks = onOpenBuyPoints
                         )
                     }
                 }
                 if (isSubAccount) {
                     item(key = "sub_account_company_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        val vox = VoxTheme.colors
+                        com.example.ui.components.VoxChatBlockRow(
+                            backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                                .compositeOver(vox.cardSurface),
+                            dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
@@ -1817,8 +1812,7 @@ fun ChatsHomeScreen(
                                 onDismiss = {
                                     quickStartDismissed = true
                                     com.example.ui.components.VoxQuickStartPrefs.dismissQuickStartCard(context, currentUserId)
-                                },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                }
                             )
                         }
                     }
@@ -2997,29 +2991,34 @@ fun ChatsHomeScreen(
             onDismissRequest = { showNewChatSheet = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val vox = VoxTheme.colors
+            val popupStyle = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = popupStyle.dialogShape,
+                color = popupStyle.surfaceColor(vox),
+                tonalElevation = 0.dp,
+                shadowElevation = popupStyle.shadowElevation,
+                border = popupStyle.borderStroke(vox),
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .widthIn(max = 520.dp)
                     .testTag("new_private_chat_dialog")
             ) {
-                NewPrivateChatSheetContent(
-                    friends = acceptedFriends,
-                    directoryUsers = otherDirectoryUsers,
-                    directoryByUid = directoryByUid,
-                    currentUserId = currentUserId,
-                    viewerIsStaff = staffCapabilities.isStaff,
-                    nowMillis = nowMillis,
-                    onClose = { showNewChatSheet = false },
-                    onSelectUser = { uid, name, color, tier ->
-                        showNewChatSheet = false
-                        onStartChatWithUser(uid, name, color, tier)
-                    }
-                )
+                com.example.ui.components.VoxLayoutAccentFrame {
+                    NewPrivateChatSheetContent(
+                        friends = acceptedFriends,
+                        directoryUsers = otherDirectoryUsers,
+                        directoryByUid = directoryByUid,
+                        currentUserId = currentUserId,
+                        viewerIsStaff = staffCapabilities.isStaff,
+                        nowMillis = nowMillis,
+                        onClose = { showNewChatSheet = false },
+                        onSelectUser = { uid, name, color, tier ->
+                            showNewChatSheet = false
+                            onStartChatWithUser(uid, name, color, tier)
+                        }
+                    )
+                }
             }
         }
     }
@@ -3029,52 +3028,61 @@ fun ChatsHomeScreen(
             onDismissRequest = { showAddFriendsDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val vox = VoxTheme.colors
+            val popupStyle = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = popupStyle.dialogShape,
+                color = popupStyle.surfaceColor(vox),
+                tonalElevation = 0.dp,
+                shadowElevation = popupStyle.shadowElevation,
+                border = popupStyle.borderStroke(vox),
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
                     .widthIn(max = 540.dp)
                     .testTag("chats_add_friends_dialog")
             ) {
-                AddFriendsQuickWindowContent(
-                    friendships = friendships,
-                    directoryUsers = otherDirectoryUsers,
-                    currentUserId = currentUserId,
-                    viewerIsStaff = staffCapabilities.isStaff,
-                    nowMillis = nowMillis,
-                    onClose = { showAddFriendsDialog = false },
-                    onOpenFullFriends = {
-                        showAddFriendsDialog = false
-                        onOpenFriendsTab()
-                    },
-                    onSendFriendRequest = onSendFriendRequest,
-                    onSendFriendRequestByHandle = onSendFriendRequestByHandle,
-                    onAcceptFriendRequest = onAcceptFriendRequest,
-                    onDeclineOrRemoveFriendship = onDeclineOrRemoveFriendship,
-                    onStartChat = { uid, name, color, tier ->
-                        showAddFriendsDialog = false
-                        onStartChatWithUser(uid, name, color, tier)
-                    },
-                    onOpenUserProfile = { uid ->
-                        showAddFriendsDialog = false
-                        onOpenUserProfile(uid)
-                    }
-                )
+                com.example.ui.components.VoxLayoutAccentFrame {
+                    AddFriendsQuickWindowContent(
+                        friendships = friendships,
+                        directoryUsers = otherDirectoryUsers,
+                        currentUserId = currentUserId,
+                        viewerIsStaff = staffCapabilities.isStaff,
+                        nowMillis = nowMillis,
+                        onClose = { showAddFriendsDialog = false },
+                        onOpenFullFriends = {
+                            showAddFriendsDialog = false
+                            onOpenFriendsTab()
+                        },
+                        onSendFriendRequest = onSendFriendRequest,
+                        onSendFriendRequestByHandle = onSendFriendRequestByHandle,
+                        onAcceptFriendRequest = onAcceptFriendRequest,
+                        onDeclineOrRemoveFriendship = onDeclineOrRemoveFriendship,
+                        onStartChat = { uid, name, color, tier ->
+                            showAddFriendsDialog = false
+                            onStartChatWithUser(uid, name, color, tier)
+                        },
+                        onOpenUserProfile = { uid ->
+                            showAddFriendsDialog = false
+                            onOpenUserProfile(uid)
+                        }
+                    )
+                }
             }
         }
     }
 
     if (showQuickCreateSheet) {
         val quickCreateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = VoxTheme.colors
+        val popupStyle = VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { showQuickCreateSheet = false },
             sheetState = quickCreateSheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
+            shape = popupStyle.sheetShape,
+            containerColor = popupStyle.surfaceColor(vox),
             contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
         ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
             QuickCreatePostSheet(
                 isPublishingPost = isPublishingPost,
                 viewerIsAdultVerified = viewerIsAdultVerified,
@@ -3570,17 +3578,20 @@ fun ChatsHomeScreen(
             onDismissRequest = { closeBellSheet() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val vox = VoxTheme.colors
+            val popupStyle = VoxTheme.popupStyle
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                shape = popupStyle.dialogShape,
+                color = popupStyle.surfaceColor(vox),
+                tonalElevation = 0.dp,
+                shadowElevation = popupStyle.shadowElevation,
+                border = popupStyle.borderStroke(vox),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 420.dp)
                     .testTag("chats_notifications_window")
             ) {
+                com.example.ui.components.VoxLayoutAccentFrame {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3850,6 +3861,7 @@ fun ChatsHomeScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

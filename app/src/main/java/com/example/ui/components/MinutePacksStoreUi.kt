@@ -99,10 +99,8 @@ fun MinutePacksStoreCard(
     val tempColorRem = userProfile?.tempNameColorRemainingLabel().orEmpty()
     val tempVipRem = userProfile?.tempVipBadgeRemainingLabel().orEmpty()
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.35f)),
+    VoxChatBlockRow(
+        dividerColor = VoiceCyan.copy(alpha = 0.35f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("minute_packs_store_card")

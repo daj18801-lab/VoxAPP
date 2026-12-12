@@ -78,6 +78,7 @@ import com.example.data.UserSex
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -93,14 +94,9 @@ fun DiscoveryRecentPhotosQuotaCard(
         ?: UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK
     val limitReached = !isPaid && remaining <= 0
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    VoxChatBlockRow {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -206,7 +202,9 @@ fun DiscoveryPhotoGridRow(
     onReportPhoto: ((ProfilePost) -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         pair.forEach { post ->
@@ -643,17 +641,22 @@ fun DiscoveryPhotoPreviewDialog(
     onReportPhoto: ((ProfilePost) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val vox = VoxTheme.colors
+    val popupStyle = VoxTheme.popupStyle
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.background,
+            shape = popupStyle.dialogShape,
+            color = popupStyle.surfaceColor(vox),
+            shadowElevation = popupStyle.shadowElevation,
+            border = popupStyle.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
         ) {
+            VoxLayoutAccentFrame {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -734,6 +737,7 @@ fun DiscoveryPhotoPreviewDialog(
                         }
                     }
                 )
+            }
             }
         }
     }

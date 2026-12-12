@@ -201,6 +201,7 @@ fun PersistentActiveSessionPill(
             rawX.coerceIn(-maxHorizontalOffset, maxHorizontalOffset) to rawY.coerceIn(0f, maxDownwardOffset)
         }
 
+        val pillPopup = VoxTheme.popupStyle
         AnimatedVisibility(
             visible = state != null,
             enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(tween(180)),
@@ -208,7 +209,10 @@ fun PersistentActiveSessionPill(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .padding(
+                    horizontal = pillPopup.bannerHorizontalPadding,
+                    vertical = if (pillPopup.isCompact) 4.dp else 6.dp
+                )
                 .offset {
                     val (clampedX, clampedY) = clampOffsets(dragOffsetX, dragOffsetY)
                     IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
@@ -296,9 +300,9 @@ fun PersistentActiveSessionPill(
                     }
             ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = containerBg,
-                shadowElevation = 12.dp,
+                shape = pillPopup.bannerShape,
+                color = containerBg.copy(alpha = if (pillPopup.useGlassSurface) 0.90f else 0.96f),
+                shadowElevation = pillPopup.shadowElevation,
                 border = BorderStroke(
                     width = if (current.isTransmitting) 2.dp else 1.5.dp,
                     color = accentColor.copy(alpha = if (current.isSpeakingOrLive || current.isTransmitting) pulseAlpha else 0.72f)
@@ -307,6 +311,7 @@ fun PersistentActiveSessionPill(
                     .fillMaxWidth()
                     .testTag("persistent_active_session_pill")
             ) {
+                VoxLayoutAccentFrame(accentColor = accentColor) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -796,6 +801,7 @@ fun PersistentActiveSessionPill(
                             }
                         }
                     }
+                }
                 }
             }
 

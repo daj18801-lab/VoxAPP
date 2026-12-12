@@ -101,6 +101,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 @Stable
 fun interface ProfileViewRecorder {
@@ -352,15 +353,18 @@ fun ProfilePeekBottomSheet(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = popup.surfaceColor(vox),
+        shape = popup.sheetShape,
         modifier = Modifier.testTag("profile_peek_bottom_sheet")
     ) {
         EnableVolumeDownPttInDialog()
+        VoxLayoutTopAccentStrip()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

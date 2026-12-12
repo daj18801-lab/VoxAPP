@@ -72,20 +72,13 @@ fun VipProUsernameColorCard(
         )
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (canCustomize) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("vip_pro_username_color_card")
+    VoxChatBlockRow(
+        dividerColor = if (canCustomize) MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+        else com.example.ui.theme.VoxTheme.colors.cardBorder,
+        modifier = modifier.testTag("vip_pro_username_color_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

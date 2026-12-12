@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radio
@@ -88,6 +89,7 @@ fun LimitHitUpgradeDialog(
     }
     val featureIcon: ImageVector = when (prompt.limitType) {
         UsageLimitType.PTT_MONTHLY -> Icons.Rounded.Radio
+        UsageLimitType.VOICE_NOTE_MONTHLY -> Icons.Rounded.Mic
         UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> Icons.Rounded.PhoneInTalk
         UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> Icons.Rounded.Videocam
         UsageLimitType.STORIES_WEEKLY -> Icons.Rounded.AutoStories

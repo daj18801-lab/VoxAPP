@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ import com.example.data.UiState
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * Computes the ranked Top 10 Reels for Discovery's Top Reels tab.
@@ -114,16 +116,14 @@ fun LazyListScope.discoverTopReelsTabItems(
     onOpenUserProfile: (String) -> Unit
 ) {
     item(key = "discover_top_reels_hero") {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = LiveCoral.copy(alpha = 0.13f),
-            border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("discover_top_reels_banner")
+        val vox = VoxTheme.colors
+        VoxChatBlockRow(
+            backgroundColor = LiveCoral.copy(alpha = 0.09f).compositeOver(vox.cardSurface),
+            dividerColor = LiveCoral.copy(alpha = 0.35f),
+            modifier = Modifier.testTag("discover_top_reels_banner")
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -223,15 +223,16 @@ fun LazyListScope.discoverTopReelsTabItems(
 
         is UiState.Error -> {
             item(key = "discover_top_reels_error") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
+                val vox = VoxTheme.colors
+                VoxChatBlockRow(
+                    backgroundColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f).compositeOver(vox.cardSurface)
                 ) {
                     Text(
                         text = reelsState.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         textAlign = TextAlign.Center
                     )
                 }
@@ -241,11 +242,7 @@ fun LazyListScope.discoverTopReelsTabItems(
         is UiState.Success -> {
             if (top10Reels.isEmpty()) {
                 item(key = "discover_top_reels_empty") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    VoxChatBlockRow {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -256,7 +253,7 @@ fun LazyListScope.discoverTopReelsTabItems(
                             Icon(
                                 imageVector = Icons.Rounded.VideoLibrary,
                                 contentDescription = null,
-                                tint = SnapBlue,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
@@ -317,24 +314,25 @@ private fun DiscoverTopReelCard(
     val rankFg = if (rank <= 3) Color.Black else MaterialTheme.colorScheme.onSurface
 
     val thumbBitmap = rememberBase64ImageBitmap(reel.thumbnailBase64)
+    val vox = VoxTheme.colors
+    val rowBg = if (isBoosted) {
+        ModAmber.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
+    } else {
+        vox.cardSurface
+    }
 
-    Surface(
-        onClick = onWatchClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (isBoosted) 1.5.dp else 1.dp,
-            color = if (isBoosted) ModAmber.copy(alpha = 0.7f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        ),
+    VoxChatBlockRow(
+        backgroundColor = rowBg,
+        dividerColor = if (isBoosted) ModAmber.copy(alpha = 0.55f) else vox.cardBorder,
+        dividerThickness = if (isBoosted) 1.25.dp else 1.dp,
         modifier = Modifier
-            .fillMaxWidth()
+            .clickable(onClick = onWatchClick)
             .testTag("discover_top_reel_card_${reel.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -643,8 +641,12 @@ fun PromoteOwnReelPickerDialog(
     onSelectReelToPromote: (Reel) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val vox = VoxTheme.colors
+    val popupStyle = VoxTheme.popupStyle
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = popupStyle.dialogShape,
+        containerColor = popupStyle.surfaceColor(vox),
         icon = {
             Icon(
                 imageVector = Icons.Rounded.LocalFireDepartment,

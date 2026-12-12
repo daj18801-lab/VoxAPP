@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,11 +110,8 @@ fun AdminMonthlyRevenueSectionCard(
     val contentVisible = !collapsible || expanded
 
     val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.onlineBadge.border),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
+        dividerColor = vox.onlineBadge.border,
         modifier = modifier
             .fillMaxWidth()
             .testTag(cardTestTag)
@@ -347,10 +345,12 @@ fun AdminMembershipFilterBar(
         Triple(AdminMembershipFilter.VIP_PRO, "VIP Pro ($vipProCount)", Icons.Rounded.Diamond)
     )
 
+    VoxChatBlockRow(modifier = modifier.fillMaxWidth()) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         options.forEach { (filter, label, icon) ->
@@ -397,6 +397,7 @@ fun AdminMembershipFilterBar(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -440,16 +441,16 @@ fun AdminMembershipTallyBanner(
     val detail = subtitle as String
     val testTagStr = tag as String
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = tintColor.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, tintColor.copy(alpha = 0.35f)),
+    val vox = com.example.ui.theme.VoxTheme.colors
+    VoxChatBlockRow(
+        backgroundColor = tintColor.copy(alpha = 0.09f).compositeOver(vox.cardSurface),
+        dividerColor = tintColor.copy(alpha = 0.35f),
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTagStr)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -504,12 +505,7 @@ fun AdminMinutePacksBillingCard(
 
     val isExpanded = !collapsible || expanded
 
-    val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+    VoxChatBlockRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_billing_minute_packs_card")

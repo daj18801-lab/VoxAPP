@@ -1632,11 +1632,15 @@ fun RoomScreen(
 
     if (showModCenter && room != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = com.example.ui.theme.VoxTheme.colors
+        val popup = com.example.ui.theme.VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { showModCenter = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
         ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
             ModerationCenterSheetContent(
                 room = room,
                 currentUserId = viewModel.currentUserId,
@@ -1857,10 +1861,14 @@ fun RoomScreen(
 
     val currentTarget = actionTarget
     if (currentTarget != null && room != null) {
+        val vox = com.example.ui.theme.VoxTheme.colors
+        val popup = com.example.ui.theme.VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { actionTarget = null },
-            containerColor = MaterialTheme.colorScheme.surface
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
         ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
             val actorDisplay = userProfile.effectiveDisplayName()
             UserModerationActionSheet(
                 room = room,

@@ -144,4 +144,89 @@ class MinutePacksAndQuotaTest {
         assertTrue(PointTransactionType.GIFT_VOICE_MINUTES.isMinutePackTransaction())
         assertFalse(PointTransactionType.BUY_POINTS.isMinutePackTransaction())
     }
+
+    @Test
+    fun voiceNoteTierLimits_matchExactDurationAndMonthlyQuotas() {
+        val now = 1_700_000_000_000L
+        val futurePro = now + 30L * 24L * 60L * 60L * 1000L
+
+        // ProTier enum defaults
+        assertEquals(15, ProTier.FREE.voiceNoteMaxDurationSeconds)
+        assertEquals(500, ProTier.FREE.voiceNoteMonthlyLimit)
+        assertEquals(60, ProTier.PRO.voiceNoteMaxDurationSeconds)
+        assertEquals(1500, ProTier.PRO.voiceNoteMonthlyLimit)
+        assertEquals(120, ProTier.VIP_PRO.voiceNoteMaxDurationSeconds)
+        assertEquals(null, ProTier.VIP_PRO.voiceNoteMonthlyLimit)
+
+        // Free user: 15s max, 500/month
+        val freeUser = UserProfile(userId = "u_free")
+        assertEquals(15, freeUser.voiceNoteMaxDurationSeconds(StaffTier.USER, now))
+        assertEquals(500, freeUser.voiceNoteMonthlyLimit(StaffTier.USER, now))
+
+        // VOX Pro user: 60s max, 1500/month
+        val proUser = UserProfile(
+            userId = "u_pro",
+            proMember = true,
+            proTier = ProTier.PRO.name,
+            proExpiresAtMillis = futurePro
+        )
+        assertEquals(60, proUser.voiceNoteMaxDurationSeconds(StaffTier.USER, now))
+        assertEquals(1500, proUser.voiceNoteMonthlyLimit(StaffTier.USER, now))
+
+        // VIP Pro user: 120s max, unlimited monthly
+        val vipProUser = UserProfile(
+            userId = "u_vip",
+            proMember = true,
+            proTier = ProTier.VIP_PRO.name,
+            proExpiresAtMillis = futurePro
+        )
+        assertEquals(120, vipProUser.voiceNoteMaxDurationSeconds(StaffTier.USER, now))
+        assertEquals(null, vipProUser.voiceNoteMonthlyLimit(StaffTier.USER, now))
+
+        // Support Staff & Admins: unlimited duration & unlimited monthly count
+        assertEquals(null, freeUser.voiceNoteMaxDurationSeconds(StaffTier.SUPPORT, now))
+        assertEquals(null, freeUser.voiceNoteMonthlyLimit(StaffTier.SUPPORT, now))
+        assertEquals(null, freeUser.voiceNoteMaxDurationSeconds(StaffTier.ADMIN, now))
+        assertEquals(null, freeUser.voiceNoteMonthlyLimit(StaffTier.ADMIN, now))
+
+        // UsageQuotaSnapshot math & suppression bucket
+        val freeSnap = UsageQuotaSnapshot(
+            proTier = ProTier.FREE,
+            staffTier = StaffTier.USER,
+            voiceNotesMonthCount = 499
+        )
+        assertEquals(15, freeSnap.voiceNoteMaxDurationSec)
+        assertEquals(500, freeSnap.voiceNotesMonthlyLimit)
+        assertEquals(1, freeSnap.voiceNotesRemaining())
+        assertEquals(0, freeSnap.copy(voiceNotesMonthCount = 500).voiceNotesRemaining())
+
+        val proSnap = UsageQuotaSnapshot(
+            proTier = ProTier.PRO,
+            staffTier = StaffTier.USER,
+            voiceNotesMonthCount = 1499
+        )
+        assertEquals(60, proSnap.voiceNoteMaxDurationSec)
+        assertEquals(1500, proSnap.voiceNotesMonthlyLimit)
+        assertEquals(1, proSnap.voiceNotesRemaining())
+
+        val vipSnap = UsageQuotaSnapshot(
+            proTier = ProTier.VIP_PRO,
+            staffTier = StaffTier.USER,
+            voiceNotesMonthCount = 5000
+        )
+        assertEquals(120, vipSnap.voiceNoteMaxDurationSec)
+        assertEquals(null, vipSnap.voiceNotesMonthlyLimit)
+        assertEquals(null, vipSnap.voiceNotesRemaining())
+
+        val staffSnap = UsageQuotaSnapshot(
+            proTier = ProTier.FREE,
+            staffTier = StaffTier.SUPPORT,
+            voiceNotesMonthCount = 9999
+        )
+        assertEquals(null, staffSnap.voiceNoteMaxDurationSec)
+        assertEquals(null, staffSnap.voiceNotesMonthlyLimit)
+        assertEquals(null, staffSnap.voiceNotesRemaining())
+
+        assertEquals("VOICE_NOTES", UsageQuotaManager.suppressBucketKey(UsageLimitType.VOICE_NOTE_MONTHLY))
+    }
 }

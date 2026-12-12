@@ -711,6 +711,16 @@ object VoxTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalVoxColors.current
+
+    val layout: AppLayoutOption
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalAppLayout.current
+
+    val popupStyle: VoxLayoutPopupStyle
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalAppLayout.current.popupStyle()
 }
 
 /**
@@ -979,6 +989,7 @@ val VoxStageShapes = Shapes(
 fun VoxStageTheme(
     darkTheme: Boolean = false,
     themeOption: AppThemeOption? = null,
+    appLayoutOption: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
     forceDarkStatusBarBackground: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -986,6 +997,7 @@ fun VoxStageTheme(
     val effectiveDark = resolvedOption.isDark
     val colorScheme = resolvedOption.colorScheme
     val extendedColors = resolvedOption.extendedColors
+    val layoutShapes = appLayoutOption.materialShapes()
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -999,11 +1011,14 @@ fun VoxStageTheme(
             }
         }
     }
-    CompositionLocalProvider(LocalVoxColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalVoxColors provides extendedColors,
+        LocalAppLayout provides appLayoutOption
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
-            shapes = VoxStageShapes,
+            shapes = layoutShapes,
             content = content
         )
     }

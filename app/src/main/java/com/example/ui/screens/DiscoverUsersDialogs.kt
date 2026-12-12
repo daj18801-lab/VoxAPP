@@ -495,12 +495,16 @@ private fun DiscoverPhotoStoryAndProfileDialogs(
 
     if (uiState.showAddStorySheet) {
         val addStorySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = com.example.ui.theme.VoxTheme.colors
+        val popup = com.example.ui.theme.VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { uiState.showAddStorySheet = false },
             sheetState = addStorySheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox),
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
             QuickCreatePostSheet(
                 isPublishingPost = data.isPublishingPost,
                 viewerIsAdultVerified = data.viewerIsAdultVerified,

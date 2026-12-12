@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radio
@@ -79,6 +80,7 @@ enum class LimitHitRangeFilter(val label: String) {
  */
 enum class LimitCategoryFilter(val label: String) {
     ALL("All"),
+    VOICE_NOTES("Voice Notes"),
     VOICE_CALL("Voice Call"),
     VIDEO_CALL("Video Call"),
     PTT("PTT"),
@@ -87,6 +89,7 @@ enum class LimitCategoryFilter(val label: String) {
 
     fun matches(type: UsageLimitType): Boolean = when (this) {
         ALL -> true
+        VOICE_NOTES -> type == UsageLimitType.VOICE_NOTE_MONTHLY
         VOICE_CALL -> type == UsageLimitType.VOICE_DAILY || type == UsageLimitType.VOICE_MONTHLY
         VIDEO_CALL -> type == UsageLimitType.VIDEO_DAILY || type == UsageLimitType.VIDEO_MONTHLY
         PTT -> type == UsageLimitType.PTT_MONTHLY
@@ -137,6 +140,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
     } else {
         listOf(
             LimitCategoryFilter.ALL,
+            LimitCategoryFilter.VOICE_NOTES,
             LimitCategoryFilter.VOICE_CALL,
             LimitCategoryFilter.VIDEO_CALL,
             LimitCategoryFilter.PTT,
@@ -282,6 +286,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                             val isSelected = selectedCategory == cat
                             val shortLabel = when (cat) {
                                 LimitCategoryFilter.ALL -> "All"
+                                LimitCategoryFilter.VOICE_NOTES -> "Notes"
                                 LimitCategoryFilter.VOICE_CALL -> "Voice"
                                 LimitCategoryFilter.VIDEO_CALL -> "Video"
                                 LimitCategoryFilter.PTT -> "PTT"
@@ -971,6 +976,7 @@ private fun UnlimitedPassGrantLogRow(
 
 private fun limitTypeIcon(type: UsageLimitType): ImageVector = when (type) {
     UsageLimitType.PTT_MONTHLY -> Icons.Rounded.Radio
+    UsageLimitType.VOICE_NOTE_MONTHLY -> Icons.Rounded.Mic
     UsageLimitType.VOICE_DAILY, UsageLimitType.VOICE_MONTHLY -> Icons.Rounded.PhoneInTalk
     UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> Icons.Rounded.Videocam
     UsageLimitType.STORIES_WEEKLY -> Icons.Rounded.AutoStories
@@ -979,6 +985,7 @@ private fun limitTypeIcon(type: UsageLimitType): ImageVector = when (type) {
 
 private fun limitTypeAccent(type: UsageLimitType): Color = when (type) {
     UsageLimitType.PTT_MONTHLY -> VoiceCyan
+    UsageLimitType.VOICE_NOTE_MONTHLY -> Color(0xFF06B6D4)
     UsageLimitType.VOICE_DAILY -> LiveCoral
     UsageLimitType.VOICE_MONTHLY -> LiveCoral
     UsageLimitType.VIDEO_DAILY -> ModAmber

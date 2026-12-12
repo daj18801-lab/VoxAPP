@@ -48,6 +48,7 @@ import com.example.notifications.VolVttIncomingDmBannerEvent
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * In-app top floating message banner shown while the user browses elsewhere in the app
@@ -67,18 +68,24 @@ fun VolVttIncomingMessageBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     AnimatedVisibility(
         visible = event != null,
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
         modifier = modifier
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(
+                horizontal = popup.bannerHorizontalPadding,
+                vertical = if (popup.isCompact) 4.dp else 8.dp
+            )
             .widthIn(max = 520.dp)
             .fillMaxWidth()
     ) {
         val current = event ?: return@AnimatedVisibility
         val accentColor = if (current.isVoiceNoteTarget) LiveCoral else SnapBlue
+        val activeBorderAccent = if (isVoiceNotePlaying) SafetyEmerald else accentColor
         val badgeText = if (current.isVoiceNoteTarget) "VOL- VOICE NOTE" else "VOL- VTT"
         val hintText = if (current.isVoiceNoteTarget) {
             "Tap to open DM · Hold Vol- to send voice note"
@@ -88,17 +95,14 @@ fun VolVttIncomingMessageBanner(
         val showVoiceNotePlayer = current.isVoiceNoteMessage || current.hasPlayableVoiceNote()
 
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 10.dp,
-            border = BorderStroke(
-                1.2.dp,
-                if (isVoiceNotePlaying) SafetyEmerald.copy(alpha = 0.85f) else accentColor.copy(alpha = 0.65f)
-            ),
+            shape = popup.bannerShape,
+            color = popup.surfaceColor(vox),
+            tonalElevation = if (popup.useGlassSurface) 2.dp else 6.dp,
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accent = activeBorderAccent),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(popup.bannerShape)
                 .pointerInput(current.messageKey) {
                     var cumulativeDragY = 0f
                     detectVerticalDragGestures(
@@ -114,6 +118,7 @@ fun VolVttIncomingMessageBanner(
                 .clickable { onOpenDm(current.threadId) }
                 .testTag("vol_vtt_incoming_banner")
         ) {
+            VoxLayoutAccentFrame(accentColor = activeBorderAccent) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -317,6 +322,7 @@ fun VolVttIncomingMessageBanner(
                         }
                     }
                 }
+            }
             }
         }
     }

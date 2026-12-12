@@ -40,6 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.DirectoryEntry
 import com.example.data.PresenceStatus
 import com.example.data.StaffTier
+import com.example.ui.theme.VoxTheme
 
 /**
  * Normalized user entry shown in Followers, Following, and Friends lists.
@@ -109,21 +110,17 @@ fun UserConnectionRowCard(
     onClick: () -> Unit
 ) {
     val isSelf = item.userId == currentUserId
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = !isSelf, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box {
@@ -211,21 +208,23 @@ fun UserConnectionsListDialog(
     onOpenUserProfile: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val vox = VoxTheme.colors
+    val popupStyle = VoxTheme.popupStyle
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 16.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            shape = popupStyle.dialogShape,
+            color = popupStyle.surfaceColor(vox),
+            shadowElevation = popupStyle.shadowElevation,
+            border = popupStyle.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 520.dp)
                 .testTag("user_connections_list_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,7 +297,7 @@ fun UserConnectionsListDialog(
                             .fillMaxWidth()
                             .heightIn(max = 380.dp)
                             .testTag("user_connections_lazy_list"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         items(items, key = { it.userId }) { person ->
                             UserConnectionRowCard(
@@ -323,6 +322,7 @@ fun UserConnectionsListDialog(
                 ) {
                     Text("Close")
                 }
+            }
             }
         }
     }

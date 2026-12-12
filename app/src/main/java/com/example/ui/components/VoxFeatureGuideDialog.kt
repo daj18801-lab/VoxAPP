@@ -142,7 +142,7 @@ fun VoxFeatureGuideDialog(
                     GuideTipItem(
                         icon = Icons.Rounded.RecordVoiceOver,
                         title = "Voice-to-Text & Quick Voice Notes",
-                        description = "Enable Voice-to-Text to turn speech into instant typed messages, or record quick voice clips directly in any chat (Free: 5s, VOX Pro & VIP Pro: up to 60s)."
+                        description = "Enable Voice-to-Text to turn speech into instant typed messages, or record voice notes directly in any chat (Free: 15s · 500/mo, VOX Pro: 1m · 1,500/mo, VIP Pro: 2m · Unlimited, Staff & Admins: Unlimited)."
                     )
                 )
             ),

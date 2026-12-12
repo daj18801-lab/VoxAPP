@@ -83,19 +83,12 @@ fun SpotlightFrameShopCard(
     val isActive = userProfile?.hasActiveSpotlightFrame() == true
     val selectedAccent = parseHexColor(selectedColor.primaryHex, VoiceCyan)
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = selectedAccent.copy(alpha = if (isActive) 0.72f else 0.42f)
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("spotlight_frame_shop_card")
+    VoxChatBlockRow(
+        dividerColor = selectedAccent.copy(alpha = if (isActive) 0.55f else 0.35f),
+        modifier = modifier.testTag("spotlight_frame_shop_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -281,16 +274,12 @@ fun DailyLoginStreakCard(
     val cycleProgress = if (streakDays == 0) 0 else ((streakDays - 1) % 7) + 1
     val daysRemaining = (7 - cycleProgress).coerceAtLeast(0)
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("daily_login_streak_card")
+    VoxChatBlockRow(
+        dividerColor = ModAmber.copy(alpha = 0.40f),
+        modifier = modifier.testTag("daily_login_streak_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -495,16 +484,12 @@ fun InviteFriendReferralCard(
     val allRewardsCompleted = milestone10Claimed && milestone25Claimed &&
         earnedInvitePts >= ReferralRecord.MAX_INVITE_REWARD_POINTS
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("invite_friend_referral_card")
+    VoxChatBlockRow(
+        dividerColor = SafetyEmerald.copy(alpha = 0.40f),
+        modifier = modifier.testTag("invite_friend_referral_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

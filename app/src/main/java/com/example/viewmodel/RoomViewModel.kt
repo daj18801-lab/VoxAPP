@@ -611,12 +611,16 @@ class RoomViewModel(
             voiceMeterEngine.start(viewModelScope)
             startLevelSyncLoop()
             if (_pushToTalkMode.value && !_isCurrentlyInvisible.value && !hasAnyLiveListenerInRoom()) {
-                runCatching {
-                    if (roomPttClipRecorder.startRecording(maxDurationSeconds = VoiceNoteRecorder.PRO_MAX_DURATION_SECONDS)) {
-                        roomPttClipStartedAtMs = System.currentTimeMillis()
+                val (canCaptureClip, _) = com.example.media.UsageQuotaManager.canSendVoiceNote(triggerPrompt = false)
+                if (canCaptureClip) {
+                    val vnMaxSec = (profile ?: UserProfile()).voiceNoteMaxDurationSeconds(caps.tier)
+                    runCatching {
+                        if (roomPttClipRecorder.startRecording(maxDurationSeconds = vnMaxSec)) {
+                            roomPttClipStartedAtMs = System.currentTimeMillis()
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "Room PTT clip capture unavailable: ${err.message}")
                     }
-                }.onFailure { err ->
-                    Log.w(TAG, "Room PTT clip capture unavailable: ${err.message}")
                 }
             }
         } else {
@@ -670,6 +674,11 @@ class RoomViewModel(
 
     fun sendVoiceNoteMessage(recorded: com.example.media.RecordedVoiceNote, profile: UserProfile?) {
         if (recorded.audioBase64.isBlank()) return
+        val (canSendVn, vnReason) = com.example.media.UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
+        if (!canSendVn) {
+            _events.tryEmit(vnReason ?: "You've reached your monthly voice note limit.")
+            return
+        }
         val activeRoom = (roomState.value as? UiState.Success)?.data
         val activeCaps = _staffCapabilities.value
         val activeProfile = profile ?: latestProfile
@@ -686,7 +695,7 @@ class RoomViewModel(
             val senderName = activeProfile?.effectiveDisplayName()?.ifBlank { "Member" } ?: "Member"
             val displayedTier = activeProfile?.displayedStaffTier(activeCaps.tier) ?: activeCaps.tier
             val clipText = "🎤 Voice note (${formatVoiceDuration(recorded.durationSec)})"
-            repository.sendMessage(
+            val result = repository.sendMessage(
                 roomId = roomId,
                 senderName = senderName,
                 senderRole = myRole,
@@ -698,6 +707,9 @@ class RoomViewModel(
                 audioBase64 = recorded.audioBase64,
                 audioDurationSec = recorded.durationSec
             )
+            result.onFailure { err ->
+                _events.tryEmit(err.message ?: "Could not send voice note.")
+            }
         }
     }
 

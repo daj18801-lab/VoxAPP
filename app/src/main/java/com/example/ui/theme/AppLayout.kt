@@ -1,9 +1,67 @@
 package com.example.ui.theme
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Layout-matched visual styling for popup banners, dialogs, dropdown menus, and bottom sheets
+ * so every overlay matches both the active theme ([VoxTheme.colors]) and the user's selected
+ * [AppLayoutOption].
+ */
+@Immutable
+data class VoxLayoutPopupStyle(
+    val layout: AppLayoutOption,
+    val bannerCorner: Dp,
+    val dialogCorner: Dp,
+    val menuCorner: Dp,
+    val sheetTopCorner: Dp,
+    val bannerHorizontalPadding: Dp,
+    val surfaceAlpha: Float = 1f,
+    val shadowElevation: Dp = 10.dp,
+    val useTopAccentBar: Boolean = false,
+    val useLeftAccentRail: Boolean = false,
+    val useRightAccentRail: Boolean = false,
+    val useGlassSurface: Boolean = false,
+    val isCompact: Boolean = false
+) {
+    val bannerShape: RoundedCornerShape get() = RoundedCornerShape(bannerCorner)
+    val dialogShape: RoundedCornerShape get() = RoundedCornerShape(dialogCorner)
+    val menuShape: RoundedCornerShape get() = RoundedCornerShape(menuCorner)
+    val sheetShape: RoundedCornerShape get() = RoundedCornerShape(topStart = sheetTopCorner, topEnd = sheetTopCorner)
+
+    fun surfaceColor(vox: VoxExtendedColors): Color =
+        if (useGlassSurface) vox.cardSurface.copy(alpha = surfaceAlpha) else vox.cardSurface
+
+    fun borderStroke(vox: VoxExtendedColors, accent: Color? = null): BorderStroke {
+        val baseColor = accent?.copy(alpha = if (useGlassSurface) 0.48f else 0.38f) ?: vox.cardBorder
+        return if (useGlassSurface) {
+            BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        (accent ?: vox.signatureGradientStart).copy(alpha = 0.45f),
+                        vox.cardBorder
+                    )
+                )
+            )
+        } else {
+            BorderStroke(width = 1.dp, color = baseColor)
+        }
+    }
+}
+
+val LocalAppLayout = staticCompositionLocalOf { AppLayoutOption.FLOATING_PILL }
 
 /**
  * Distinct app-wide navigation & chrome layouts selectable by VIP Pro users, Staff, and Admins
@@ -63,6 +121,120 @@ enum class AppLayoutOption(
         subtitle = "Right-edge thumb rail",
         isVipOrStaffOnly = true
     );
+
+    fun popupStyle(): VoxLayoutPopupStyle = when (this) {
+        FLOATING_PILL -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 24.dp,
+            dialogCorner = 24.dp,
+            menuCorner = 20.dp,
+            sheetTopCorner = 26.dp,
+            bannerHorizontalPadding = 12.dp,
+            shadowElevation = 10.dp
+        )
+        CLASSIC_DOCK -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 12.dp,
+            dialogCorner = 16.dp,
+            menuCorner = 12.dp,
+            sheetTopCorner = 18.dp,
+            bannerHorizontalPadding = 8.dp,
+            shadowElevation = 6.dp
+        )
+        SIDE_RAIL -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 14.dp,
+            dialogCorner = 18.dp,
+            menuCorner = 14.dp,
+            sheetTopCorner = 20.dp,
+            bannerHorizontalPadding = 10.dp,
+            shadowElevation = 8.dp,
+            useLeftAccentRail = true
+        )
+        TOP_SWITCHER -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 14.dp,
+            dialogCorner = 18.dp,
+            menuCorner = 14.dp,
+            sheetTopCorner = 18.dp,
+            bannerHorizontalPadding = 10.dp,
+            shadowElevation = 8.dp,
+            useTopAccentBar = true
+        )
+        COMPACT_ZEN -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 16.dp,
+            dialogCorner = 18.dp,
+            menuCorner = 14.dp,
+            sheetTopCorner = 20.dp,
+            bannerHorizontalPadding = 10.dp,
+            shadowElevation = 4.dp,
+            isCompact = true
+        )
+        GLASS_CAPSULE -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 28.dp,
+            dialogCorner = 28.dp,
+            menuCorner = 22.dp,
+            sheetTopCorner = 28.dp,
+            bannerHorizontalPadding = 14.dp,
+            surfaceAlpha = 0.94f,
+            shadowElevation = 14.dp,
+            useGlassSurface = true
+        )
+        EXECUTIVE_BAR -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 10.dp,
+            dialogCorner = 14.dp,
+            menuCorner = 10.dp,
+            sheetTopCorner = 16.dp,
+            bannerHorizontalPadding = 8.dp,
+            shadowElevation = 8.dp,
+            useTopAccentBar = true
+        )
+        RIGHT_RAIL -> VoxLayoutPopupStyle(
+            layout = this,
+            bannerCorner = 14.dp,
+            dialogCorner = 18.dp,
+            menuCorner = 14.dp,
+            sheetTopCorner = 20.dp,
+            bannerHorizontalPadding = 10.dp,
+            shadowElevation = 8.dp,
+            useRightAccentRail = true
+        )
+    }
+
+    fun materialShapes(): Shapes = when (this) {
+        EXECUTIVE_BAR -> Shapes(
+            extraSmall = RoundedCornerShape(6.dp),
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(10.dp),
+            large = RoundedCornerShape(14.dp),
+            extraLarge = RoundedCornerShape(16.dp)
+        )
+        CLASSIC_DOCK, TOP_SWITCHER -> Shapes(
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(10.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(18.dp)
+        )
+        SIDE_RAIL, RIGHT_RAIL, COMPACT_ZEN -> Shapes(
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(12.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(18.dp),
+            extraLarge = RoundedCornerShape(20.dp)
+        )
+        GLASS_CAPSULE -> Shapes(
+            extraSmall = RoundedCornerShape(12.dp),
+            small = RoundedCornerShape(16.dp),
+            medium = RoundedCornerShape(22.dp),
+            large = RoundedCornerShape(26.dp),
+            extraLarge = RoundedCornerShape(28.dp)
+        )
+        FLOATING_PILL -> VoxStageShapes
+    }
 
     companion object {
         fun fromId(raw: String?): AppLayoutOption? {

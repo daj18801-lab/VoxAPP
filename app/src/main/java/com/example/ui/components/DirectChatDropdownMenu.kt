@@ -60,6 +60,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * Compact 3-tab expandable dropdown card for Private & Group DM controls:
@@ -124,16 +125,22 @@ fun DirectChatExpandableMenuCard(
     onBlockContact: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        shadowElevation = 2.dp,
+        shape = popup.menuShape,
+        color = popup.surfaceColor(vox),
+        border = popup.borderStroke(vox),
+        shadowElevation = (popup.shadowElevation / 2).coerceAtLeast(2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(
+                horizontal = popup.bannerHorizontalPadding,
+                vertical = if (popup.isCompact) 4.dp else 6.dp
+            )
             .testTag("dm_top_actions_dropdown_panel")
     ) {
+        VoxLayoutAccentFrame {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -142,9 +149,9 @@ fun DirectChatExpandableMenuCard(
         ) {
             // Compact 3-Tab Segmented Switcher
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                shape = popup.menuShape,
+                color = vox.cardSurface,
+                border = BorderStroke(1.dp, vox.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -193,9 +200,9 @@ fun DirectChatExpandableMenuCard(
                 0 -> {
                     // TAB 0: PTT & AUDIO — Clean toggle rows
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shape = popup.menuShape,
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -347,9 +354,9 @@ fun DirectChatExpandableMenuCard(
                 1 -> {
                     // TAB 1: CHAT & PERKS — Add to Group, Scrolling Banner (1 pt), Priority Chirp (1–2 pts)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shape = popup.menuShape,
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -413,9 +420,9 @@ fun DirectChatExpandableMenuCard(
                 else -> {
                     // TAB 2: MANAGE — Privacy (+ group controls if group) and red Block isolated at bottom
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shape = popup.menuShape,
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -588,6 +595,7 @@ fun DirectChatExpandableMenuCard(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -120,8 +120,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.ui.components.VoxChatBlockRow
+import com.example.ui.components.VoxChatBlockSectionHeader
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
@@ -827,9 +830,14 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
+                                val statusMenuPopup = VoxTheme.popupStyle
                                 androidx.compose.material3.DropdownMenu(
                                     expanded = showQuickStatusMenu,
-                                    onDismissRequest = { showQuickStatusMenu = false }
+                                    onDismissRequest = { showQuickStatusMenu = false },
+                                    shape = statusMenuPopup.menuShape,
+                                    containerColor = statusMenuPopup.surfaceColor(vox),
+                                    shadowElevation = statusMenuPopup.shadowElevation,
+                                    border = statusMenuPopup.borderStroke(vox)
                                 ) {
                                     PresenceStatus.entries.forEach { option ->
                                         androidx.compose.material3.DropdownMenuItem(
@@ -1050,17 +1058,13 @@ fun ProfileScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             // Profile Identity Card + Who Viewed Card shown cleanly on the Profile/Posts Overview tab
             if (selectedTab == 0) {
             item(key = "profile_hero") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = vox.cardSurface,
-                    shadowElevation = if (vox.isDark) 0.dp else 2.dp,
-                    border = BorderStroke(1.dp, vox.cardBorder),
+                VoxChatBlockRow(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1712,11 +1716,14 @@ fun ProfileScreen(
 
                     is UiState.Error -> {
                         item(key = "my_posts_error") {
-                            Text(
-                                text = myPostsState.message,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            VoxChatBlockRow {
+                                Text(
+                                    text = myPostsState.message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1737,7 +1744,9 @@ fun ProfileScreen(
                                     key = { row -> "my_photo_row_${row.first().id}" }
                                 ) { rowPosts ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 3.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         rowPosts.forEach { photoPost ->
@@ -1755,10 +1764,7 @@ fun ProfileScreen(
                             }
                         } else if (myPosts.isEmpty()) {
                             item(key = "my_posts_empty") {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                VoxChatBlockRow(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -1807,7 +1813,8 @@ fun ProfileScreen(
                                     onToggleLike = { onToggleLikePost(post) },
                                     canEdit = post.authorId == currentUserId,
                                     onEdit = { editingPost = post },
-                                    onDelete = { onDeletePost(post) }
+                                    onDelete = { onDeletePost(post) },
+                                    edgeToEdge = true
                                 )
                             }
                         }
@@ -1816,30 +1823,22 @@ fun ProfileScreen(
             } else if (selectedTab == 2) {
                 // TAB 2: MY FRIENDS LIST
                 item(key = "my_friends_header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "My Friends ($effectiveFriendsCount)",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        TextButton(
-                            onClick = { navigateProfileSubTab(nextTab = 0) },
-                            modifier = Modifier.testTag("profile_friends_back_to_posts")
-                        ) {
-                            Text("View My Posts")
+                    VoxChatBlockSectionHeader(
+                        title = "My Friends",
+                        count = effectiveFriendsCount,
+                        trailing = {
+                            TextButton(
+                                onClick = { navigateProfileSubTab(nextTab = 0) },
+                                modifier = Modifier.testTag("profile_friends_back_to_posts")
+                            ) {
+                                Text("View My Posts")
+                            }
                         }
-                    }
+                    )
                 }
                 if (myFriendConnectionItems.isEmpty()) {
                     item(key = "my_friends_empty") {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        VoxChatBlockRow(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1914,10 +1913,9 @@ fun ProfileScreen(
                             }
                             if (activeRestrictions.isNotEmpty()) {
                                 item(key = "restrictions_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = LiveCoral.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
+                                    VoxChatBlockRow(
+                                        backgroundColor = LiveCoral.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
+                                        dividerColor = LiveCoral.copy(alpha = 0.45f),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
@@ -1941,10 +1939,10 @@ fun ProfileScreen(
 
                         if (staffCapabilities.isSupport && !staffCapabilities.canEnterInvisible) {
                             item(key = "support_inv_notice") {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = usernameColor(StaffTier.SUPPORT).copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, usernameColor(StaffTier.SUPPORT).copy(alpha = 0.4f)),
+                                val supportTint = usernameColor(StaffTier.SUPPORT)
+                                VoxChatBlockRow(
+                                    backgroundColor = supportTint.copy(alpha = 0.08f).compositeOver(vox.cardSurface),
+                                    dividerColor = supportTint.copy(alpha = 0.4f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -1967,10 +1965,7 @@ fun ProfileScreen(
                         }
 
                         item(key = "edit_profile_identity_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2157,10 +2152,7 @@ fun ProfileScreen(
 
                         item(key = "settings_appearance_status_card") {
                             val selectedAppearance = currentAppearanceStatus
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_appearance_status_section")
@@ -2262,10 +2254,7 @@ fun ProfileScreen(
                         }
 
                         item(key = "edit_profile_defaults_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2686,14 +2675,8 @@ fun ProfileScreen(
                         // VERIFICATION & DEVICE READINESS CARD (grouped cleanly)
                         item(key = "verification_and_readiness_card") {
                             val isAdultVerified = userProfile?.isAdult18Plus() == true
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isAdultVerified) MaterialTheme.colorScheme.outlineVariant
-                                    else ModAmber.copy(alpha = 0.55f)
-                                ),
+                            VoxChatBlockRow(
+                                dividerColor = if (isAdultVerified) vox.cardBorder else ModAmber.copy(alpha = 0.55f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_age_verification_card")
@@ -2780,10 +2763,7 @@ fun ProfileScreen(
 
                         // ACCOUNT ACTIONS CARD
                         item(key = "account_actions_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -2857,10 +2837,9 @@ fun ProfileScreen(
                             val currentTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
                             val balancePts = userProfile?.pointsBalance ?: 0L
                             val streakDays = userProfile?.loginStreakDays ?: 0
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                            VoxChatBlockRow(
+                                backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f).compositeOver(vox.cardSurface),
+                                dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("vip_points_summary_strip")
@@ -2990,10 +2969,7 @@ fun ProfileScreen(
                                         Triple(2, "Gift Perks", Icons.Rounded.CardGiftcard),
                                         Triple(3, "Activity", Icons.Rounded.History)
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("wallet_shop_sub_tabs")
@@ -3001,7 +2977,7 @@ fun ProfileScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(6.dp),
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             walletSections.chunked(2).forEach { rowItems ->
@@ -3159,10 +3135,9 @@ fun ProfileScreen(
                                             )
                                         }
                                         item(key = "gift_minute_packs_banner") {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = ModAmber.copy(alpha = 0.10f),
-                                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                                            VoxChatBlockRow(
+                                                backgroundColor = ModAmber.copy(alpha = 0.08f).compositeOver(vox.cardSurface),
+                                                dividerColor = ModAmber.copy(alpha = 0.45f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .testTag("store_gift_minute_packs_card")
@@ -3268,10 +3243,7 @@ fun ProfileScreen(
                             0 -> {
                                 // 1. Compact Quick Toggles Card (Hardware + Lock Screen)
                                 item(key = "user_ptt_volume_key_settings_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("user_ptt_hardware_settings_card")
@@ -3442,10 +3414,7 @@ fun ProfileScreen(
                                     }
                                     val vipColor = Color(0xFF7C3AED).readableOnCurrentTheme()
 
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("user_ptt_lock_screen_layout_card")
@@ -3716,10 +3685,7 @@ fun ProfileScreen(
                                     val activeLockBgPreset = LockScreenBackgroundPreset.fromId(lockScreenBgPresetId)
                                     val lockBgPreviewBitmap = rememberBase64ImageBitmap(lockScreenBgPhotoBase64)
 
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("user_ptt_lock_screen_card")
@@ -4106,10 +4072,7 @@ fun ProfileScreen(
 
                                 // 3. Collapsible Keep App Awake & Battery Card
                                 item(key = "user_keep_app_awake_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("user_keep_app_awake_card")
@@ -4264,10 +4227,7 @@ fun ProfileScreen(
 
                             1 -> {
                                 item(key = "dm_alerts_preferences_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("dm_alerts_preferences_card")
@@ -4423,10 +4383,7 @@ fun ProfileScreen(
                                 }
 
                                 item(key = "friend_priority_alerts_card") {
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    VoxChatBlockRow(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("friend_priority_alerts_card")
@@ -4543,10 +4500,7 @@ fun ProfileScreen(
                     else -> {
                         // SUB-TAB 3: STORY & PRIVATE MESSAGE PRIVACY
                         item(key = "story_privacy_settings_card") {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -5174,13 +5128,8 @@ private fun ProMembershipCard(
     val proBlue = usernameColor(StaffTier.USER, isPro = true)
     val vipAccent = MaterialTheme.colorScheme.secondary
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (hasProAccess) 1.5.dp else 1.dp,
-            color = proBlue.copy(alpha = if (hasProAccess) 0.75f else 0.45f)
-        ),
+    VoxChatBlockRow(
+        dividerColor = proBlue.copy(alpha = if (hasProAccess) 0.65f else 0.40f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("pro_membership_card")
@@ -5372,11 +5321,24 @@ private fun ProMembershipCard(
 
                     if (usageSnapshot.isUnlimitedStaff) {
                         Text(
-                            text = "Admins and Support Staff get unlimited PTT Live, Phone Voice Calls, Video Calls, Stories, Custom App Themes, and HD Video/Audio Priority.",
+                            text = "Admins and Support Staff get unlimited Voice Notes (duration & count), PTT Live, Phone Voice Calls, Video Calls, Stories, Custom App Themes, and HD Video/Audio Priority.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        val vnDurLabel = usageSnapshot.voiceNoteMaxDurationSec?.let { sec ->
+                            if (sec >= 60) "${sec / 60}m max" else "${sec}s max"
+                        } ?: "Unlimited"
+                        UsageQuotaProgressRow(
+                            label = "Voice Notes ($vnDurLabel)",
+                            valueLabel = usageSnapshot.voiceNotesMonthlyLimit?.let { limit ->
+                                "${usageSnapshot.voiceNotesMonthCount} / $limit this month"
+                            } ?: "Unlimited (${usageSnapshot.voiceNotesMonthCount} sent)",
+                            progress = usageSnapshot.voiceNotesMonthlyLimit?.let { limit ->
+                                (usageSnapshot.voiceNotesMonthCount.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+                            },
+                            accentColor = com.example.ui.theme.VoiceCyan
+                        )
                         UsageQuotaProgressRow(
                             label = "PTT Live",
                             valueLabel = usageSnapshot.pttPassLabel()?.let { rem ->
@@ -5605,7 +5567,8 @@ private fun ProMembershipCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "• PTT Live: 500 min/month\n" +
+                            text = "• Voice Notes: 15s max · 500 voice notes/month\n" +
+                                "• PTT Live: 500 min/month\n" +
                                 "• Phone Voice Calls: 30 min/day (150 min/month)\n" +
                                 "• Video Calls: 15 min/day\n" +
                                 "• Stories: 3 Stories per week · Standard Light & Dark themes",
@@ -5663,7 +5626,8 @@ private fun ProMembershipCard(
                     }
                     val proRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 50 users"
                     Text(
-                        text = "• Unlimited PTT Live (Free gets 500 min/month)\n" +
+                        text = "• Voice Notes: 1 min max · 1,500 voice notes/month\n" +
+                            "• Unlimited PTT Live (Free gets 500 min/month)\n" +
                             "• Phone Voice Calls: 600 min/month (60 min/day)\n" +
                             "• Video Calls: 120 min/month\n" +
                             "• Unlimited Stories + all Custom App Themes & Lock Screen Backgrounds\n" +
@@ -5772,7 +5736,8 @@ private fun ProMembershipCard(
                     }
                     val vipRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 75 users"
                     Text(
-                        text = "• Unlimited PTT Live & Phone Voice Calls\n" +
+                        text = "• Voice Notes: 2 min max · Unlimited voice notes\n" +
+                            "• Unlimited PTT Live & Phone Voice Calls\n" +
                             "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
                             "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + VIP Badge & 12 name colors\n" +
                             "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
@@ -5891,10 +5856,8 @@ private fun WalletShopSummaryHeaderCard(
         ?: com.example.billing.PlayBillingConnectionState.DISCONNECTED
     val billingBanner = playBillingManager?.statusBanner?.collectAsStateWithLifecycle()?.value
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+    VoxChatBlockRow(
+        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("wallet_shop_summary_header_card")
@@ -6117,10 +6080,7 @@ private fun PointsWalletSettingsCard(
             ?: formatUsdCents(points * 100L)
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("points_wallet_settings_card")
@@ -6498,10 +6458,7 @@ private fun PrivateMessageSettingsCard(
 ) {
     var pendingKickPass by remember { mutableStateOf<DmAccessPass?>(null) }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("dm_privacy_settings_card")
@@ -6818,54 +6775,60 @@ private fun ProfileCompactSegmentedBar(
     itemTestTagPrefix: String
 ) {
     val vox = VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = vox.subtleCardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
+    VoxChatBlockRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(containerTestTag)
     ) {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = vox.subtleCardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            tabs.forEach { (idx, label, icon) ->
-                val selected = selectedIndex == idx
-                Surface(
-                    onClick = { onSelect(idx) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (selected) selectedContainerColor else Color.Transparent,
-                    shadowElevation = if (selected) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .testTag("$itemTestTagPrefix$idx")
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                tabs.forEach { (idx, label, icon) ->
+                    val selected = selectedIndex == idx
+                    Surface(
+                        onClick = { onSelect(idx) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) selectedContainerColor else Color.Transparent,
+                        shadowElevation = if (selected) 2.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("$itemTestTagPrefix$idx")
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                            ),
-                            color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

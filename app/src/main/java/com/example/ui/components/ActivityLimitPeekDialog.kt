@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
@@ -385,6 +386,17 @@ fun ActivityLimitPeekDialog(
                                         }
                                     }
                                 }
+                                val vnDurSuffix = peek.voiceNoteMaxDurationSec?.let { sec ->
+                                    if (sec >= 60) "${sec / 60}m max" else "${sec}s max"
+                                } ?: "Unlimited"
+                                QuotaMeterRow(
+                                    icon = Icons.Rounded.Mic,
+                                    label = "Voice Notes ($vnDurSuffix)",
+                                    used = peek.voiceNotesMonthUsed,
+                                    limit = peek.voiceNotesMonthLimit,
+                                    unit = "notes",
+                                    accent = VoiceCyan
+                                )
                                 QuotaMeterRow(
                                     icon = Icons.Rounded.GraphicEq,
                                     label = "PTT Live (Monthly)",

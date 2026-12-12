@@ -435,7 +435,7 @@
         "text": { "type": "string" },
         "imageBase64": { "type": "string", "description": "Optional compressed JPEG snap picture." },
         "audioBase64": { "type": "string", "description": "Optional compressed M4A/AAC voice note encoded as Base64." },
-        "audioDurationSec": { "type": "integer", "description": "Duration of the attached voice note in seconds (0-60)." },
+        "audioDurationSec": { "type": "integer", "description": "Duration of the attached voice note in seconds (Free: 0-15, VOX Pro: 0-60, VIP Pro: 0-120, Staff/Admin: unlimited up to 3600)." },
         "expiresAtMillis": { "type": "integer", "description": "Optional epoch ms when a disappearing message expires (0 = permanent)." },
         "messageType": { "type": "string", "enum": ["TEXT", "SCREENSHOT", "SUPPORT_HANDOFF", "PRIORITY_CHIRP"], "description": "Optional message type for normal text/media, screenshot alert notices, admin-to-support handoffs, or Priority Break-In Chirps." },
         "reactionsByUserId": { "type": "object", "description": "Map of participant UID to emoji reaction ('❤️', '👍', '😂', '😮', '😢', '🔥')." },

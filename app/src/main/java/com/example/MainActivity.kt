@@ -3366,14 +3366,18 @@ internal fun AuthenticatedVoxStageApp(
 
     LaunchedEffect(
         userProfile?.proMember,
+        userProfile?.proTier,
         userProfile?.proExpiresAtMillis,
         userProfile?.proLifetime,
         userProfile?.companySubAccount,
         staffCapabilities.tier
     ) {
         try {
-            val maxSec = (userProfile ?: UserProfile()).pttMaxDurationSeconds(staffCapabilities.tier)
+            val profileObj = userProfile ?: UserProfile()
+            val maxSec = profileObj.pttMaxDurationSeconds(staffCapabilities.tier)
             LivePttSessionManager.setMaxDurationSeconds(maxSec)
+            val maxVoiceNoteSec = profileObj.voiceNoteMaxDurationSeconds(staffCapabilities.tier)
+            LivePttSessionManager.setMaxVoiceNoteSeconds(maxVoiceNoteSec)
         } catch (e: Exception) {
             Log.e("MainActivity", "setMaxDurationSeconds failed", e)
         }
@@ -3774,6 +3778,7 @@ internal fun AuthenticatedVoxStageApp(
         VoxStageTheme(
             darkTheme = effectiveDarkTheme,
             themeOption = activeAppTheme,
+            appLayoutOption = activeAppLayout,
             forceDarkStatusBarBackground = false
         ) {
             pttSpamAlertDialogEvent?.let { spamEvent ->
@@ -7160,12 +7165,14 @@ internal fun AuthenticatedVoxStageApp(
                         (!activePinnedVoiceNoteTid.isNullOrBlank() &&
                             currentViewedDmThreadId != activePinnedVoiceNoteTid &&
                             !pttVolVoiceNoteBannerHidden))
+                val maxVoiceNoteSec by LivePttSessionManager.maxVoiceNoteSeconds.collectAsStateWithLifecycle()
                 com.example.ui.components.VolumeDownVoiceNoteTargetPill(
                     visible = showGlobalVolVoiceNotePill,
                     peerName = pillVoiceNotePeerLabel,
                     isRecording = isRecordingVolVoiceNote,
                     isSending = isSendingVolVoiceNote,
                     elapsedSec = volVoiceNoteElapsedSec,
+                    maxDurationSec = maxVoiceNoteSec,
                     bottomPadding = if (currentViewedDmThreadId == null && currentViewedRoomId == null) 84.dp else 72.dp,
                     onOpenTargetDm = if (!activePinnedVoiceNoteTid.isNullOrBlank()) {
                         {

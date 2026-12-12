@@ -53,18 +53,15 @@ fun CrashDiagnosticsBanner(
     val report = crashReport ?: return
     var copied by remember(report.timestampMillis) { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("crash_diagnostics_banner")
+    VoxChatBlockRow(
+        backgroundColor = MaterialTheme.colorScheme.errorContainer,
+        dividerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+        modifier = modifier.testTag("crash_diagnostics_banner")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
