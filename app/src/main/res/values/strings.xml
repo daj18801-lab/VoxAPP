@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">VOX</string>
-    <string name="firestore_database_id">(default)</string>
     <string name="auth_tagline">Push-to-Talk with friends &amp; groups, voice &amp; video calling, instant messaging, stories &amp; posts, DND &amp; mute modes, themes &amp; layouts, custom lock screen interface, floating PTT buttons — live action 24/7!</string>
     <string name="auth_sign_in_google">Sign in with Google</string>
     <string name="auth_feature_voice">PTT, Floating Buttons &amp; Lock Screen</string>
