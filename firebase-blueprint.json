@@ -302,6 +302,7 @@
         "spotlightFrameColorHex": { "type": "string", "description": "Hex color (#RRGGBB) for the user's active glowing neon Spotlight Frame." },
         "referralCode": { "type": "string", "description": "Public shareable Invite-a-Friend code for referral lookup." },
         "postCount": { "type": "integer" },
+        "profileViewCount": { "type": "integer", "description": "Public total profile view count visible to all users." },
         "dmPolicy": { "type": "string", "enum": ["OPEN", "PAID", "DISABLED"] },
         "sex": { "type": "string", "enum": ["UNSPECIFIED", "MALE", "FEMALE"] },
         "age": { "type": "integer" },
@@ -464,6 +465,7 @@
         "likedByUserIds": { "type": "array" },
         "commentCount": { "type": "integer", "description": "Total number of comments on this post." },
         "shareCount": { "type": "integer", "description": "Number of times this unlocked post has been shared." },
+        "viewCount": { "type": "integer", "description": "Public total view count for this post, photo, or story visible to all users." },
         "sharedFromPostId": { "type": "string", "description": "Original unlocked post ID if this post is an in-app share/repost." },
         "sharedFromAuthorId": { "type": "string" },
         "sharedFromAuthorName": { "type": "string" },
@@ -682,6 +684,7 @@
         "likedByUserIds": { "type": "array" },
         "commentCount": { "type": "integer" },
         "shareCount": { "type": "integer" },
+        "viewCount": { "type": "integer", "description": "Public total view count for this reel visible to all users." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

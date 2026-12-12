@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -297,6 +298,13 @@ fun ProfilePostCard(
     val activeReactions = remember(post.reactionsByEmoji) { post.nonEmptyReactions() }
     val haptics = LocalHapticFeedback.current
     val isOwnPost = post.authorId == currentUserId
+    val contentViewRecorder = LocalContentViewRecorder.current
+
+    LaunchedEffect(post.id) {
+        if (post.id.isNotBlank()) {
+            contentViewRecorder?.recordPostView(post.id)
+        }
+    }
 
     val vox = VoxTheme.colors
     val cardShape = if (edgeToEdge) RectangleShape else RoundedCornerShape(22.dp)
@@ -876,6 +884,21 @@ fun ProfilePostCard(
                         }
                     }
                 }
+
+                // Public View Count Pill (visible to all users on every post & photo)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("post_views_pill_${post.id}")
+                ) {
+                    ViewCountInlineRow(
+                        viewCount = post.viewCount,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        iconSize = 15.dp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
             }
         }
         if (edgeToEdge) {
@@ -892,6 +915,7 @@ fun ProfilePostCard(
         FullScreenPhotoDialog(
             photoBase64 = post.imageBase64,
             contentDescription = "Full photo by ${post.authorName}",
+            viewCount = post.viewCount,
             onDismiss = { showFullPhoto = false },
             onReportPhoto = photoReportHandler?.let { handler ->
                 {

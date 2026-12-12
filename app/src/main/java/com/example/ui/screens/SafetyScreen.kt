@@ -636,10 +636,11 @@ fun SafetyScreen(
     val adminTabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
     val supportTabHistory = remember { mutableStateListOf<Int>() }
     fun navigateAdminTab(nextTab: Int, nextSubTab: Int = adminReportsSubTab) {
-        if (nextTab != adminConsoleTab || nextSubTab != adminReportsSubTab) {
+        val safeNextTab = if (nextTab == 5) 0 else nextTab
+        if (safeNextTab != adminConsoleTab || nextSubTab != adminReportsSubTab) {
             adminTabHistory.add(adminConsoleTab to adminReportsSubTab)
             if (adminTabHistory.size > 20) adminTabHistory.removeAt(0)
-            adminConsoleTab = nextTab
+            adminConsoleTab = safeNextTab
             adminReportsSubTab = nextSubTab
         }
     }
@@ -1113,11 +1114,10 @@ fun SafetyScreen(
 
                 item(key = "admin_console_header") {
                     AdminConsoleCommandChrome(
-                        activeTab = adminConsoleTab,
+                        activeTab = if (adminConsoleTab == 5) 0 else adminConsoleTab,
                         totalUsersCount = allUsers.size,
                         onlineUsersCount = onlineUsersCount,
                         staffCount = staffRoles.size,
-                        businessCount = businessAccounts.size,
                         reportsTabBadge = reportsTabBadge,
                         alertsTabBadge = alertsTabBadge,
                         supportTicketsBadge = openSupportTicketsCount,
@@ -1130,7 +1130,7 @@ fun SafetyScreen(
                     )
                 }
 
-                when (adminConsoleTab) {
+                when (if (adminConsoleTab == 5) 0 else adminConsoleTab) {
                     2 -> {
                         item(key = "add_support_card") {
                             Surface(

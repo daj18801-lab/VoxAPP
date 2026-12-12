@@ -109,6 +109,10 @@ class VoxStageRepository(
         FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
     )
 
+    private val recordedProfileViewCounts = ConcurrentHashMap<String, Long>()
+    private val recordedPostViewIds = ConcurrentHashMap.newKeySet<String>()
+    private val recordedReelViewIds = ConcurrentHashMap.newKeySet<String>()
+
     companion object {
         private const val TAG = "VoxStageRepository"
         const val BOOTSTRAPPED_ADMIN_EMAIL = "daj18801@gmail.com"
@@ -1125,6 +1129,7 @@ class VoxStageRepository(
             val ref = db.collection("userDirectory").document(userId)
             val existing = ref.get().await()
             val existingPostCount = (existing.get("postCount") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+            val existingProfileViewCount = (existing.get("profileViewCount") as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
             val effectivePolicy = dmPolicy ?: DmPolicy.fromRaw(existing.getString("dmPolicy"))
             val effectiveSex = sex ?: UserSex.fromRaw(existing.getString("sex"))
             val rawExistingAge = (existing.get("age") as? Number)?.toLong() ?: 0L
@@ -1257,6 +1262,7 @@ class VoxStageRepository(
                 "spotlightFrameColorHex" to effectiveSpotlightHex,
                 "referralCode" to effectiveReferralCode,
                 "postCount" to existingPostCount,
+                "profileViewCount" to existingProfileViewCount,
                 "dmPolicy" to effectivePolicy.name,
                 "storyFriendsOnly" to (storyFriendsOnly ?: (existing.getBoolean("storyFriendsOnly") == true)),
                 "sex" to effectiveSex.name,
@@ -8000,6 +8006,7 @@ class VoxStageRepository(
                 "likedByUserIds" to emptyList<String>(),
                 "commentCount" to 0L,
                 "shareCount" to 0L,
+                "viewCount" to 0L,
                 "sharedFromPostId" to "",
                 "sharedFromAuthorId" to "",
                 "sharedFromAuthorName" to "",
@@ -8119,6 +8126,7 @@ class VoxStageRepository(
                 "likedByUserIds" to emptyList<String>(),
                 "commentCount" to 0L,
                 "shareCount" to 0L,
+                "viewCount" to 0L,
                 "sharedFromPostId" to "",
                 "sharedFromAuthorId" to "",
                 "sharedFromAuthorName" to "",
@@ -8657,6 +8665,7 @@ class VoxStageRepository(
                     "likedByUserIds" to emptyList<String>(),
                     "commentCount" to 0L,
                     "shareCount" to 0L,
+                    "viewCount" to 0L,
                     "sharedFromPostId" to originalPost.id,
                     "sharedFromAuthorId" to originalPost.authorId,
                     "sharedFromAuthorName" to originalPost.authorName.take(40),
@@ -12436,6 +12445,7 @@ class VoxStageRepository(
                 "savedByUserIds" to emptyList<String>(),
                 "commentCount" to 0L,
                 "shareCount" to 0L,
+                "viewCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -12851,6 +12861,52 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPostView(postId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val cleanId = postId.trim()
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val sessionKey = "$uid:$cleanId"
+        if (!recordedPostViewIds.add(sessionKey)) return Result.success(Unit)
+        return try {
+            db.collection("profilePosts").document(cleanId).update(
+                mapOf(
+                    "viewCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            recordedPostViewIds.remove(sessionKey)
+            throw e
+        } catch (e: Exception) {
+            recordedPostViewIds.remove(sessionKey)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordReelView(reelId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val cleanId = reelId.trim()
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val sessionKey = "$uid:$cleanId"
+        if (!recordedReelViewIds.add(sessionKey)) return Result.success(Unit)
+        return try {
+            db.collection("reels").document(cleanId).update(
+                mapOf(
+                    "viewCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            recordedReelViewIds.remove(sessionKey)
+            throw e
+        } catch (e: Exception) {
+            recordedReelViewIds.remove(sessionKey)
             Result.failure(e)
         }
     }
@@ -14712,6 +14768,21 @@ class VoxStageRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("profileViews").document(viewId).set(payload).await()
+            val viewThrottleKey = "$uid:$targetUserId"
+            val lastInc = recordedProfileViewCounts[viewThrottleKey] ?: 0L
+            if (now - lastInc >= 60_000L) {
+                recordedProfileViewCounts[viewThrottleKey] = now
+                runCatching {
+                    db.collection("userDirectory").document(targetUserId).update(
+                        mapOf(
+                            "profileViewCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }.onFailure {
+                    recordedProfileViewCounts.remove(viewThrottleKey)
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

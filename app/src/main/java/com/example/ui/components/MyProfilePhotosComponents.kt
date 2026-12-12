@@ -298,6 +298,15 @@ private fun MyProfilePreviewPhotoTile(
                     )
                 }
             }
+            ViewCountOverlayPill(
+                viewCount = post.viewCount,
+                iconSize = 10.dp,
+                fontSize = 9.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp),
+                testTagValue = "my_profile_preview_photo_views_${post.id}"
+            )
         }
     }
 }
@@ -438,63 +447,68 @@ fun MyProfilePhotoGridTile(
                 }
             }
 
-            if (post.likedByUserIds.isNotEmpty() || post.commentCount > 0L) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
                         )
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                    )
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (post.likedByUserIds.isNotEmpty()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = null,
-                                    tint = LiveCoral,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "${post.likedByUserIds.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White
-                                )
-                            }
+                    ViewCountInlineRow(
+                        viewCount = post.viewCount,
+                        tint = Color.White,
+                        iconSize = 11.dp,
+                        fontSize = 10.sp,
+                        testTagValue = "my_profile_photo_views_${post.id}"
+                    )
+                    if (post.likedByUserIds.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = LiveCoral,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "${post.likedByUserIds.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White
+                            )
                         }
-                        if (post.commentCount > 0L) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "${post.commentCount}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White
-                                )
-                            }
+                    }
+                    if (post.commentCount > 0L) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "${post.commentCount}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White
+                            )
                         }
                     }
                 }
@@ -586,6 +600,12 @@ fun MyPhotoLightboxDialog(
         return
     }
     val post = photoPosts[currentIndex]
+    val contentViewRecorder = LocalContentViewRecorder.current
+    androidx.compose.runtime.LaunchedEffect(post.id) {
+        if (post.id.isNotBlank()) {
+            contentViewRecorder?.recordPostView(post.id)
+        }
+    }
     val bitmap = rememberBase64ImageBitmap(post.imageBase64)
     val isLiked = post.isLikedBy(currentUserId)
     val hasPrev = currentIndex > 0
@@ -812,6 +832,13 @@ fun MyPhotoLightboxDialog(
                         contentDescription = "Share photo",
                         onClick = { onSharePost(post) },
                         modifier = Modifier.testTag("my_photo_lightbox_share")
+                    )
+
+                    ViewCountOverlayPill(
+                        viewCount = post.viewCount,
+                        iconSize = 14.dp,
+                        fontSize = 12.sp,
+                        testTagValue = "my_photo_lightbox_views"
                     )
 
                     Spacer(modifier = Modifier.weight(1f))

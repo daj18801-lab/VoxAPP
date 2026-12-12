@@ -268,6 +268,8 @@ import com.example.ui.components.MinutePackGiftController
 import com.example.ui.components.MinutePackGiftTarget
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
+import com.example.ui.components.ContentViewRecorder
+import com.example.ui.components.LocalContentViewRecorder
 import com.example.ui.components.LocalProfileViewRecorder
 import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalStaffUserQuickActions
@@ -3706,6 +3708,17 @@ internal fun AuthenticatedVoxStageApp(
         }
     }
 
+    val contentViewRecorder = remember(mainViewModel) {
+        object : ContentViewRecorder {
+            override fun recordPostView(postId: String) {
+                mainViewModel.recordPostViewIfNeeded(postId)
+            }
+            override fun recordReelView(reelId: String) {
+                mainViewModel.recordReelViewIfNeeded(reelId)
+            }
+        }
+    }
+
     val liveDisplayNamesByUserId = remember(
         directoryEntries,
         realUserProfile,
@@ -3748,6 +3761,7 @@ internal fun AuthenticatedVoxStageApp(
         LocalMiniUserPostsController provides miniUserPostsController,
         LocalMiniUserPhotosController provides miniUserPhotosController,
         LocalProfileViewRecorder provides profileViewRecorder,
+        LocalContentViewRecorder provides contentViewRecorder,
         LocalStaffUserQuickActions provides staffUserQuickController,
         LocalGlobalChatNotice provides GlobalChatNoticeState(
             notice = globalChatNotice,

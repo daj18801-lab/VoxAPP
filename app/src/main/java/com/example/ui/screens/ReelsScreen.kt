@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -754,6 +755,14 @@ private fun ReelMediaPage(
         }
     }
 
+    // Record public view count whenever this Reel becomes the active page
+    val contentViewRecorder = com.example.ui.components.LocalContentViewRecorder.current
+    LaunchedEffect(reel.id, isCurrentPage) {
+        if (isCurrentPage && reel.id.isNotBlank()) {
+            contentViewRecorder?.recordReelView(reel.id)
+        }
+    }
+
     // Reset pause state whenever user swipes away and comes back
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage) {
@@ -943,7 +952,7 @@ private fun ReelMediaPage(
                 )
         )
 
-        // Right-side vertical interaction rail (Like, Comment, Save, Share, Sound, Staff Delete)
+        // Right-side vertical interaction rail (Views, Like, Comment, Save, Share, Sound, Staff Delete)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -951,6 +960,33 @@ private fun ReelMediaPage(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.testTag("reel_views_count_${reel.id}")
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "${com.example.data.formatCompactViewCount(reel.viewCount)} views",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = com.example.data.formatCompactViewCount(reel.viewCount),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+            }
+
             ReelActionCircleButton(
                 icon = if (likedByMe) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                 label = reel.likedByUserIds.size.toString(),

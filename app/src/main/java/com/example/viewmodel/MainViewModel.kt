@@ -5881,6 +5881,26 @@ class MainViewModel(
         }
     }
 
+    fun recordPostViewIfNeeded(postId: String) {
+        val cleanPostId = postId.trim()
+        if (cleanPostId.isBlank() || currentUserId.isBlank()) return
+        viewModelScope.launch {
+            repository.recordPostView(cleanPostId).onFailure { err ->
+                Log.w(TAG, "recordPostView failed for post=$cleanPostId", err)
+            }
+        }
+    }
+
+    fun recordReelViewIfNeeded(reelId: String) {
+        val cleanReelId = reelId.trim()
+        if (cleanReelId.isBlank() || currentUserId.isBlank()) return
+        viewModelScope.launch {
+            repository.recordReelView(cleanReelId).onFailure { err ->
+                Log.w(TAG, "recordReelView failed for reel=$cleanReelId", err)
+            }
+        }
+    }
+
     private companion object {
         const val TAG = "MainViewModel"
         const val STOP_TIMEOUT_MS = 5000L

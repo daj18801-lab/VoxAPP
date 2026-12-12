@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.DirectoryEntry
@@ -253,6 +254,7 @@ private fun DiscoveryPhotoTileCard(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
+    val contentViewRecorder = LocalContentViewRecorder.current
     val bitmap = rememberBase64ImageBitmap(post.imageBase64)
     val tier = post.authorTierEnum()
     val age = authorEntry?.effectiveAge() ?: 0
@@ -277,7 +279,12 @@ private fun DiscoveryPhotoTileCard(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
-                onClick = onClick,
+                onClick = {
+                    if (post.id.isNotBlank()) {
+                        contentViewRecorder?.recordPostView(post.id)
+                    }
+                    onClick()
+                },
                 onLongClick = onLongClickReport?.let { reportAction ->
                     {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -349,26 +356,38 @@ private fun DiscoveryPhotoTileCard(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (topReactionEmoji != null && totalReactions > 0) {
+                        ViewCountInlineRow(
+                            viewCount = post.viewCount,
+                            tint = Color.White,
+                            iconSize = 13.dp,
+                            fontSize = 11.sp,
+                            testTagValue = "discover_recent_photo_views_${post.id}"
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (topReactionEmoji != null && totalReactions > 0) {
+                                Text(
+                                    text = topReactionEmoji,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddReaction,
+                                    contentDescription = "Reactions",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                             Text(
-                                text = topReactionEmoji,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AddReaction,
-                                contentDescription = "Reactions",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                text = "$totalReactions",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
                             )
                         }
-                        Text(
-                            text = "$totalReactions",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
                     }
                 }
             }

@@ -1598,6 +1598,7 @@ data class DirectoryEntry(
     val spotlightFrameColorHex: String = SpotlightFrameColor.ELECTRIC_CYAN.primaryHex,
     val referralCode: String = "",
     val postCount: Long = 0L,
+    val profileViewCount: Long = 0L,
     val dmPolicy: String = DmPolicy.OPEN.name,
     val storyFriendsOnly: Boolean = false,
     val sex: String = UserSex.UNSPECIFIED.name,
@@ -2706,6 +2707,7 @@ data class ProfilePost(
     val reactionsByEmoji: Map<String, List<String>> = emptyMap(),
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
+    val viewCount: Long = 0L,
     val sharedFromPostId: String = "",
     val sharedFromAuthorId: String = "",
     val sharedFromAuthorName: String = "",
@@ -3444,6 +3446,7 @@ data class Reel(
     val savedByUserIds: List<String> = emptyList(),
     val commentCount: Long = 0L,
     val shareCount: Long = 0L,
+    val viewCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -3454,7 +3457,7 @@ data class Reel(
     fun isCurrentlyBoosted(nowMs: Long = System.currentTimeMillis()): Boolean =
         boostedUntilMillis > nowMs
     fun topReelScore(): Long =
-        likedByUserIds.size * 3L + commentCount * 4L + savedByUserIds.size * 3L + shareCount * 2L
+        likedByUserIds.size * 3L + commentCount * 4L + savedByUserIds.size * 3L + shareCount * 2L + (viewCount / 5L)
     fun toEditOptions(): ReelEditOptions = ReelEditOptions(
         caption = caption,
         overlayText = overlayText,
@@ -4490,6 +4493,22 @@ data class UserCurrentSessionsSnapshot(
     val totalCount: Int
         get() = pttSessions.size + voiceCallSessions.size + videoCallSessions.size
 }
+
+fun formatCompactViewCount(count: Long): String {
+    val safe = count.coerceAtLeast(0L)
+    return when {
+        safe >= 1_000_000L -> {
+            val formatted = String.format(java.util.Locale.US, "%.1f", safe / 1_000_000.0)
+            "${formatted.removeSuffix(".0")}M"
+        }
+        safe >= 1_000L -> {
+            val formatted = String.format(java.util.Locale.US, "%.1f", safe / 1_000.0)
+            "${formatted.removeSuffix(".0")}K"
+        }
+        else -> safe.toString()
+    }
+}
+
 
 
 

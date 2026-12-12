@@ -223,6 +223,13 @@ fun MiniUserPhotosDialog(
         selectedPhotoId?.let { id -> displayPhotos.indexOfFirst { it.id == id } } ?: -1
     }
     val selectedPhoto = if (selectedIndex in displayPhotos.indices) displayPhotos[selectedIndex] else null
+    val contentViewRecorder = LocalContentViewRecorder.current
+    LaunchedEffect(selectedPhoto?.id) {
+        val activeId = selectedPhoto?.id.orEmpty()
+        if (activeId.isNotBlank()) {
+            contentViewRecorder?.recordPostView(activeId)
+        }
+    }
 
     fun refreshSinglePhotoSoon(postId: String) {
         scope.launch {
@@ -569,11 +576,25 @@ fun MiniUserPhotosDialog(
                             )
                         }
 
-                        Text(
-                            text = formatPostDateTime(selectedPhoto.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatPostDateTime(selectedPhoto.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            ViewCountInlineRow(
+                                viewCount = selectedPhoto.viewCount,
+                                showLabel = true,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconSize = 14.dp,
+                                fontSize = 12.sp,
+                                testTagValue = "mini_photo_selected_views"
+                            )
+                        }
 
                         if (reactionEntries.isNotEmpty()) {
                             Row(
@@ -874,57 +895,62 @@ private fun MiniUserPhotoGridTile(
                 }
             }
 
-            if (totalEngagement > 0 || commentCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
-                            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
                         )
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (totalEngagement > 0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = null,
-                                    tint = LiveCoral,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "$totalEngagement",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
-                            }
+                    ViewCountInlineRow(
+                        viewCount = photo.viewCount,
+                        tint = Color.White,
+                        iconSize = 12.dp,
+                        fontSize = 11.sp,
+                        testTagValue = "mini_photo_tile_views_${photo.id}"
+                    )
+                    if (totalEngagement > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = LiveCoral,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "$totalEngagement",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
                         }
-                        if (commentCount > 0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "$commentCount",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
-                            }
+                    }
+                    if (commentCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "$commentCount",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
                         }
                     }
                 }

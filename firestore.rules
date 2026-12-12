@@ -693,11 +693,12 @@ service cloud.firestore {
                'companySubAccount', 'parentCompanyOwnerId', 'doNotDisturb',
                'priorityChirpOptIn', 'profileBoostedUntilMillis',
                'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'referralCode',
-               'postCount', 'dmPolicy', 'storyFriendsOnly', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
+               'postCount', 'profileViewCount', 'dmPolicy', 'storyFriendsOnly', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
                'autoIdle', 'idleSinceMillis',
                'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis'
              ]) &&
+             isOptNonNeg(d, 'profileViewCount') &&
              isNm(d.displayName) && isHdl(d.handle) &&
              isOptStr0(d, 'previousDisplayName', 40) &&
              isOptNonNeg(d, 'displayNameChangedAtMillis') &&
@@ -740,7 +741,7 @@ service cloud.firestore {
                'authorId', 'authorName', 'authorHandle', 'authorColorHex', 'authorTier',
                'text', 'imageBase64', 'likedByUserIds', 'createdAt', 'updatedAt',
                'authorPhotoBase64', 'locked', 'unlockPricePoints', 'unlockedByUserIds',
-               'boostedAtMillis', 'boostedUntilMillis', 'commentCount', 'shareCount', 'reactionsByEmoji',
+               'boostedAtMillis', 'boostedUntilMillis', 'commentCount', 'shareCount', 'viewCount', 'reactionsByEmoji',
                'sharedFromPostId', 'sharedFromAuthorId', 'sharedFromAuthorName', 'sharedFromAuthorHandle'
              ]) &&
              isValidId(d.authorId) && isNm(d.authorName) && isHdl(d.authorHandle) &&
@@ -756,6 +757,7 @@ service cloud.firestore {
              isOptNonNeg(d, 'boostedUntilMillis') &&
              isOptInt(d, 'commentCount', 100000) &&
              isOptInt(d, 'shareCount', 100000) &&
+             isOptInt(d, 'viewCount', 100000000) &&
              isOptMap(d, 'reactionsByEmoji', 8) &&
              isOptStr0(d, 'sharedFromPostId', 128) &&
              isOptStr0(d, 'sharedFromAuthorId', 128) &&
@@ -1422,6 +1424,8 @@ service cloud.firestore {
               (newData.commentCount == cc + 1 || (cc > 0 && newData.commentCount == cc - 1))) ||
              (!oldData.get('locked', false) && diffKeys.hasOnly(['shareCount', 'updatedAt']) &&
               newData.shareCount == existingInt(oldData, 'shareCount') + 1) ||
+             (diffKeys.hasOnly(['viewCount', 'updatedAt']) &&
+              newData.viewCount == existingInt(oldData, 'viewCount') + 1) ||
              (diffKeys.hasOnly(['reactionsByEmoji', 'updatedAt']) &&
               newData.reactionsByEmoji is map &&
               newData.reactionsByEmoji.size() <= 8);
@@ -2612,6 +2616,10 @@ service cloud.firestore {
                isValidDirectoryEntry(newData, adm) && (
                  (self &&
                   (nt == 'USER' || (nt == 'SUPPORT' && staff) || (nt == 'ADMIN' && adm)) &&
+                  (adm ||
+                   (resource == null
+                     ? newData.get('profileViewCount', 0) == 0
+                     : newData.get('profileViewCount', 0) == existingInt(existing(), 'profileViewCount'))) &&
                   isAllowedDirectoryClaims(newData, staff)) ||
                  (adm && (boot || !isTargetAppOwner(uid)))
                );
@@ -2646,10 +2654,20 @@ service cloud.firestore {
 
       allow read: if true;
 
-      allow create, update: if isSignedIn() && (
-                               (isOkPath(userId) && incoming().userId == userId && canSelfOrAdminWriteDirectory(userId, incoming())) ||
-                               (resource != null && request.auth.uid != userId && incoming().userId == existing().userId && canSupportOrGiftUpdateDir(incoming(), existing()))
-                             );
+      allow create: if isSignedIn() &&
+                       isOkPath(userId) &&
+                       incoming().userId == userId &&
+                       canSelfOrAdminWriteDirectory(userId, incoming());
+
+      allow update: if isSignedIn() && (
+                       (request.auth.uid != userId &&
+                        incoming().userId == existing().userId &&
+                        isTs(incoming().updatedAt) &&
+                        changedOnly(['profileViewCount', 'updatedAt']) &&
+                        incoming().profileViewCount == existingInt(existing(), 'profileViewCount') + 1) ||
+                       (isOkPath(userId) && incoming().userId == userId && canSelfOrAdminWriteDirectory(userId, incoming())) ||
+                       (request.auth.uid != userId && incoming().userId == existing().userId && canSupportOrGiftUpdateDir(incoming(), existing()))
+                     );
 
       allow delete: if isSignedIn() && (request.auth.uid == userId || canAdmMod(userId));
     }
@@ -2874,6 +2892,7 @@ service cloud.firestore {
                d.get('unlockedByUserIds', []).size() == 0 &&
                d.get('commentCount', 0) == 0 &&
                d.get('shareCount', 0) == 0 &&
+               d.get('viewCount', 0) == 0 &&
                (!('sharedFromPostId' in d) || d.sharedFromPostId == '' ||
                 (!d.get('locked', false) && isOriginalPostShareable(d.sharedFromPostId))) &&
                ((d.get('boostedAtMillis', 0) == 0 && d.get('boostedUntilMillis', 0) == 0) ||
@@ -3128,27 +3147,28 @@ service cloud.firestore {
         let wantsBoost = isCreate
           ? (n.get('boostedUntilMillis', 0) != 0)
           : (isAuthor && dk.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']));
-        let wantsEdit = isCreate || (isAuthor && n.size() <= 32 && !dk.hasAny([
+        let wantsEdit = isCreate || (isAuthor && n.size() <= 34 && !dk.hasAny([
           'authorId', 'createdAt', 'mediaType', 'chunkCount', 'boostedAtMillis', 'boostedUntilMillis',
-          'likedByUserIds', 'savedByUserIds', 'commentCount', 'shareCount'
+          'likedByUserIds', 'savedByUserIds', 'commentCount', 'shareCount', 'viewCount'
         ]));
         return isTs(n.updatedAt) &&
                (!wantsEdit || isValidReelEdit(n)) &&
                (!wantsBoost || (isValidBoostWindow(n) && callerPaidPointsWithStaff(5, isStaff()))) && (
                  isCreate
-                   ? (isOkPath(reelId) && n.size() <= 32 && isAuthor &&
+                   ? (isOkPath(reelId) && n.size() <= 34 && isAuthor &&
                       isStr(n.authorName, 1, 64) && isStr(n.authorHandle, 1, 40) &&
                       n.mediaType in ['VIDEO', 'PHOTO'] &&
                       n.chunkCount is int && n.chunkCount >= 1 && n.chunkCount <= 16 &&
                       n.likedByUserIds is list && n.likedByUserIds.size() == 0 &&
                       n.get('savedByUserIds', []).size() == 0 &&
-                      n.commentCount == 0 && n.shareCount == 0 && isTs(n.createdAt))
+                      n.commentCount == 0 && n.shareCount == 0 && n.get('viewCount', 0) == 0 && isTs(n.createdAt))
                    : (n.authorId == o.authorId && n.createdAt == o.createdAt && (
                         wantsEdit || wantsBoost ||
                         ((dk.hasOnly(['likedByUserIds', 'updatedAt']) || dk.hasOnly(['savedByUserIds', 'updatedAt'])) &&
                          isSelfListToggle(n, o, 'likedByUserIds' in dk ? 'likedByUserIds' : 'savedByUserIds')) ||
                         (dk.hasOnly(['commentCount', 'updatedAt']) && (n.commentCount == cc + 1 || (cc > 0 && n.commentCount == cc - 1))) ||
-                        (dk.hasOnly(['shareCount', 'updatedAt']) && n.shareCount == existingInt(o, 'shareCount') + 1)
+                        (dk.hasOnly(['shareCount', 'updatedAt']) && n.shareCount == existingInt(o, 'shareCount') + 1) ||
+                        (dk.hasOnly(['viewCount', 'updatedAt']) && n.viewCount == existingInt(o, 'viewCount') + 1)
                       ))
                );
       }

@@ -984,10 +984,12 @@ fun FullScreenStoryViewerDialog(
         if (isVideo) (videoDurationSec * 1000L).coerceIn(5000L, 16000L) else 6000L
     }
 
-    // Mark story viewed immediately when opened
+    // Mark story viewed immediately when opened (local + public Firestore view count)
+    val contentViewRecorder = LocalContentViewRecorder.current
     LaunchedEffect(currentStory.id) {
         if (currentStory.id.isNotBlank()) {
             StoryViewTracker.markViewed(context, currentStory.id)
+            contentViewRecorder?.recordPostView(currentStory.id)
         }
     }
 
@@ -1523,12 +1525,19 @@ fun FullScreenStoryViewerDialog(
                 val storyLikeCount = currentStory.likedByUserIds.size
                 val storyCommentCount = currentStory.commentCount.toInt().coerceAtLeast(0)
 
-                // Like + Comment + Owner Edit/Delete Action Bar
+                // Views + Like + Comment + Owner Edit/Delete Action Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    ViewCountOverlayPill(
+                        viewCount = currentStory.viewCount,
+                        showLabel = false,
+                        iconSize = 15.dp,
+                        fontSize = 12.sp,
+                        testTagValue = "story_viewer_views_pill"
+                    )
                     if (onLikeStory != null) {
                         Surface(
                             onClick = { onLikeStory(currentStory) },

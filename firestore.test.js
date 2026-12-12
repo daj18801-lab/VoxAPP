@@ -10316,6 +10316,246 @@ test("Group DM member removal: Admin/Staff (non-Admin targets only) & inviter ca
   );
 });
 
+test("Public view counts: userDirectory.profileViewCount, profilePosts.viewCount (posts/photos/stories), and reels.viewCount", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolUid = "carol_viewer_999";
+  const carolDb = testEnv.authenticatedContext(carolUid).firestore();
+  const ts = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID));
+    await db.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID));
+    await db.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      avatarColorHex: "#6C63FF",
+      staffTier: "USER",
+      profileViewCount: 0,
+      updatedAt: ts,
+    });
+    await db.collection("profilePosts").doc("post_views_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#6C63FF",
+      authorTier: "USER",
+      text: "Hello community!",
+      imageBase64: "",
+      likedByUserIds: [],
+      commentCount: 0,
+      shareCount: 0,
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("profilePosts").doc("story_views_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#6C63FF",
+      authorTier: "USER",
+      text: "[VOX_STORY]|#1D4ED8|My 24h story!",
+      imageBase64: "",
+      likedByUserIds: [],
+      commentCount: 0,
+      shareCount: 0,
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("reels").doc("reel_views_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#6C63FF",
+      authorPhotoBase64: "",
+      authorTier: "USER",
+      caption: "First reel",
+      mediaType: "VIDEO",
+      thumbnailBase64: "dGVzdA==",
+      durationSec: 12,
+      chunkCount: 1,
+      mimeType: "video/mp4",
+      likedByUserIds: [],
+      savedByUserIds: [],
+      commentCount: 0,
+      shareCount: 0,
+      viewCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // 1. Profile views: Bob can increment Alice's profileViewCount by +1, Carol can read it
+  await assertSucceeds(
+    bobDb.collection("userDirectory").doc(ALICE_UID).update({
+      profileViewCount: 1,
+      updatedAt: pastDate(4000),
+    })
+  );
+  const dirSnap = await assertSucceeds(
+    carolDb.collection("userDirectory").doc(ALICE_UID).get()
+  );
+  if (dirSnap.data().profileViewCount !== 1) {
+    throw new Error("Expected public profileViewCount == 1");
+  }
+
+  // Bob CANNOT jump profileViewCount by +2 or tamper with displayName
+  await assertFails(
+    bobDb.collection("userDirectory").doc(ALICE_UID).update({
+      profileViewCount: 3,
+      updatedAt: pastDate(3900),
+    })
+  );
+  await assertFails(
+    bobDb.collection("userDirectory").doc(ALICE_UID).update({
+      profileViewCount: 2,
+      displayName: "Hacked",
+      updatedAt: pastDate(3900),
+    })
+  );
+
+  // Alice CANNOT inflate her own profileViewCount, but CAN sync while preserving it
+  await assertFails(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      handle: "alice_vox",
+      avatarColorHex: "#6C63FF",
+      staffTier: "USER",
+      profileViewCount: 99,
+      updatedAt: pastDate(3800),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("userDirectory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Updated",
+      handle: "alice_vox",
+      avatarColorHex: "#6C63FF",
+      staffTier: "USER",
+      profileViewCount: 1,
+      updatedAt: pastDate(3700),
+    })
+  );
+
+  // 2. ProfilePosts (posts, photos, stories) viewCount
+  // Cannot create with non-zero viewCount
+  await assertFails(
+    aliceDb.collection("profilePosts").doc("post_forged_views").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#6C63FF",
+      authorTier: "USER",
+      text: "Forged views",
+      imageBase64: "",
+      likedByUserIds: [],
+      commentCount: 0,
+      shareCount: 0,
+      viewCount: 50,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  // Bob can increment post & story viewCount by +1; Carol can read
+  await assertSucceeds(
+    bobDb.collection("profilePosts").doc("post_views_1").update({
+      viewCount: 1,
+      updatedAt: pastDate(3600),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("profilePosts").doc("story_views_1").update({
+      viewCount: 1,
+      updatedAt: pastDate(3550),
+    })
+  );
+  const postSnap = await assertSucceeds(
+    carolDb.collection("profilePosts").doc("post_views_1").get()
+  );
+  if (postSnap.data().viewCount !== 1) {
+    throw new Error("Expected public post viewCount == 1");
+  }
+  // Cannot jump +2, decrement, or modify text while incrementing viewCount
+  await assertFails(
+    bobDb.collection("profilePosts").doc("post_views_1").update({
+      viewCount: 3,
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("profilePosts").doc("post_views_1").update({
+      viewCount: 0,
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("profilePosts").doc("post_views_1").update({
+      text: "Edited",
+      viewCount: 100,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // 3. Reels viewCount
+  // Cannot create reel with non-zero viewCount
+  await assertFails(
+    aliceDb.collection("reels").doc("reel_forged_views").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_vox",
+      authorColorHex: "#6C63FF",
+      authorPhotoBase64: "",
+      authorTier: "USER",
+      caption: "Forged",
+      mediaType: "VIDEO",
+      thumbnailBase64: "dGVzdA==",
+      durationSec: 10,
+      chunkCount: 1,
+      mimeType: "video/mp4",
+      likedByUserIds: [],
+      savedByUserIds: [],
+      commentCount: 0,
+      shareCount: 0,
+      viewCount: 10,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  // Bob can increment reel viewCount by +1; Carol can read it
+  await assertSucceeds(
+    bobDb.collection("reels").doc("reel_views_1").update({
+      viewCount: 1,
+      updatedAt: pastDate(3400),
+    })
+  );
+  const reelSnap = await assertSucceeds(
+    carolDb.collection("reels").doc("reel_views_1").get()
+  );
+  if (reelSnap.data().viewCount !== 1) {
+    throw new Error("Expected public reel viewCount == 1");
+  }
+  // Cannot jump +2 or tamper with viewCount during edit
+  await assertFails(
+    bobDb.collection("reels").doc("reel_views_1").update({
+      viewCount: 3,
+      updatedAt: pastDate(3300),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("reels").doc("reel_views_1").update({
+      caption: "Edited caption",
+      viewCount: 500,
+      updatedAt: pastDate(3300),
+    })
+  );
+});
+
+
 
 
 

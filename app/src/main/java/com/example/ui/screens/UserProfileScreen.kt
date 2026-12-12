@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,10 +97,13 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.formatCompactViewCount
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Shield
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.LocalContentViewRecorder
 import com.example.ui.components.LocalStaffUserQuickActions
+import com.example.ui.components.ViewCountOverlayPill
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.EditProfilePostDialog
@@ -671,6 +675,44 @@ fun UserProfileScreen(
                                                     )
                                                     Text(
                                                         text = "Following",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 46.dp)
+                                                    .testTag("user_profile_views_count")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Visibility,
+                                                            contentDescription = "Profile views",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = if (isDisguisedAdminForViewer) "0" else formatCompactViewCount(user.profileViewCount),
+                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "Views",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -1486,10 +1528,14 @@ fun UserProfileScreen(
     }
 
     fullScreenPhotoBase64?.let { photo ->
+        val livePhotoPost = fullScreenPhotoPost?.let { target ->
+            posts.firstOrNull { it.id == target.id } ?: target
+        }
         FullScreenPhotoDialog(
             photoBase64 = photo,
             contentDescription = "Photo by ${entry?.displayName ?: "user"}",
-            onReportPhoto = fullScreenPhotoPost?.takeIf {
+            viewCount = livePhotoPost?.viewCount,
+            onReportPhoto = livePhotoPost?.takeIf {
                 it.authorId != viewModel.currentUserId && onReportContent != null
             }?.let { photoPost ->
                 {
@@ -1810,6 +1856,7 @@ private fun UserProfilePhotoGridTile(
 ) {
     val sharpBitmap = rememberBase64ImageBitmap(post.imageBase64)
     val haptic = LocalHapticFeedback.current
+    val contentViewRecorder = LocalContentViewRecorder.current
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1822,7 +1869,12 @@ private fun UserProfilePhotoGridTile(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
-                onClick = onClick,
+                onClick = {
+                    if (post.id.isNotBlank()) {
+                        contentViewRecorder?.recordPostView(post.id)
+                    }
+                    onClick()
+                },
                 onLongClick = if (onLongClickReport != null) {
                     {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1869,6 +1921,13 @@ private fun UserProfilePhotoGridTile(
                         }
                     }
                 }
+                ViewCountOverlayPill(
+                    viewCount = post.viewCount,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    testTagValue = "user_profile_photo_views_${post.id}"
+                )
             }
         }
     }

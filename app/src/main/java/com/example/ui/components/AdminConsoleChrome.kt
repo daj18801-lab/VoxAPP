@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CurrencyExchange
@@ -90,7 +89,7 @@ enum class AdminConsoleDomain(
     PEOPLE(
         label = "People",
         icon = Icons.Rounded.Groups,
-        tabIds = listOf(0, 2, 5), // Users, Staff, Business
+        tabIds = listOf(0, 2), // Users, Staff
         testTag = "admin_domain_people"
     ),
     SAFETY(
@@ -175,7 +174,6 @@ fun AdminConsoleCommandChrome(
     totalUsersCount: Int,
     onlineUsersCount: Int,
     staffCount: Int,
-    businessCount: Int,
     reportsTabBadge: Int,
     alertsTabBadge: Int,
     supportTicketsBadge: Int = 0,
@@ -205,7 +203,6 @@ fun AdminConsoleCommandChrome(
         activeDomain,
         totalUsersCount,
         staffCount,
-        businessCount,
         reportsTabBadge,
         todayUniqueLimitUsers,
         alertsTabBadge,
@@ -214,8 +211,7 @@ fun AdminConsoleCommandChrome(
         when (activeDomain) {
             AdminConsoleDomain.PEOPLE -> listOf(
                 AdminSubTabMeta(0, "Users ($totalUsersCount)", Icons.Rounded.ManageAccounts, 0, "admin_tab_users"),
-                AdminSubTabMeta(2, "Staff ($staffCount)", Icons.Rounded.SupportAgent, 0, "admin_tab_support"),
-                AdminSubTabMeta(5, "Business ($businessCount)", Icons.Rounded.Business, 0, "admin_tab_business")
+                AdminSubTabMeta(2, "Staff ($staffCount)", Icons.Rounded.SupportAgent, 0, "admin_tab_support")
             )
             AdminConsoleDomain.SAFETY -> listOf(
                 AdminSubTabMeta(1, "Reports", Icons.Rounded.Flag, reportsTabBadge, "admin_tab_reports"),

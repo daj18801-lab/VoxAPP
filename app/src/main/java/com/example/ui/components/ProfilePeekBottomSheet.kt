@@ -589,11 +589,19 @@ fun ProfilePeekBottomSheet(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!isDisguisedAdminForViewer && directoryEntry != null && (directoryEntry.postCount > 0L || directoryEntry.totalTimeSpentSec >= 60L)) {
-                        Row(
+                    if (!isDisguisedAdminForViewer && directoryEntry != null) {
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            ViewCountInlineRow(
+                                viewCount = directoryEntry.profileViewCount,
+                                showLabel = true,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconSize = 13.dp,
+                                fontSize = 11.sp,
+                                testTagValue = "profile_peek_profile_views"
+                            )
                             if (directoryEntry.postCount > 0L) {
                                 Text(
                                     text = "${directoryEntry.postCount} post${if (directoryEntry.postCount == 1L) "" else "s"}",
@@ -816,6 +824,13 @@ fun ProfilePeekBottomSheet(
                                             color = secondaryCardTextColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                        ViewCountInlineRow(
+                                            viewCount = latestPost.viewCount,
+                                            tint = secondaryCardTextColor,
+                                            iconSize = 13.dp,
+                                            fontSize = 11.sp,
+                                            testTagValue = "profile_peek_recent_post_views"
                                         )
                                         if (totalEngagementReactions > 0) {
                                             Row(

@@ -557,6 +557,14 @@ private fun DiscoverTopReelCard(
                         )
                     }
 
+                    ViewCountInlineRow(
+                        viewCount = reel.viewCount,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        iconSize = 15.dp,
+                        fontSize = 11.sp,
+                        testTagValue = "discover_top_reel_views_${reel.id}"
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),

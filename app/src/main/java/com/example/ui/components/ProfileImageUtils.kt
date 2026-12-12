@@ -349,7 +349,8 @@ fun FullScreenPhotoDialog(
     photoBase64: String,
     contentDescription: String,
     onDismiss: () -> Unit,
-    onReportPhoto: (() -> Unit)? = null
+    onReportPhoto: (() -> Unit)? = null,
+    viewCount: Long? = null
 ) {
     val bitmap = rememberBase64ImageBitmap(photoBase64) ?: return
     val haptics = LocalHapticFeedback.current
@@ -435,6 +436,18 @@ fun FullScreenPhotoDialog(
                     }
                     .testTag("fullscreen_photo_image")
             )
+
+            if (viewCount != null) {
+                ViewCountOverlayPill(
+                    viewCount = viewCount,
+                    showLabel = true,
+                    iconSize = 15.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 30.dp, start = 16.dp),
+                    testTagValue = "fullscreen_photo_views_badge"
+                )
+            }
 
             Row(
                 modifier = Modifier
