@@ -58,6 +58,7 @@ import com.example.data.UserProfile
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import java.util.Locale
 
 enum class AdminMembershipFilter(val label: String) {
@@ -107,17 +108,19 @@ fun AdminMonthlyRevenueSectionCard(
     val totalPaidCount = voxProCount + vipProCount
     val contentVisible = !collapsible || expanded
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SafetyEmerald.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.onlineBadge.border),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag(cardTestTag)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 8.dp else 0.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (contentVisible) 9.dp else 0.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -125,8 +128,8 @@ fun AdminMonthlyRevenueSectionCard(
                     .then(
                         if (collapsible) {
                             Modifier
-                                .heightIn(min = 32.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .heightIn(min = 34.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onToggleExpanded)
                                 .testTag("admin_revenue_section_header")
                         } else {
@@ -138,13 +141,14 @@ fun AdminMonthlyRevenueSectionCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SafetyEmerald.copy(alpha = 0.16f),
-                        modifier = Modifier.size(28.dp)
+                        shape = RoundedCornerShape(999.dp),
+                        color = vox.onlineBadge.container,
+                        border = BorderStroke(1.dp, vox.onlineBadge.border),
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.Center,
@@ -153,8 +157,8 @@ fun AdminMonthlyRevenueSectionCard(
                             Icon(
                                 imageVector = Icons.Rounded.AttachMoney,
                                 contentDescription = "Total monthly revenue",
-                                tint = SafetyEmerald,
-                                modifier = Modifier.size(16.dp)
+                                tint = vox.onlineBadge.content,
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -162,7 +166,7 @@ fun AdminMonthlyRevenueSectionCard(
                         Text(
                             text = "Monthly Revenue",
                             style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 12.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
                             color = MaterialTheme.colorScheme.onSurface
@@ -186,17 +190,18 @@ fun AdminMonthlyRevenueSectionCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = SafetyEmerald,
+                        color = vox.onlineBadge.container,
+                        border = BorderStroke(1.dp, vox.onlineBadge.border),
                         modifier = Modifier.testTag("admin_total_monthly_revenue_value")
                     ) {
                         Text(
                             text = "${formatMonthlyRevenueUsd(totalMonthlyCents)}/mo",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = Color(0xFF00261A),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            color = vox.onlineBadge.content,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                     if (collapsible) {
@@ -272,16 +277,17 @@ private fun MembershipRevenueTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) accentColor.copy(alpha = 0.14f) else vox.subtleCardSurface,
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
+            color = if (selected) accentColor else vox.cardBorder
         ),
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -498,10 +504,12 @@ fun AdminMinutePacksBillingCard(
 
     val isExpanded = !collapsible || expanded
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_billing_minute_packs_card")

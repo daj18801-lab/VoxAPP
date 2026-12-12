@@ -91,6 +91,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.flow.Flow
 import java.util.Calendar
 
@@ -107,15 +108,16 @@ fun TopBarSafetyShieldButton(
     iconSize: Dp = 21.dp,
     touchWidth: Dp = 48.dp
 ) {
+    val vox = VoxTheme.colors
     val containerColor = if (onDarkBackground) {
         Color.Black.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.primaryContainer
+        vox.iconCircleContainer
     }
     val iconTint = if (onDarkBackground) {
         Color.White
     } else {
-        MaterialTheme.colorScheme.primary
+        vox.iconCircleContent
     }
 
     val shieldButton: @Composable () -> Unit = {

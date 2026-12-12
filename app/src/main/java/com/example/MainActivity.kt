@@ -305,6 +305,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoxStageTheme
+import com.example.ui.theme.VoxTheme
 import com.example.viewmodel.DirectChatViewModel
 import com.example.viewmodel.DmVideoJoinMode
 import com.example.viewmodel.MainViewModel
@@ -3824,9 +3825,11 @@ internal fun AuthenticatedVoxStageApp(
                     containerColor = MaterialTheme.colorScheme.background,
                     topBar = {
                         if (useTopTabs) {
+                            val voxNav = VoxTheme.colors
                             Surface(
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                                tonalElevation = 4.dp,
+                                color = voxNav.navBarSurface.copy(alpha = 0.96f),
+                                tonalElevation = 2.dp,
+                                shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .statusBarsPadding()
@@ -3835,7 +3838,7 @@ internal fun AuthenticatedVoxStageApp(
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    color = voxNav.navBarBorder
                                 )
                             ) {
                                 Row(
@@ -3876,6 +3879,7 @@ internal fun AuthenticatedVoxStageApp(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                                             ) {
+                                                val itemTint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
                                                 if (badgeCount > 0) {
                                                     BadgedBox(
                                                         badge = {
@@ -3890,7 +3894,7 @@ internal fun AuthenticatedVoxStageApp(
                                                         Icon(
                                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                             contentDescription = dest.label,
-                                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            tint = itemTint,
                                                             modifier = Modifier.size(18.dp)
                                                         )
                                                     }
@@ -3898,7 +3902,7 @@ internal fun AuthenticatedVoxStageApp(
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                         contentDescription = dest.label,
-                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        tint = itemTint,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
@@ -3909,7 +3913,7 @@ internal fun AuthenticatedVoxStageApp(
                                                         fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                         letterSpacing = (-0.1).sp
                                                     ),
-                                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = itemTint,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     overflow = TextOverflow.Ellipsis
@@ -3923,6 +3927,7 @@ internal fun AuthenticatedVoxStageApp(
                     },
                     bottomBar = {
                         if (useBottomNav) {
+                            val voxNav = VoxTheme.colors
                             when (activeAppLayout) {
                                 AppLayoutOption.FLOATING_PILL -> {
                                     Box(
@@ -3935,13 +3940,10 @@ internal fun AuthenticatedVoxStageApp(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            tonalElevation = 6.dp,
+                                            color = voxNav.navBarSurface,
+                                            tonalElevation = 2.dp,
                                             shadowElevation = 10.dp,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                            ),
+                                            border = BorderStroke(1.dp, voxNav.navBarBorder),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
@@ -3964,9 +3966,10 @@ internal fun AuthenticatedVoxStageApp(
                                                     }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
+                                                    val itemTint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
                                                     Surface(
                                                         shape = RoundedCornerShape(999.dp),
-                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else Color.Transparent,
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -3993,7 +3996,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                     Icon(
                                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                         contentDescription = dest.label,
-                                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        tint = itemTint,
                                                                         modifier = Modifier.size(20.dp)
                                                                     )
                                                                 }
@@ -4001,7 +4004,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                 Icon(
                                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                     contentDescription = dest.label,
-                                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    tint = itemTint,
                                                                     modifier = Modifier.size(20.dp)
                                                                 )
                                                             }
@@ -4012,7 +4015,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                                     letterSpacing = (-0.1).sp
                                                                 ),
-                                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                color = itemTint,
                                                                 maxLines = 1,
                                                                 softWrap = false,
                                                                 overflow = TextOverflow.Ellipsis
@@ -4027,8 +4030,8 @@ internal fun AuthenticatedVoxStageApp(
 
                                 AppLayoutOption.COMPACT_ZEN -> {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surface,
-                                        tonalElevation = 2.dp,
+                                        color = voxNav.navBarSurface,
+                                        tonalElevation = 1.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("compact_zen_nav_bar")
@@ -4039,14 +4042,14 @@ internal fun AuthenticatedVoxStageApp(
                                                 .navigationBarsPadding()
                                         ) {
                                             androidx.compose.material3.HorizontalDivider(
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                                thickness = 0.6.dp
+                                                color = voxNav.navBarBorder,
+                                                thickness = 0.8.dp
                                             )
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 54.dp)
-                                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                                    .heightIn(min = 56.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -4063,13 +4066,14 @@ internal fun AuthenticatedVoxStageApp(
                                                     }
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
+                                                    val itemTint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
                                                     Box(
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                             .clip(RoundedCornerShape(14.dp))
                                                             .background(
-                                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                                                                 else Color.Transparent
                                                             )
                                                             .clickable { navigateToTopTab(dest.route) }
@@ -4078,7 +4082,7 @@ internal fun AuthenticatedVoxStageApp(
                                                     ) {
                                                         Column(
                                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp)
                                                         ) {
                                                             if (badgeCount > 0) {
                                                                 BadgedBox(
@@ -4094,7 +4098,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                     Icon(
                                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                         contentDescription = dest.label,
-                                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        tint = itemTint,
                                                                         modifier = Modifier.size(22.dp)
                                                                     )
                                                                 }
@@ -4102,19 +4106,19 @@ internal fun AuthenticatedVoxStageApp(
                                                                 Icon(
                                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                                     contentDescription = dest.label,
-                                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    tint = itemTint,
                                                                     modifier = Modifier.size(22.dp)
                                                                 )
                                                             }
-                                                            if (selected) {
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .width(16.dp)
-                                                                        .height(3.dp)
-                                                                        .clip(CircleShape)
-                                                                        .background(MaterialTheme.colorScheme.primary)
-                                                                )
-                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(5.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(
+                                                                        if (selected) voxNav.navIndicatorDot
+                                                                        else Color.Transparent
+                                                                    )
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -4134,15 +4138,15 @@ internal fun AuthenticatedVoxStageApp(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                            tonalElevation = 8.dp,
+                                            color = voxNav.navBarSurface.copy(alpha = 0.92f),
+                                            tonalElevation = 4.dp,
                                             shadowElevation = 14.dp,
                                             border = BorderStroke(
                                                 width = 1.dp,
                                                 brush = Brush.verticalGradient(
                                                     colors = listOf(
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
-                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                                        voxNav.navBarBorder
                                                     )
                                                 )
                                             ),
@@ -4170,22 +4174,25 @@ internal fun AuthenticatedVoxStageApp(
                                                     val selected = isNavDestSelected(dest)
                                                     val badgeCount = navBadgeCountFor(dest)
                                                     val selectedWeight = if (activeNavDestinations.size >= 5) 1.85f else 1.65f
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                    Box(
                                                         modifier = Modifier
                                                             .weight(if (selected) selectedWeight else 0.78f)
                                                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                                             .clip(RoundedCornerShape(999.dp))
+                                                            .then(
+                                                                if (selected) Modifier.background(voxNav.activePillBrush)
+                                                                else Modifier
+                                                            )
                                                             .clickable { navigateToTopTab(dest.route) }
-                                                            .testTag(dest.testTag)
+                                                            .testTag(dest.testTag),
+                                                        contentAlignment = Alignment.Center
                                                     ) {
                                                         Row(
                                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                                                             verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            val iconTint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            val iconTint = if (selected) voxNav.activePillContent else voxNav.navUnselectedContent
                                                             if (badgeCount > 0) {
                                                                 BadgedBox(
                                                                     badge = {
@@ -4220,7 +4227,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                         fontWeight = FontWeight.Bold,
                                                                         letterSpacing = (-0.1).sp
                                                                     ),
-                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                    color = voxNav.activePillContent,
                                                                     maxLines = 1,
                                                                     softWrap = false,
                                                                     overflow = TextOverflow.Ellipsis
@@ -4236,8 +4243,8 @@ internal fun AuthenticatedVoxStageApp(
 
                                 AppLayoutOption.EXECUTIVE_BAR -> {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        tonalElevation = 4.dp,
+                                        color = voxNav.navBarSurface,
+                                        tonalElevation = 2.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("executive_bar_nav_bar")
@@ -4248,7 +4255,7 @@ internal fun AuthenticatedVoxStageApp(
                                                 .navigationBarsPadding()
                                         ) {
                                             androidx.compose.material3.HorizontalDivider(
-                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                                color = voxNav.navBarBorder,
                                                 thickness = 0.8.dp
                                             )
                                             Row(
@@ -4289,7 +4296,7 @@ internal fun AuthenticatedVoxStageApp(
                                                                 .fillMaxWidth(0.55f)
                                                                 .height(2.5.dp)
                                                                 .background(
-                                                                    if (selected) MaterialTheme.colorScheme.primary
+                                                                    if (selected) voxNav.navIndicatorDot
                                                                     else Color.Transparent
                                                                 )
                                                         )
@@ -4298,7 +4305,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             horizontalAlignment = Alignment.CenterHorizontally,
                                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                                         ) {
-                                                            val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            val tint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
                                                             if (badgeCount > 0) {
                                                                 BadgedBox(
                                                                     badge = {
@@ -4346,41 +4353,55 @@ internal fun AuthenticatedVoxStageApp(
                                 }
 
                                 else -> {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        androidx.compose.material3.HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                                            thickness = 0.8.dp
-                                        )
-                                        NavigationBar(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            tonalElevation = 4.dp
+                                    Surface(
+                                        color = voxNav.navBarSurface,
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .navigationBarsPadding()
                                         ) {
-                                            activeNavDestinations.forEachIndexed { index, dest ->
-                                                if (showCreateReelNavButton && index == createReelInsertIndex) {
-                                                    Box(
+                                            androidx.compose.material3.HorizontalDivider(
+                                                color = voxNav.navBarBorder,
+                                                thickness = 0.9.dp
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 66.dp)
+                                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                activeNavDestinations.forEachIndexed { index, dest ->
+                                                    if (showCreateReelNavButton && index == createReelInsertIndex) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 52.dp),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CenterCreateReelNavButton(
+                                                                onClick = { showCreateReelChooser = true }
+                                                            )
+                                                        }
+                                                    }
+                                                    val selected = isNavDestSelected(dest)
+                                                    val badgeCount = navBadgeCountFor(dest)
+                                                    val itemTint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
+                                                    Column(
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .heightIn(min = 56.dp),
-                                                        contentAlignment = Alignment.Center
+                                                            .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .clickable { navigateToTopTab(dest.route) }
+                                                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                            .testTag(dest.testTag),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                                                     ) {
-                                                        CenterCreateReelNavButton(
-                                                            onClick = { showCreateReelChooser = true }
-                                                        )
-                                                    }
-                                                }
-                                                val selected = isNavDestSelected(dest)
-                                                val badgeCount = navBadgeCountFor(dest)
-                                                NavigationBarItem(
-                                                    selected = selected,
-                                                    onClick = { navigateToTopTab(dest.route) },
-                                                    colors = NavigationBarItemDefaults.colors(
-                                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                                    ),
-                                                    icon = {
                                                         if (badgeCount > 0) {
                                                             BadgedBox(
                                                                 badge = {
@@ -4394,31 +4415,42 @@ internal fun AuthenticatedVoxStageApp(
                                                             ) {
                                                                 Icon(
                                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                                    contentDescription = dest.label
+                                                                    contentDescription = dest.label,
+                                                                    tint = itemTint,
+                                                                    modifier = Modifier.size(22.dp)
                                                                 )
                                                             }
                                                         } else {
                                                             Icon(
                                                                 imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                                contentDescription = dest.label
+                                                                contentDescription = dest.label,
+                                                                tint = itemTint,
+                                                                modifier = Modifier.size(22.dp)
                                                             )
                                                         }
-                                                    },
-                                                    label = {
                                                         Text(
                                                             text = dest.label,
                                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
+                                                                fontSize = 10.5.sp,
                                                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                                                 letterSpacing = (-0.1).sp
                                                             ),
+                                                            color = itemTint,
                                                             maxLines = 1,
                                                             softWrap = false,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
-                                                    },
-                                                    modifier = Modifier.testTag(dest.testTag)
-                                                )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (selected) voxNav.navIndicatorDot
+                                                                    else Color.Transparent
+                                                                )
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -8615,35 +8647,36 @@ private fun CenterCreateReelNavButton(
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val pillWidth = if (compact) 40.dp else 46.dp
-    val pillHeight = if (compact) 34.dp else 38.dp
+    val vox = VoxTheme.colors
+    val buttonSize = if (compact) 40.dp else 46.dp
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Create Reel" }
             .testTag("nav_create_reel_plus"),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(pillWidth)
-                .height(pillHeight)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(SnapBlue, LiveCoral)
-                    )
-                ),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            shadowElevation = if (compact) 4.dp else 7.dp,
+            modifier = Modifier.size(buttonSize)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = "Create Reel",
-                tint = Color.White,
-                modifier = Modifier.size(if (compact) 22.dp else 25.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(vox.signatureBrush, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Create Reel",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (compact) 22.dp else 26.dp)
+                )
+            }
         }
     }
 }
@@ -8658,24 +8691,25 @@ private fun CompactPhoneSideRail(
     onCreateReel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     val createInsertIndex = destinations.size / 2
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(vox.navBarSurface)
     ) {
         if (!dividerOnEnd) {
             VerticalDivider(
                 thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                color = vox.navBarBorder
             )
         }
         Column(
             modifier = Modifier
-                .width(56.dp)
+                .width(58.dp)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 10.dp, horizontal = 3.dp),
+                .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)
         ) {
@@ -8688,14 +8722,14 @@ private fun CompactPhoneSideRail(
                 }
                 val selected = isSelected(dest)
                 val badgeCount = badgeCountFor(dest)
-                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val tint = if (selected) vox.navSelectedContent else vox.navUnselectedContent
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
+                            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                             else Color.Transparent
                         )
                         .clickable { onSelect(dest) }
@@ -8752,7 +8786,7 @@ private fun CompactPhoneSideRail(
         if (dividerOnEnd) {
             VerticalDivider(
                 thickness = 0.8.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                color = vox.navBarBorder
             )
         }
     }

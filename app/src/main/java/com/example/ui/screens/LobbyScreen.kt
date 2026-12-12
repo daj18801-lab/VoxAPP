@@ -114,6 +114,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -273,17 +274,18 @@ fun LobbyScreen(
                     }
 
                     // Compact Featured Live Stage Hero Banner
+                    val vox = VoxTheme.colors
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(20.dp),
+                        color = vox.cardSurface,
+                        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp)
+                                .height(68.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.img_lounge_hero_1795298732457),
@@ -297,9 +299,9 @@ fun LobbyScreen(
                                     .background(
                                         Brush.horizontalGradient(
                                             colors = listOf(
-                                                Color(0xE6061224),
-                                                Color(0xBF091B35),
-                                                Color(0x70091B35)
+                                                vox.activePillStart.copy(alpha = 0.90f),
+                                                vox.activePillEnd.copy(alpha = 0.78f),
+                                                vox.signatureGradientStart.copy(alpha = 0.45f)
                                             )
                                         )
                                     )
@@ -367,37 +369,44 @@ fun LobbyScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Button(
-                                    onClick = { showCreateSheet = true },
+                                Surface(
+                                    onClick = { if (canCreateRooms) showCreateSheet = true },
                                     enabled = canCreateRooms,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = LiveCoral,
-                                        contentColor = Color.White
-                                    ),
-                                    contentPadding = PaddingValues(
-                                        horizontal = if (isNarrowPane) 7.dp else 9.dp,
-                                        vertical = 4.dp
-                                    ),
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Transparent,
+                                    shadowElevation = 2.dp,
                                     modifier = Modifier
-                                        .height(30.dp)
+                                        .height(34.dp)
                                         .testTag("go_live_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Create live room",
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = if (isNarrowPane) "Create" else stringResource(R.string.action_create_room),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .background(vox.signatureBrush)
+                                            .padding(
+                                                horizontal = if (isNarrowPane) 10.dp else 13.dp,
+                                                vertical = 6.dp
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Create live room",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = if (isNarrowPane) "Create" else stringResource(R.string.action_create_room),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }

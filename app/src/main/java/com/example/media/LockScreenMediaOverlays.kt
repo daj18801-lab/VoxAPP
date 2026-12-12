@@ -92,6 +92,7 @@ internal fun LockScreenInlineMediaRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalLockScreenPalette.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -106,13 +107,13 @@ internal fun LockScreenInlineMediaRow(
                 enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 color = if (isPlayingVoice) {
-                    SafetyEmerald.copy(alpha = 0.22f)
+                    SafetyEmerald.copy(alpha = if (palette.isDarkCanvas) 0.22f else 0.14f)
                 } else {
-                    Color.White.copy(alpha = 0.12f)
+                    palette.cardSurface
                 },
                 border = BorderStroke(
                     width = if (isPlayingVoice) 1.5.dp else 1.dp,
-                    color = if (isPlayingVoice) SafetyEmerald.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.24f)
+                    color = if (isPlayingVoice) SafetyEmerald.copy(alpha = 0.78f) else palette.cardBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -160,14 +161,14 @@ internal fun LockScreenInlineMediaRow(
                                 Icon(
                                     imageVector = Icons.Rounded.GraphicEq,
                                     contentDescription = null,
-                                    tint = if (isPlayingVoice) SafetyEmerald else VoiceCyan,
+                                    tint = if (isPlayingVoice) SafetyEmerald else activeAccent,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = if (isPlayingVoice) "Playing voice note" else "Voice note · Tap to listen",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    color = palette.primaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -176,13 +177,13 @@ internal fun LockScreenInlineMediaRow(
                                 text = durationLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isPlayingVoice) SafetyEmerald else Color.White.copy(alpha = 0.85f)
+                                color = if (isPlayingVoice) SafetyEmerald else palette.secondaryText
                             )
                         }
                         LinearProgressIndicator(
                             progress = { if (isPlayingVoice) voicePlaybackProgress.coerceIn(0f, 1f) else 0f },
-                            color = if (isPlayingVoice) SafetyEmerald else accentBlue,
-                            trackColor = Color.White.copy(alpha = 0.22f),
+                            color = if (isPlayingVoice) SafetyEmerald else activeAccent,
+                            trackColor = palette.cardBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(4.dp)
@@ -199,8 +200,8 @@ internal fun LockScreenInlineMediaRow(
                 onClick = { onOpenPhoto(item) },
                 enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
-                color = Color.White.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.cardBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
@@ -217,7 +218,7 @@ internal fun LockScreenInlineMediaRow(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.45f)),
+                            .background(palette.subtleSurface),
                         contentAlignment = Alignment.Center
                     ) {
                         if (thumbBitmap != null) {
@@ -231,7 +232,7 @@ internal fun LockScreenInlineMediaRow(
                             Icon(
                                 imageVector = Icons.Rounded.PhotoCamera,
                                 contentDescription = "Photo",
-                                tint = Color.White.copy(alpha = 0.85f),
+                                tint = palette.secondaryText,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -244,14 +245,14 @@ internal fun LockScreenInlineMediaRow(
                             text = "Photo attachment",
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Tap to view full screen",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = palette.secondaryText,
                             maxLines = 1
                         )
                     }

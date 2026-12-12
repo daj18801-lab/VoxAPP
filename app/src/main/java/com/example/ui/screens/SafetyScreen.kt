@@ -89,6 +89,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -228,6 +229,7 @@ import com.example.ui.components.isBusinessGoldForStaff
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
@@ -1720,6 +1722,7 @@ fun SafetyScreen(
                         }
 
                         item(key = "user_search") {
+                            val vox = VoxTheme.colors
                             OutlinedTextField(
                                 value = userSearch,
                                 onValueChange = { userSearch = it.take(40) },
@@ -1728,11 +1731,17 @@ fun SafetyScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Search,
                                         contentDescription = "Search users",
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = vox.searchFieldSurface,
+                                    unfocusedContainerColor = vox.searchFieldSurface,
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = vox.searchFieldBorder
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("admin_user_search_input")
@@ -1747,10 +1756,12 @@ fun SafetyScreen(
                         }
 
                         item(key = "admin_users_scrollable_container") {
+                            val vox = VoxTheme.colors
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(20.dp),
+                                color = vox.cardSurface,
+                                border = BorderStroke(1.dp, vox.cardBorder),
+                                shadowElevation = if (vox.isDark) 0.dp else 2.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -6697,16 +6708,17 @@ private fun AdminUserDirectoryCard(
     )
     val appearingStatus = profile.appearanceStatusEnum()
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        color = vox.subtleCardSurface,
         border = BorderStroke(
-            width = if (isBusinessAccount) 1.dp else 0.75.dp,
-            color = if (isBusinessAccount) bizGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            width = 1.dp,
+            color = if (isBusinessAccount) bizGold.copy(alpha = 0.55f) else vox.cardBorder
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = {
                     if (!isSelf) {
@@ -7520,15 +7532,17 @@ private fun SafetyReportCard(
         canRequestBusinessAdminApproval
     var toolsExpanded by remember(report.id) { mutableStateOf(false) }
 
+    val vox = VoxTheme.colors
     Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = vox.cardSurface),
+        border = BorderStroke(1.dp, vox.cardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (vox.isDark) 0.dp else 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -7537,12 +7551,13 @@ private fun SafetyReportCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = statusColor.copy(alpha = 0.16f)
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = status.label.uppercase(),
@@ -7551,13 +7566,14 @@ private fun SafetyReportCard(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = statusColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                     if (isBusinessDmReport || isGroupDmReport) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = ModAmber.copy(alpha = 0.14f)
+                            shape = RoundedCornerShape(999.dp),
+                            color = vox.streakBadge.container,
+                            border = BorderStroke(1.dp, vox.streakBadge.border)
                         ) {
                             Text(
                                 text = if (isBusinessDmReport) "Biz DM" else "Group DM",
@@ -7806,10 +7822,10 @@ private fun SafetyReportCard(
                     if (hasModTools) {
                         OutlinedButton(
                             onClick = { toolsExpanded = !toolsExpanded },
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .height(34.dp)
+                                .height(36.dp)
                                 .testTag("report_toggle_tools_${report.id}")
                         ) {
                             Icon(
@@ -7828,11 +7844,11 @@ private fun SafetyReportCard(
                         OutlinedButton(
                             onClick = onDismiss,
                             enabled = !isResolving,
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
+                                .height(36.dp)
                                 .testTag("dismiss_report_${report.id}")
                         ) {
                             Text("Dismiss", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
@@ -7840,22 +7856,22 @@ private fun SafetyReportCard(
                         Button(
                             onClick = onResolve,
                             enabled = !isResolving,
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SafetyEmerald,
-                                contentColor = Color(0xFF00261A)
+                                containerColor = vox.onlineBadge.content,
+                                contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
+                                .height(36.dp)
                                 .testTag("resolve_report_${report.id}")
                         ) {
                             if (isResolving) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color(0xFF00261A)
+                                    color = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text("Resolving…", style = MaterialTheme.typography.labelSmall)

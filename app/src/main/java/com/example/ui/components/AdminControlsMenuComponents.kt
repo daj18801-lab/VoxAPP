@@ -76,6 +76,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.contrastingForeground
 
 /**
@@ -116,10 +117,11 @@ fun AdminControlCategoryBar(
     onSelectTab: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shape = RoundedCornerShape(999.dp),
+        color = vox.subtleCardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -128,34 +130,33 @@ fun AdminControlCategoryBar(
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            val onSelectedAccent = accentColor.contrastingForeground()
             tabs.forEach { tab ->
                 val selected = tab.id == selectedTabId
-                val bgColor by animateColorAsState(
-                    targetValue = if (selected) accentColor else Color.Transparent,
-                    label = "admin_tab_bg_${tab.id}"
-                )
                 val contentColor by animateColorAsState(
                     targetValue = when {
-                        selected -> onSelectedAccent
-                        tab.badgeCount > 0 -> LiveCoral
+                        selected -> vox.activePillContent
+                        tab.badgeCount > 0 -> vox.dangerBadge.content
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     label = "admin_tab_fg_${tab.id}"
                 )
-                Surface(
-                    onClick = { onSelectTab(tab.id) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = bgColor,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 38.dp)
-                        .testTag(tab.testTag)
+                        .clip(RoundedCornerShape(999.dp))
+                        .then(
+                            if (selected) Modifier.background(vox.activePillBrush)
+                            else Modifier
+                        )
+                        .clickable { onSelectTab(tab.id) }
+                        .testTag(tab.testTag),
+                    contentAlignment = Alignment.Center
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 3.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
@@ -172,7 +173,7 @@ fun AdminControlCategoryBar(
                             if (tab.badgeCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) onSelectedAccent.copy(alpha = 0.22f) else LiveCoral
+                                    color = if (selected) vox.activePillContent.copy(alpha = 0.22f) else LiveCoral
                                 ) {
                                     Text(
                                         text = if (tab.badgeCount > 99) "99+" else "${tab.badgeCount}",
@@ -180,7 +181,7 @@ fun AdminControlCategoryBar(
                                             fontSize = 8.5.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         ),
-                                        color = if (selected) onSelectedAccent else Color.White,
+                                        color = Color.White,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
                                     )
                                 }
@@ -190,7 +191,7 @@ fun AdminControlCategoryBar(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                             ),
                             color = contentColor,
                             maxLines = 1,
@@ -212,39 +213,40 @@ fun AdminControlActionRow(
     item: AdminControlActionItem,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     val containerColor = when {
-        !item.enabled -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
-        item.isDestructive -> LiveCoral.copy(alpha = 0.07f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        !item.enabled -> vox.subtleCardSurface.copy(alpha = 0.55f)
+        item.isDestructive -> vox.dangerBadge.container
+        else -> vox.subtleCardSurface
     }
     val borderColor = when {
-        !item.enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        item.isDestructive -> LiveCoral.copy(alpha = 0.32f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        !item.enabled -> vox.cardBorder.copy(alpha = 0.5f)
+        item.isDestructive -> vox.dangerBadge.border
+        else -> vox.cardBorder
     }
 
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = item.enabled, onClick = item.onClick)
             .testTag(item.testTag)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = item.tint.copy(alpha = if (item.enabled) 0.14f else 0.08f),
-                modifier = Modifier.size(28.dp)
+                shape = CircleShape,
+                color = item.tint.copy(alpha = if (item.enabled) 0.16f else 0.08f),
+                modifier = Modifier.size(32.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -330,9 +332,9 @@ fun AdminUserStatusPillsRow(
     ) {
         pills.forEach { (label, color) ->
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(999.dp),
                 color = color.copy(alpha = 0.13f),
-                border = BorderStroke(0.8.dp, color.copy(alpha = 0.40f))
+                border = BorderStroke(0.9.dp, color.copy(alpha = 0.40f))
             ) {
                 Text(
                     text = label,
@@ -341,7 +343,7 @@ fun AdminUserStatusPillsRow(
                         fontWeight = FontWeight.Bold
                     ),
                     color = color,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                 )
             }
         }
@@ -683,23 +685,24 @@ fun AdminUserStaffControlsSheetDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
+        val vox = VoxTheme.colors
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 14.dp,
-            border = BorderStroke(1.dp, adminAccent.copy(alpha = 0.28f)),
+            shape = RoundedCornerShape(24.dp),
+            color = vox.cardSurface,
+            tonalElevation = 4.dp,
+            shadowElevation = if (vox.isDark) 8.dp else 14.dp,
+            border = BorderStroke(1.dp, vox.cardBorder),
             modifier = Modifier
-                .fillMaxWidth(0.89f)
-                .widthIn(max = 372.dp)
+                .fillMaxWidth(0.91f)
+                .widthIn(max = 384.dp)
                 .padding(vertical = 8.dp)
                 .testTag("admin_user_staff_controls_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 // Executive User Header
                 Row(

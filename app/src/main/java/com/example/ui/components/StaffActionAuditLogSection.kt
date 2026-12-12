@@ -59,6 +59,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -156,16 +157,18 @@ fun StaffActionAuditLogSection(
         }
     }
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("staff_action_audit_log_section")
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -239,7 +242,7 @@ fun StaffActionAuditLogSection(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("staff_audit_log_search_input")
@@ -255,6 +258,7 @@ fun StaffActionAuditLogSection(
                     FilterChip(
                         selected = selected,
                         onClick = { selectedFilter = filter },
+                        shape = RoundedCornerShape(999.dp),
                         label = {
                             Text(
                                 text = filter.label,
@@ -263,8 +267,9 @@ fun StaffActionAuditLogSection(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = VoiceCyan,
-                            selectedLabelColor = Color.White
+                            selectedContainerColor = vox.activePillStart,
+                            selectedLabelColor = vox.activePillContent,
+                            containerColor = vox.subtleCardSurface
                         ),
                         modifier = Modifier.testTag("staff_audit_filter_${filter.name.lowercase()}")
                     )
@@ -384,10 +389,11 @@ private fun StaffActionLogCard(log: StaffActionLog) {
         else SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(ms))
     }
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(13.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(16.dp),
+        color = vox.subtleCardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("staff_audit_card_${log.id}")

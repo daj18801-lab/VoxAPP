@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.StaffTier
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
+import com.example.ui.theme.VoxTheme
 
 /**
  * 1. Command Console — Clean studio header, 4-button horizontal utility strip,
@@ -65,9 +66,11 @@ internal fun CommandConsoleLockScreenStage(
     actions: LockScreenStageActions,
     recentDmSection: @Composable () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val panelBg = Color(0xFF0A1222).copy(alpha = 0.80f)
-    val panelBorder = Color.White.copy(alpha = 0.14f)
+    val panelBg = palette.cardSurface
+    val panelBorder = palette.cardBorder
 
     Column(
         modifier = Modifier
@@ -174,7 +177,7 @@ internal fun CommandConsoleLockScreenStage(
                     Text(
                         text = state.livePttTranscript.ifBlank { state.lastPttTranscriptFeedback.orEmpty() },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFBAE6FD),
+                        color = palette.accent,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth()
@@ -187,16 +190,15 @@ internal fun CommandConsoleLockScreenStage(
                     state = state,
                     actions = actions,
                     shape = RoundedCornerShape(18.dp),
-                    backgroundBrush = Brush.horizontalGradient(
-                        colors = listOf(
-                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.84f),
-                            state.ringColor.copy(alpha = if (isActiveAction) 0.92f else 0.68f)
-                        )
-                    ),
+                    backgroundBrush = if (isActiveAction) {
+                        Brush.horizontalGradient(listOf(state.liveColor, vox.signatureGradientEnd))
+                    } else {
+                        vox.signatureBrush
+                    },
                     borderBrush = Brush.horizontalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isActiveAction) 0.88f else 0.44f),
-                            state.ringColor.copy(alpha = 0.85f)
+                            Color.White.copy(alpha = if (isActiveAction) 0.90f else 0.55f),
+                            vox.signatureGradientEnd.copy(alpha = 0.85f)
                         )
                     ),
                     borderWidth = if (isActiveAction) 2.dp else 1.25.dp,
@@ -292,6 +294,7 @@ internal fun MinimalDriveLockScreenStage(
     actions: LockScreenStageActions,
     recentDmSection: @Composable () -> Unit
 ) {
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
 
     Column(
@@ -317,20 +320,15 @@ internal fun MinimalDriveLockScreenStage(
             state = state,
             actions = actions,
             shape = RoundedCornerShape(28.dp),
-            backgroundBrush = Brush.verticalGradient(
-                colors = if (isActiveAction) {
-                    listOf(state.liveColor.copy(alpha = 0.94f), state.activeCoreColor.copy(alpha = 0.96f))
-                } else {
-                    listOf(
-                        state.activeCoreColor.copy(alpha = 0.36f),
-                        Color(0xFF0A1324).copy(alpha = 0.90f)
-                    )
-                }
-            ),
+            backgroundBrush = if (isActiveAction) {
+                Brush.verticalGradient(listOf(state.liveColor, vox.signatureGradientEnd))
+            } else {
+                vox.signatureBrush
+            },
             borderBrush = Brush.verticalGradient(
                 colors = listOf(
-                    if (isActiveAction) Color.White else state.ringColor.copy(alpha = 0.78f),
-                    state.ringColor.copy(alpha = 0.30f)
+                    if (isActiveAction) Color.White else Color.White.copy(alpha = 0.72f),
+                    vox.signatureGradientEnd.copy(alpha = 0.65f)
                 )
             ),
             borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
@@ -447,9 +445,11 @@ internal fun BroadcastProLockScreenStage(
     actions: LockScreenStageActions,
     recentDmSection: @Composable () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val studioBg = Color(0xFF0A1222).copy(alpha = 0.82f)
-    val studioBorder = Color.White.copy(alpha = 0.14f)
+    val studioBg = palette.cardSurface
+    val studioBorder = palette.cardBorder
 
     Column(
         modifier = Modifier
@@ -516,7 +516,7 @@ internal fun BroadcastProLockScreenStage(
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.8.sp
                                     ),
-                                    color = Color.White.copy(alpha = 0.62f),
+                                    color = palette.mutedText,
                                     maxLines = 1
                                 )
                             }
@@ -537,7 +537,7 @@ internal fun BroadcastProLockScreenStage(
                                             tier = proHeaderTier,
                                             userId = proHeaderUid,
                                             isSpecialThread = proHeaderSpecial,
-                                            defaultColor = Color.White
+                                            defaultColor = palette.primaryText
                                         ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -552,7 +552,7 @@ internal fun BroadcastProLockScreenStage(
                                 Text(
                                     text = state.statusText,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = if (isShortDeck) 10.sp else 11.sp),
-                                    color = if (isActiveAction) state.liveColor else Color(0xFF93C5FD),
+                                    color = if (isActiveAction) state.liveColor else palette.accent,
                                     maxLines = if (isShortDeck) 1 else 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -612,17 +612,15 @@ internal fun BroadcastProLockScreenStage(
                     state = state,
                     actions = actions,
                     shape = RoundedCornerShape(22.dp),
-                    backgroundBrush = Brush.verticalGradient(
-                        colors = listOf(
-                            state.activeCoreColor.copy(alpha = if (isActiveAction) 0.96f else 0.78f),
-                            state.ringColor.copy(alpha = if (isActiveAction) 0.90f else 0.48f),
-                            Color(0xFF0A1628).copy(alpha = 0.92f)
-                        )
-                    ),
+                    backgroundBrush = if (isActiveAction) {
+                        Brush.verticalGradient(listOf(state.liveColor, vox.signatureGradientEnd))
+                    } else {
+                        vox.signatureBrush
+                    },
                     borderBrush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isActiveAction) 0.90f else 0.48f),
-                            state.ringColor.copy(alpha = 0.70f)
+                            Color.White.copy(alpha = if (isActiveAction) 0.90f else 0.58f),
+                            vox.signatureGradientEnd.copy(alpha = 0.72f)
                         )
                     ),
                     borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
@@ -700,6 +698,7 @@ internal fun BroadcastProLockScreenStage(
 
 @Composable
 private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
+    val palette = LocalLockScreenPalette.current
     val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
     val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
     val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
@@ -722,7 +721,7 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                         tier = activeHeaderTier,
                         userId = activeHeaderUid,
                         isSpecialThread = activeHeaderSpecial,
-                        defaultColor = Color.White
+                        defaultColor = palette.primaryText
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -741,7 +740,7 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                     state.statusText
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.76f),
+                color = palette.secondaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -762,12 +761,14 @@ private fun ConsoleQuickTile(
     compactHeight: Boolean = false,
     enabled: Boolean = true
 ) {
+    val palette = LocalLockScreenPalette.current
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        color = if (active) accent.copy(alpha = 0.22f) else cardBg,
+        color = if (active) accent.copy(alpha = if (palette.isDarkCanvas) 0.22f else 0.14f) else cardBg,
         border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.72f) else cardBorder),
+        shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
         modifier = modifier
             .heightIn(min = if (compactHeight) 44.dp else 48.dp)
             .alpha(if (enabled) 1f else 0.35f)
@@ -782,7 +783,7 @@ private fun ConsoleQuickTile(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) accent else Color.White.copy(alpha = 0.85f),
+                tint = if (active) accent else palette.secondaryText,
                 modifier = Modifier.size(if (compactHeight) 14.dp else 16.dp)
             )
             Text(
@@ -791,7 +792,7 @@ private fun ConsoleQuickTile(
                     fontSize = if (compactHeight) 9.5.sp else 10.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = Color.White,
+                color = palette.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

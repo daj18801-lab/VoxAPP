@@ -106,16 +106,128 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.data.StaffTier
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Immutable
+internal data class LockScreenPalette(
+    val isDarkCanvas: Boolean,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val mutedText: Color,
+    val cardSurface: Color,
+    val cardElevatedSurface: Color,
+    val cardBorder: Color,
+    val glassCardSurface: Color,
+    val glassCardBorder: Color,
+    val subtleSurface: Color,
+    val subtleBorder: Color,
+    val pillSurface: Color,
+    val pillBorder: Color,
+    val sheetScrim: Color,
+    val sheetSurface: Color,
+    val sheetBorder: Color,
+    val divider: Color,
+    val accent: Color,
+    val accentSoftBg: Color,
+    val accentBorder: Color,
+    val cardShadowElevation: Dp
+)
+
+internal val LocalLockScreenPalette = staticCompositionLocalOf {
+    LockScreenPalette(
+        isDarkCanvas = true,
+        primaryText = Color.White,
+        secondaryText = Color.White.copy(alpha = 0.72f),
+        mutedText = Color.White.copy(alpha = 0.56f),
+        cardSurface = Color(0xFF0E1426).copy(alpha = 0.84f),
+        cardElevatedSurface = Color(0xFF151E35).copy(alpha = 0.90f),
+        cardBorder = Color.White.copy(alpha = 0.16f),
+        glassCardSurface = Color(0xFF0E1426).copy(alpha = 0.64f),
+        glassCardBorder = Color.White.copy(alpha = 0.26f),
+        subtleSurface = Color.White.copy(alpha = 0.08f),
+        subtleBorder = Color.White.copy(alpha = 0.14f),
+        pillSurface = Color(0xFF0E1426).copy(alpha = 0.72f),
+        pillBorder = Color.White.copy(alpha = 0.16f),
+        sheetScrim = Color.Black.copy(alpha = 0.62f),
+        sheetSurface = Color(0xFF0E1426).copy(alpha = 0.97f),
+        sheetBorder = Color.White.copy(alpha = 0.16f),
+        divider = Color.White.copy(alpha = 0.10f),
+        accent = Color(0xFF9B4DFF),
+        accentSoftBg = Color(0xFF6D4AFF).copy(alpha = 0.24f),
+        accentBorder = Color(0xFF9B4DFF).copy(alpha = 0.72f),
+        cardShadowElevation = 0.dp
+    )
+}
+
+@Composable
+internal fun rememberLockScreenPalette(isDarkCanvas: Boolean): LockScreenPalette {
+    val scheme = MaterialTheme.colorScheme
+    val vox = VoxTheme.colors
+    return remember(isDarkCanvas, scheme, vox) {
+        if (!isDarkCanvas) {
+            LockScreenPalette(
+                isDarkCanvas = false,
+                primaryText = scheme.onSurface,
+                secondaryText = scheme.onSurfaceVariant,
+                mutedText = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+                cardSurface = vox.cardSurface,
+                cardElevatedSurface = vox.cardSurface,
+                cardBorder = vox.cardBorder,
+                glassCardSurface = vox.cardSurface.copy(alpha = 0.92f),
+                glassCardBorder = vox.cardBorder,
+                subtleSurface = vox.subtleCardSurface,
+                subtleBorder = vox.cardBorder,
+                pillSurface = vox.cardSurface,
+                pillBorder = vox.cardBorder,
+                sheetScrim = Color(0xFF141628).copy(alpha = 0.36f),
+                sheetSurface = vox.cardSurface,
+                sheetBorder = vox.cardBorder,
+                divider = vox.cardBorder.copy(alpha = 0.85f),
+                accent = vox.signatureGradientStart,
+                accentSoftBg = vox.signatureGradientStart.copy(alpha = 0.12f),
+                accentBorder = vox.signatureGradientStart.copy(alpha = 0.45f),
+                cardShadowElevation = 6.dp
+            )
+        } else {
+            LockScreenPalette(
+                isDarkCanvas = true,
+                primaryText = Color.White,
+                secondaryText = Color.White.copy(alpha = 0.72f),
+                mutedText = Color.White.copy(alpha = 0.56f),
+                cardSurface = Color(0xFF0E1426).copy(alpha = 0.82f),
+                cardElevatedSurface = Color(0xFF151E35).copy(alpha = 0.90f),
+                cardBorder = Color.White.copy(alpha = 0.16f),
+                glassCardSurface = Color(0xFF0E1426).copy(alpha = 0.62f),
+                glassCardBorder = Color.White.copy(alpha = 0.24f),
+                subtleSurface = Color.White.copy(alpha = 0.08f),
+                subtleBorder = Color.White.copy(alpha = 0.14f),
+                pillSurface = Color(0xFF0E1426).copy(alpha = 0.72f),
+                pillBorder = Color.White.copy(alpha = 0.16f),
+                sheetScrim = Color.Black.copy(alpha = 0.62f),
+                sheetSurface = Color(0xFF0E1426).copy(alpha = 0.97f),
+                sheetBorder = Color.White.copy(alpha = 0.16f),
+                divider = Color.White.copy(alpha = 0.10f),
+                accent = vox.signatureGradientMid,
+                accentSoftBg = vox.signatureGradientStart.copy(alpha = 0.24f),
+                accentBorder = vox.signatureGradientMid.copy(alpha = 0.72f),
+                cardShadowElevation = 0.dp
+            )
+        }
+    }
+}
 
 internal data class LockScreenStageUiState(
     val effectiveLayout: LockScreenLayoutOption,
@@ -231,13 +343,15 @@ internal fun LockScreenProHeaderBar(
     val dateText = remember(nowMillis / 60_000L) {
         SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(nowMillis))
     }
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val statusDotColor = when {
-        state.isControlsLocked -> Color(0xFFFBBF24)
-        state.isDndEffectivelyOn -> Color(0xFFFB7185)
+        state.isControlsLocked -> Color(0xFFF59E0B)
+        state.isDndEffectivelyOn -> vox.dangerBadge.content
         isActiveAction -> state.liveColor
-        state.hasLivePttConnection -> Color(0xFF34D399)
-        else -> state.ringColor
+        state.hasLivePttConnection -> SafetyEmerald
+        else -> SafetyEmerald
     }
     val statusWord = when {
         state.isControlsLocked -> "Locked"
@@ -249,8 +363,8 @@ internal fun LockScreenProHeaderBar(
         else -> "Ready"
     }
 
-    val surfaceBg = if (glassStyle) Color.White.copy(alpha = 0.11f) else Color(0xFF0A1222).copy(alpha = 0.62f)
-    val surfaceBorder = if (glassStyle) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f)
+    val surfaceBg = if (glassStyle) palette.glassCardSurface else palette.pillSurface
+    val surfaceBorder = if (glassStyle) palette.glassCardBorder else palette.pillBorder
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -269,19 +383,19 @@ internal fun LockScreenProHeaderBar(
                 Text(
                     text = clockText,
                     style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 23.sp,
-                        lineHeight = 25.sp,
-                        letterSpacing = (-0.5).sp
+                        fontSize = 25.sp,
+                        lineHeight = 27.sp,
+                        letterSpacing = (-0.6).sp
                     ),
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = palette.primaryText,
                     maxLines = 1
                 )
                 Text(
                     text = dateText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = palette.secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -290,32 +404,33 @@ internal fun LockScreenProHeaderBar(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = surfaceBg,
-                border = BorderStroke(1.dp, surfaceBorder)
+                border = BorderStroke(1.dp, surfaceBorder),
+                shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(statusDotColor)
                     )
                     Text(
                         text = "VOX",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        letterSpacing = 0.9.sp,
+                        color = palette.primaryText,
+                        letterSpacing = 0.8.sp,
                         maxLines = 1
                     )
                     Text(
-                        text = "· $statusWord",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        text = "• $statusWord",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = palette.secondaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -325,27 +440,27 @@ internal fun LockScreenProHeaderBar(
 
         // Right: Clear, spacious Privacy/Lock pill + Close button (both >= 48dp touch targets)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val privacyBg by animateColorAsState(
                 targetValue = when {
-                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.28f)
-                    !state.showRecentDm -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
+                    state.isControlsLocked -> if (palette.isDarkCanvas) Color(0xFFF59E0B).copy(alpha = 0.28f) else vox.streakBadge.container
+                    !state.showRecentDm -> if (palette.isDarkCanvas) palette.accent.copy(alpha = 0.26f) else vox.proBadge.container
                     else -> surfaceBg
                 },
                 animationSpec = tween(220),
                 label = "privacy_bg"
             )
             val privacyBorder = when {
-                state.isControlsLocked -> Color(0xFFFBBF24).copy(alpha = 0.85f)
-                !state.showRecentDm -> Color(0xFF38BDF8).copy(alpha = 0.72f)
+                state.isControlsLocked -> if (palette.isDarkCanvas) Color(0xFFFBBF24).copy(alpha = 0.85f) else vox.streakBadge.border
+                !state.showRecentDm -> if (palette.isDarkCanvas) palette.accentBorder else vox.proBadge.border
                 else -> surfaceBorder
             }
             val privacyTint = when {
-                state.isControlsLocked -> Color(0xFFFDE68A)
-                !state.showRecentDm -> Color(0xFFBAE6FD)
-                else -> Color.White.copy(alpha = 0.90f)
+                state.isControlsLocked -> if (palette.isDarkCanvas) Color(0xFFFDE68A) else vox.streakBadge.content
+                !state.showRecentDm -> if (palette.isDarkCanvas) Color.White else vox.proBadge.content
+                else -> palette.primaryText
             }
             val privacyLabel = when {
                 state.isControlsLocked -> "Unlock"
@@ -358,12 +473,13 @@ internal fun LockScreenProHeaderBar(
                 shape = RoundedCornerShape(999.dp),
                 color = privacyBg,
                 border = BorderStroke(1.dp, privacyBorder),
+                shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("lock_screen_toggle_recent_dm")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 13.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -385,7 +501,7 @@ internal fun LockScreenProHeaderBar(
                         text = privacyLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = privacyTint,
                         maxLines = 1
                     )
                 }
@@ -397,6 +513,7 @@ internal fun LockScreenProHeaderBar(
                 shape = CircleShape,
                 color = surfaceBg,
                 border = BorderStroke(1.dp, surfaceBorder),
+                shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
                 modifier = Modifier
                     .size(48.dp)
                     .alpha(if (state.isControlsLocked) 0.35f else 1f)
@@ -406,7 +523,7 @@ internal fun LockScreenProHeaderBar(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close lock screen",
-                        tint = Color.White,
+                        tint = palette.primaryText,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -428,8 +545,10 @@ internal fun LockScreenAudioRouteBar(
     showBluetoothMicHint: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val barBg = if (glassStyle) Color.White.copy(alpha = 0.10f) else Color(0xFF0A1222).copy(alpha = 0.74f)
-    val barBorder = if (glassStyle) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f)
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
+    val barBg = if (glassStyle) palette.glassCardSurface else palette.cardSurface
+    val barBorder = if (glassStyle) palette.glassCardBorder else palette.cardBorder
     val enabled = !state.isControlsLocked
 
     Column(
@@ -439,9 +558,10 @@ internal fun LockScreenAudioRouteBar(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(999.dp),
             color = barBg,
             border = BorderStroke(1.dp, barBorder),
+            shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("lock_screen_audio_route_bar")
@@ -458,7 +578,7 @@ internal fun LockScreenAudioRouteBar(
                     icon = Icons.AutoMirrored.Filled.VolumeUp,
                     selected = state.audioOutputRoute == AudioOutputRoute.SPEAKER,
                     available = true,
-                    accentColor = Color(0xFF38BDF8),
+                    accentColor = vox.signatureGradientStart,
                     showMicBadge = false,
                     enabled = enabled,
                     contentDescription = "Switch audio to Loudspeaker",
@@ -472,7 +592,7 @@ internal fun LockScreenAudioRouteBar(
                     icon = Icons.Filled.PhoneInTalk,
                     selected = state.audioOutputRoute == AudioOutputRoute.EARPIECE,
                     available = true,
-                    accentColor = Color(0xFF10B981),
+                    accentColor = SafetyEmerald,
                     showMicBadge = false,
                     enabled = enabled,
                     contentDescription = "Switch audio to Phone Speaker",
@@ -486,7 +606,7 @@ internal fun LockScreenAudioRouteBar(
                     icon = Icons.Filled.BluetoothAudio,
                     selected = state.audioOutputRoute == AudioOutputRoute.BLUETOOTH,
                     available = state.isBluetoothAvailable,
-                    accentColor = Color(0xFF3B82F6),
+                    accentColor = vox.primaryButtonStart,
                     showMicBadge = state.audioOutputRoute == AudioOutputRoute.BLUETOOTH,
                     enabled = enabled,
                     contentDescription = if (state.isBluetoothAvailable) {
@@ -513,13 +633,13 @@ internal fun LockScreenAudioRouteBar(
                 Icon(
                     imageVector = Icons.Filled.Mic,
                     contentDescription = null,
-                    tint = Color(0xFF93C5FD),
+                    tint = palette.accent,
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
                     text = "Bluetooth active — speaker & microphone routed through headset",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = Color(0xFFBFDBFE),
+                    color = palette.secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -541,33 +661,36 @@ private fun LockScreenAudioRouteSegment(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            selected -> accentColor.copy(alpha = 0.28f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(180),
-        label = "audio_route_bg"
-    )
-    val borderColor = if (selected) accentColor.copy(alpha = 0.80f) else Color.Transparent
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val contentAlpha = when {
         selected -> 1f
-        !available -> 0.50f
-        else -> 0.84f
+        !available -> 0.45f
+        else -> 0.85f
     }
+    val selectedBgModifier = if (selected) {
+        if (!palette.isDarkCanvas) {
+            Modifier.background(vox.activePillBrush, RoundedCornerShape(999.dp))
+        } else {
+            Modifier
+                .background(accentColor.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                .border(1.dp, accentColor.copy(alpha = 0.80f), RoundedCornerShape(999.dp))
+        }
+    } else {
+        Modifier
+    }
+    val fgColor = if (selected) Color.White else palette.primaryText.copy(alpha = contentAlpha)
 
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(13.dp),
-        color = bgColor,
-        border = if (selected) BorderStroke(1.dp, borderColor) else null,
-        modifier = modifier.height(48.dp)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .then(selectedBgModifier)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
@@ -578,14 +701,14 @@ private fun LockScreenAudioRouteSegment(
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
-                    tint = if (selected) Color.White else Color.White.copy(alpha = contentAlpha),
+                    tint = fgColor,
                     modifier = Modifier.size(16.dp)
                 )
                 if (showMicBadge) {
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Bluetooth microphone active",
-                        tint = Color(0xFF93C5FD),
+                        tint = if (selected) Color.White else palette.accent,
                         modifier = Modifier.size(11.dp)
                     )
                 }
@@ -597,7 +720,7 @@ private fun LockScreenAudioRouteSegment(
                     lineHeight = 12.sp
                 ),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else Color.White.copy(alpha = contentAlpha),
+                color = fgColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -628,8 +751,10 @@ internal fun LockScreenActionDock(
         val s = state.voiceNoteElapsedSec % 60
         "$m:${s.toString().padStart(2, '0')}"
     }
-    val dockBg = if (glassStyle) Color.White.copy(alpha = 0.11f) else Color(0xFF0A1222).copy(alpha = 0.76f)
-    val dockBorder = if (glassStyle) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f)
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
+    val dockBg = if (glassStyle) palette.glassCardSurface else palette.cardSurface
+    val dockBorder = if (glassStyle) palette.glassCardBorder else palette.cardBorder
 
     if (state.isRecordingVoiceNote) {
         // Dedicated, unmistakable live voice note recording bar
@@ -643,9 +768,13 @@ internal fun LockScreenActionDock(
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFEF4444).copy(alpha = 0.28f))
-                    .border(1.25.dp, Color(0xFFF87171).copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (palette.isDarkCanvas) Color(0xFFEF4444).copy(alpha = 0.28f) else vox.dangerBadge.container)
+                    .border(
+                        1.25.dp,
+                        if (palette.isDarkCanvas) Color(0xFFF87171).copy(alpha = 0.85f) else vox.dangerBadge.border,
+                        RoundedCornerShape(999.dp)
+                    )
                     .testTag("lock_screen_voice_note_button")
                     .pointerInput(Unit) {
                         awaitEachGesture {
@@ -666,13 +795,13 @@ internal fun LockScreenActionDock(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFF87171))
+                            .background(Color(0xFFEF4444))
                     )
                     Text(
                         text = "Recording $formattedTimer",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = if (palette.isDarkCanvas) Color.White else vox.dangerBadge.content,
                         maxLines = 1
                     )
                     Spacer(Modifier.weight(1f))
@@ -704,9 +833,9 @@ internal fun LockScreenActionDock(
 
             Surface(
                 onClick = actions.onCancelVoiceNote,
-                shape = RoundedCornerShape(18.dp),
-                color = Color.White.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                shape = CircleShape,
+                color = palette.cardSurface,
+                border = BorderStroke(1.dp, palette.cardBorder),
                 modifier = Modifier
                     .size(54.dp)
                     .testTag("lock_screen_voice_note_cancel_button")
@@ -715,7 +844,7 @@ internal fun LockScreenActionDock(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Cancel voice note",
-                        tint = Color.White,
+                        tint = palette.primaryText,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -733,9 +862,10 @@ internal fun LockScreenActionDock(
     val isConnectedToTarget = state.hasLivePttConnection && !switchedTarget
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(999.dp),
         color = dockBg,
         border = BorderStroke(1.dp, dockBorder),
+        shadowElevation = if (palette.isDarkCanvas) 0.dp else 3.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -747,16 +877,21 @@ internal fun LockScreenActionDock(
         ) {
             // 1. Voice Note (hold or tap to record)
             val vnBg = when {
-                state.isSendingVoiceNote -> Color(0xFF10B981).copy(alpha = 0.24f)
-                else -> Color.White.copy(alpha = 0.05f)
+                state.isSendingVoiceNote -> if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.24f) else vox.onlineBadge.container
+                else -> if (palette.isDarkCanvas) Color.White.copy(alpha = 0.05f) else palette.subtleSurface
             }
-            val vnTint = if (state.isSendingVoiceNote) Color(0xFF6EE7B7) else Color(0xFFFDBA74)
+            val vnTint = if (state.isSendingVoiceNote) {
+                if (palette.isDarkCanvas) Color(0xFF6EE7B7) else vox.onlineBadge.content
+            } else {
+                if (palette.isDarkCanvas) Color(0xFFFDBA74) else vox.signatureGradientEnd
+            }
+            val vnText = if (state.isSendingVoiceNote && !palette.isDarkCanvas) vox.onlineBadge.content else palette.primaryText
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(vnBg)
                     .testTag("lock_screen_voice_note_button")
                     .pointerInput(Unit) {
@@ -799,14 +934,14 @@ internal fun LockScreenActionDock(
                             imageVector = Icons.Filled.Mic,
                             contentDescription = "Record voice note",
                             tint = vnTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     Text(
                         text = if (state.isSendingVoiceNote) "Sending…" else "Voice Note",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = vnText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -815,29 +950,33 @@ internal fun LockScreenActionDock(
 
             // 2. Voice Call
             val callBg = when {
-                isInOrRingingCall -> Color(0xFFEF4444).copy(alpha = 0.28f)
-                state.isVoiceCallConnecting -> Color(0xFF10B981).copy(alpha = 0.22f)
-                else -> Color.White.copy(alpha = 0.05f)
+                isInOrRingingCall -> if (palette.isDarkCanvas) Color(0xFFEF4444).copy(alpha = 0.28f) else vox.dangerBadge.container
+                state.isVoiceCallConnecting -> if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.22f) else vox.onlineBadge.container
+                else -> if (palette.isDarkCanvas) Color.White.copy(alpha = 0.05f) else palette.subtleSurface
             }
             val callTint = when {
-                isInOrRingingCall -> Color(0xFFFCA5A5)
-                candidate != null || state.isVoiceCallConnecting -> Color(0xFF6EE7B7)
-                else -> Color.White.copy(alpha = 0.62f)
+                isInOrRingingCall -> if (palette.isDarkCanvas) Color(0xFFFCA5A5) else vox.dangerBadge.content
+                candidate != null || state.isVoiceCallConnecting -> if (palette.isDarkCanvas) Color(0xFF6EE7B7) else SafetyEmerald
+                else -> palette.secondaryText
+            }
+            val callText = when {
+                isInOrRingingCall && !palette.isDarkCanvas -> vox.dangerBadge.content
+                else -> palette.primaryText
             }
             val callLabel = when {
                 state.isVoiceCallConnecting -> "Calling…"
                 state.isVoiceCallActive -> "End Call"
                 state.isVoiceCallRinging -> "Cancel"
-                else -> "Call"
+                else -> "Voice Call"
             }
             Surface(
                 onClick = {
                     actions.onToggleVoiceCall(candidate?.first.orEmpty(), candidate?.second.orEmpty())
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(999.dp),
                 color = callBg,
                 border = if (isInOrRingingCall) {
-                    BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.72f))
+                    BorderStroke(1.dp, if (palette.isDarkCanvas) Color(0xFFF87171).copy(alpha = 0.72f) else vox.dangerBadge.border)
                 } else {
                     null
                 },
@@ -862,14 +1001,14 @@ internal fun LockScreenActionDock(
                             imageVector = if (isInOrRingingCall) Icons.Filled.CallEnd else Icons.Filled.Call,
                             contentDescription = if (isInOrRingingCall) "End voice call" else "Start voice call",
                             tint = callTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     Text(
                         text = callLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = callText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -877,15 +1016,10 @@ internal fun LockScreenActionDock(
             }
 
             // 3. Live PTT Connect / Disconnect / Switch
-            val pttBg = when {
-                isConnectedToTarget -> Color(0xFF10B981).copy(alpha = 0.24f)
-                switchedTarget -> Color(0xFF0EA5E9).copy(alpha = 0.24f)
-                else -> Color.White.copy(alpha = 0.05f)
-            }
+            val pttUseDarkPill = isConnectedToTarget || switchedTarget
             val pttTint = when {
-                isConnectedToTarget -> Color(0xFF6EE7B7)
-                switchedTarget -> Color(0xFF7DD3FC)
-                else -> Color(0xFF38BDF8)
+                pttUseDarkPill -> Color.White
+                else -> vox.signatureGradientStart
             }
             val pttLabel = when {
                 state.isConnecting -> "Joining…"
@@ -893,24 +1027,29 @@ internal fun LockScreenActionDock(
                 switchedTarget -> "Switch"
                 else -> "Live PTT"
             }
-            Surface(
-                onClick = {
-                    if (isConnectedToTarget) {
-                        actions.onDisconnectPttLive()
-                    } else {
-                        actions.onConnectPttLive(candidate?.first.orEmpty(), candidate?.second.orEmpty())
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                color = pttBg,
-                border = when {
-                    isConnectedToTarget -> BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.72f))
-                    switchedTarget -> BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.72f))
-                    else -> null
-                },
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .then(
+                        if (pttUseDarkPill) {
+                            Modifier.background(vox.activePillBrush, RoundedCornerShape(999.dp))
+                        } else {
+                            Modifier.background(
+                                if (palette.isDarkCanvas) Color.White.copy(alpha = 0.05f) else palette.subtleSurface,
+                                RoundedCornerShape(999.dp)
+                            )
+                        }
+                    )
+                    .clickable {
+                        if (isConnectedToTarget) {
+                            actions.onDisconnectPttLive()
+                        } else {
+                            actions.onConnectPttLive(candidate?.first.orEmpty(), candidate?.second.orEmpty())
+                        }
+                    }
                     .testTag("lock_screen_connect_ptt_icon_button")
             ) {
                 Row(
@@ -929,14 +1068,14 @@ internal fun LockScreenActionDock(
                             imageVector = Icons.Rounded.RecordVoiceOver,
                             contentDescription = if (isConnectedToTarget) "Disconnect Live PTT" else "Connect Live PTT",
                             tint = pttTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     Text(
                         text = pttLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = if (pttUseDarkPill) Color.White else palette.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -957,11 +1096,13 @@ internal fun LockScreenHeroPttDial(
     outerSize: Dp,
     glassBezel: Boolean = false
 ) {
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val haloSize = (outerSize - 4.dp).coerceAtLeast(78.dp)
-    val bezelSize = (outerSize - 14.dp).coerceAtLeast(70.dp)
-    val coreSize = (outerSize - 24.dp).coerceAtLeast(62.dp)
-    val iconSize = (coreSize * 0.27f).coerceIn(20.dp, 36.dp)
+    val outerRingSize = outerSize
+    val midRingSize = (outerSize - 12.dp).coerceAtLeast(74.dp)
+    val innerRingSize = (outerSize - 22.dp).coerceAtLeast(66.dp)
+    val coreSize = (outerSize - 30.dp).coerceAtLeast(60.dp)
+    val iconSize = (coreSize * 0.28f).coerceIn(22.dp, 38.dp)
     val primaryLabel = pttButtonLabel(state)
     val subHint = when {
         state.isTransmitting -> "${state.elapsedSec}s / ${state.maxSec}s"
@@ -972,78 +1113,112 @@ internal fun LockScreenHeroPttDial(
         state.hasLivePttConnection -> "Press & hold"
         else -> null
     }
+    val ringAccentStart = if (isActiveAction) state.liveColor else vox.signatureGradientStart
+    val ringAccentEnd = if (isActiveAction) vox.signatureGradientEnd else vox.signatureGradientEnd
+    val coreBrush = if (isActiveAction) {
+        Brush.linearGradient(
+            colors = listOf(state.liveColor, vox.signatureGradientEnd)
+        )
+    } else {
+        vox.signatureBrush
+    }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(outerSize)
+        modifier = Modifier.size(outerRingSize)
     ) {
-        // Soft breathing radial glow
+        // Outer concentric translucent violet-magenta halo ring
         Box(
             modifier = Modifier
-                .size(haloSize)
+                .size(outerRingSize)
                 .scale(state.pulseScale)
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            (if (isActiveAction) state.liveColor else state.ringColor).copy(
-                                alpha = if (isActiveAction) 0.48f else 0.26f
-                            ),
+                            ringAccentEnd.copy(alpha = if (isActiveAction) 0.34f else 0.16f),
+                            ringAccentStart.copy(alpha = if (isActiveAction) 0.18f else 0.08f),
                             Color.Transparent
                         )
                     )
                 )
-        )
-
-        // Precision outer bezel ring
-        Box(
-            modifier = Modifier
-                .size(bezelSize)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (glassBezel) 0.08f else 0.05f))
                 .border(
-                    width = 1.dp,
+                    width = 1.5.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isActiveAction) 0.55f else 0.28f),
-                            Color.White.copy(alpha = 0.06f)
+                            ringAccentStart.copy(alpha = if (isActiveAction) 0.55f else 0.26f),
+                            ringAccentEnd.copy(alpha = if (isActiveAction) 0.65f else 0.32f)
                         )
                     ),
                     shape = CircleShape
                 )
         )
 
-        // Tactile core PTT button
+        // Middle concentric translucent ring
+        Box(
+            modifier = Modifier
+                .size(midRingSize)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ringAccentStart.copy(alpha = if (glassBezel) 0.14f else 0.10f),
+                            ringAccentEnd.copy(alpha = if (glassBezel) 0.18f else 0.12f)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            ringAccentStart.copy(alpha = if (isActiveAction) 0.72f else 0.38f),
+                            ringAccentEnd.copy(alpha = if (isActiveAction) 0.78f else 0.44f)
+                        )
+                    ),
+                    shape = CircleShape
+                )
+        )
+
+        // Inner crisp glow ring
+        Box(
+            modifier = Modifier
+                .size(innerRingSize)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ringAccentStart.copy(alpha = 0.22f),
+                            ringAccentEnd.copy(alpha = 0.24f)
+                        )
+                    )
+                )
+        )
+
+        // Tactile core PTT button with VOX violet-to-magenta gradient
         LockScreenPttTouchTarget(
             context = context,
             state = state,
             actions = actions,
             shape = CircleShape,
-            backgroundBrush = Brush.verticalGradient(
-                colors = listOf(
-                    state.activeCoreColor.copy(alpha = 0.96f),
-                    state.activeCoreColor.copy(alpha = 0.74f)
-                )
-            ),
+            backgroundBrush = coreBrush,
             borderBrush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isActiveAction) 0.95f else 0.58f),
-                    (if (isActiveAction) state.liveColor else state.ringColor).copy(alpha = 0.85f)
+                    Color.White.copy(alpha = if (isActiveAction) 0.96f else 0.72f),
+                    ringAccentEnd.copy(alpha = 0.85f)
                 )
             ),
-            borderWidth = if (isActiveAction) 2.5.dp else 1.75.dp,
+            borderWidth = if (isActiveAction) 2.5.dp else 2.dp,
             modifier = Modifier.size(coreSize)
         ) {
-            // Subtle top glass sheen for physical depth
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.18f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.18f)
+                                Color.Black.copy(alpha = 0.12f)
                             )
                         )
                     )
@@ -1063,21 +1238,21 @@ internal fun LockScreenHeroPttDial(
                 Text(
                     text = primaryLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = if (coreSize >= 112.dp) 12.sp else 10.5.sp,
-                        lineHeight = if (coreSize >= 112.dp) 14.sp else 12.sp
+                        fontSize = if (coreSize >= 112.dp) 13.sp else 11.sp,
+                        lineHeight = if (coreSize >= 112.dp) 15.sp else 13.sp
                     ),
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     maxLines = 2
                 )
-                if (subHint != null && coreSize >= 104.dp) {
+                if (subHint != null && coreSize >= 106.dp) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = subHint,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.80f),
+                        color = Color.White.copy(alpha = 0.86f),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1220,15 +1395,23 @@ internal fun CleanStudioGlassLockScreenStage(
     actions: LockScreenStageActions,
     recentDmSection: @Composable () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
-    val glassBorderBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.10f)
+    val glassBorderBrush = remember(palette.isDarkCanvas, palette.glassCardBorder) {
+        if (palette.isDarkCanvas) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.34f),
+                    Color.White.copy(alpha = 0.10f)
+                )
             )
-        )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(palette.glassCardBorder, palette.glassCardBorder)
+            )
+        }
     }
 
     Box(
@@ -1243,7 +1426,7 @@ internal fun CleanStudioGlassLockScreenStage(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            state.ringColor.copy(alpha = if (isActiveAction) 0.18f else 0.09f),
+                            vox.signatureGradientStart.copy(alpha = if (isActiveAction) 0.16f else 0.08f),
                             Color.Transparent
                         )
                     )
@@ -1270,8 +1453,9 @@ internal fun CleanStudioGlassLockScreenStage(
             // Frosted Glass Main Deck
             Surface(
                 shape = RoundedCornerShape(26.dp),
-                color = Color(0xFF0A1222).copy(alpha = 0.56f),
+                color = palette.glassCardSurface,
                 border = BorderStroke(1.dp, glassBorderBrush),
+                shadowElevation = palette.cardShadowElevation,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -1323,7 +1507,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                         tier = activeHeaderTier,
                                         userId = activeHeaderUid,
                                         isSpecialThread = activeHeaderSpecial,
-                                        defaultColor = Color.White
+                                        defaultColor = palette.primaryText
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1464,10 +1648,12 @@ internal fun ExecutiveCompactLockScreenStage(
     actions: LockScreenStageActions,
     recentDmSection: @Composable () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
-    val slateCardBg = Color(0xFF0A1222).copy(alpha = 0.80f)
-    val slateBorder = Color.White.copy(alpha = 0.14f)
+    val slateCardBg = palette.cardSurface
+    val slateBorder = palette.cardBorder
 
     Column(
         modifier = Modifier
@@ -1504,9 +1690,10 @@ internal fun ExecutiveCompactLockScreenStage(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = slateCardBg,
                     border = BorderStroke(1.dp, slateBorder),
+                    shadowElevation = palette.cardShadowElevation,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1542,7 +1729,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                         tier = activeHeaderTier,
                                         userId = activeHeaderUid,
                                         isSpecialThread = activeHeaderSpecial,
-                                        defaultColor = Color.White
+                                        defaultColor = palette.primaryText
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1562,13 +1749,13 @@ internal fun ExecutiveCompactLockScreenStage(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (isActiveAction) state.liveColor else state.ringColor)
+                                        .background(if (isActiveAction) state.liveColor else SafetyEmerald)
                                 )
                                 Text(
                                     text = state.statusText,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.80f),
+                                    color = palette.secondaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1672,16 +1859,15 @@ internal fun ExecutiveCompactLockScreenStage(
                             state = state,
                             actions = actions,
                             shape = RoundedCornerShape(24.dp),
-                            backgroundBrush = Brush.verticalGradient(
-                                colors = listOf(
-                                    state.activeCoreColor.copy(alpha = 0.94f),
-                                    state.activeCoreColor.copy(alpha = 0.72f)
-                                )
-                            ),
+                            backgroundBrush = if (isActiveAction) {
+                                Brush.linearGradient(listOf(state.liveColor, vox.signatureGradientEnd))
+                            } else {
+                                vox.signatureBrush
+                            },
                             borderBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    if (isActiveAction) Color.White else Color.White.copy(alpha = 0.50f),
-                                    state.ringColor.copy(alpha = 0.55f)
+                                    if (isActiveAction) Color.White else Color.White.copy(alpha = 0.65f),
+                                    vox.signatureGradientEnd.copy(alpha = 0.65f)
                                 )
                             ),
                             borderWidth = if (isActiveAction) 2.5.dp else 1.5.dp,
@@ -1777,28 +1963,46 @@ internal fun LockScreenStatusPill(
     state: LockScreenStageUiState,
     glassStyle: Boolean = false
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val pillBg = when {
-        state.isVoiceCallActive || state.isVoiceCallRinging -> Color(0xFF10B981).copy(alpha = 0.24f)
-        isActiveAction -> state.liveColor.copy(alpha = 0.28f)
-        state.isDndEffectivelyOn -> Color(0xFFE11D48).copy(alpha = 0.26f)
-        !state.remoteSpeakingName.isNullOrBlank() -> Color(0xFF0EA5E9).copy(alpha = 0.26f)
-        glassStyle -> Color.White.copy(alpha = 0.11f)
-        else -> Color(0xFF0A1222).copy(alpha = 0.62f)
+        state.isVoiceCallActive || state.isVoiceCallRinging ->
+            if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.24f) else vox.onlineBadge.container
+        isActiveAction ->
+            if (palette.isDarkCanvas) state.liveColor.copy(alpha = 0.28f) else vox.proBadge.container
+        state.isDndEffectivelyOn ->
+            if (palette.isDarkCanvas) Color(0xFFE11D48).copy(alpha = 0.26f) else vox.dangerBadge.container
+        !state.remoteSpeakingName.isNullOrBlank() ->
+            if (palette.isDarkCanvas) vox.signatureGradientStart.copy(alpha = 0.26f) else vox.proBadge.container
+        glassStyle -> palette.glassCardSurface
+        else -> palette.pillSurface
     }
     val pillBorder = when {
-        state.isVoiceCallActive || state.isVoiceCallRinging -> Color(0xFF34D399).copy(alpha = 0.65f)
-        isActiveAction -> state.liveColor.copy(alpha = 0.72f)
-        state.isDndEffectivelyOn -> Color(0xFFFB7185).copy(alpha = 0.60f)
-        !state.remoteSpeakingName.isNullOrBlank() -> Color(0xFF38BDF8).copy(alpha = 0.65f)
-        glassStyle -> Color.White.copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.14f)
+        state.isVoiceCallActive || state.isVoiceCallRinging ->
+            if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.65f) else vox.onlineBadge.border
+        isActiveAction ->
+            if (palette.isDarkCanvas) state.liveColor.copy(alpha = 0.72f) else vox.proBadge.border
+        state.isDndEffectivelyOn ->
+            if (palette.isDarkCanvas) Color(0xFFFB7185).copy(alpha = 0.60f) else vox.dangerBadge.border
+        !state.remoteSpeakingName.isNullOrBlank() ->
+            if (palette.isDarkCanvas) vox.signatureGradientMid.copy(alpha = 0.65f) else vox.proBadge.border
+        glassStyle -> palette.glassCardBorder
+        else -> palette.pillBorder
+    }
+    val contentColor = when {
+        palette.isDarkCanvas -> Color.White
+        state.isVoiceCallActive || state.isVoiceCallRinging -> vox.onlineBadge.content
+        state.isDndEffectivelyOn -> vox.dangerBadge.content
+        isActiveAction || !state.remoteSpeakingName.isNullOrBlank() -> vox.proBadge.content
+        else -> palette.primaryText
     }
 
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = pillBg,
         border = BorderStroke(1.dp, pillBorder),
+        shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
         modifier = Modifier.heightIn(min = 30.dp)
     ) {
         Row(
@@ -1808,7 +2012,7 @@ internal fun LockScreenStatusPill(
         ) {
             if (state.isSendingReply || state.isVoiceCallConnecting || state.isConnecting) {
                 CircularProgressIndicator(
-                    color = Color(0xFF7DD3FC),
+                    color = palette.accent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(13.dp)
                 )
@@ -1822,7 +2026,11 @@ internal fun LockScreenStatusPill(
                         else -> Icons.Rounded.RecordVoiceOver
                     },
                     contentDescription = null,
-                    tint = if (isActiveAction) Color.White else state.ringColor,
+                    tint = if (palette.isDarkCanvas) {
+                        if (isActiveAction) Color.White else palette.accent
+                    } else {
+                        if (state.isDndEffectivelyOn) vox.dangerBadge.content else vox.signatureGradientStart
+                    },
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -1830,7 +2038,7 @@ internal fun LockScreenStatusPill(
                 text = state.statusText,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1848,14 +2056,19 @@ private fun StudioGlassQuickTile(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        color = if (active) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+        color = if (active) {
+            accentColor.copy(alpha = if (palette.isDarkCanvas) 0.24f else 0.14f)
+        } else {
+            palette.subtleSurface
+        },
         border = BorderStroke(
             width = 1.dp,
-            color = if (active) accentColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.16f)
+            color = if (active) accentColor.copy(alpha = 0.72f) else palette.subtleBorder
         ),
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -1869,14 +2082,14 @@ private fun StudioGlassQuickTile(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.White else accentColor,
+                tint = if (active && palette.isDarkCanvas) Color.White else accentColor,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp),
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = if (active) 1f else 0.86f),
+                color = palette.primaryText.copy(alpha = if (active) 1f else 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1894,15 +2107,21 @@ private fun ExecutiveCompactActionTile(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        color = if (isActive) accentColor.copy(alpha = 0.22f) else Color(0xFF0A1222).copy(alpha = 0.80f),
+        color = if (isActive) {
+            accentColor.copy(alpha = if (palette.isDarkCanvas) 0.22f else 0.14f)
+        } else {
+            palette.cardSurface
+        },
         border = BorderStroke(
             width = if (isActive) 1.25.dp else 1.dp,
-            color = if (isActive) accentColor.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.14f)
+            color = if (isActive) accentColor.copy(alpha = 0.80f) else palette.cardBorder
         ),
+        shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
         modifier = modifier
             .heightIn(min = 44.dp)
             .alpha(if (enabled) 1f else 0.35f)
@@ -1917,14 +2136,14 @@ private fun ExecutiveCompactActionTile(
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = if (isActive) Color.White else accentColor,
+                tint = if (isActive && palette.isDarkCanvas) Color.White else accentColor,
                 modifier = Modifier.size(17.dp)
             )
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = palette.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1935,12 +2154,18 @@ private fun ExecutiveCompactActionTile(
 
 @Composable
 internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     AnimatedVisibility(visible = !state.replyFeedbackMessage.isNullOrBlank()) {
-        val feedbackColor = if (state.replyFeedbackIsError) Color(0xFFFCA5A5) else Color(0xFF6EE7B7)
-        val feedbackBg = if (state.replyFeedbackIsError) {
-            Color(0xFFEF4444).copy(alpha = 0.20f)
+        val feedbackColor = if (state.replyFeedbackIsError) {
+            if (palette.isDarkCanvas) Color(0xFFFCA5A5) else vox.dangerBadge.content
         } else {
-            Color(0xFF10B981).copy(alpha = 0.20f)
+            if (palette.isDarkCanvas) Color(0xFF6EE7B7) else vox.onlineBadge.content
+        }
+        val feedbackBg = if (state.replyFeedbackIsError) {
+            if (palette.isDarkCanvas) Color(0xFFEF4444).copy(alpha = 0.20f) else vox.dangerBadge.container
+        } else {
+            if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.20f) else vox.onlineBadge.container
         }
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -1966,7 +2191,7 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
                     text = state.replyFeedbackMessage.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = if (palette.isDarkCanvas) Color.White else feedbackColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -1980,10 +2205,10 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
             (state.livePttTranscript.isNotBlank() || !state.lastPttTranscriptFeedback.isNullOrBlank())
     ) {
         val showingLive = state.livePttTranscript.isNotBlank()
-        val vttColor = if (showingLive) Color(0xFF38BDF8) else Color(0xFF10B981)
+        val vttColor = if (showingLive) palette.accent else SafetyEmerald
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = vttColor.copy(alpha = 0.20f),
+            color = if (palette.isDarkCanvas) vttColor.copy(alpha = 0.20f) else palette.cardSurface,
             border = BorderStroke(1.dp, vttColor.copy(alpha = 0.55f)),
             modifier = Modifier
                 .fillMaxWidth()
@@ -2009,7 +2234,7 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
                     },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = palette.primaryText,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2021,7 +2246,7 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
         val pillColor = if (state.beepFeedbackIsError) Color(0xFFEF4444) else Color(0xFFF59E0B)
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = pillColor.copy(alpha = 0.22f),
+            color = if (palette.isDarkCanvas) pillColor.copy(alpha = 0.22f) else vox.streakBadge.container,
             border = BorderStroke(1.dp, pillColor.copy(alpha = 0.60f)),
             modifier = Modifier
                 .padding(top = 6.dp)
@@ -2042,7 +2267,7 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
                     text = state.beepFeedbackText.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = if (palette.isDarkCanvas) Color.White else vox.streakBadge.content
                 )
             }
         }
@@ -2074,6 +2299,8 @@ internal fun LockScreenControlsDrawer(
     actions: LockScreenStageActions,
     glassStyle: Boolean = false
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val controlsExpanded = state.isControlsExpanded && !state.isControlsLocked
     val activeStatusSummary = remember(
         state.audioOutputRoute,
@@ -2094,22 +2321,23 @@ internal fun LockScreenControlsDrawer(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(999.dp),
             color = when {
-                state.isControlsLocked -> Color.White.copy(alpha = 0.06f)
-                controlsExpanded -> Color(0xFF0EA5E9).copy(alpha = 0.18f)
-                glassStyle -> Color.White.copy(alpha = 0.10f)
-                else -> Color(0xFF0A1222).copy(alpha = 0.72f)
+                state.isControlsLocked -> palette.subtleSurface
+                controlsExpanded -> palette.accentSoftBg
+                glassStyle -> palette.glassCardSurface
+                else -> palette.cardSurface
             },
             border = BorderStroke(
                 1.dp,
                 when {
-                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.35f)
-                    controlsExpanded -> Color(0xFF38BDF8).copy(alpha = 0.60f)
-                    glassStyle -> Color.White.copy(alpha = 0.24f)
-                    else -> Color.White.copy(alpha = 0.14f)
+                    state.isControlsLocked -> Color(0xFFF59E0B).copy(alpha = 0.45f)
+                    controlsExpanded -> palette.accentBorder
+                    glassStyle -> palette.glassCardBorder
+                    else -> palette.cardBorder
                 }
             ),
+            shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 50.dp)
@@ -2137,9 +2365,9 @@ internal fun LockScreenControlsDrawer(
                             .clip(CircleShape)
                             .background(
                                 if (state.isControlsLocked) {
-                                    Color(0xFFF59E0B).copy(alpha = 0.20f)
+                                    Color(0xFFF59E0B).copy(alpha = 0.18f)
                                 } else {
-                                    Color(0xFF38BDF8).copy(alpha = 0.18f)
+                                    palette.accentSoftBg
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -2147,7 +2375,7 @@ internal fun LockScreenControlsDrawer(
                         Icon(
                             imageVector = if (state.isControlsLocked) Icons.Filled.Lock else Icons.Filled.Tune,
                             contentDescription = null,
-                            tint = if (state.isControlsLocked) Color(0xFFFBBF24) else Color(0xFF7DD3FC),
+                            tint = if (state.isControlsLocked) Color(0xFFF59E0B) else palette.accent,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -2160,7 +2388,7 @@ internal fun LockScreenControlsDrawer(
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2171,7 +2399,7 @@ internal fun LockScreenControlsDrawer(
                                 activeStatusSummary
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.68f),
+                            color = palette.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2188,7 +2416,7 @@ internal fun LockScreenControlsDrawer(
                         controlsExpanded -> "Collapse controls"
                         else -> "Expand controls"
                     },
-                    tint = if (state.isControlsLocked) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
+                    tint = if (state.isControlsLocked) Color(0xFFF59E0B) else palette.secondaryText,
                     modifier = Modifier.size(if (state.isControlsLocked) 17.dp else 22.dp)
                 )
             }
@@ -2197,7 +2425,7 @@ internal fun LockScreenControlsDrawer(
         if (!state.isControlsLocked && state.isVolumeDownPttEnabled && state.isVolumeAdjustMode && !controlsExpanded) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                color = if (palette.isDarkCanvas) Color(0xFFF59E0B).copy(alpha = 0.16f) else vox.streakBadge.container,
                 border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.50f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2214,8 +2442,8 @@ internal fun LockScreenControlsDrawer(
                         onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_LOWER) },
                         modifier = Modifier.size(36.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.14f),
-                            contentColor = Color.White
+                            containerColor = palette.subtleSurface,
+                            contentColor = palette.primaryText
                         )
                     ) {
                         Icon(
@@ -2231,9 +2459,9 @@ internal fun LockScreenControlsDrawer(
                         },
                         valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFFFBBF24),
+                            thumbColor = Color(0xFFF59E0B),
                             activeTrackColor = Color(0xFFF59E0B),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                            inactiveTrackColor = palette.cardBorder
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -2241,8 +2469,8 @@ internal fun LockScreenControlsDrawer(
                         onClick = { actions.onStepPhoneVolume(AudioManager.ADJUST_RAISE) },
                         modifier = Modifier.size(36.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.14f),
-                            contentColor = Color.White
+                            containerColor = palette.subtleSurface,
+                            contentColor = palette.primaryText
                         )
                     ) {
                         Icon(
@@ -2259,6 +2487,7 @@ internal fun LockScreenControlsDrawer(
 
 @Composable
 private fun ControlsSectionLabel(title: String) {
+    val palette = LocalLockScreenPalette.current
     Text(
         text = title,
         style = MaterialTheme.typography.labelSmall.copy(
@@ -2266,7 +2495,7 @@ private fun ControlsSectionLabel(title: String) {
             letterSpacing = 1.sp
         ),
         fontWeight = FontWeight.Bold,
-        color = Color.White.copy(alpha = 0.56f),
+        color = palette.mutedText,
         modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
     )
 }
@@ -2279,6 +2508,8 @@ internal fun LockScreenControlsOverlaySheet(
     actions: LockScreenStageActions,
     onDismiss: () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
     val activeStatusSummary = remember(
         state.audioOutputRoute,
         state.isLoudspeakerEnabled,
@@ -2301,7 +2532,7 @@ internal fun LockScreenControlsOverlaySheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.62f))
+                .background(palette.sheetScrim)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -2319,8 +2550,8 @@ internal fun LockScreenControlsOverlaySheet(
             ) {
                 Surface(
                     shape = RoundedCornerShape(26.dp),
-                    color = Color(0xFF0A1222).copy(alpha = 0.97f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    color = palette.sheetSurface,
+                    border = BorderStroke(1.dp, palette.sheetBorder),
                     shadowElevation = 20.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2345,7 +2576,7 @@ internal fun LockScreenControlsOverlaySheet(
                                 .width(38.dp)
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.24f))
+                                .background(palette.cardBorder)
                         )
 
                         // Header bar
@@ -2365,13 +2596,13 @@ internal fun LockScreenControlsOverlaySheet(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF38BDF8).copy(alpha = 0.16f)),
+                                        .background(palette.accentSoftBg),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Tune,
                                         contentDescription = null,
-                                        tint = Color(0xFF7DD3FC),
+                                        tint = palette.accent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -2380,12 +2611,12 @@ internal fun LockScreenControlsOverlaySheet(
                                         text = "Lock Screen Controls",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = palette.primaryText
                                     )
                                     Text(
                                         text = activeStatusSummary,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.68f),
+                                        color = palette.secondaryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -2397,8 +2628,8 @@ internal fun LockScreenControlsOverlaySheet(
                                     .size(44.dp)
                                     .testTag("lock_screen_controls_sheet_close"),
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = Color.White.copy(alpha = 0.10f),
-                                    contentColor = Color.White
+                                    containerColor = palette.subtleSurface,
+                                    contentColor = palette.primaryText
                                 )
                             ) {
                                 Icon(
@@ -2409,7 +2640,7 @@ internal fun LockScreenControlsOverlaySheet(
                             }
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        HorizontalDivider(color = palette.divider)
 
                         // Scrollable organized sections
                         Column(
@@ -2588,7 +2819,7 @@ internal fun LockScreenControlsOverlaySheet(
                                 AnimatedVisibility(visible = state.isVolumeAdjustMode) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                                        color = if (palette.isDarkCanvas) Color(0xFFF59E0B).copy(alpha = 0.14f) else vox.streakBadge.container,
                                         border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -2608,13 +2839,13 @@ internal fun LockScreenControlsOverlaySheet(
                                                     text = if (state.isLoudspeakerEnabled) "Speaker Volume" else "Earpiece Volume",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White
+                                                    color = palette.primaryText
                                                 )
                                                 Text(
                                                     text = "${state.phoneVolumePercent}%",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFBBF24)
+                                                    color = if (palette.isDarkCanvas) Color(0xFFFBBF24) else vox.streakBadge.content
                                                 )
                                             }
                                             Row(
@@ -2628,8 +2859,8 @@ internal fun LockScreenControlsOverlaySheet(
                                                         .size(40.dp)
                                                         .testTag("lock_screen_volume_minus_button"),
                                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                        containerColor = Color.White.copy(alpha = 0.12f),
-                                                        contentColor = Color.White
+                                                        containerColor = palette.subtleSurface,
+                                                        contentColor = palette.primaryText
                                                     )
                                                 ) {
                                                     Icon(
@@ -2645,9 +2876,9 @@ internal fun LockScreenControlsOverlaySheet(
                                                     },
                                                     valueRange = 0f..1f,
                                                     colors = SliderDefaults.colors(
-                                                        thumbColor = Color(0xFFFBBF24),
+                                                        thumbColor = Color(0xFFF59E0B),
                                                         activeTrackColor = Color(0xFFF59E0B),
-                                                        inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                                        inactiveTrackColor = palette.cardBorder
                                                     ),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -2659,8 +2890,8 @@ internal fun LockScreenControlsOverlaySheet(
                                                         .size(40.dp)
                                                         .testTag("lock_screen_volume_plus_button"),
                                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                        containerColor = Color.White.copy(alpha = 0.12f),
-                                                        contentColor = Color.White
+                                                        containerColor = palette.subtleSurface,
+                                                        contentColor = palette.primaryText
                                                     )
                                                 ) {
                                                     Icon(
@@ -2679,7 +2910,7 @@ internal fun LockScreenControlsOverlaySheet(
                                     subtitle = "Volume Down changes phone volume normally",
                                     icon = Icons.AutoMirrored.Filled.VolumeOff,
                                     isActive = false,
-                                    accentColor = Color(0xFF38BDF8),
+                                    accentColor = palette.accent,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("lock_screen_volume_down_ptt_toggle"),
@@ -2704,8 +2935,8 @@ internal fun LockScreenControlsOverlaySheet(
 
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = Color.White.copy(alpha = 0.06f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                color = palette.subtleSurface,
+                                border = BorderStroke(1.dp, palette.subtleBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("lock_screen_layout_switcher_bar")
@@ -2727,7 +2958,7 @@ internal fun LockScreenControlsOverlaySheet(
                                             text = "Layout",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color.White.copy(alpha = 0.65f),
+                                            color = palette.secondaryText,
                                             modifier = Modifier.padding(start = 2.dp, end = 4.dp)
                                         )
                                         availableLayouts.forEach { option ->
@@ -2741,13 +2972,13 @@ internal fun LockScreenControlsOverlaySheet(
                                                 onClick = { actions.onSelectLayout(option) },
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = if (selected) {
-                                                    Color(0xFF0EA5E9).copy(alpha = 0.28f)
+                                                    palette.accentSoftBg
                                                 } else {
-                                                    Color.White.copy(alpha = 0.08f)
+                                                    palette.cardSurface
                                                 },
                                                 border = BorderStroke(
                                                     width = if (selected) 1.25.dp else 1.dp,
-                                                    color = if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.14f)
+                                                    color = if (selected) palette.accent else palette.cardBorder
                                                 ),
                                                 modifier = Modifier
                                                     .heightIn(min = 34.dp)
@@ -2762,7 +2993,7 @@ internal fun LockScreenControlsOverlaySheet(
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF7DD3FC),
+                                                            tint = palette.accent,
                                                             modifier = Modifier.size(13.dp)
                                                         )
                                                     }
@@ -2770,7 +3001,7 @@ internal fun LockScreenControlsOverlaySheet(
                                                         text = chipLabel,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = Color.White
+                                                        color = if (selected && !palette.isDarkCanvas) palette.accent else palette.primaryText
                                                     )
                                                 }
                                             }
@@ -2789,7 +3020,7 @@ internal fun LockScreenControlsOverlaySheet(
                                             text = "Theme",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color.White.copy(alpha = 0.65f),
+                                            color = palette.secondaryText,
                                             modifier = Modifier.padding(start = 2.dp, end = 4.dp)
                                         )
                                         availableThemes.forEach { preset ->
@@ -2803,13 +3034,17 @@ internal fun LockScreenControlsOverlaySheet(
                                                 onClick = { actions.onSelectBgPreset(preset) },
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = if (selected) {
-                                                    Color(0xFF10B981).copy(alpha = 0.28f)
+                                                    if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.28f) else vox.onlineBadge.container
                                                 } else {
-                                                    Color.White.copy(alpha = 0.08f)
+                                                    palette.cardSurface
                                                 },
                                                 border = BorderStroke(
                                                     width = if (selected) 1.25.dp else 1.dp,
-                                                    color = if (selected) Color(0xFF34D399) else Color.White.copy(alpha = 0.14f)
+                                                    color = if (selected) {
+                                                        if (palette.isDarkCanvas) SafetyEmerald else vox.onlineBadge.border
+                                                    } else {
+                                                        palette.cardBorder
+                                                    }
                                                 ),
                                                 modifier = Modifier
                                                     .heightIn(min = 34.dp)
@@ -2824,7 +3059,7 @@ internal fun LockScreenControlsOverlaySheet(
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF6EE7B7),
+                                                            tint = if (palette.isDarkCanvas) Color(0xFF6EE7B7) else vox.onlineBadge.content,
                                                             modifier = Modifier.size(13.dp)
                                                         )
                                                     }
@@ -2832,7 +3067,7 @@ internal fun LockScreenControlsOverlaySheet(
                                                         text = chipLabel,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = Color.White
+                                                        color = if (selected && !palette.isDarkCanvas) vox.onlineBadge.content else palette.primaryText
                                                     )
                                                 }
                                             }
@@ -2848,11 +3083,11 @@ internal fun LockScreenControlsOverlaySheet(
                                     state.voiceReplyModeActive -> "Press or hold the main button to reply by voice as a text message."
                                     state.isPttSilentMode -> "Quiet Mode is on — live audio is muted and speaking sends a text message instead."
                                     state.isPttVoiceToTextEnabled -> "Voice to Text is on — speaking sends a text message without live audio."
-                                    !state.isVolumeDownPttEnabled -> "Hold the main button to talk live, or tap Voice Note / Call below."
+                                    !state.isVolumeDownPttEnabled -> "Hold the main button to talk live, or tap Voice Note / Voice Call below."
                                     else -> "Hold the main button or Volume Down to talk. Tap Adjust Volume anytime to change volume."
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(lineHeight = 15.sp),
-                                color = Color.White.copy(alpha = 0.62f),
+                                color = palette.secondaryText,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

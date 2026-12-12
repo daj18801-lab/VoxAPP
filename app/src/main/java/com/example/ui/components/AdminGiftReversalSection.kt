@@ -72,6 +72,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 private enum class GiftFilterTab(val label: String) {
     ACTIVE("Active"),
@@ -131,10 +132,12 @@ fun AdminGiftReversalCard(
 
     val isBodyVisible = !collapsible || expanded
 
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.2.dp, ModAmber.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_gift_reversal_card")
@@ -239,7 +242,7 @@ fun AdminGiftReversalCard(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_gift_search_input")
@@ -258,6 +261,7 @@ fun AdminGiftReversalCard(
                             FilterChip(
                                 selected = filterTab == tab,
                                 onClick = { filterTab = tab },
+                                shape = RoundedCornerShape(999.dp),
                                 label = {
                                     Text(
                                         text = "${tab.label} ($count)",
@@ -450,12 +454,12 @@ fun AdminGiftReversalCard(
                                         } else {
                                             Button(
                                                 onClick = { onRequestReverseGift(tx) },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(999.dp),
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = ModAmber,
-                                                    contentColor = Color.Black
+                                                    containerColor = vox.streakBadge.content,
+                                                    contentColor = Color.White
                                                 ),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(min = 48.dp)

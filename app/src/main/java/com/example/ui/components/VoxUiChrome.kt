@@ -75,6 +75,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * Lightweight local preferences tracking new-user onboarding tour & quick-start card dismissal.
@@ -426,7 +427,7 @@ fun NewUserQuickStartBanner(
                 QuickStartShortcutChip(
                     icon = Icons.Rounded.ChatBubble,
                     label = "New Chat",
-                    tint = SnapBlue,
+                    tint = MaterialTheme.colorScheme.primary,
                     onClick = onStartChat,
                     modifier = Modifier
                         .weight(1f)
@@ -444,7 +445,7 @@ fun NewUserQuickStartBanner(
                 QuickStartShortcutChip(
                     icon = Icons.Rounded.HelpOutline,
                     label = "Quick Tour",
-                    tint = LiveCoral,
+                    tint = MaterialTheme.colorScheme.secondary,
                     onClick = onOpenTour,
                     modifier = Modifier
                         .weight(1f)
@@ -465,9 +466,9 @@ private fun QuickStartShortcutChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(999.dp),
         color = tint.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.25f)),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
         modifier = modifier.height(44.dp)
     ) {
         Row(
@@ -518,20 +519,21 @@ fun VoxCompactDialog(
     accentBorderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val vox = VoxTheme.colors
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            shape = RoundedCornerShape(24.dp),
+            color = vox.cardSurface,
+            tonalElevation = 2.dp,
             shadowElevation = 14.dp,
             border = BorderStroke(
                 1.dp,
-                accentBorderColor?.copy(alpha = 0.34f)
-                    ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                accentBorderColor?.copy(alpha = 0.38f)
+                    ?: vox.cardBorder
             ),
             modifier = modifier
                 .fillMaxWidth(widthFraction)
@@ -557,31 +559,33 @@ fun VoxCompactDialogHeader(
     onDismiss: (() -> Unit)? = null,
     closeTestTag: String? = null
 ) {
+    val vox = VoxTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f))
+            .background(vox.subtleCardSurface.copy(alpha = 0.72f))
             .padding(
-                start = 12.dp,
-                end = if (onDismiss != null) 4.dp else 12.dp,
-                top = 8.dp,
-                bottom = 8.dp
+                start = 14.dp,
+                end = if (onDismiss != null) 6.dp else 14.dp,
+                top = 10.dp,
+                bottom = 10.dp
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (icon != null) {
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 color = accentColor.copy(alpha = 0.14f),
-                modifier = Modifier.size(28.dp)
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+                modifier = Modifier.size(32.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
                         tint = accentColor,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -593,8 +597,8 @@ fun VoxCompactDialogHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -603,7 +607,7 @@ fun VoxCompactDialogHeader(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -611,26 +615,32 @@ fun VoxCompactDialogHeader(
             }
         }
         if (onDismiss != null) {
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(34.dp)
-                    .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier)
+            Surface(
+                shape = CircleShape,
+                color = vox.iconCircleContainer,
+                modifier = Modifier.size(32.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp)
-                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = vox.iconCircleContent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.75f))
 }
 
 /**
- * Slim executive dialog footer bar with compact, crisp buttons (no oversized chunky Material defaults).
+ * Slim executive dialog footer bar with unified pill action buttons.
  */
 @Composable
 fun VoxCompactDialogFooter(
@@ -646,13 +656,13 @@ fun VoxCompactDialogFooter(
     confirmTestTag: String? = null,
     onConfirm: (() -> Unit)? = null
 ) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    HorizontalDivider(color = VoxTheme.colors.cardBorder.copy(alpha = 0.75f))
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (leadingContent != null) {
             leadingContent()
@@ -661,14 +671,15 @@ fun VoxCompactDialogFooter(
         if (!dismissLabel.isNullOrBlank() && onDismiss != null) {
             TextButton(
                 onClick = onDismiss,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = 38.dp)
                     .then(if (dismissTestTag != null) Modifier.testTag(dismissTestTag) else Modifier)
             ) {
                 Text(
                     text = dismissLabel,
-                    style = MaterialTheme.typography.labelMedium
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                 )
             }
         }
@@ -676,14 +687,14 @@ fun VoxCompactDialogFooter(
             Button(
                 onClick = onConfirm,
                 enabled = confirmEnabled,
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 5.dp),
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = confirmContainerColor,
                     contentColor = confirmContentColor
                 ),
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = 38.dp)
                     .then(if (confirmTestTag != null) Modifier.testTag(confirmTestTag) else Modifier)
             ) {
                 Text(

@@ -90,6 +90,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.contrastingForeground
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
@@ -112,20 +113,23 @@ internal fun DiscoverChatStylePill(
     accentAlert: Boolean = false,
     compact: Boolean = false
 ) {
+    val vox = VoxTheme.colors
+    val useActivePillBrush = selected && selectedColor == MaterialTheme.colorScheme.primary
     val containerColor = when {
+        useActivePillBrush -> Color.Transparent
         selected -> selectedColor
         accentAlert -> selectedColor.copy(alpha = 0.14f)
-        else -> MaterialTheme.colorScheme.surface
+        else -> vox.cardSurface
     }
     val borderStroke = if (selected) {
         null
     } else {
         BorderStroke(
             width = 1.dp,
-            color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+            color = if (accentAlert) selectedColor.copy(alpha = 0.6f) else vox.cardBorder
         )
     }
-    val onSelectedColor = selectedColor.contrastingForeground()
+    val onSelectedColor = if (useActivePillBrush) vox.activePillContent else selectedColor.contrastingForeground()
     val contentColor = when {
         selected -> onSelectedColor
         accentAlert -> selectedColor
@@ -144,6 +148,7 @@ internal fun DiscoverChatStylePill(
         Row(
             modifier = Modifier
                 .then(if (compact) Modifier.fillMaxWidth() else Modifier)
+                .then(if (useActivePillBrush) Modifier.background(vox.activePillBrush) else Modifier)
                 .padding(
                     horizontal = if (compact) 4.dp else 11.dp,
                     vertical = if (compact) 6.dp else 7.dp

@@ -95,6 +95,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -233,18 +234,19 @@ fun PersistentActiveSessionPill(
                 }
             }
 
+            val vox = VoxTheme.colors
             val accentColor = when {
-                current.isTransmitting -> LiveCoral
-                current.isSpeakingOrLive && current.kind == ActiveSessionPillKind.PTT_LIVE -> LiveCoral
+                current.isTransmitting -> vox.signatureGradientEnd
+                current.isSpeakingOrLive && current.kind == ActiveSessionPillKind.PTT_LIVE -> vox.signatureGradientEnd
                 current.kind == ActiveSessionPillKind.DM_CALL && (isSpeakerMuted || current.isMuted) -> ModAmber
                 current.kind == ActiveSessionPillKind.DM_CALL -> SafetyEmerald
-                current.kind == ActiveSessionPillKind.LIVE_ROOM -> VoiceCyan
+                current.kind == ActiveSessionPillKind.LIVE_ROOM -> vox.signatureGradientMid
                 else -> SafetyEmerald
             }
             val containerBg = if (current.isTransmitting) {
-                Color(0xFF2B0D16).copy(alpha = 0.96f)
+                Color(0xFF281236).copy(alpha = 0.96f)
             } else {
-                Color(0xFF0E1624).copy(alpha = 0.95f)
+                vox.activePillStart.copy(alpha = 0.96f)
             }
             val leadIcon: ImageVector = when {
                 current.isVideoActive -> Icons.Rounded.Videocam

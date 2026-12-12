@@ -80,6 +80,8 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxInkPrimary
+import com.example.ui.theme.VoxTheme
 
 @Composable
 fun EditRoomNameDialog(
@@ -183,16 +185,17 @@ fun SendOrEditAlertDialog(
         AlertSeverity.INFO -> VoiceCyan
     }
 
+    val vox = VoxTheme.colors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 6.dp,
+            shape = RoundedCornerShape(22.dp),
+            color = vox.cardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
+            shadowElevation = if (vox.isDark) 4.dp else 8.dp,
             modifier = Modifier
                 .fillMaxWidth(0.88f)
                 .widthIn(max = 360.dp)
@@ -202,14 +205,14 @@ fun SendOrEditAlertDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(999.dp),
                         color = severityAccent.copy(alpha = 0.16f),
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -488,7 +491,7 @@ fun SuspendUserDialog(
             confirmLabel = "Suspend",
             confirmEnabled = mins in 1L..43_200L,
             confirmContainerColor = ModAmber,
-            confirmContentColor = Color(0xFF2B1B00),
+            confirmContentColor = VoxInkPrimary,
             confirmTestTag = "confirm_suspend_button",
             onConfirm = {
                 if (mins in 1L..43_200L) {
@@ -1082,7 +1085,7 @@ fun IncomingAlertModalDialog(
             onDismiss = if (!isUrgent && onDismissLater != null) onDismissLater else null,
             confirmLabel = "Acknowledge",
             confirmContainerColor = if (isUrgent) LiveCoral else SafetyEmerald,
-            confirmContentColor = if (isUrgent) Color.White else Color(0xFF00261A),
+            confirmContentColor = Color.White,
             confirmTestTag = "acknowledge_alert_button",
             onConfirm = onAcknowledge
         )

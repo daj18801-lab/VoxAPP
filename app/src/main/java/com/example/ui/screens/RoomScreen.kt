@@ -192,6 +192,8 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxInkPrimary
+import com.example.ui.theme.VoxTheme
 import com.example.viewmodel.RoomViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -4638,20 +4640,25 @@ private fun RoomBottomDock(
                         .testTag("mic_toggle_button")
                 }
 
+                val vox = VoxTheme.colors
                 val adminRed = usernameColor(StaffTier.ADMIN)
+                val useSignatureMicGradient = micAllowed && isMicActive && !staffCapabilities.isAdmin
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = when {
                         !micAllowed -> MaterialTheme.colorScheme.errorContainer
                         isMicActive && staffCapabilities.isAdmin -> adminRed
-                        isMicActive -> VoiceCyan
-                        else -> MaterialTheme.colorScheme.primaryContainer
+                        useSignatureMicGradient -> Color.Transparent
+                        else -> vox.iconCircleContainer
                     },
+                    border = if (micAllowed && !isMicActive) BorderStroke(1.dp, vox.cardBorder) else null,
+                    shadowElevation = if (isMicActive) 4.dp else 0.dp,
                     modifier = micModifier
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (useSignatureMicGradient) Modifier.background(vox.signatureBrush) else Modifier)
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -4661,9 +4668,8 @@ private fun RoomBottomDock(
                             contentDescription = "Microphone control",
                             tint = when {
                                 !micAllowed -> MaterialTheme.colorScheme.onErrorContainer
-                                isMicActive && staffCapabilities.isAdmin -> Color.White
-                                isMicActive -> Color(0xFF002620)
-                                else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                isMicActive -> Color.White
+                                else -> MaterialTheme.colorScheme.primary
                             }
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -4671,7 +4677,7 @@ private fun RoomBottomDock(
                             VoiceWaveformBars(
                                 amplitude = liveAmplitude,
                                 active = true,
-                                barColor = if (staffCapabilities.isAdmin) Color.White else Color(0xFF002620)
+                                barColor = Color.White
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
@@ -4685,12 +4691,11 @@ private fun RoomBottomDock(
                                 pushToTalkMode -> "Hold to Talk (${maxPttSec}s ${if (maxPttSec >= 60) "Pro" else "Free"})"
                                 else -> "Tap to Speak"
                             },
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = when {
                                 !micAllowed -> MaterialTheme.colorScheme.onErrorContainer
-                                isMicActive && staffCapabilities.isAdmin -> Color.White
-                                isMicActive -> Color(0xFF002620)
-                                else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                isMicActive -> Color.White
+                                else -> MaterialTheme.colorScheme.onSurface
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -4699,8 +4704,9 @@ private fun RoomBottomDock(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isHandRaised) ModAmber else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = CircleShape,
+                    color = if (isHandRaised) ModAmber else vox.iconCircleContainer,
+                    border = if (!isHandRaised) BorderStroke(1.dp, vox.cardBorder) else null,
                     modifier = Modifier
                         .size(50.dp)
                         .clickable(enabled = !isCurrentlyInvisible, onClick = onToggleRaiseHand)
@@ -4710,7 +4716,7 @@ private fun RoomBottomDock(
                         Icon(
                             imageVector = if (isHandRaised) Icons.Rounded.RecordVoiceOver else Icons.Rounded.WavingHand,
                             contentDescription = "Raise hand to speak",
-                            tint = if (isHandRaised) Color(0xFF2B1B00) else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isHandRaised) VoxInkPrimary else vox.iconCircleContent
                         )
                     }
                 }

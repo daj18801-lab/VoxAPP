@@ -121,6 +121,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -374,10 +375,11 @@ fun ReelsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    val vox = VoxTheme.colors
                     if (isUploadingReel) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SnapBlue.copy(alpha = 0.9f)
+                            color = vox.signatureGradientStart.copy(alpha = 0.92f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -406,6 +408,7 @@ fun ReelsScreen(
                 }
             }
 
+            val voxFilter = VoxTheme.colors
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,10 +424,10 @@ fun ReelsScreen(
                             when (filter) {
                                 ReelsFeedFilter.TOP_10 -> ModAmber
                                 ReelsFeedFilter.SAVED -> SafetyEmerald
-                                else -> SnapBlue
+                                else -> voxFilter.signatureGradientStart
                             }
                         } else {
-                            Color.Black.copy(alpha = 0.45f)
+                            Color.Black.copy(alpha = 0.48f)
                         },
                         border = BorderStroke(
                             width = 1.dp,

@@ -84,6 +84,7 @@ import com.example.ui.theme.SupportNameGreenLight
 import com.example.ui.theme.UserNameBlueDark
 import com.example.ui.theme.UserNameBlueLight
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.readableOnCurrentTheme
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
@@ -244,7 +245,7 @@ fun usernameColor(
         resolvedBusinessGold -> if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
         isRoomLeader -> if (isDark) RoomLeaderPurpleDark else RoomLeaderPurpleLight
         resolvedPro -> if (isDark) UserNameBlueDark else UserNameBlueLight
-        else -> if (isDark) Color.White else Color.Black
+        else -> MaterialTheme.colorScheme.onSurface
     }
 }
 
@@ -254,20 +255,19 @@ fun BusinessAccountBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val gold = if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
+    val badge = VoxTheme.colors.streakBadge
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = gold.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, gold.copy(alpha = 0.65f))
+        shape = RoundedCornerShape(999.dp),
+        color = badge.container,
+        border = BorderStroke(1.dp, badge.border)
     ) {
         Text(
             text = "BUSINESS",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,
-            color = gold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            color = badge.content,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -278,22 +278,21 @@ fun ProMemberBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val tint = if (isDark) UserNameBlueDark else UserNameBlueLight
+    val badge = VoxTheme.colors.proBadge
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = tint.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.5f))
+        shape = RoundedCornerShape(999.dp),
+        color = badge.container,
+        border = BorderStroke(1.dp, badge.border)
     ) {
         Text(
             text = "PRO",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = tint,
+            color = badge.content,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -304,30 +303,29 @@ fun VipProfileBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val gold = if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
+    val badge = VoxTheme.colors.streakBadge
     Surface(
         modifier = modifier.testTag("vip_profile_badge"),
-        shape = RoundedCornerShape(6.dp),
-        color = gold.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, gold.copy(alpha = 0.72f))
+        shape = RoundedCornerShape(999.dp),
+        color = badge.container,
+        border = BorderStroke(1.dp, badge.border)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.WorkspacePremium,
                 contentDescription = "VIP Pro badge",
-                tint = gold,
+                tint = badge.content,
                 modifier = Modifier.size(12.dp)
             )
             Text(
                 text = "VIP PRO",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
-                color = gold,
+                color = badge.content,
                 maxLines = 1,
                 softWrap = false
             )
@@ -337,21 +335,20 @@ fun VipProfileBadge(
 
 @Composable
 fun VipInlineBadge(modifier: Modifier = Modifier) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val vipTint = if (isDark) ModAmber else Color(0xFFB46900)
+    val badge = VoxTheme.colors.streakBadge
     Surface(
         modifier = modifier.testTag("vip_inline_badge"),
-        shape = RoundedCornerShape(6.dp),
-        color = vipTint.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, vipTint.copy(alpha = 0.65f))
+        shape = RoundedCornerShape(999.dp),
+        color = badge.container,
+        border = BorderStroke(1.dp, badge.border)
     ) {
         Text(
             text = "VIP",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = vipTint,
+            color = badge.content,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -375,20 +372,25 @@ fun StaffTierBadge(
         }
         return
     }
-    val tint = usernameColor(effectiveTier)
+    val vox = VoxTheme.colors
+    val badge = when (effectiveTier) {
+        StaffTier.ADMIN -> vox.adminBadge
+        StaffTier.SUPPORT -> vox.supportBadge
+        StaffTier.USER -> vox.neutralBadge
+    }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = tint.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.5f))
+        shape = RoundedCornerShape(999.dp),
+        color = badge.container,
+        border = BorderStroke(1.dp, badge.border)
     ) {
         Text(
             text = effectiveTier.label.uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = tint,
+            color = badge.content,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -468,14 +470,15 @@ fun RolePillBadge(
     }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = bg
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(0.8.dp, fg.copy(alpha = 0.32f))
     ) {
         Text(
             text = role.label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = fg,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }
@@ -666,19 +669,10 @@ fun TalkStreakBadge(
     modifier: Modifier = Modifier
 ) {
     if (streakDays < 3) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val flameTint = if (expiringToday) ModAmber else LiveCoral
-    val towerTint = if (isDark) VoiceCyan else ElectricIndigoBright
-    val bgColor = if (isRewardDm) {
-        SafetyEmerald.copy(alpha = if (isDark) 0.18f else 0.12f)
-    } else {
-        flameTint.copy(alpha = if (isDark) 0.20f else 0.13f)
-    }
-    val borderColor = if (isRewardDm) {
-        SafetyEmerald.copy(alpha = 0.65f)
-    } else {
-        flameTint.copy(alpha = if (expiringToday) 0.72f else 0.46f)
-    }
+    val vox = VoxTheme.colors
+    val badge = if (isRewardDm) vox.supportBadge else vox.streakBadge
+    val flameTint = if (expiringToday) LiveCoral else ModAmber
+    val towerTint = badge.content
     val a11yText = buildString {
         append("$streakDays-day mutual Talk Streak")
         if (isRewardDm) append(". Active reward-earning DM (1 DM limit)")
@@ -688,12 +682,12 @@ fun TalkStreakBadge(
     Surface(
         modifier = modifier.semantics { contentDescription = a11yText },
         shape = RoundedCornerShape(999.dp),
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor)
+        color = badge.container,
+        border = BorderStroke(1.dp, if (expiringToday && !isRewardDm) LiveCoral.copy(alpha = 0.65f) else badge.border)
     ) {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (compact) 6.dp else 8.dp,
+                horizontal = if (compact) 7.dp else 9.dp,
                 vertical = if (compact) 2.dp else 3.dp
             ),
             verticalAlignment = Alignment.CenterVertically
@@ -715,14 +709,14 @@ fun TalkStreakBadge(
                 text = if (expiringToday && !compact) "${streakDays}d • Talk today" else "${streakDays}d",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
-                color = flameTint
+                color = badge.content
             )
             if (isRewardDm) {
                 Spacer(modifier = Modifier.width(3.dp))
                 Icon(
                     imageVector = Icons.Rounded.Stars,
                     contentDescription = "Reward DM",
-                    tint = SafetyEmerald,
+                    tint = badge.content,
                     modifier = Modifier.size(if (compact) 11.dp else 12.dp)
                 )
             }

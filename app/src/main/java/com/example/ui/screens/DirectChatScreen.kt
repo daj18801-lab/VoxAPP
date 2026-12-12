@@ -284,6 +284,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import com.example.viewmodel.DirectChatViewModel
 import com.example.viewmodel.DmVideoJoinMode
 import com.example.viewmodel.PendingDmVideoJoinStore
@@ -6556,8 +6557,8 @@ private fun DmChatTopBannersAndPanel(
             label = "outgoing_ring_alpha"
         )
         Surface(
-            color = Color(0xFF0E1B2A),
-            shape = RoundedCornerShape(14.dp),
+            color = VoxTheme.colors.activePillStart,
+            shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.2.dp, SafetyEmerald.copy(alpha = pulseAlpha)),
             modifier = Modifier
                 .fillMaxWidth()
@@ -6705,7 +6706,7 @@ private fun DmChatTopBannersAndPanel(
                 val isYouthSafetyPrivateDm = !isGroup && thread.reportStaffAccessOpen
                 val isAdminEscalated = thread.isAdminEscalationRequested()
                 val bannerBg = when {
-                    isInvisibleStaff -> Color(0xFF1A1033)
+                    isInvisibleStaff -> VoxTheme.colors.activePillStart
                     isYouthSafetyPrivateDm || isAdminEscalated -> LiveCoral.copy(alpha = 0.14f)
                     else -> SafetyEmerald.copy(alpha = 0.16f)
                 }
@@ -7259,7 +7260,7 @@ private fun DmChatTopBannersAndPanel(
                 }
             }
             if (isCompanyOwnerMonitor) {
-                val bannerBg = if (isInvisibleOwnerMode) Color(0xFF1A1033) else MaterialTheme.colorScheme.primaryContainer
+                val bannerBg = if (isInvisibleOwnerMode) VoxTheme.colors.activePillStart else MaterialTheme.colorScheme.primaryContainer
                 val bannerFg = if (isInvisibleOwnerMode) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
                 Row(
                     modifier = Modifier
@@ -7400,9 +7401,10 @@ private fun DmChatBottomBar(
     onStopAndSendVoiceNote: () -> Unit,
     onOpenQuickThumbEmojiPicker: () -> Unit
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
+        color = vox.cardSurface,
+        shadowElevation = if (vox.isDark) 0.dp else 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -7482,7 +7484,7 @@ private fun DmChatBottomBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF1A1033))
+                        .background(vox.activePillStart)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("owner_invisible_composer_hidden_bar"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -8442,10 +8444,10 @@ private fun DmChatBottomBar(
                             maxLines = 3,
                             shape = RoundedCornerShape(999.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedContainerColor = vox.searchFieldSurface,
+                                unfocusedContainerColor = vox.searchFieldSurface,
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = Color.Transparent
+                                unfocusedBorderColor = vox.searchFieldBorder
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -8457,8 +8459,11 @@ private fun DmChatBottomBar(
                         if (canSend) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(48.dp)
+                                color = Color.Transparent,
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(vox.signatureBrush, CircleShape)
                             ) {
                                 IconButton(
                                     onClick = {
@@ -8946,25 +8951,40 @@ private fun DmBottomPttControlsSection(
                             }
                         }
                         if (showBottomBigPttButton) {
+                            val voxPtt = VoxTheme.colors
+                            val pttGradientBrush = when {
+                                blockedByGroupAdminTalking -> null
+                                isThisThreadTransmitting -> null
+                                isGroupAdmin -> null
+                                isThisThreadVttFinalizing || isVttOnlyPttMode || !thisThreadRemoteSpeaker.isNullOrBlank() ->
+                                    voxPtt.primaryButtonBrush
+                                else -> voxPtt.signatureBrush
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(999.dp),
                                     color = when {
+                                        pttGradientBrush != null -> Color.Transparent
                                         blockedByGroupAdminTalking -> MaterialTheme.colorScheme.surfaceVariant
                                         isThisThreadTransmitting -> LiveCoral
-                                        isThisThreadVttFinalizing -> SnapBlue
-                                        isVttOnlyPttMode -> SnapBlue
-                                        !thisThreadRemoteSpeaker.isNullOrBlank() -> SnapBlue
                                         isGroupAdmin -> ModAmber
-                                        else -> SafetyEmerald
+                                        else -> MaterialTheme.colorScheme.primary
                                     },
+                                    shadowElevation = if (blockedByGroupAdminTalking) 0.dp else 4.dp,
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
+                                        .then(
+                                            if (pttGradientBrush != null) {
+                                                Modifier.background(pttGradientBrush, RoundedCornerShape(999.dp))
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .pointerInput(thread.id, isVttOnlyPttMode) {
                                             awaitEachGesture {
                                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -9226,8 +9246,8 @@ private fun DmCompactLiveCallBar(
     onEndCall: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF0C182E),
+        shape = RoundedCornerShape(20.dp),
+        color = VoxTheme.colors.activePillStart,
         border = BorderStroke(
             width = 1.5.dp,
             color = if (isMicActive || isListenOnlyVoiceCall) SafetyEmerald else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)

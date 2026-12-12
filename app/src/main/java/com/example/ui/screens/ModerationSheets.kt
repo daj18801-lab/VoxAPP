@@ -112,6 +112,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 @Composable
 fun ModerationCenterSheetContent(
@@ -151,6 +152,7 @@ fun ModerationCenterSheetContent(
     var newWord by remember { mutableStateOf("") }
     var showPinDialog by remember { mutableStateOf(false) }
 
+    val vox = VoxTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,17 +166,27 @@ fun ModerationCenterSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = "Moderation shield",
-                    tint = SafetyEmerald,
-                    modifier = Modifier.size(24.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = vox.onlineBadge.container,
+                    border = BorderStroke(1.dp, vox.onlineBadge.border),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = "Moderation shield",
+                            tint = vox.onlineBadge.content,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
                         text = "Room Safety & Moderation",
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = when {
@@ -192,24 +204,55 @@ fun ModerationCenterSheetContent(
         }
 
         val effectiveSelectedTab = if (selectedTab == 2 && !isMod) 0 else selectedTab
-        TabRow(selectedTabIndex = effectiveSelectedTab) {
-            Tab(
-                selected = effectiveSelectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Controls") }
-            )
-            Tab(
-                selected = effectiveSelectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Restricted (${room.mutedUserIds.size + activeBounces.size + room.bannedUserIds.size})") },
-                modifier = Modifier.testTag("mod_tab_restricted")
-            )
-            if (isMod) {
-                Tab(
-                    selected = effectiveSelectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Audit (${modLogs.size})") }
-                )
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = vox.subtleCardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val tabs = buildList {
+                    add(Triple(0, "Controls", "mod_tab_controls"))
+                    add(Triple(1, "Restricted (${room.mutedUserIds.size + activeBounces.size + room.bannedUserIds.size})", "mod_tab_restricted"))
+                    if (isMod) add(Triple(2, "Audit (${modLogs.size})", "mod_tab_audit"))
+                }
+                tabs.forEach { (idx, label, tag) ->
+                    val active = effectiveSelectedTab == idx
+                    Surface(
+                        onClick = { selectedTab = idx },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .testTag(tag)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (active) Modifier.background(vox.activePillBrush) else Modifier)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold
+                                ),
+                                color = if (active) vox.activePillContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -217,7 +260,7 @@ fun ModerationCenterSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (effectiveSelectedTab) {
@@ -225,11 +268,12 @@ fun ModerationCenterSheetContent(
                     if (canEditOrClose) {
                         OutlinedButton(
                             onClick = onOpenEditRoom,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, vox.cardBorder),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 42.dp)
                                 .testTag("mod_sheet_edit_room_name")
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))

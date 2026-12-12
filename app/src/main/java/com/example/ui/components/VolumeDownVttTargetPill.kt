@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * Compact app-wide indicator & live dictation pill shown when the user has pinned a DM
@@ -66,10 +67,11 @@ fun VolumeDownVttTargetPill(
     onClearTarget: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     val activeDictation = isListening || isFinalizing
     val accent = when {
         activeDictation -> SafetyEmerald
-        else -> SnapBlue
+        else -> vox.signatureGradientStart
     }
     AnimatedVisibility(
         visible = visible,
@@ -81,10 +83,10 @@ fun VolumeDownVttTargetPill(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            tonalElevation = 6.dp,
+            color = vox.cardSurface.copy(alpha = 0.98f),
+            tonalElevation = 2.dp,
             shadowElevation = 8.dp,
-            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)),
+            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
             modifier = Modifier
                 .widthIn(max = 360.dp)
                 .clip(RoundedCornerShape(999.dp))
@@ -234,11 +236,12 @@ fun VolumeDownVoiceNoteTargetPill(
     onClearTarget: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     val activeCapture = isRecording || isSending
     val accent = when {
         isRecording -> LiveCoral
         isSending -> SafetyEmerald
-        else -> LiveCoral
+        else -> vox.signatureGradientEnd
     }
     val formattedTimer = remember(elapsedSec) {
         val m = elapsedSec / 60
@@ -255,10 +258,10 @@ fun VolumeDownVoiceNoteTargetPill(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            tonalElevation = 6.dp,
+            color = vox.cardSurface.copy(alpha = 0.98f),
+            tonalElevation = 2.dp,
             shadowElevation = 8.dp,
-            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.70f)),
+            border = BorderStroke(1.2.dp, accent.copy(alpha = 0.58f)),
             modifier = Modifier
                 .widthIn(max = 360.dp)
                 .clip(RoundedCornerShape(999.dp))

@@ -225,6 +225,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.RoomLeaderPurpleDark
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.readableOnCurrentTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -747,6 +748,7 @@ fun ProfileScreen(
             .background(MaterialTheme.colorScheme.background),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val vox = VoxTheme.colors
         // Sticky Compact Profile Header & Single-Row Chat-Style Navigation Pills
         BoxWithConstraints(
             modifier = Modifier
@@ -755,8 +757,8 @@ fun ProfileScreen(
         ) {
             val isNarrowPane = maxWidth < 355.dp
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
+                color = vox.cardSurface,
+                shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("profile_sticky_header")
@@ -868,16 +870,16 @@ fun ProfileScreen(
                                 onClick = { showQuickLayoutDialog = true },
                                 shape = CircleShape,
                                 color = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
-                                    MaterialTheme.colorScheme.primaryContainer
+                                    vox.activePillStart
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    vox.iconCircleContainer
                                 },
                                 border = BorderStroke(
                                     1.dp,
                                     if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
-                                        MaterialTheme.colorScheme.primary
+                                        vox.activePillStart
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                        vox.cardBorder
                                     }
                                 ),
                                 modifier = Modifier
@@ -888,8 +890,10 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Layers,
                                         contentDescription = "Choose App Layout",
-                                        tint = if (canUseCustomAppLayouts) {
-                                            MaterialTheme.colorScheme.primary
+                                        tint = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
+                                            vox.activePillContent
+                                        } else if (canUseCustomAppLayouts) {
+                                            vox.iconCircleContent
                                         } else {
                                             ModAmber
                                         },
@@ -900,8 +904,8 @@ fun ProfileScreen(
                             Surface(
                                 onClick = { showWelcomeGuide = true },
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                color = vox.iconCircleContainer,
+                                border = BorderStroke(1.dp, vox.cardBorder),
                                 modifier = Modifier
                                     .size(headerBtnSize)
                                     .testTag("profile_top_help_button")
@@ -910,7 +914,7 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.HelpOutline,
                                         contentDescription = "Open VOX Quick Tour",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = vox.iconCircleContent,
                                         modifier = Modifier.size(headerIconSize)
                                     )
                                 }
@@ -922,13 +926,13 @@ fun ProfileScreen(
                                 },
                                 shape = CircleShape,
                                 color = if (selectedTab == 1) {
-                                    MaterialTheme.colorScheme.primary
+                                    vox.activePillStart
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    vox.iconCircleContainer
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selectedTab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    if (selectedTab == 1) vox.activePillStart else vox.cardBorder
                                 ),
                                 modifier = Modifier
                                     .size(headerBtnSize)
@@ -938,7 +942,7 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Settings,
                                         contentDescription = "Open Profile Settings",
-                                        tint = if (selectedTab == 1) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        tint = if (selectedTab == 1) vox.activePillContent else vox.iconCircleContent,
                                         modifier = Modifier.size(if (isNarrowPane) 16.dp else 18.dp)
                                     )
                                 }
@@ -1053,10 +1057,9 @@ fun ProfileScreen(
             item(key = "profile_hero") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
+                    color = vox.cardSurface,
+                    shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+                    border = BorderStroke(1.dp, vox.cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -5562,11 +5565,12 @@ private fun ProMembershipCard(
             }
 
             // Tier 1: VOX Pro ($7.99/mo or 10 pts)
-            val proButtonBg = Color(0xFF0A58CA)
+            val proButtonBg = VoxTheme.colors.primaryButtonStart
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(20.dp),
+                color = VoxTheme.colors.cardSurface,
                 border = BorderStroke(1.5.dp, proBlue.copy(alpha = 0.55f)),
+                shadowElevation = if (VoxTheme.colors.isDark) 0.dp else 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("vox_pro_plan_box")
@@ -6696,24 +6700,19 @@ private fun ProfileNavPill(
     count: Int? = null,
     compact: Boolean = false
 ) {
+    val vox = VoxTheme.colors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-        },
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) Color.Transparent else vox.cardSurface,
         shadowElevation = if (selected) 2.dp else 0.dp,
-        border = if (selected) {
-            null
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
-        },
+        border = if (selected) null else BorderStroke(1.dp, vox.cardBorder),
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 6.dp),
+            modifier = Modifier
+                .then(if (selected) Modifier.background(vox.activePillBrush) else Modifier)
+                .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
@@ -6724,7 +6723,7 @@ private fun ProfileNavPill(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (selected) vox.activePillContent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
                 if (count != null) {
@@ -6734,7 +6733,7 @@ private fun ProfileNavPill(
                             fontSize = if (compact) 9.5.sp else 11.sp,
                             fontWeight = FontWeight.ExtraBold
                         ),
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.90f) else MaterialTheme.colorScheme.primary,
+                        color = if (selected) vox.activePillContent.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -6747,7 +6746,7 @@ private fun ProfileNavPill(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     letterSpacing = if (compact) (-0.2).sp else 0.sp
                 ),
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) vox.activePillContent else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -6766,10 +6765,11 @@ private fun ProfileCompactSegmentedBar(
     containerTestTag: String,
     itemTestTagPrefix: String
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(999.dp),
+        color = vox.subtleCardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(containerTestTag)
@@ -6784,7 +6784,7 @@ private fun ProfileCompactSegmentedBar(
                 val selected = selectedIndex == idx
                 Surface(
                     onClick = { onSelect(idx) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = if (selected) selectedContainerColor else Color.Transparent,
                     shadowElevation = if (selected) 2.dp else 0.dp,
                     modifier = Modifier

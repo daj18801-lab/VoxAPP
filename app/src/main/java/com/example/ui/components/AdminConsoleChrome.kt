@@ -74,6 +74,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.contrastingForeground
 
 /**
@@ -186,7 +187,8 @@ fun AdminConsoleCommandChrome(
     onBack: (() -> Unit)? = null,
     staffTier: StaffTier = StaffTier.ADMIN
 ) {
-    val adminAccent = usernameColor(StaffTier.ADMIN)
+    val vox = VoxTheme.colors
+    val adminAccent = vox.adminBadge.content
     val activeDomain = AdminConsoleDomain.forTab(activeTab)
     var attentionExpanded by remember { mutableStateOf(false) }
 
@@ -233,10 +235,10 @@ fun AdminConsoleCommandChrome(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_console_command_chrome")
@@ -244,48 +246,48 @@ fun AdminConsoleCommandChrome(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Unified Executive Header Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (onBack != null) {
                     Surface(
                         onClick = onBack,
-                        shape = RoundedCornerShape(9.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        shape = CircleShape,
+                        color = vox.iconCircleContainer,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(34.dp)
                             .testTag("safety_back_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(16.dp)
+                                tint = vox.iconCircleContent,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 } else {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = adminAccent.copy(alpha = 0.14f),
-                        modifier = Modifier.size(30.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(vox.signatureBrush),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                contentDescription = "Admin console",
-                                tint = adminAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = "Admin console",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
 
@@ -331,41 +333,42 @@ fun AdminConsoleCommandChrome(
                     Surface(
                         onClick = { attentionExpanded = !attentionExpanded },
                         shape = RoundedCornerShape(999.dp),
-                        color = LiveCoral,
+                        color = vox.dangerBadge.container,
+                        border = BorderStroke(1.dp, vox.dangerBadge.border),
                         modifier = Modifier
-                            .height(28.dp)
+                            .height(30.dp)
                             .testTag("admin_needs_attention_toggle_pill")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
                                 text = "$totalAdminNeedsAttention Pending",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = Color.White
+                                color = vox.dangerBadge.content
                             )
                             Icon(
                                 imageVector = if (attentionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = if (attentionExpanded) "Hide action queue" else "Show action queue",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                tint = vox.dangerBadge.content,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 } else {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = SafetyEmerald.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f)),
-                        modifier = Modifier.height(26.dp)
+                        color = vox.onlineBadge.container,
+                        border = BorderStroke(1.dp, vox.onlineBadge.border),
+                        modifier = Modifier.height(28.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -378,10 +381,10 @@ fun AdminConsoleCommandChrome(
                             Text(
                                 text = "Clear",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = SafetyEmerald
+                                color = vox.onlineBadge.content
                             )
                         }
                     }
@@ -391,28 +394,28 @@ fun AdminConsoleCommandChrome(
             // Collapsible Action Queue (collapsed by default for fast navigation)
             AnimatedVisibility(visible = totalAdminNeedsAttention > 0 && attentionExpanded) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = LiveCoral.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.3f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = vox.dangerBadge.container,
+                    border = BorderStroke(1.dp, vox.dangerBadge.border),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_needs_attention_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
                             text = "Action Queue · Tap to jump",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = LiveCoral
+                            color = vox.dangerBadge.content
                         )
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             attentionShortcuts.forEach { shortcut ->
@@ -422,16 +425,16 @@ fun AdminConsoleCommandChrome(
                                         shortcut.onClick()
                                     },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = shortcut.severityTint.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, shortcut.severityTint.copy(alpha = 0.45f)),
+                                    color = vox.cardSurface,
+                                    border = BorderStroke(1.dp, shortcut.severityTint.copy(alpha = 0.48f)),
                                     modifier = Modifier
-                                        .height(26.dp)
+                                        .height(28.dp)
                                         .testTag(shortcut.testTag)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
@@ -444,13 +447,13 @@ fun AdminConsoleCommandChrome(
                                                     fontWeight = FontWeight.ExtraBold
                                                 ),
                                                 color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                         Text(
                                             text = shortcut.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
                                             color = MaterialTheme.colorScheme.onSurface
@@ -463,11 +466,11 @@ fun AdminConsoleCommandChrome(
                 }
             }
 
-            // Primary 4-Domain Compact Segmented Bar (People | Safety | Comms | System)
+            // Primary 4-Domain Compact Pill Segmented Bar (People | Safety | Comms | System)
             Surface(
-                shape = RoundedCornerShape(11.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(999.dp),
+                color = vox.subtleCardSurface,
+                border = BorderStroke(1.dp, vox.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -476,39 +479,36 @@ fun AdminConsoleCommandChrome(
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    val onSelectedDomain = adminAccent.contrastingForeground()
                     AdminConsoleDomain.entries.forEach { domain ->
                         val selected = domain == activeDomain
                         val badge = domainBadgeCount(domain)
-                        val containerColor by animateColorAsState(
-                            targetValue = if (selected) adminAccent else Color.Transparent,
-                            label = "domain_bg_${domain.name}"
-                        )
                         val contentColor by animateColorAsState(
                             targetValue = when {
-                                selected -> onSelectedDomain
-                                badge > 0 -> LiveCoral
+                                selected -> vox.activePillContent
+                                badge > 0 -> vox.dangerBadge.content
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             label = "domain_fg_${domain.name}"
                         )
-                        Surface(
-                            onClick = {
-                                if (!selected) {
-                                    onSelectTab(domain.tabIds.first())
-                                }
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = containerColor,
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(34.dp)
-                                .testTag(domain.testTag)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .then(
+                                    if (selected) Modifier.background(vox.activePillBrush)
+                                    else Modifier
+                                )
+                                .clickable {
+                                    if (!selected) {
+                                        onSelectTab(domain.tabIds.first())
+                                    }
+                                }
+                                .testTag(domain.testTag),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
+                                modifier = Modifier.padding(horizontal = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -523,7 +523,7 @@ fun AdminConsoleCommandChrome(
                                     text = domain.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                     ),
                                     color = contentColor,
                                     maxLines = 1,
@@ -534,7 +534,7 @@ fun AdminConsoleCommandChrome(
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) onSelectedDomain.copy(alpha = 0.24f) else LiveCoral
+                                        color = if (selected) vox.activePillContent.copy(alpha = 0.24f) else LiveCoral
                                     ) {
                                         Text(
                                             text = if (badge > 99) "99+" else "$badge",
@@ -542,7 +542,7 @@ fun AdminConsoleCommandChrome(
                                                 fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.ExtraBold
                                             ),
-                                            color = if (selected) onSelectedDomain else Color.White,
+                                            color = Color.White,
                                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
                                         )
                                     }
@@ -553,37 +553,37 @@ fun AdminConsoleCommandChrome(
                 }
             }
 
-            // Secondary Workspace Sub-Tabs (compact 30dp pills)
+            // Secondary Workspace Sub-Tabs (crisp pill buttons)
             if (subTabsForDomain.size > 1) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     subTabsForDomain.forEach { tab ->
                         val selected = activeTab == tab.tabIndex
                         Surface(
                             onClick = { onSelectTab(tab.tabIndex) },
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(999.dp),
                             color = when {
-                                selected -> MaterialTheme.colorScheme.primaryContainer
-                                tab.badgeCount > 0 -> LiveCoral.copy(alpha = 0.10f)
-                                else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                selected -> vox.proBadge.container
+                                tab.badgeCount > 0 -> vox.dangerBadge.container
+                                else -> vox.cardSurface
                             },
                             border = BorderStroke(
-                                width = if (selected || tab.badgeCount > 0) 1.dp else 0.75.dp,
+                                width = if (selected || tab.badgeCount > 0) 1.dp else 1.dp,
                                 color = when {
-                                    selected -> MaterialTheme.colorScheme.primary
-                                    tab.badgeCount > 0 -> LiveCoral.copy(alpha = 0.5f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    selected -> vox.proBadge.border
+                                    tab.badgeCount > 0 -> vox.dangerBadge.border
+                                    else -> vox.cardBorder
                                 }
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(30.dp)
+                                .height(32.dp)
                                 .testTag(tab.testTag)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 5.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -591,22 +591,22 @@ fun AdminConsoleCommandChrome(
                                     imageVector = tab.icon,
                                     contentDescription = tab.label,
                                     tint = when {
-                                        selected -> MaterialTheme.colorScheme.primary
-                                        tab.badgeCount > 0 -> LiveCoral
+                                        selected -> vox.proBadge.content
+                                        tab.badgeCount > 0 -> vox.dangerBadge.content
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.size(13.dp)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (tab.badgeCount > 0) "${tab.label} (${tab.badgeCount})" else tab.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.5.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = if (selected || tab.badgeCount > 0) FontWeight.Bold else FontWeight.Medium
                                     ),
                                     color = when {
-                                        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        tab.badgeCount > 0 -> LiveCoral
+                                        selected -> vox.proBadge.content
+                                        tab.badgeCount > 0 -> vox.dangerBadge.content
                                         else -> MaterialTheme.colorScheme.onSurface
                                     },
                                     maxLines = 1,
@@ -704,10 +704,11 @@ fun AdminAlertsSubTabBar(
     onSelectSubTab: (AdminAlertsSubTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(11.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shape = RoundedCornerShape(999.dp),
+        color = vox.subtleCardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_alerts_subtabs_bar")
@@ -726,21 +727,24 @@ fun AdminAlertsSubTabBar(
                     AdminAlertsSubTab.HISTORY -> if (historyTotalCount > 0) " ($historyTotalCount)" else ""
                 }
                 val isAlertHighlighted = tab == AdminAlertsSubTab.INBOX && inboxUnreadCount > 0 && !selected
-                Surface(
-                    onClick = { onSelectSubTab(tab) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = when {
-                        selected -> MaterialTheme.colorScheme.primary
-                        isAlertHighlighted -> LiveCoral.copy(alpha = 0.12f)
-                        else -> Color.Transparent
-                    },
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(32.dp)
-                        .testTag(tab.testTag)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .then(
+                            when {
+                                selected -> Modifier.background(vox.activePillBrush)
+                                isAlertHighlighted -> Modifier.background(vox.dangerBadge.container)
+                                else -> Modifier
+                            }
+                        )
+                        .clickable { onSelectSubTab(tab) }
+                        .testTag(tab.testTag),
+                    contentAlignment = Alignment.Center
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 5.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -748,8 +752,8 @@ fun AdminAlertsSubTabBar(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = when {
-                                selected -> Color.White
-                                isAlertHighlighted -> LiveCoral
+                                selected -> vox.activePillContent
+                                isAlertHighlighted -> vox.dangerBadge.content
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.size(13.dp)
@@ -759,11 +763,11 @@ fun AdminAlertsSubTabBar(
                             text = "${tab.label}$countSuffix",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
-                                fontWeight = if (selected || isAlertHighlighted) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected || isAlertHighlighted) FontWeight.Bold else FontWeight.SemiBold
                             ),
                             color = when {
-                                selected -> Color.White
-                                isAlertHighlighted -> LiveCoral
+                                selected -> vox.activePillContent
+                                isAlertHighlighted -> vox.dangerBadge.content
                                 else -> MaterialTheme.colorScheme.onSurface
                             },
                             maxLines = 1,
@@ -798,11 +802,13 @@ fun AdminBillingControlStrip(
     modifier: Modifier = Modifier
 ) {
     val allExpanded = revenueExpanded && giveawayExpanded && refundsExpanded && perksExpanded
+    val vox = VoxTheme.colors
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_billing_control_strip")
@@ -810,8 +816,8 @@ fun AdminBillingControlStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -821,7 +827,7 @@ fun AdminBillingControlStrip(
                 Text(
                     text = "Billing & Perks",
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold
                     ),
                     color = MaterialTheme.colorScheme.onSurface
@@ -829,14 +835,14 @@ fun AdminBillingControlStrip(
                 Surface(
                     onClick = { onToggleAll(!allExpanded) },
                     shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = vox.subtleCardSurface,
+                    border = BorderStroke(1.dp, vox.cardBorder),
                     modifier = Modifier
-                        .height(26.dp)
+                        .height(28.dp)
                         .testTag("admin_billing_toggle_all")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -849,7 +855,7 @@ fun AdminBillingControlStrip(
                         Text(
                             text = if (allExpanded) "Collapse" else "Expand",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = MaterialTheme.colorScheme.primary
@@ -863,7 +869,7 @@ fun AdminBillingControlStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AdminBillingSectionPill(
                     label = "Revenue",
@@ -907,76 +913,76 @@ fun AdminBillingControlStrip(
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            HorizontalDivider(color = vox.cardBorder)
 
-            // Compact Quick Actions Row
+            // Compact Pill Quick Actions Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     onClick = onQuickIssueRefund,
-                    shape = RoundedCornerShape(9.dp),
-                    color = ModAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(999.dp),
+                    color = vox.streakBadge.container,
+                    border = BorderStroke(1.dp, vox.streakBadge.border),
                     modifier = Modifier
                         .weight(1f)
-                        .height(32.dp)
+                        .height(36.dp)
                         .testTag("admin_billing_quick_refund")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CurrencyExchange,
                             contentDescription = "Issue Refund",
-                            tint = ModAmber,
-                            modifier = Modifier.size(14.dp)
+                            tint = vox.streakBadge.content,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Issue Refund",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = vox.streakBadge.content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Surface(
-                    onClick = onQuickGrantPerk,
-                    shape = RoundedCornerShape(9.dp),
-                    color = VoiceCyan.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f)),
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(32.dp)
-                        .testTag("admin_billing_quick_perk")
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(vox.primaryButtonBrush)
+                        .clickable(onClick = onQuickGrantPerk)
+                        .testTag("admin_billing_quick_perk"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CardGiftcard,
                             contentDescription = "Grant Perk or Points",
-                            tint = VoiceCyan,
-                            modifier = Modifier.size(14.dp)
+                            tint = vox.primaryButtonContent,
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Grant Perk",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = vox.primaryButtonContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

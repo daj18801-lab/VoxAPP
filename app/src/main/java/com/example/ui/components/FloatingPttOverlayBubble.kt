@@ -54,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import com.example.data.PttThemeStyle
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -125,18 +126,21 @@ fun FloatingPttOverlayBubble(
             .padding(end = 14.dp, bottom = 92.dp)
             .testTag("in_app_floating_ptt_container")
     ) {
+        val vox = VoxTheme.colors
+        val useSignatureGradient = pttTheme == PttThemeStyle.CLASSIC && !isTransmitting && remoteSpeakerName.isNullOrBlank()
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(84.dp)
         ) {
-            if (showGlowRing) {
+            if (showGlowRing || useSignatureGradient) {
+                val ringTint = if (useSignatureGradient) vox.signatureGradientMid else glowColor
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(74.dp)
                         .scale(pulseScale)
                         .clip(CircleShape)
-                        .background(glowColor.copy(alpha = pulseAlpha))
-                        .border(BorderStroke(2.dp, glowColor.copy(alpha = 0.75f)), CircleShape)
+                        .background(ringTint.copy(alpha = pulseAlpha))
+                        .border(BorderStroke(2.dp, ringTint.copy(alpha = 0.72f)), CircleShape)
                 )
             }
 
@@ -147,11 +151,17 @@ fun FloatingPttOverlayBubble(
                     .shadow(
                         elevation = if (showGlowRing) 14.dp else 10.dp,
                         shape = CircleShape,
-                        ambientColor = glowColor,
-                        spotColor = glowColor
+                        ambientColor = if (useSignatureGradient) vox.signatureGradientStart else glowColor,
+                        spotColor = if (useSignatureGradient) vox.signatureGradientEnd else glowColor
                     )
                     .clip(CircleShape)
-                    .background(circleColor)
+                    .then(
+                        if (useSignatureGradient) {
+                            Modifier.background(vox.signatureBrush)
+                        } else {
+                            Modifier.background(circleColor)
+                        }
+                    )
                     .border(
                         BorderStroke(
                             width = if (pttTheme.hasPulseRing) 3.dp else 2.5.dp,
@@ -213,20 +223,21 @@ fun FloatingPttOverlayBubble(
 
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xDD111827),
+            color = vox.cardSurface.copy(alpha = 0.96f),
+            shadowElevation = 6.dp,
             border = BorderStroke(
                 1.dp,
-                if (pttTheme.hasPulseRing) glowColor.copy(alpha = 0.65f) else Color(0x44FFFFFF)
+                if (pttTheme.hasPulseRing) glowColor.copy(alpha = 0.65f) else vox.cardBorder
             )
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 3.dp, bottom = 3.dp)
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Text(
                     text = peerName.ifBlank { "Private Chat" }.take(14),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -245,7 +256,7 @@ fun FloatingPttOverlayBubble(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Hide floating push to talk button",
-                        tint = Color(0xFFD1D5DB),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -325,18 +336,21 @@ fun DockedCirclePttButton(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
     ) {
+        val vox = VoxTheme.colors
+        val useDockedSignature = !blockedByGroupAdmin && pttTheme == PttThemeStyle.CLASSIC && !isTransmitting && !isVttOnlyMode && remoteSpeakerName.isNullOrBlank()
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(78.dp)
         ) {
-            if (showGlowRing) {
+            if (showGlowRing || useDockedSignature) {
+                val ringTint = if (useDockedSignature) vox.signatureGradientMid else glowColor
                 Box(
                     modifier = Modifier
                         .size(70.dp)
                         .scale(pulseScale)
                         .clip(CircleShape)
-                        .background(glowColor.copy(alpha = pulseAlpha))
-                        .border(BorderStroke(2.dp, glowColor.copy(alpha = 0.72f)), CircleShape)
+                        .background(ringTint.copy(alpha = pulseAlpha))
+                        .border(BorderStroke(2.dp, ringTint.copy(alpha = 0.72f)), CircleShape)
                 )
             }
 
@@ -347,11 +361,14 @@ fun DockedCirclePttButton(
                     .shadow(
                         elevation = if (showGlowRing) 12.dp else 8.dp,
                         shape = CircleShape,
-                        ambientColor = glowColor,
-                        spotColor = glowColor
+                        ambientColor = if (useDockedSignature) vox.signatureGradientStart else glowColor,
+                        spotColor = if (useDockedSignature) vox.signatureGradientEnd else glowColor
                     )
                     .clip(CircleShape)
-                    .background(circleColor)
+                    .then(
+                        if (useDockedSignature) Modifier.background(vox.signatureBrush)
+                        else Modifier.background(circleColor)
+                    )
                     .border(
                         BorderStroke(
                             width = if (pttTheme.hasPulseRing) 3.dp else 2.5.dp,

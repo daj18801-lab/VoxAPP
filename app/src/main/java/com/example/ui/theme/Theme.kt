@@ -9,7 +9,12 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -20,15 +25,220 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Pastel or translucent badge color triplet driven by the active theme so status tags,
+ * role badges, and alert pills stay crisp and legible across both light and dark themes.
+ */
+@Immutable
+data class VoxBadgeTokens(
+    val container: Color,
+    val border: Color,
+    val content: Color
+)
+
+/**
+ * Centralized semantic visual tokens for VOX surfaces, signature gradients, active pills,
+ * soft icon buttons, badges, and lockscreen chrome. Every [AppThemeOption] supplies a
+ * harmonized [VoxExtendedColors] instance provided via [LocalVoxColors].
+ */
+@Immutable
+data class VoxExtendedColors(
+    val isDark: Boolean,
+    val signatureGradientStart: Color,
+    val signatureGradientMid: Color,
+    val signatureGradientEnd: Color,
+    val primaryButtonStart: Color,
+    val primaryButtonEnd: Color,
+    val primaryButtonContent: Color,
+    val activePillStart: Color,
+    val activePillEnd: Color,
+    val activePillContent: Color,
+    val iconCircleContainer: Color,
+    val iconCircleContent: Color,
+    val cardSurface: Color,
+    val cardBorder: Color,
+    val subtleCardSurface: Color,
+    val searchFieldSurface: Color,
+    val searchFieldBorder: Color,
+    val navBarSurface: Color,
+    val navBarBorder: Color,
+    val navSelectedContent: Color,
+    val navUnselectedContent: Color,
+    val navIndicatorDot: Color,
+    val adminBadge: VoxBadgeTokens,
+    val supportBadge: VoxBadgeTokens,
+    val onlineBadge: VoxBadgeTokens,
+    val streakBadge: VoxBadgeTokens,
+    val proBadge: VoxBadgeTokens,
+    val dangerBadge: VoxBadgeTokens,
+    val neutralBadge: VoxBadgeTokens
+) {
+    val signatureBrush: Brush
+        get() = Brush.linearGradient(
+            colors = listOf(signatureGradientStart, signatureGradientMid, signatureGradientEnd)
+        )
+
+    val primaryButtonBrush: Brush
+        get() = Brush.horizontalGradient(
+            colors = listOf(primaryButtonStart, primaryButtonEnd)
+        )
+
+    val activePillBrush: Brush
+        get() = Brush.horizontalGradient(
+            colors = listOf(activePillStart, activePillEnd)
+        )
+}
+
+private fun buildLightVoxExtendedColors(
+    scheme: ColorScheme,
+    sigStart: Color,
+    sigMid: Color,
+    sigEnd: Color,
+    btnStart: Color,
+    btnEnd: Color,
+    activePillStart: Color = VoxActivePillDarkStart,
+    activePillEnd: Color = VoxActivePillDarkEnd,
+    iconCircleBg: Color = VoxIconCircleLight,
+    searchBg: Color = Color(0xFFF6F5FB)
+): VoxExtendedColors = VoxExtendedColors(
+    isDark = false,
+    signatureGradientStart = sigStart,
+    signatureGradientMid = sigMid,
+    signatureGradientEnd = sigEnd,
+    primaryButtonStart = btnStart,
+    primaryButtonEnd = btnEnd,
+    primaryButtonContent = Color.White,
+    activePillStart = activePillStart,
+    activePillEnd = activePillEnd,
+    activePillContent = Color.White,
+    iconCircleContainer = iconCircleBg,
+    iconCircleContent = scheme.onSurface.copy(alpha = 0.85f),
+    cardSurface = scheme.surface,
+    cardBorder = scheme.outlineVariant,
+    subtleCardSurface = scheme.surfaceContainer,
+    searchFieldSurface = searchBg,
+    searchFieldBorder = scheme.outline.copy(alpha = 0.72f),
+    navBarSurface = scheme.surface,
+    navBarBorder = scheme.outlineVariant,
+    navSelectedContent = scheme.onSurface,
+    navUnselectedContent = scheme.onSurfaceVariant,
+    navIndicatorDot = scheme.primary,
+    adminBadge = VoxBadgeTokens(
+        container = PastelAdminBg,
+        border = PastelAdminBorder,
+        content = PastelAdminText
+    ),
+    supportBadge = VoxBadgeTokens(
+        container = PastelSupportBg,
+        border = PastelSupportBorder,
+        content = PastelSupportText
+    ),
+    onlineBadge = VoxBadgeTokens(
+        container = PastelSupportBg,
+        border = PastelSupportBorder,
+        content = PastelSupportText
+    ),
+    streakBadge = VoxBadgeTokens(
+        container = PastelStreakBg,
+        border = PastelStreakBorder,
+        content = PastelStreakText
+    ),
+    proBadge = VoxBadgeTokens(
+        container = scheme.primaryContainer,
+        border = scheme.primary.copy(alpha = 0.35f),
+        content = scheme.onPrimaryContainer
+    ),
+    dangerBadge = VoxBadgeTokens(
+        container = PastelDangerBg,
+        border = PastelDangerBorder,
+        content = PastelDangerText
+    ),
+    neutralBadge = VoxBadgeTokens(
+        container = scheme.surfaceContainerHigh,
+        border = scheme.outlineVariant,
+        content = scheme.onSurfaceVariant
+    )
+)
+
+private fun buildDarkVoxExtendedColors(
+    scheme: ColorScheme,
+    sigStart: Color,
+    sigMid: Color,
+    sigEnd: Color,
+    btnStart: Color,
+    btnEnd: Color
+): VoxExtendedColors {
+    val btnContent = btnStart.contrastingForeground()
+    return VoxExtendedColors(
+        isDark = true,
+        signatureGradientStart = sigStart,
+        signatureGradientMid = sigMid,
+        signatureGradientEnd = sigEnd,
+        primaryButtonStart = btnStart,
+        primaryButtonEnd = btnEnd,
+        primaryButtonContent = btnContent,
+        activePillStart = btnStart,
+        activePillEnd = sigEnd,
+        activePillContent = btnContent,
+        iconCircleContainer = scheme.surfaceContainerHigh,
+        iconCircleContent = scheme.onSurface.copy(alpha = 0.90f),
+        cardSurface = scheme.surface,
+        cardBorder = scheme.outlineVariant,
+        subtleCardSurface = scheme.surfaceContainer,
+        searchFieldSurface = scheme.surfaceContainer,
+        searchFieldBorder = scheme.outline.copy(alpha = 0.65f),
+        navBarSurface = scheme.surface,
+        navBarBorder = scheme.outlineVariant,
+        navSelectedContent = scheme.onSurface,
+        navUnselectedContent = scheme.onSurfaceVariant,
+        navIndicatorDot = scheme.primary,
+        adminBadge = VoxBadgeTokens(
+            container = AdminNameRedDark.copy(alpha = 0.18f),
+            border = AdminNameRedDark.copy(alpha = 0.52f),
+            content = AdminNameRedDark
+        ),
+        supportBadge = VoxBadgeTokens(
+            container = SupportNameGreenDark.copy(alpha = 0.16f),
+            border = SupportNameGreenDark.copy(alpha = 0.48f),
+            content = SupportNameGreenDark
+        ),
+        onlineBadge = VoxBadgeTokens(
+            container = PresenceOnlineGreen.copy(alpha = 0.18f),
+            border = PresenceOnlineGreen.copy(alpha = 0.48f),
+            content = SupportNameGreenDark
+        ),
+        streakBadge = VoxBadgeTokens(
+            container = ModAmber.copy(alpha = 0.20f),
+            border = ModAmber.copy(alpha = 0.55f),
+            content = Color(0xFFFCD34D)
+        ),
+        proBadge = VoxBadgeTokens(
+            container = scheme.primaryContainer.copy(alpha = 0.72f),
+            border = scheme.primary.copy(alpha = 0.52f),
+            content = scheme.onPrimaryContainer
+        ),
+        dangerBadge = VoxBadgeTokens(
+            container = LiveCoral.copy(alpha = 0.18f),
+            border = LiveCoral.copy(alpha = 0.52f),
+            content = Color(0xFFFF7A96)
+        ),
+        neutralBadge = VoxBadgeTokens(
+            container = scheme.surfaceContainerHigh,
+            border = scheme.outline.copy(alpha = 0.55f),
+            content = scheme.onSurfaceVariant
+        )
+    )
+}
+
 private val VoxDarkColorScheme = darkColorScheme(
     primary = ElectricIndigoBright,
-    onPrimary = Color(0xFF041C3A),
+    onPrimary = Color(0xFF190A42),
     primaryContainer = ElectricIndigoContainer,
-    onPrimaryContainer = Color(0xFFD6EBFF),
-    secondary = SkyBlueGlow,
-    onSecondary = Color(0xFF031F3D),
-    secondaryContainer = VoiceCyanContainer,
-    onSecondaryContainer = Color(0xFFCDE9FF),
+    onPrimaryContainer = Color(0xFFEDE8FF),
+    secondary = Color(0xFFF472B6),
+    onSecondary = Color(0xFF3E0825),
+    secondaryContainer = Color(0xFF5D1640),
+    onSecondaryContainer = Color(0xFFFCE7F3),
     tertiary = ModAmber,
     onTertiary = Color(0xFF2B1B00),
     tertiaryContainer = ModAmberContainer,
@@ -47,38 +257,38 @@ private val VoxDarkColorScheme = darkColorScheme(
     surfaceContainerLow = StudioMidnight,
     surfaceContainer = StudioSlate,
     surfaceContainerHigh = StudioElevated,
-    surfaceContainerHighest = Color(0xFF253F6E),
+    surfaceContainerHighest = Color(0xFF342E54),
     outline = StudioOutline,
     outlineVariant = StudioOutlineSubtle
 )
 
 private val VoxLightColorScheme = lightColorScheme(
-    primary = SnapBlue,
+    primary = VoxViolet,
     onPrimary = PureWhite,
     primaryContainer = BlueMist,
     onPrimaryContainer = DeepBlueAccent,
-    secondary = RoyalBlue,
+    secondary = VoxMagenta,
     onSecondary = PureWhite,
     secondaryContainer = VoiceTealContainerLight,
-    onSecondaryContainer = DeepBlueAccent,
-    tertiary = Color(0xFFC47A00),
+    onSecondaryContainer = Color(0xFF8A164B),
+    tertiary = ModAmber,
     onTertiary = PureWhite,
-    tertiaryContainer = Color(0xFFFFEBC2),
-    onTertiaryContainer = Color(0xFF3E2500),
+    tertiaryContainer = PastelStreakBg,
+    onTertiaryContainer = Color(0xFF5C3700),
     error = LiveCoralLight,
     onError = PureWhite,
     errorContainer = LiveCoralContainerLight,
-    onErrorContainer = Color(0xFF5A0016),
+    onErrorContainer = Color(0xFF6B0A28),
     background = IceWhite,
-    onBackground = InkNavy,
+    onBackground = VoxCharcoalInk,
     surface = PureWhite,
-    onSurface = InkNavy,
+    onSurface = VoxCharcoalInk,
     surfaceVariant = BlueSurfaceTint,
-    onSurfaceVariant = SlateBlueText,
+    onSurfaceVariant = VoxSlateMuted,
     surfaceContainerLowest = PureWhite,
-    surfaceContainerLow = Color(0xFFF8FBFF),
-    surfaceContainer = IceWhite,
-    surfaceContainerHigh = BlueSurfaceTint,
+    surfaceContainerLow = Color(0xFFFAF9FD),
+    surfaceContainer = BlueSurfaceTint,
+    surfaceContainerHigh = Color(0xFFECE8F6),
     surfaceContainerHighest = BlueMist,
     outline = BlueOutline,
     outlineVariant = BlueOutlineSubtle
@@ -101,19 +311,19 @@ private val OceanBreezeColorScheme = lightColorScheme(
     onError = PureWhite,
     errorContainer = LiveCoralContainerLight,
     onErrorContainer = Color(0xFF5A0016),
-    background = Color(0xFFF2FBF9),
+    background = Color(0xFFF3FBFA),
     onBackground = Color(0xFF0F2928),
     surface = PureWhite,
     onSurface = Color(0xFF0F2928),
-    surfaceVariant = Color(0xFFE2F5F2),
+    surfaceVariant = Color(0xFFE6F5F3),
     onSurfaceVariant = Color(0xFF3E6360),
     surfaceContainerLowest = PureWhite,
-    surfaceContainerLow = Color(0xFFF6FCFB),
+    surfaceContainerLow = Color(0xFFF8FDFC),
     surfaceContainer = Color(0xFFECF8F6),
     surfaceContainerHigh = Color(0xFFE0F3F0),
     surfaceContainerHighest = Color(0xFFCCFBF1),
-    outline = Color(0xFF99CFC9),
-    outlineVariant = Color(0xFFCDE9E5)
+    outline = Color(0xFFB5DDD8),
+    outlineVariant = Color(0xFFD6EEEB)
 )
 
 private val SunsetCoralColorScheme = lightColorScheme(
@@ -133,7 +343,7 @@ private val SunsetCoralColorScheme = lightColorScheme(
     onError = PureWhite,
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF7F1D1D),
-    background = Color(0xFFFFF8F6),
+    background = Color(0xFFFFF7F8),
     onBackground = Color(0xFF2B1217),
     surface = PureWhite,
     onSurface = Color(0xFF2B1217),
@@ -144,8 +354,8 @@ private val SunsetCoralColorScheme = lightColorScheme(
     surfaceContainer = Color(0xFFFFF1F2),
     surfaceContainerHigh = Color(0xFFFCE7EA),
     surfaceContainerHighest = Color(0xFFFFE4E6),
-    outline = Color(0xFFE5B4BE),
-    outlineVariant = Color(0xFFF6D5DC)
+    outline = Color(0xFFE8C0C9),
+    outlineVariant = Color(0xFFF6DADF)
 )
 
 private val EmeraldDarkColorScheme = darkColorScheme(
@@ -213,14 +423,14 @@ private val RoyalVioletColorScheme = darkColorScheme(
 )
 
 private val ObsidianAmoledColorScheme = darkColorScheme(
-    primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF001E2E),
-    primaryContainer = Color(0xFF0B3B54),
-    onPrimaryContainer = Color(0xFFE0F2FE),
-    secondary = Color(0xFF22D3EE),
-    onSecondary = Color(0xFF002026),
-    secondaryContainer = Color(0xFF0E3F4A),
-    onSecondaryContainer = Color(0xFFCFFAFE),
+    primary = Color(0xFF818CF8),
+    onPrimary = Color(0xFF0D0F2E),
+    primaryContainer = Color(0xFF252A63),
+    onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = Color(0xFF00202E),
+    secondaryContainer = Color(0xFF0E3F54),
+    onSecondaryContainer = Color(0xFFE0F2FE),
     tertiary = ModAmber,
     onTertiary = Color(0xFF2B1B00),
     tertiaryContainer = ModAmberContainer,
@@ -249,10 +459,10 @@ private val SlateExecutiveColorScheme = lightColorScheme(
     onPrimary = PureWhite,
     primaryContainer = Color(0xFFE2E8F0),
     onPrimaryContainer = Color(0xFF0F172A),
-    secondary = Color(0xFF2563EB),
+    secondary = Color(0xFF4F46E5),
     onSecondary = PureWhite,
-    secondaryContainer = Color(0xFFDBEAFE),
-    onSecondaryContainer = Color(0xFF1E3A8A),
+    secondaryContainer = Color(0xFFE0E7FF),
+    onSecondaryContainer = Color(0xFF312E81),
     tertiary = Color(0xFFB45309),
     onTertiary = PureWhite,
     tertiaryContainer = Color(0xFFFEF3C7),
@@ -261,19 +471,19 @@ private val SlateExecutiveColorScheme = lightColorScheme(
     onError = PureWhite,
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF7F1D1D),
-    background = Color(0xFFF4F6F8),
+    background = Color(0xFFF4F6FA),
     onBackground = Color(0xFF0F172A),
     surface = PureWhite,
     onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE9EEF3),
+    surfaceVariant = Color(0xFFEAEFF5),
     onSurfaceVariant = Color(0xFF475569),
     surfaceContainerLowest = PureWhite,
     surfaceContainerLow = Color(0xFFF8FAFC),
     surfaceContainer = Color(0xFFF1F5F9),
     surfaceContainerHigh = Color(0xFFE8EEF5),
     surfaceContainerHighest = Color(0xFFDDE5EE),
-    outline = Color(0xFF94A3B8),
-    outlineVariant = Color(0xFFCBD5E1)
+    outline = Color(0xFFB6C2D2),
+    outlineVariant = Color(0xFFD6DFE9)
 )
 
 private val WarmSandstoneColorScheme = lightColorScheme(
@@ -304,8 +514,8 @@ private val WarmSandstoneColorScheme = lightColorScheme(
     surfaceContainer = Color(0xFFF6F1EA),
     surfaceContainerHigh = Color(0xFFEFE7DD),
     surfaceContainerHighest = Color(0xFFE6DACB),
-    outline = Color(0xFFC2B2A2),
-    outlineVariant = Color(0xFFE2D6C8)
+    outline = Color(0xFFD0C2B4),
+    outlineVariant = Color(0xFFE7DDD2)
 )
 
 private val CarbonGoldColorScheme = darkColorScheme(
@@ -372,6 +582,137 @@ private val NordicFrostColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF283A4D)
 )
 
+private val VoxLightExtendedColors = buildLightVoxExtendedColors(
+    scheme = VoxLightColorScheme,
+    sigStart = Color(0xFF7B3FF2),
+    sigMid = Color(0xFFA844F2),
+    sigEnd = Color(0xFFE84393),
+    btnStart = Color(0xFF5B5CF6),
+    btnEnd = Color(0xFF7C3AED),
+    activePillStart = VoxActivePillDarkStart,
+    activePillEnd = VoxActivePillDarkEnd,
+    iconCircleBg = VoxIconCircleLight,
+    searchBg = Color(0xFFF7F6FC)
+)
+
+private val VoxDarkExtendedColors = buildDarkVoxExtendedColors(
+    scheme = VoxDarkColorScheme,
+    sigStart = Color(0xFF7C4DFF),
+    sigMid = Color(0xFFA855F7),
+    sigEnd = Color(0xFFEC4899),
+    btnStart = Color(0xFF6D4AFF),
+    btnEnd = Color(0xFF8B5CF6)
+)
+
+private val OceanBreezeExtendedColors = buildLightVoxExtendedColors(
+    scheme = OceanBreezeColorScheme,
+    sigStart = Color(0xFF0D9488),
+    sigMid = Color(0xFF0891B2),
+    sigEnd = Color(0xFF0284C7),
+    btnStart = Color(0xFF0D9488),
+    btnEnd = Color(0xFF0284C7),
+    activePillStart = Color(0xFF112A2E),
+    activePillEnd = Color(0xFF0F4C5C),
+    iconCircleBg = Color(0xFFE6F4F2),
+    searchBg = Color(0xFFF4FBF9)
+)
+
+private val SunsetCoralExtendedColors = buildLightVoxExtendedColors(
+    scheme = SunsetCoralColorScheme,
+    sigStart = Color(0xFFE11D48),
+    sigMid = Color(0xFFF43F5E),
+    sigEnd = Color(0xFFEA580C),
+    btnStart = Color(0xFFE11D48),
+    btnEnd = Color(0xFFDB2777),
+    activePillStart = Color(0xFF2D1620),
+    activePillEnd = Color(0xFF7A1A39),
+    iconCircleBg = Color(0xFFFCEBF0),
+    searchBg = Color(0xFFFFF8F9)
+)
+
+private val EmeraldDarkExtendedColors = buildDarkVoxExtendedColors(
+    scheme = EmeraldDarkColorScheme,
+    sigStart = Color(0xFF10B981),
+    sigMid = Color(0xFF14B8A6),
+    sigEnd = Color(0xFF06B6D4),
+    btnStart = Color(0xFF10B981),
+    btnEnd = Color(0xFF059669)
+)
+
+private val RoyalVioletExtendedColors = buildDarkVoxExtendedColors(
+    scheme = RoyalVioletColorScheme,
+    sigStart = Color(0xFF8B5CF6),
+    sigMid = Color(0xFFC026D3),
+    sigEnd = Color(0xFFEC4899),
+    btnStart = Color(0xFF7C3AED),
+    btnEnd = Color(0xFFA855F7)
+)
+
+private val ObsidianAmoledExtendedColors = buildDarkVoxExtendedColors(
+    scheme = ObsidianAmoledColorScheme,
+    sigStart = Color(0xFF6366F1),
+    sigMid = Color(0xFF38BDF8),
+    sigEnd = Color(0xFF22D3EE),
+    btnStart = Color(0xFF4F46E5),
+    btnEnd = Color(0xFF0284C7)
+)
+
+private val SlateExecutiveExtendedColors = buildLightVoxExtendedColors(
+    scheme = SlateExecutiveColorScheme,
+    sigStart = Color(0xFF334155),
+    sigMid = Color(0xFF4338CA),
+    sigEnd = Color(0xFF6366F1),
+    btnStart = Color(0xFF334155),
+    btnEnd = Color(0xFF475569),
+    activePillStart = Color(0xFF1E293B),
+    activePillEnd = Color(0xFF334155),
+    iconCircleBg = Color(0xFFEDF1F7),
+    searchBg = Color(0xFFF6F8FB)
+)
+
+private val WarmSandstoneExtendedColors = buildLightVoxExtendedColors(
+    scheme = WarmSandstoneColorScheme,
+    sigStart = Color(0xFF9A5B2C),
+    sigMid = Color(0xFFC2722B),
+    sigEnd = Color(0xFFD97706),
+    btnStart = Color(0xFF9A5B2C),
+    btnEnd = Color(0xFFB46B2E),
+    activePillStart = Color(0xFF2C2017),
+    activePillEnd = Color(0xFF6B3F1D),
+    iconCircleBg = Color(0xFFF3ECE4),
+    searchBg = Color(0xFFFAF7F2)
+)
+
+private val CarbonGoldExtendedColors = buildDarkVoxExtendedColors(
+    scheme = CarbonGoldColorScheme,
+    sigStart = Color(0xFFEAB308),
+    sigMid = Color(0xFFF59E0B),
+    sigEnd = Color(0xFFD97706),
+    btnStart = Color(0xFFEAB308),
+    btnEnd = Color(0xFFD97706)
+)
+
+private val NordicFrostExtendedColors = buildDarkVoxExtendedColors(
+    scheme = NordicFrostColorScheme,
+    sigStart = Color(0xFF38BDF8),
+    sigMid = Color(0xFF22D3EE),
+    sigEnd = Color(0xFF2DD4BF),
+    btnStart = Color(0xFF0284C7),
+    btnEnd = Color(0xFF0D9488)
+)
+
+val LocalVoxColors = staticCompositionLocalOf { VoxLightExtendedColors }
+
+/**
+ * Convenience accessor for centralized VOX extended theme tokens.
+ */
+object VoxTheme {
+    val colors: VoxExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoxColors.current
+}
+
 /**
  * Curated Material 3 app themes selectable by users in Profile -> Settings.
  */
@@ -384,29 +725,32 @@ enum class AppThemeOption(
     val previewBg: Color,
     val previewSurface: Color,
     val previewAccent: Color,
-    val colorScheme: ColorScheme
+    val colorScheme: ColorScheme,
+    val extendedColors: VoxExtendedColors
 ) {
     CLASSIC_LIGHT(
         id = "classic_light",
         label = "VOX Classic",
-        subtitle = "Crisp Blue & White",
+        subtitle = "Airy Lilac & Violet",
         isDark = false,
         isProOnly = false,
-        previewBg = Color(0xFFF4F8FF),
+        previewBg = Color(0xFFF7F5FC),
         previewSurface = Color(0xFFFFFFFF),
-        previewAccent = Color(0xFF0088FF),
-        colorScheme = VoxLightColorScheme
+        previewAccent = Color(0xFF7B3FF2),
+        colorScheme = VoxLightColorScheme,
+        extendedColors = VoxLightExtendedColors
     ),
     MIDNIGHT_DARK(
         id = "midnight_dark",
-        label = "Midnight Blue",
-        subtitle = "Deep Navy Night",
+        label = "Midnight Violet",
+        subtitle = "Deep Studio Night",
         isDark = true,
         isProOnly = false,
-        previewBg = Color(0xFF061124),
-        previewSurface = Color(0xFF0D1D38),
-        previewAccent = Color(0xFF38A6FF),
-        colorScheme = VoxDarkColorScheme
+        previewBg = Color(0xFF0C0A16),
+        previewSurface = Color(0xFF151225),
+        previewAccent = Color(0xFF9F84FF),
+        colorScheme = VoxDarkColorScheme,
+        extendedColors = VoxDarkExtendedColors
     ),
     OCEAN_BREEZE(
         id = "ocean_breeze",
@@ -414,10 +758,11 @@ enum class AppThemeOption(
         subtitle = "Fresh Teal Light",
         isDark = false,
         isProOnly = true,
-        previewBg = Color(0xFFF2FBF9),
+        previewBg = Color(0xFFF3FBFA),
         previewSurface = Color(0xFFFFFFFF),
         previewAccent = Color(0xFF0D9488),
-        colorScheme = OceanBreezeColorScheme
+        colorScheme = OceanBreezeColorScheme,
+        extendedColors = OceanBreezeExtendedColors
     ),
     SUNSET_CORAL(
         id = "sunset_coral",
@@ -425,10 +770,11 @@ enum class AppThemeOption(
         subtitle = "Warm Rose Light",
         isDark = false,
         isProOnly = true,
-        previewBg = Color(0xFFFFF8F6),
+        previewBg = Color(0xFFFFF7F8),
         previewSurface = Color(0xFFFFFFFF),
         previewAccent = Color(0xFFE11D48),
-        colorScheme = SunsetCoralColorScheme
+        colorScheme = SunsetCoralColorScheme,
+        extendedColors = SunsetCoralExtendedColors
     ),
     EMERALD_DARK(
         id = "emerald_dark",
@@ -439,7 +785,8 @@ enum class AppThemeOption(
         previewBg = Color(0xFF061410),
         previewSurface = Color(0xFF0B1F19),
         previewAccent = Color(0xFF34D399),
-        colorScheme = EmeraldDarkColorScheme
+        colorScheme = EmeraldDarkColorScheme,
+        extendedColors = EmeraldDarkExtendedColors
     ),
     ROYAL_VIOLET(
         id = "royal_violet",
@@ -450,7 +797,8 @@ enum class AppThemeOption(
         previewBg = Color(0xFF0E091B),
         previewSurface = Color(0xFF17102B),
         previewAccent = Color(0xFFA78BFA),
-        colorScheme = RoyalVioletColorScheme
+        colorScheme = RoyalVioletColorScheme,
+        extendedColors = RoyalVioletExtendedColors
     ),
     OBSIDIAN_AMOLED(
         id = "obsidian_amoled",
@@ -460,8 +808,9 @@ enum class AppThemeOption(
         isProOnly = true,
         previewBg = Color(0xFF000000),
         previewSurface = Color(0xFF0B0E14),
-        previewAccent = Color(0xFF38BDF8),
-        colorScheme = ObsidianAmoledColorScheme
+        previewAccent = Color(0xFF818CF8),
+        colorScheme = ObsidianAmoledColorScheme,
+        extendedColors = ObsidianAmoledExtendedColors
     ),
     SLATE_EXECUTIVE(
         id = "slate_executive",
@@ -469,10 +818,11 @@ enum class AppThemeOption(
         subtitle = "Graphite Light",
         isDark = false,
         isProOnly = true,
-        previewBg = Color(0xFFF4F6F8),
+        previewBg = Color(0xFFF4F6FA),
         previewSurface = Color(0xFFFFFFFF),
         previewAccent = Color(0xFF334155),
-        colorScheme = SlateExecutiveColorScheme
+        colorScheme = SlateExecutiveColorScheme,
+        extendedColors = SlateExecutiveExtendedColors
     ),
     WARM_SANDSTONE(
         id = "warm_sandstone",
@@ -483,7 +833,8 @@ enum class AppThemeOption(
         previewBg = Color(0xFFFAF7F2),
         previewSurface = Color(0xFFFFFFFF),
         previewAccent = Color(0xFF9A5B2C),
-        colorScheme = WarmSandstoneColorScheme
+        colorScheme = WarmSandstoneColorScheme,
+        extendedColors = WarmSandstoneExtendedColors
     ),
     CARBON_GOLD(
         id = "carbon_gold",
@@ -494,7 +845,8 @@ enum class AppThemeOption(
         previewBg = Color(0xFF0B0C0F),
         previewSurface = Color(0xFF13151B),
         previewAccent = Color(0xFFF0BE4F),
-        colorScheme = CarbonGoldColorScheme
+        colorScheme = CarbonGoldColorScheme,
+        extendedColors = CarbonGoldExtendedColors
     ),
     NORDIC_FROST(
         id = "nordic_frost",
@@ -505,21 +857,27 @@ enum class AppThemeOption(
         previewBg = Color(0xFF0E141B),
         previewSurface = Color(0xFF151E28),
         previewAccent = Color(0xFF7DD3FC),
-        colorScheme = NordicFrostColorScheme
+        colorScheme = NordicFrostColorScheme,
+        extendedColors = NordicFrostExtendedColors
     );
 
+    /**
+     * Lockscreen vertical gradient colors harmonized with the active app theme:
+     * Light themes render an airy off-white / soft-tinted canvas matching the VOX visual system;
+     * dark themes render a deep studio canvas with high contrast.
+     */
     fun lockScreenGradientColors(): Triple<Color, Color, Color> = when (this) {
-        CLASSIC_LIGHT -> Triple(Color(0xFF0044A8), Color(0xFF006EE6), Color(0xFF002F78))
-        MIDNIGHT_DARK -> Triple(Color(0xFF061124), Color(0xFF0D1D38), Color(0xFF040B18))
-        OCEAN_BREEZE -> Triple(Color(0xFF0B5D56), Color(0xFF0D7D74), Color(0xFF07486B))
-        SUNSET_CORAL -> Triple(Color(0xFF9F1239), Color(0xFFC81E45), Color(0xFF7C2D12))
+        CLASSIC_LIGHT -> Triple(Color(0xFFF6F4FB), Color(0xFFF8F6FD), Color(0xFFFBF9FE))
+        MIDNIGHT_DARK -> Triple(Color(0xFF0C0A16), Color(0xFF17122B), Color(0xFF090712))
+        OCEAN_BREEZE -> Triple(Color(0xFFF2FBF9), Color(0xFFF6FCFB), Color(0xFFFAFDFD))
+        SUNSET_CORAL -> Triple(Color(0xFFFFF6F8), Color(0xFFFFF9FA), Color(0xFFFFFCFD))
         EMERALD_DARK -> Triple(Color(0xFF061410), Color(0xFF0B2920), Color(0xFF04100C))
-        ROYAL_VIOLET -> Triple(Color(0xFF17102B), Color(0xFF311A62), Color(0xFF0E091B))
+        ROYAL_VIOLET -> Triple(Color(0xFF120C24), Color(0xFF241448), Color(0xFF0D081A))
         OBSIDIAN_AMOLED -> Triple(Color(0xFF000000), Color(0xFF0B0E14), Color(0xFF000000))
-        SLATE_EXECUTIVE -> Triple(Color(0xFF1E293B), Color(0xFF334155), Color(0xFF0F172A))
-        WARM_SANDSTONE -> Triple(Color(0xFF3E2616), Color(0xFF6B4123), Color(0xFF23140B))
-        CARBON_GOLD -> Triple(Color(0xFF12100C), Color(0xFF2B2316), Color(0xFF090806))
-        NORDIC_FROST -> Triple(Color(0xFF0D1B2A), Color(0xFF1B344D), Color(0xFF08111A))
+        SLATE_EXECUTIVE -> Triple(Color(0xFFF3F6FA), Color(0xFFF7F9FC), Color(0xFFFBFCFE))
+        WARM_SANDSTONE -> Triple(Color(0xFFFAF6F0), Color(0xFFFDFBF7), Color(0xFFFFFEFC))
+        CARBON_GOLD -> Triple(Color(0xFF0F0E0B), Color(0xFF211C13), Color(0xFF090806))
+        NORDIC_FROST -> Triple(Color(0xFF0D1520), Color(0xFF172738), Color(0xFF091018))
     }
 
     companion object {
@@ -610,10 +968,10 @@ object AppThemePreferences {
 }
 
 val VoxStageShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
@@ -624,8 +982,10 @@ fun VoxStageTheme(
     forceDarkStatusBarBackground: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val effectiveDark = themeOption?.isDark ?: darkTheme
-    val colorScheme = themeOption?.colorScheme ?: if (darkTheme) VoxDarkColorScheme else VoxLightColorScheme
+    val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+    val effectiveDark = resolvedOption.isDark
+    val colorScheme = resolvedOption.colorScheme
+    val extendedColors = resolvedOption.extendedColors
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -639,12 +999,14 @@ fun VoxStageTheme(
             }
         }
     }
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = VoxStageShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalVoxColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = VoxStageShapes,
+            content = content
+        )
+    }
 }
 
 /**
@@ -652,7 +1014,7 @@ fun VoxStageTheme(
  * so text and icons on buttons, chips, and segmented tabs remain clearly legible in every theme.
  */
 fun Color.contrastingForeground(): Color =
-    if (this == Color.Unspecified) Color.White else if (luminance() > 0.34f) Color(0xFF071320) else Color.White
+    if (this == Color.Unspecified) Color.White else if (luminance() > 0.34f) Color(0xFF151626) else Color.White
 
 /**
  * Ensures any accent or custom text color remains clearly visible against the active theme's

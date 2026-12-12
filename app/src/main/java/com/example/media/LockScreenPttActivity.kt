@@ -177,7 +177,9 @@ import com.example.ui.theme.AppLayoutOption
 import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
+import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxStageTheme
+import com.example.ui.theme.VoxTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
@@ -1283,7 +1285,23 @@ class LockScreenPttActivity : ComponentActivity() {
                 LocalVipBadgeUserIds provides vipBadgeUserIds,
                 LocalCustomNameColors provides customNameColorsByUserId
             ) {
-            VoxStageTheme(darkTheme = true) {
+            val effectiveLockBgPreset = remember(lockScreenBgPresetId, isLockScreenCustomBgUnlocked) {
+                val requested = LockScreenBackgroundPreset.fromId(lockScreenBgPresetId)
+                if (requested.requiresPro && !isLockScreenCustomBgUnlocked) {
+                    LockScreenBackgroundPreset.MIDNIGHT_NAVY
+                } else {
+                    requested
+                }
+            }
+            val isDarkLockCanvas = remember(effectiveLockBgPreset, lockScreenBgPhotoBase64, matchedAppTheme) {
+                (effectiveLockBgPreset == LockScreenBackgroundPreset.CUSTOM_PHOTO && lockScreenBgPhotoBase64.isNotBlank()) ||
+                    (effectiveLockBgPreset != LockScreenBackgroundPreset.MATCH_APP_THEME) ||
+                    matchedAppTheme.isDark
+            }
+            VoxStageTheme(
+                themeOption = matchedAppTheme,
+                forceDarkStatusBarBackground = isDarkLockCanvas
+            ) {
                 val playingVoiceMessageId by lockScreenVoicePlayer.playingMessageId.collectAsStateWithLifecycle()
                 val voicePlaybackProgress by lockScreenVoicePlayer.progressFraction.collectAsStateWithLifecycle()
                 LockScreenPttContent(
@@ -3526,6 +3544,14 @@ private fun LockScreenPttContent(
         }
     }
 
+    val isDarkLockCanvas = remember(effectiveBgPreset, customBgBitmap, matchedAppTheme) {
+        customBgBitmap != null ||
+            effectiveBgPreset != LockScreenBackgroundPreset.MATCH_APP_THEME ||
+            matchedAppTheme.isDark
+    }
+    val lockPalette = rememberLockScreenPalette(isDarkCanvas = isDarkLockCanvas)
+    val vox = VoxTheme.colors
+
     var isControlsExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(isControlsLocked) {
         if (isControlsLocked) {
@@ -3538,6 +3564,7 @@ private fun LockScreenPttContent(
     var overlayStageUiState: LockScreenStageUiState? = null
     var overlayStageActions: LockScreenStageActions? = null
 
+    CompositionLocalProvider(LocalLockScreenPalette provides lockPalette) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed lock screen background (custom VOX Pro photo or gradient theme)
         if (customBgBitmap != null) {
@@ -3871,19 +3898,12 @@ private fun LockScreenPttContent(
         } else {
             val isHiddenByDnd = isDndEffectivelyOn
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (isHiddenByDnd) {
-                    Color(0xFFEF4444).copy(alpha = 0.16f)
-                } else {
-                    Color.White.copy(alpha = 0.06f)
-                },
+                shape = RoundedCornerShape(16.dp),
+                color = if (isHiddenByDnd) vox.dangerBadge.container else lockPalette.cardSurface,
+                shadowElevation = if (isHiddenByDnd) 0.dp else lockPalette.cardShadowElevation,
                 border = BorderStroke(
                     1.dp,
-                    if (isHiddenByDnd) {
-                        Color(0xFFF87171).copy(alpha = 0.55f)
-                    } else {
-                        Color.White.copy(alpha = 0.12f)
-                    }
+                    if (isHiddenByDnd) vox.dangerBadge.border else lockPalette.cardBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3896,14 +3916,14 @@ private fun LockScreenPttContent(
                     )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = if (isHiddenByDnd) Icons.Filled.DoNotDisturbOn else Icons.Filled.VisibilityOff,
                         contentDescription = null,
-                        tint = if (isHiddenByDnd) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.65f),
+                        tint = if (isHiddenByDnd) vox.dangerBadge.content else lockPalette.secondaryText,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -3913,7 +3933,7 @@ private fun LockScreenPttContent(
                             "Recent DM preview hidden • Tap to show on lock screen"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isHiddenByDnd) Color(0xFFFECACA) else Color.White.copy(alpha = 0.72f),
+                        color = if (isHiddenByDnd) vox.dangerBadge.content else lockPalette.secondaryText,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -4153,7 +4173,13 @@ private fun LockScreenPttContent(
                             .background(
                                 Brush.radialGradient(
                                     colors = listOf(
-                                        ringColor.copy(alpha = if (isActiveAction) 0.16f else 0.08f),
+                                        (if (isActiveAction) ringColor else vox.signatureGradientMid).copy(
+                                            alpha = if (lockPalette.isDarkCanvas) {
+                                                if (isActiveAction) 0.18f else 0.10f
+                                            } else {
+                                                if (isActiveAction) 0.16f else 0.10f
+                                            }
+                                        ),
                                         Color.Transparent
                                     )
                                 )
@@ -4176,7 +4202,7 @@ private fun LockScreenPttContent(
                         ) {
                             Text(
                                 text = if (voiceReplyModeActive && recentDm != null) {
-                                    "Reply to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}"
+                                    "Replying to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}"
                                 } else if (!hasLivePttConnection) {
                                     connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Walkie"
                                 } else {
@@ -4189,7 +4215,7 @@ private fun LockScreenPttContent(
                                     tier = activeHeaderTier,
                                     userId = activeHeaderUid,
                                     isSpecialThread = activeHeaderSpecial,
-                                    defaultColor = Color.White
+                                    defaultColor = lockPalette.primaryText
                                 ),
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
@@ -4263,6 +4289,7 @@ private fun LockScreenPttContent(
             )
         }
     }
+    }
 }
 
 internal fun formatBeepCooldown(totalSec: Int): String {
@@ -4282,13 +4309,22 @@ internal fun LockScreenQuickControlButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val palette = LocalLockScreenPalette.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (isActive) accentColor.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f),
+        color = if (isActive) {
+            accentColor.copy(alpha = if (palette.isDarkCanvas) 0.22f else 0.14f)
+        } else {
+            palette.subtleSurface
+        },
         border = BorderStroke(
             width = if (isActive) 1.25.dp else 1.dp,
-            color = if (isActive) accentColor.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.13f)
+            color = if (isActive) {
+                accentColor.copy(alpha = if (palette.isDarkCanvas) 0.78f else 0.56f)
+            } else {
+                palette.subtleBorder
+            }
         ),
         modifier = modifier.heightIn(min = 56.dp)
     ) {
@@ -4304,14 +4340,15 @@ internal fun LockScreenQuickControlButton(
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isActive) accentColor.copy(alpha = 0.30f) else accentColor.copy(alpha = 0.14f)
+                        if (isActive) accentColor.copy(alpha = if (palette.isDarkCanvas) 0.30f else 0.20f)
+                        else accentColor.copy(alpha = 0.14f)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
-                    tint = if (isActive) Color.White else accentColor,
+                    tint = if (isActive && palette.isDarkCanvas) Color.White else accentColor,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -4320,14 +4357,14 @@ internal fun LockScreenQuickControlButton(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = palette.primaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
-                    color = Color.White.copy(alpha = 0.66f),
+                    color = palette.secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -4387,7 +4424,7 @@ internal fun resolveLockScreenUsernameColor(
     tier: StaffTier,
     userId: String?,
     isSpecialThread: Boolean = false,
-    defaultColor: Color = Color.White
+    defaultColor: Color = LocalLockScreenPalette.current.primaryText
 ): Color {
     if (isSpecialThread) return defaultColor
     val cleanUid = userId?.trim().orEmpty()
@@ -4479,7 +4516,9 @@ internal fun LockScreenRecentDmCard(
     onOpenViewOnceSnap: (LockScreenDmMessageItem) -> Unit = {},
     onOpenVideo: (LockScreenDmMessageItem) -> Unit = {}
 ) {
-    val accentBlue = Color(0xFF38BDF8)
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
+    val accentBlue = palette.accent
     val isHighlighted = isSelected || isReactionPickerOpen || isOwnMessageActionsOpen || isEditingOwnMessageOpen || isTypingReplyOpen
     val isGlass = layoutOption == LockScreenLayoutOption.CLEAN_STUDIO_GLASS ||
         layoutOption == LockScreenLayoutOption.MINIMAL_DRIVE
@@ -4488,36 +4527,27 @@ internal fun LockScreenRecentDmCard(
         layoutOption == LockScreenLayoutOption.TACTICAL_SPLIT
     val cardShape = RoundedCornerShape(
         when {
-            isGlass -> 22.dp
-            isExec -> 18.dp
-            else -> 20.dp
+            isGlass -> 24.dp
+            isExec -> 20.dp
+            else -> 22.dp
         }
     )
     val cardBorderBrush = when {
-        isHighlighted -> Brush.verticalGradient(listOf(accentBlue.copy(alpha = 0.85f), accentBlue.copy(alpha = 0.45f)))
+        isHighlighted -> Brush.verticalGradient(listOf(accentBlue.copy(alpha = 0.88f), accentBlue.copy(alpha = 0.45f)))
         isControlsLocked -> Brush.verticalGradient(
-            listOf(Color(0xFFF59E0B).copy(alpha = 0.52f), Color.White.copy(alpha = 0.14f))
+            listOf(vox.streakBadge.border, palette.cardBorder)
         )
         isGlass -> Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.12f)
-            )
-        )
-        recentDm != null -> Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.09f))
+            listOf(palette.glassCardBorder, palette.cardBorder)
         )
         else -> Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.06f))
+            listOf(palette.cardBorder, palette.cardBorder.copy(alpha = 0.72f))
         )
     }
     val containerColor = when {
-        isGlass && isHighlighted -> Color(0xFF0A1D36).copy(alpha = 0.80f)
-        isGlass -> Color(0xFF0A1222).copy(alpha = 0.68f)
-        isExec && isHighlighted -> Color(0xFF0E2944).copy(alpha = 0.90f)
-        isExec -> Color(0xFF0A1222).copy(alpha = 0.84f)
-        isHighlighted -> Color(0xFF0B2239).copy(alpha = 0.86f)
-        else -> Color(0xFF0A1222).copy(alpha = 0.78f)
+        isGlass -> palette.glassCardSurface
+        isHighlighted -> palette.cardElevatedSurface
+        else -> palette.cardSurface
     }
     val currentIndex = remember(recentDms, recentDm) {
         recentDms.indexOfFirst { it.threadId == recentDm?.threadId }.takeIf { it >= 0 } ?: 0
@@ -4611,6 +4641,7 @@ internal fun LockScreenRecentDmCard(
     Surface(
         shape = cardShape,
         color = containerColor,
+        shadowElevation = palette.cardShadowElevation,
         border = BorderStroke(if (isHighlighted) 1.5.dp else 1.dp, cardBorderBrush),
         modifier = Modifier
             .fillMaxWidth()
@@ -4669,8 +4700,8 @@ internal fun LockScreenRecentDmCard(
                     Icon(
                         imageVector = Icons.Filled.MarkChatUnread,
                         contentDescription = null,
-                        tint = if (isHighlighted) accentBlue else Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(14.dp)
+                        tint = if (isHighlighted) accentBlue else palette.secondaryText,
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = when {
@@ -4681,9 +4712,9 @@ internal fun LockScreenRecentDmCard(
                             isSelected -> "Quick Reply Active"
                             else -> "Recent Messages"
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isHighlighted) accentBlue else Color.White.copy(alpha = 0.68f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isHighlighted) accentBlue else palette.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -4691,8 +4722,8 @@ internal fun LockScreenRecentDmCard(
                 if (isControlsLocked) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = 0.20f),
-                        border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f)),
+                        color = vox.streakBadge.container,
+                        border = BorderStroke(1.dp, vox.streakBadge.border),
                         modifier = Modifier.testTag("lock_screen_recent_dm_locked_badge")
                     ) {
                         Row(
@@ -4703,14 +4734,14 @@ internal fun LockScreenRecentDmCard(
                             Icon(
                                 imageVector = Icons.Filled.Lock,
                                 contentDescription = "Buttons locked",
-                                tint = Color(0xFFFBBF24),
+                                tint = vox.streakBadge.content,
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
                                 text = "Locked",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFDE68A),
+                                color = vox.streakBadge.content,
                                 maxLines = 1
                             )
                         }
@@ -4723,16 +4754,17 @@ internal fun LockScreenRecentDmCard(
                         Surface(
                             onClick = { onCycleDm(-1) },
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.14f),
+                            color = palette.subtleSurface,
+                            border = BorderStroke(1.dp, palette.subtleBorder),
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .testTag("lock_screen_dm_prev_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.ChevronLeft,
                                     contentDescription = "Previous DM",
-                                    tint = Color.White,
+                                    tint = palette.primaryText,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -4753,8 +4785,8 @@ internal fun LockScreenRecentDmCard(
                                         .background(
                                             when {
                                                 isCurrentDot -> accentBlue
-                                                hasUnreadDot -> Color(0xFF34D399)
-                                                else -> Color.White.copy(alpha = 0.32f)
+                                                hasUnreadDot -> SafetyEmerald
+                                                else -> palette.mutedText.copy(alpha = 0.40f)
                                             }
                                         )
                                 )
@@ -4763,16 +4795,17 @@ internal fun LockScreenRecentDmCard(
                         Surface(
                             onClick = { onCycleDm(1) },
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.14f),
+                            color = palette.subtleSurface,
+                            border = BorderStroke(1.dp, palette.subtleBorder),
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .testTag("lock_screen_dm_next_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.ChevronRight,
                                     contentDescription = "Next DM",
-                                    tint = Color.White,
+                                    tint = palette.primaryText,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -4803,34 +4836,34 @@ internal fun LockScreenRecentDmCard(
                             enabled = !isControlsLocked,
                             shape = RoundedCornerShape(999.dp),
                             color = when {
-                                chipSelected -> Color(0xFF0B2742).copy(alpha = 0.90f)
-                                chipHasNewMsg -> Color(0xFF0A2E23).copy(alpha = 0.88f)
-                                else -> Color(0xFF0B1324).copy(alpha = 0.68f)
+                                chipSelected -> if (palette.isDarkCanvas) palette.accentSoftBg else palette.subtleSurface
+                                chipHasNewMsg -> vox.onlineBadge.container
+                                else -> palette.pillSurface
                             },
                             border = BorderStroke(
                                 width = if (chipSelected || chipHasNewMsg) 1.5.dp else 1.dp,
                                 color = when {
                                     chipSelected -> accentBlue
-                                    chipHasNewMsg -> Color(0xFF34D399)
-                                    else -> Color.White.copy(alpha = 0.20f)
+                                    chipHasNewMsg -> vox.onlineBadge.border
+                                    else -> palette.pillBorder
                                 }
                             ),
                             modifier = Modifier
-                                .heightIn(min = 30.dp)
+                                .heightIn(min = 32.dp)
                                 .alpha(if (isControlsLocked && !chipSelected) 0.50f else 1f)
                                 .testTag("lock_screen_dm_chip_${dmItem.threadId}")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                             ) {
                                 if (chipHasNewMsg) {
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF34D399))
+                                            .background(SafetyEmerald)
                                     )
                                 }
                                 Text(
@@ -4842,9 +4875,9 @@ internal fun LockScreenRecentDmCard(
                                         userId = chipUserId,
                                         isSpecialThread = chipSpecial,
                                         defaultColor = if (chipSelected || chipHasNewMsg) {
-                                            Color.White
+                                            palette.primaryText
                                         } else {
-                                            Color.White.copy(alpha = 0.86f)
+                                            palette.secondaryText
                                         }
                                     ),
                                     maxLines = 1,
@@ -4866,7 +4899,7 @@ internal fun LockScreenRecentDmCard(
                 Text(
                     text = "New messages will appear here so you can read and reply without unlocking.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = palette.secondaryText,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -4885,17 +4918,10 @@ internal fun LockScreenRecentDmCard(
                     // Clean personal initial avatar badge
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        accentBlue.copy(alpha = 0.40f),
-                                        Color(0xFF6366F1).copy(alpha = 0.35f)
-                                    )
-                                )
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                            .background(vox.primaryButtonBrush)
+                            .border(1.dp, palette.cardBorder, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -4921,7 +4947,7 @@ internal fun LockScreenRecentDmCard(
                                 tier = recentTier,
                                 userId = recentTargetUid,
                                 isSpecialThread = recentSpecial,
-                                defaultColor = Color.White
+                                defaultColor = palette.primaryText
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -4938,7 +4964,7 @@ internal fun LockScreenRecentDmCard(
                             text = formatLockScreenTime(displayedTimestampMillis),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.62f),
+                            color = palette.mutedText,
                             modifier = Modifier.testTag("lock_screen_recent_dm_timestamp")
                         )
                     }
@@ -4954,10 +4980,18 @@ internal fun LockScreenRecentDmCard(
                             enabled = !isControlsLocked,
                             shape = RoundedCornerShape(999.dp),
                             color = when {
-                                recentDm.voxOfficial -> Color(0xFFF59E0B).copy(alpha = 0.22f)
-                                isViewingOlderMessage -> Color(0xFF818CF8).copy(alpha = 0.28f)
-                                else -> accentBlue.copy(alpha = 0.22f)
+                                recentDm.voxOfficial -> vox.streakBadge.container
+                                isViewingOlderMessage -> vox.proBadge.container
+                                else -> palette.accentSoftBg
                             },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    recentDm.voxOfficial -> vox.streakBadge.border
+                                    isViewingOlderMessage -> vox.proBadge.border
+                                    else -> palette.accentBorder
+                                }
+                            ),
                             modifier = Modifier.testTag("lock_screen_recent_dm_status_badge")
                         ) {
                             Text(
@@ -4970,8 +5004,8 @@ internal fun LockScreenRecentDmCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = when {
-                                    isViewingOlderMessage -> Color(0xFFC7D2FE)
-                                    recentDm.voxOfficial -> Color(0xFFFBBF24)
+                                    isViewingOlderMessage -> vox.proBadge.content
+                                    recentDm.voxOfficial -> vox.streakBadge.content
                                     else -> accentBlue
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -4983,22 +5017,20 @@ internal fun LockScreenRecentDmCard(
                 var activePageCanScrollDown by remember(recentDm.threadId) { mutableStateOf(false) }
 
                 Surface(
-                    shape = RoundedCornerShape(if (isGlass) 14.dp else 12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = when {
                         isTypingReplyOpen || isEditingOwnMessageOpen || isOwnMessageActionsOpen || isReactionPickerOpen ->
-                            Color(0xFF0F172A).copy(alpha = 0.88f)
-                        isGlass -> Color(0xFF060C18).copy(alpha = 0.48f)
-                        else -> Color.Black.copy(alpha = 0.34f)
+                            if (palette.isDarkCanvas) palette.cardElevatedSurface else palette.subtleSurface
+                        else -> palette.subtleSurface
                     },
                     border = BorderStroke(
                         width = if (isTypingReplyOpen) 1.5.dp else 1.dp,
                         color = when {
-                            isTypingReplyOpen -> accentBlue.copy(alpha = 0.82f)
+                            isTypingReplyOpen -> accentBlue.copy(alpha = 0.84f)
                             isEditingOwnMessageOpen || isOwnMessageActionsOpen || isReactionPickerOpen ->
-                                accentBlue.copy(alpha = 0.65f)
-                            isViewingOlderMessage -> Color(0xFF818CF8).copy(alpha = 0.55f)
-                            isGlass -> Color.White.copy(alpha = 0.22f)
-                            else -> Color.White.copy(alpha = 0.10f)
+                                palette.accentBorder
+                            isViewingOlderMessage -> vox.proBadge.border
+                            else -> palette.subtleBorder
                         }
                     ),
                     modifier = Modifier
@@ -5031,13 +5063,13 @@ internal fun LockScreenRecentDmCard(
                                         Text(
                                             text = "Reply to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}…",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White.copy(alpha = 0.54f),
+                                            color = palette.mutedText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = Color.White,
+                                        color = palette.primaryText,
                                         lineHeight = 19.sp
                                     ),
                                     minLines = 1,
@@ -5054,8 +5086,8 @@ internal fun LockScreenRecentDmCard(
                                         }
                                     ),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
+                                        focusedTextColor = palette.primaryText,
+                                        unfocusedTextColor = palette.primaryText,
                                         cursorColor = accentBlue,
                                         focusedBorderColor = Color.Transparent,
                                         unfocusedBorderColor = Color.Transparent,
@@ -5075,16 +5107,16 @@ internal fun LockScreenRecentDmCard(
                                         .size(42.dp)
                                         .testTag("lock_screen_typed_reply_send_button"),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = Color(0xFF0EA5E9),
-                                        contentColor = Color.White,
-                                        disabledContainerColor = Color.White.copy(alpha = 0.12f),
-                                        disabledContentColor = Color.White.copy(alpha = 0.40f)
+                                        containerColor = vox.primaryButtonStart,
+                                        contentColor = vox.primaryButtonContent,
+                                        disabledContainerColor = palette.subtleBorder,
+                                        disabledContentColor = palette.mutedText
                                     )
                                 ) {
                                     if (isSendingReply) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
-                                            color = Color.White,
+                                            color = vox.primaryButtonContent,
                                             strokeWidth = 2.dp
                                         )
                                     } else {
@@ -5107,11 +5139,11 @@ internal fun LockScreenRecentDmCard(
                                     Text(
                                         text = "Edit your message…",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.52f)
+                                        color = palette.mutedText
                                     )
                                 },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = Color.White,
+                                    color = palette.primaryText,
                                     lineHeight = 19.sp
                                 ),
                                 minLines = 1,
@@ -5128,8 +5160,8 @@ internal fun LockScreenRecentDmCard(
                                     }
                                 ),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
+                                    focusedTextColor = palette.primaryText,
+                                    unfocusedTextColor = palette.primaryText,
                                     cursorColor = accentBlue,
                                     focusedBorderColor = Color.Transparent,
                                     unfocusedBorderColor = Color.Transparent,
@@ -5158,7 +5190,7 @@ internal fun LockScreenRecentDmCard(
                                         text = "Delete for everyone?",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFCA5A5),
+                                        color = vox.dangerBadge.content,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -5167,8 +5199,8 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onCancelDeleteOwn,
                                         enabled = !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                        color = palette.pillSurface,
+                                        border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
                                             .height(34.dp)
                                             .testTag("lock_screen_delete_own_cancel")
@@ -5181,7 +5213,7 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Cancel",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White
+                                                color = palette.primaryText
                                             )
                                         }
                                     }
@@ -5189,7 +5221,7 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onConfirmDeleteOwn,
                                         enabled = !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color(0xFFDC2626),
+                                        color = MaterialTheme.colorScheme.error,
                                         modifier = Modifier
                                             .height(34.dp)
                                             .testTag("lock_screen_delete_own_confirm")
@@ -5236,8 +5268,8 @@ internal fun LockScreenRecentDmCard(
                                             onClick = onStartEditOwn,
                                             enabled = !isModifyingOwnMessage,
                                             shape = RoundedCornerShape(999.dp),
-                                            color = Color(0xFF0EA5E9).copy(alpha = 0.28f),
-                                            border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.72f)),
+                                            color = palette.accentSoftBg,
+                                            border = BorderStroke(1.dp, palette.accentBorder),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(36.dp)
@@ -5251,14 +5283,14 @@ internal fun LockScreenRecentDmCard(
                                                 Icon(
                                                     imageVector = Icons.Filled.Edit,
                                                     contentDescription = "Edit message",
-                                                    tint = Color(0xFFE0F2FE),
+                                                    tint = accentBlue,
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                                 Text(
                                                     text = "Edit",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
+                                                    color = palette.primaryText,
                                                     maxLines = 1
                                                 )
                                             }
@@ -5268,8 +5300,8 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onRequestDeleteOwn,
                                         enabled = !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color(0xFFEF4444).copy(alpha = 0.28f),
-                                        border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.75f)),
+                                        color = vox.dangerBadge.container,
+                                        border = BorderStroke(1.dp, vox.dangerBadge.border),
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(36.dp)
@@ -5283,14 +5315,14 @@ internal fun LockScreenRecentDmCard(
                                             Icon(
                                                 imageVector = Icons.Filled.Delete,
                                                 contentDescription = "Delete message for everyone",
-                                                tint = Color(0xFFFECACA),
+                                                tint = vox.dangerBadge.content,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Text(
                                                 text = "Delete",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White,
+                                                color = vox.dangerBadge.content,
                                                 maxLines = 1
                                             )
                                         }
@@ -5299,8 +5331,8 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onOpenReactFromOwnActions,
                                         enabled = !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+                                        color = palette.pillSurface,
+                                        border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
                                             .height(36.dp)
                                             .testTag("lock_screen_own_msg_react_button")
@@ -5313,14 +5345,14 @@ internal fun LockScreenRecentDmCard(
                                             Icon(
                                                 imageVector = Icons.Filled.EmojiEmotions,
                                                 contentDescription = "React to message",
-                                                tint = Color(0xFFFDE68A),
+                                                tint = vox.streakBadge.content,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Text(
                                                 text = "React",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White,
+                                                color = palette.primaryText,
                                                 maxLines = 1
                                             )
                                         }
@@ -5347,13 +5379,13 @@ internal fun LockScreenRecentDmCard(
                                         enabled = !isReactingToDm,
                                         shape = CircleShape,
                                         color = if (selectedEmoji) {
-                                            Color(0xFF0EA5E9).copy(alpha = 0.38f)
+                                            palette.accentSoftBg
                                         } else {
-                                            Color.White.copy(alpha = 0.10f)
+                                            palette.pillSurface
                                         },
                                         border = BorderStroke(
                                             width = if (selectedEmoji) 2.dp else 1.dp,
-                                            color = if (selectedEmoji) accentBlue else Color.White.copy(alpha = 0.18f)
+                                            color = if (selectedEmoji) accentBlue else palette.pillBorder
                                         ),
                                         modifier = Modifier
                                             .size(42.dp)
@@ -5447,7 +5479,7 @@ internal fun LockScreenRecentDmCard(
                                         Text(
                                             text = if (hasMedia && item != null) item.rawText else pageText,
                                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
-                                            color = Color.White.copy(alpha = 0.96f),
+                                            color = palette.primaryText,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("lock_screen_recent_dm_message_text")
@@ -5480,7 +5512,7 @@ internal fun LockScreenRecentDmCard(
                                     text = "Replying to: ${viewedMessageItem?.messageText ?: recentDm.messageText}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = palette.secondaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -5490,8 +5522,8 @@ internal fun LockScreenRecentDmCard(
                                     onClick = onDismissTypedReply,
                                     enabled = !isSendingReply,
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    color = palette.pillSurface,
+                                    border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
                                         .height(26.dp)
                                         .testTag("lock_screen_typed_reply_close")
@@ -5504,14 +5536,14 @@ internal fun LockScreenRecentDmCard(
                                         Icon(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription = "Close keyboard reply",
-                                            tint = Color.White,
+                                            tint = palette.primaryText,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = "Cancel",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = palette.primaryText
                                         )
                                     }
                                 }
@@ -5541,8 +5573,8 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onCancelEditOwn,
                                         enabled = !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                        color = palette.pillSurface,
+                                        border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
                                             .height(26.dp)
                                             .testTag("lock_screen_edit_own_cancel")
@@ -5555,7 +5587,7 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Cancel",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White
+                                                color = palette.primaryText
                                             )
                                         }
                                     }
@@ -5563,7 +5595,7 @@ internal fun LockScreenRecentDmCard(
                                         onClick = onSaveEditOwn,
                                         enabled = editOwnDraftText.trim().isNotEmpty() && !isModifyingOwnMessage,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = if (editOwnDraftText.trim().isNotEmpty()) Color(0xFF0EA5E9) else Color.White.copy(alpha = 0.14f),
+                                        color = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonStart else palette.subtleSurface,
                                         modifier = Modifier
                                             .height(26.dp)
                                             .testTag("lock_screen_edit_own_save")
@@ -5576,14 +5608,14 @@ internal fun LockScreenRecentDmCard(
                                             if (isModifyingOwnMessage) {
                                                 CircularProgressIndicator(
                                                     modifier = Modifier.size(12.dp),
-                                                    color = Color.White,
+                                                    color = vox.primaryButtonContent,
                                                     strokeWidth = 2.dp
                                                 )
                                             } else {
                                                 Icon(
                                                     imageVector = Icons.Filled.Check,
                                                     contentDescription = "Save edited message",
-                                                    tint = Color.White,
+                                                    tint = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonContent else palette.mutedText,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                             }
@@ -5591,7 +5623,7 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Save",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = Color.White
+                                                color = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonContent else palette.mutedText
                                             )
                                         }
                                     }
@@ -5613,7 +5645,7 @@ internal fun LockScreenRecentDmCard(
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isConfirmingDeleteOwn) Color(0xFFFCA5A5) else accentBlue,
+                                    color = if (isConfirmingDeleteOwn) vox.dangerBadge.content else accentBlue,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -5623,8 +5655,8 @@ internal fun LockScreenRecentDmCard(
                                     onClick = onDismissOwnActions,
                                     enabled = !isModifyingOwnMessage,
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    color = palette.pillSurface,
+                                    border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
                                         .height(26.dp)
                                         .testTag("lock_screen_own_actions_close")
@@ -5637,14 +5669,14 @@ internal fun LockScreenRecentDmCard(
                                         Icon(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription = "Close message options",
-                                            tint = Color.White,
+                                            tint = palette.primaryText,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = "Close",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = palette.primaryText
                                         )
                                     }
                                 }
@@ -5670,8 +5702,8 @@ internal fun LockScreenRecentDmCard(
                                 Surface(
                                     onClick = onDismissReactionPicker,
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                    color = palette.pillSurface,
+                                    border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
                                         .height(26.dp)
                                         .testTag("lock_screen_reaction_picker_close")
@@ -5684,14 +5716,14 @@ internal fun LockScreenRecentDmCard(
                                         Icon(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription = "Close reaction picker",
-                                            tint = Color.White,
+                                            tint = palette.primaryText,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = "Close",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            color = palette.primaryText
                                         )
                                     }
                                 }
@@ -5700,9 +5732,9 @@ internal fun LockScreenRecentDmCard(
 
                         showLiveDictationBar && !recentDm.voxOfficial -> {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF6366F1).copy(alpha = 0.24f),
-                                border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.accentSoftBg,
+                                border = BorderStroke(1.dp, palette.accentBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(30.dp)
@@ -5715,14 +5747,14 @@ internal fun LockScreenRecentDmCard(
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
                                         contentDescription = null,
-                                        tint = Color(0xFFA5B4FC),
+                                        tint = accentBlue,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = liveTranscript.ifBlank { "Listening… speak your message now" },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontStyle = if (liveTranscript.isBlank()) FontStyle.Italic else FontStyle.Normal,
-                                        color = Color.White,
+                                        color = palette.primaryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
@@ -5742,14 +5774,14 @@ internal fun LockScreenRecentDmCard(
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = null,
-                                    tint = Color(0xFFFBBF24),
+                                    tint = vox.streakBadge.content,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = "Buttons locked · Only PTT, Call & Connect active",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFFDE68A),
+                                    color = vox.streakBadge.content,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -5764,17 +5796,17 @@ internal fun LockScreenRecentDmCard(
                                             val isMine = myReactionEmoji == emoji
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = if (isMine) accentBlue.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f),
+                                                color = if (isMine) palette.accentSoftBg else palette.pillSurface,
                                                 border = BorderStroke(
                                                     width = 1.dp,
-                                                    color = if (isMine) accentBlue else Color.White.copy(alpha = 0.16f)
+                                                    color = if (isMine) accentBlue else palette.pillBorder
                                                 )
                                             ) {
                                                 Text(
                                                     text = if (count > 1) "$emoji $count" else emoji,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
+                                                    color = palette.primaryText,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                                 )
                                             }
@@ -5798,8 +5830,8 @@ internal fun LockScreenRecentDmCard(
                                         onClick = { onSendQuickTextReply(preset) },
                                         enabled = !isSendingReply,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color(0xFF10B981).copy(alpha = 0.22f),
-                                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.55f)),
+                                        color = vox.onlineBadge.container,
+                                        border = BorderStroke(1.dp, vox.onlineBadge.border),
                                         modifier = Modifier
                                             .height(28.dp)
                                             .testTag("lock_screen_quick_reply_$idx")
@@ -5812,7 +5844,7 @@ internal fun LockScreenRecentDmCard(
                                                 text = preset,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFD1FAE5)
+                                                color = vox.onlineBadge.content
                                             )
                                         }
                                     }
@@ -5838,56 +5870,56 @@ internal fun LockScreenRecentDmCard(
                                     Surface(
                                         onClick = onToggleSelect,
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                        color = palette.pillSurface,
+                                        border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
-                                            .height(28.dp)
+                                            .height(30.dp)
                                             .testTag("lock_screen_dm_action_quick_reply")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Send,
                                                 contentDescription = "Quick reply",
-                                                tint = Color(0xFF6EE7B7),
-                                                modifier = Modifier.size(12.dp)
+                                                tint = palette.secondaryText,
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "Quick Reply",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color.White
+                                                color = palette.primaryText
                                             )
                                         }
                                     }
                                     Surface(
                                         onClick = { onDoubleTapTypeReply(recentDm) },
                                         shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                        color = palette.pillSurface,
+                                        border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
-                                            .height(28.dp)
+                                            .height(30.dp)
                                             .testTag("lock_screen_dm_action_type_reply")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Edit,
                                                 contentDescription = "Type a reply",
-                                                tint = Color(0xFF7DD3FC),
-                                                modifier = Modifier.size(12.dp)
+                                                tint = palette.secondaryText,
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "Type",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color.White
+                                                color = palette.primaryText
                                             )
                                         }
                                     }
@@ -5895,10 +5927,10 @@ internal fun LockScreenRecentDmCard(
                                 Surface(
                                     onClick = { onLongPressReact(recentDm, viewedMessageItem) },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.10f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                    color = palette.pillSurface,
+                                    border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
-                                        .height(28.dp)
+                                        .height(30.dp)
                                         .testTag("lock_screen_dm_action_react")
                                 ) {
                                     Row(
@@ -5909,15 +5941,17 @@ internal fun LockScreenRecentDmCard(
                                         Icon(
                                             imageVector = Icons.Filled.EmojiEmotions,
                                             contentDescription = if (isOwnViewedMessage) "Message options" else "React to message",
-                                            tint = Color(0xFFFDE68A),
-                                            modifier = Modifier.size(13.dp)
+                                            tint = palette.secondaryText,
+                                            modifier = Modifier.size(14.dp)
                                         )
-                                        Text(
-                                            text = if (isOwnViewedMessage) "Options" else "React",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
-                                        )
+                                        if (isOwnViewedMessage) {
+                                            Text(
+                                                text = "Options",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.primaryText
+                                            )
+                                        }
                                     }
                                 }
                                 if (groupedReactions.isNotEmpty()) {
@@ -5930,10 +5964,10 @@ internal fun LockScreenRecentDmCard(
                                             val isMine = myReactionEmoji == emoji
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = if (isMine) accentBlue.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.10f),
+                                                color = if (isMine) palette.accentSoftBg else palette.pillSurface,
                                                 border = BorderStroke(
                                                     width = 1.dp,
-                                                    color = if (isMine) accentBlue else Color.White.copy(alpha = 0.16f)
+                                                    color = if (isMine) accentBlue else palette.pillBorder
                                                 ),
                                                 onClick = { onLongPressReact(recentDm, viewedMessageItem) }
                                             ) {
@@ -5941,7 +5975,7 @@ internal fun LockScreenRecentDmCard(
                                                     text = if (count > 1) "$emoji $count" else emoji,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
+                                                    color = palette.primaryText,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                                 )
                                             }
@@ -5952,7 +5986,7 @@ internal fun LockScreenRecentDmCard(
                                     Text(
                                         text = "Scroll ↓",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = accentBlue.copy(alpha = 0.85f),
+                                        color = accentBlue,
                                         modifier = Modifier.padding(start = 4.dp)
                                     )
                                 }

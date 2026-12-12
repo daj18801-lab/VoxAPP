@@ -2186,10 +2186,7 @@ object DirectMessageNotificationHelper {
 
         val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
             LivePttSessionManager.isLockScreenOpen.value
-        if (isOnVoxLockScreen ||
-            (VoxStageNotificationState.isAppInForeground &&
-                VoxStageNotificationState.activeDmThreadId == thread.id)
-        ) {
+        if (isOnVoxLockScreen || isAppOpenAndUnlocked(context)) {
             return
         }
 
@@ -2630,14 +2627,15 @@ object DirectMessageNotificationHelper {
         val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
             LivePttSessionManager.isLockScreenOpen.value
 
-        // Suppress phone notification when the user is actively viewing this exact DM on an
+        // Suppress phone notification when the user has the app open and is viewing it on an
         // unlocked screen OR while the VOX lock screen is open (which already shows incoming DMs).
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
-        val readingThisChatNow = !isDeviceLockedOrScreenOff &&
+        val isViewingAppNow = !isDeviceLockedOrScreenOff &&
             !isOnVoxLockScreen &&
-            VoxStageNotificationState.isAppInForeground &&
+            VoxStageNotificationState.isAppInForeground
+        val readingThisChatNow = isViewingAppNow &&
             VoxStageNotificationState.activeDmThreadId == thread.id
         if (readingThisChatNow || isOnVoxLockScreen) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
@@ -2656,6 +2654,12 @@ object DirectMessageNotificationHelper {
                 isDeviceLockedOrScreenOff = isDeviceLockedOrScreenOff
             )
         ) {
+            return
+        }
+
+        // Do not alert through phone OS notifications while the user has the app open and visible.
+        if (isViewingAppNow) {
+            DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             return
         }
 

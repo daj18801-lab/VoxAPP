@@ -63,6 +63,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -166,10 +167,12 @@ fun LazyListScope.usageLimitHitsAdminSection(
                 .fillMaxWidth()
                 .testTag("admin_usage_limit_hits_section")
         ) {
+            val vox = VoxTheme.colors
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(20.dp),
+                color = vox.cardSurface,
+                border = BorderStroke(1.dp, vox.cardBorder),
+                shadowElevation = if (vox.isDark) 0.dp else 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -183,7 +186,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                         Icon(
                             imageVector = Icons.Rounded.Speed,
                             contentDescription = "Usage limit analytics",
-                            tint = VoiceCyan,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -218,37 +221,41 @@ fun LazyListScope.usageLimitHitsAdminSection(
                         LimitMetricPill(
                             label = "7d Unique",
                             value = "$sevenDayUniqueUsers",
-                            accent = VoiceCyan,
+                            accent = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
-                    Button(
-                        onClick = onOpenGrantUnlimitedPass,
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SafetyEmerald,
-                            contentColor = Color.Black
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(34.dp)
-                            .testTag("admin_grant_unlimited_pass_button")
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(vox.primaryButtonBrush)
+                            .clickable(onClick = onOpenGrantUnlimitedPass)
+                            .testTag("admin_grant_unlimited_pass_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AllInclusive,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Grant Unlimited Pass or Pro Trial",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AllInclusive,
+                                contentDescription = null,
+                                tint = vox.primaryButtonContent,
+                                modifier = Modifier.size(16.dp)
                             )
-                        )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Grant Unlimited Pass or Pro Trial",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = vox.primaryButtonContent
+                            )
+                        }
                     }
                 }
             }
@@ -283,23 +290,23 @@ fun LazyListScope.usageLimitHitsAdminSection(
                             }
                             Surface(
                                 onClick = { onSelectCategory(cat) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
+                                    vox.activePillStart
                                 } else {
-                                    MaterialTheme.colorScheme.surface
+                                    vox.cardSurface
                                 },
                                 border = BorderStroke(
                                     width = if (isSelected) 1.25.dp else 1.dp,
                                     color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
+                                        vox.activePillEnd
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                        vox.cardBorder
                                     }
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .height(38.dp)
                                     .testTag("admin_limits_cat_${cat.name.lowercase()}")
                             ) {
                                 Column(
@@ -316,7 +323,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
+                                            vox.activePillContent
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
@@ -332,7 +339,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                             fontWeight = if (isSelected || count > 0) FontWeight.Bold else FontWeight.Medium
                                         ),
                                         color = when {
-                                            isSelected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                            isSelected -> vox.activePillContent.copy(alpha = 0.88f)
                                             count > 0 -> ModAmber
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
@@ -349,37 +356,37 @@ fun LazyListScope.usageLimitHitsAdminSection(
 
             // Compact equal-weight timeframe filter pills: Today | 7 Days | All Time
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 LimitHitRangeFilter.entries.forEach { range ->
                     val isSelected = selectedRange == range
                     Surface(
                         onClick = { onSelectRange(range) },
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(999.dp),
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.secondaryContainer
+                            vox.proBadge.container
                         } else {
-                            MaterialTheme.colorScheme.surface
+                            vox.cardSurface
                         },
                         border = BorderStroke(
-                            width = if (isSelected) 1.dp else 0.75.dp,
+                            width = 1.dp,
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
+                                vox.proBadge.border
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant
+                                vox.cardBorder
                             }
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(30.dp)
+                            .height(32.dp)
                             .testTag("admin_limits_range_${range.name.lowercase()}")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 5.dp)
+                                .padding(horizontal = 6.dp)
                         ) {
                             Text(
                                 text = range.label,
@@ -388,7 +395,7 @@ fun LazyListScope.usageLimitHitsAdminSection(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                    vox.proBadge.content
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
                                 },
@@ -407,10 +414,12 @@ fun LazyListScope.usageLimitHitsAdminSection(
     // Breakdown by Limit Type Card
     if (breakdown.isNotEmpty()) {
         item(key = "admin_limits_breakdown_card") {
+            val vox = VoxTheme.colors
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(20.dp),
+                color = vox.cardSurface,
+                border = BorderStroke(1.dp, vox.cardBorder),
+                shadowElevation = if (vox.isDark) 0.dp else 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(

@@ -109,6 +109,8 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxInkPrimary
+import com.example.ui.theme.VoxTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -120,9 +122,10 @@ internal fun DiscoverUsersHeaderBar(
     uiState: DiscoverUsersUiState,
     derived: DiscoverUsersDerived
 ) {
+    val vox = VoxTheme.colors
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 2.dp,
+        color = vox.cardSurface,
+        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
@@ -168,7 +171,8 @@ internal fun DiscoverUsersHeaderBar(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = if (uiState.searchOpen) vox.activePillStart else vox.iconCircleContainer,
+                        border = BorderStroke(1.dp, if (uiState.searchOpen) vox.activePillStart else vox.cardBorder),
                         modifier = Modifier.size(44.dp)
                     ) {
                         IconButton(
@@ -181,7 +185,7 @@ internal fun DiscoverUsersHeaderBar(
                             Icon(
                                 imageVector = if (uiState.searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
                                 contentDescription = if (uiState.searchOpen) "Close search" else "Search discover",
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = if (uiState.searchOpen) vox.activePillContent else vox.iconCircleContent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -219,10 +223,10 @@ internal fun DiscoverUsersHeaderBar(
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedContainerColor = vox.searchFieldSurface,
+                        unfocusedContainerColor = vox.searchFieldSurface,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = Color.Transparent
+                        unfocusedBorderColor = vox.searchFieldBorder
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1520,11 +1524,12 @@ internal fun LazyListScope.discoverSupportTabItems(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val vox = VoxTheme.colors
             val filterSpecs = listOf(
-                SupportFilterSpec(0, "All", derived.filteredSupportTickets.size, "discover_support_filter_all", MaterialTheme.colorScheme.primary),
+                SupportFilterSpec(0, "All", derived.filteredSupportTickets.size, "discover_support_filter_all", vox.activePillStart),
                 SupportFilterSpec(1, "Open", openOnlyTickets.size, "discover_support_filter_open", LiveCoral, openOnlyTickets.isNotEmpty()),
-                SupportFilterSpec(2, "Resolved", resolvedOnlyTickets.size, "discover_support_filter_resolved", MaterialTheme.colorScheme.primary),
-                SupportFilterSpec(3, "Staff", derived.staffMembers.size, "discover_support_filter_staff", MaterialTheme.colorScheme.primary)
+                SupportFilterSpec(2, "Resolved", resolvedOnlyTickets.size, "discover_support_filter_resolved", vox.activePillStart),
+                SupportFilterSpec(3, "Staff", derived.staffMembers.size, "discover_support_filter_staff", vox.activePillStart)
             )
             filterSpecs.forEach { spec ->
                 val isSelected = uiState.supportSubFilter == spec.index
@@ -1532,7 +1537,7 @@ internal fun LazyListScope.discoverSupportTabItems(
                 val bgColor = when {
                     isSelected -> spec.selectedColor
                     spec.accentAlert -> spec.selectedColor.copy(alpha = 0.14f)
-                    else -> MaterialTheme.colorScheme.surface
+                    else -> vox.cardSurface
                 }
                 val fgColor = when {
                     isSelected -> onSelectedColor
@@ -1542,7 +1547,7 @@ internal fun LazyListScope.discoverSupportTabItems(
                 val borderColor = when {
                     isSelected -> spec.selectedColor
                     spec.accentAlert -> spec.selectedColor.copy(alpha = 0.55f)
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+                    else -> vox.cardBorder
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2241,7 +2246,7 @@ internal fun LazyListScope.discoverStoriesTabItems(
 }
 
 private fun Color.contrastingForeground(): Color =
-    if (this == Color.Unspecified) Color.White else if (luminance() > 0.5f) Color(0xFF0F172A) else Color.White
+    if (this == Color.Unspecified) Color.White else if (luminance() > 0.5f) VoxInkPrimary else Color.White
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -2260,16 +2265,17 @@ internal fun DiscoverUserCard(
     val tier = entry.tierEnum()
     val isPromoted = entry.isProfileBoosted()
     val giftController = LocalMinutePackGiftController.current
+    val vox = VoxTheme.colors
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(
             width = if (isPromoted) 1.25.dp else 1.dp,
             color = if (isPromoted) {
                 ModAmber.copy(alpha = 0.72f)
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+                vox.cardBorder
             }
         ),
         modifier = Modifier

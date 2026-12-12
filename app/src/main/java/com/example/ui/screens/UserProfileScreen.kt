@@ -128,6 +128,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoxTheme
 import com.example.viewmodel.UserProfileViewModel
 import kotlinx.coroutines.flow.Flow
 
@@ -282,13 +283,14 @@ fun UserProfileScreen(
         if (isSubscribed) setOf(viewModel.targetUserId) else emptySet()
     }
 
+    val vox = VoxTheme.colors
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
+                color = vox.cardSurface,
+                shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
@@ -357,10 +359,9 @@ fun UserProfileScreen(
                 item(key = "user_profile_hero") {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
+                        color = vox.cardSurface,
+                        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         when (entryState) {

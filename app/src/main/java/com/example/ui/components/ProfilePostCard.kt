@@ -87,6 +87,8 @@ import com.example.data.StaffTier
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoxInkPrimary
+import com.example.ui.theme.VoxTheme
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -104,7 +106,7 @@ fun parsePostStyleColorOrNull(hex: String): Color? {
 }
 
 fun contrastTextColorForBg(bgColor: Color): Color {
-    return if (bgColor.luminance() > 0.55f) Color(0xFF111827) else Color.White
+    return if (bgColor.luminance() > 0.55f) VoxInkPrimary else Color.White
 }
 
 @Composable
@@ -292,14 +294,14 @@ fun ProfilePostCard(
     val haptics = LocalHapticFeedback.current
     val isOwnPost = post.authorId == currentUserId
 
+    val vox = VoxTheme.colors
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
+        color = vox.cardSurface,
+        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(
             width = if (isBoosted) 1.5.dp else 1.dp,
-            color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else vox.cardBorder
         ),
         modifier = modifier
             .fillMaxWidth()
