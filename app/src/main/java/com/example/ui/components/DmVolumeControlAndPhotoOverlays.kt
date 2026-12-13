@@ -389,8 +389,8 @@ fun DmPhotoLongPressDialog(
                         onSharePhoto()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = SnapBlue,
-                        contentColor = Color.White
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

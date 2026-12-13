@@ -194,6 +194,7 @@ import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.VoxInkPrimary
 import com.example.ui.theme.VoxTheme
+import com.example.ui.theme.contrastingForeground
 import com.example.viewmodel.RoomViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -1589,10 +1590,13 @@ fun RoomScreen(
                         showConfirmLeaveLiveRoomDialog = false
                         viewModel.minimizeRoomToBackground(onExitRoom)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = VoiceCyan),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     modifier = Modifier.testTag("room_minimize_live_button")
                 ) {
-                    Text("Minimize", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Minimize", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -3745,7 +3749,8 @@ private fun ChatTimelineSection(
                             currSenderName = nextMsg.senderName,
                             currMillis = nextMs
                         )
-                    val showTimeBreak = idx > 0 && shouldShowTimeDivider(prevMs, currMs)
+                    val showTimeBreak = (idx == 0 && currMs > 0L) ||
+                        (idx > 0 && shouldShowTimeDivider(prevMs, currMs))
                     val msgRole = ParticipantRole.fromRaw(msg.senderRole)
                     val isSenderRoomLeader = msgRole == ParticipantRole.HOST ||
                         msgRole == ParticipantRole.MODERATOR ||
@@ -3852,14 +3857,21 @@ private fun ChatMessageBubble(
             pillTint.copy(alpha = 0.28f)
         }
         val timeLabel = formatTimestampShort(message.createdAt)
+        val pillTextColor = if (com.example.ui.theme.VoxTheme.colors.isDark) {
+            pillTint
+        } else {
+            androidx.compose.ui.graphics.lerp(pillTint, MaterialTheme.colorScheme.onSurface, 0.20f)
+        }
         Box(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = pillBg,
-                border = BorderStroke(if (isStaffJoinLeave) 1.25.dp else 1.dp, borderColor)
+                border = BorderStroke(if (isStaffJoinLeave) 1.dp else 0.75.dp, borderColor.copy(alpha = 0.65f))
             ) {
                 if (type == MessageType.JOIN_LEAVE) {
                     val baseName = message.senderName.trim().ifBlank {
@@ -3886,7 +3898,7 @@ private fun ChatMessageBubble(
                                     append("$baseName$roleTag")
                                 }
                             } else {
-                                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
                                     append(baseName)
                                 }
                             }
@@ -3898,7 +3910,7 @@ private fun ChatMessageBubble(
                             withStyle(
                                 SpanStyle(
                                     fontWeight = FontWeight.Normal,
-                                    color = pillTint.copy(alpha = 0.78f)
+                                    color = pillTextColor.copy(alpha = 0.78f)
                                 )
                             ) {
                                 append(" · $timeLabel")
@@ -3907,22 +3919,22 @@ private fun ChatMessageBubble(
                     }
                     Text(
                         text = annotatedNotice,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isStaffJoinLeave) FontWeight.Bold else FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isStaffJoinLeave) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = pillTint,
+                        color = pillTextColor,
                         modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
                             .testTag("room_join_leave_notice_${message.id}")
                     )
                 } else {
                     Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold
+                        text = if (timeLabel.isNotBlank()) "${message.text} · $timeLabel" else message.text,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Medium
                         ),
-                        color = pillTint,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        color = pillTextColor,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                     )
                 }
             }
@@ -3933,19 +3945,218 @@ private fun ChatMessageBubble(
     val role = ParticipantRole.fromRaw(message.senderRole)
     val senderTier = message.senderTierEnum()
     val activeReactions = remember(message.reactionsByEmoji) { message.nonEmptyReactions() }
-
-    val bubbleShape = RoundedCornerShape(
-        topStart = if (isGroupedWithPrev) 6.dp else 16.dp,
-        topEnd = if (isGroupedWithPrev) 6.dp else 16.dp,
-        bottomStart = if (isGroupedWithNext) 6.dp else 16.dp,
-        bottomEnd = if (isGroupedWithNext) 6.dp else 16.dp
+    val hasVoiceClip = message.hasVoiceNote() && !message.deletedByMod
+    val isStandaloneReaction = type == MessageType.REACTION && !message.deletedByMod
+    val bubbleColors = com.example.ui.components.rememberVoxChatBubbleColors()
+    val showTail = !isGroupedWithNext || hasVoiceClip || activeReactions.isNotEmpty()
+    val msgTimeShort = formatTimestampShort(message.createdAt)
+    val liveRoomSenderName = com.example.ui.components.resolveLiveDisplayName(
+        message.senderId,
+        message.senderName
     )
 
-    val hasVoiceClip = message.hasVoiceNote() && !message.deletedByMod
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 3.dp else 5.dp)
     ) {
+        // Sender Header ABOVE the bubble (matching the modern DM / Room aesthetic)
+        if (!isGroupedWithPrev) {
+            if (isMine) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    if (isPinned) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned message",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "Pinned",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (message.flaggedByAutoMod) {
+                        Text(
+                            text = "FILTERED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ModAmber
+                        )
+                    }
+                    StaffTierBadge(tier = senderTier, userId = message.senderId)
+                    if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
+                        RolePillBadge(role = role)
+                    }
+                    val meHeaderLabel = buildString {
+                        append("ME")
+                        if (msgTimeShort.isNotBlank()) append(" · $msgTimeShort")
+                    }
+                    Text(
+                        text = meHeaderLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.35.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                    if (message.edited && !message.deletedByMod) {
+                        Text(
+                            text = "· edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("room_message_edited_badge_${message.id}")
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onTapSender)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onTapAvatar)
+                            .testTag("room_msg_avatar_${message.id}")
+                    ) {
+                        SpeakingAvatarCircle(
+                            displayName = liveRoomSenderName.ifBlank { "Member" },
+                            colorHex = senderAvatarColorHex,
+                            speakingLevel = 0f,
+                            micActive = false,
+                            size = 28.dp,
+                            photoBase64 = senderPhotoBase64,
+                            userId = message.senderId
+                        )
+                    }
+                    Text(
+                        text = liveRoomSenderName.ifBlank { "Member" },
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.openReportUsernameBorder(message.senderId)
+                    )
+                    StaffTierBadge(tier = senderTier, userId = message.senderId)
+                    if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
+                        RolePillBadge(role = role)
+                    }
+                    if (msgTimeShort.isNotBlank()) {
+                        Text(
+                            text = "· $msgTimeShort",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    }
+                    if (message.edited && !message.deletedByMod) {
+                        Text(
+                            text = "· edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("room_message_edited_badge_${message.id}")
+                        )
+                    }
+                    if (isPinned) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned message",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "Pinned",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (message.flaggedByAutoMod) {
+                        Text(
+                            text = "FILTERED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ModAmber
+                        )
+                    }
+                }
+            }
+        } else if (isPinned || message.flaggedByAutoMod || (message.edited && !message.deletedByMod)) {
+            Row(
+                modifier = Modifier.padding(
+                    start = if (isMine) 0.dp else 34.dp,
+                    end = if (isMine) 8.dp else 0.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isPinned) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned message",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "Pinned",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (message.flaggedByAutoMod) {
+                    Text(
+                        text = "FILTERED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ModAmber
+                    )
+                }
+                if (message.edited && !message.deletedByMod) {
+                    Text(
+                        text = "edited",
+                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("room_message_edited_badge_${message.id}")
+                    )
+                }
+            }
+        }
+
         // Compact Single-Tap Emoji React Strip Banner
         AnimatedVisibility(
             visible = isReactStripOpen && !message.deletedByMod,
@@ -3958,7 +4169,9 @@ private fun ChatMessageBubble(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 tonalElevation = 4.dp,
                 shadowElevation = 4.dp,
-                modifier = Modifier.testTag("reaction_picker_${message.id}")
+                modifier = Modifier
+                    .padding(start = if (isMine) 0.dp else 28.dp, end = if (isMine) 6.dp else 0.dp)
+                    .testTag("reaction_picker_${message.id}")
             ) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -3992,275 +4205,103 @@ private fun ChatMessageBubble(
             }
         }
 
-        Surface(
-            shape = bubbleShape,
-            color = when {
-                isUnheardVoiceClip && hasVoiceClip -> LiveCoral.copy(alpha = 0.11f)
-                isMine -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                else -> MaterialTheme.colorScheme.surface
-            },
-            border = BorderStroke(
-                width = if (isUnheardVoiceClip && hasVoiceClip || isPinned) 1.25.dp else 1.dp,
-                color = when {
-                    isUnheardVoiceClip && hasVoiceClip -> LiveCoral.copy(alpha = 0.65f)
-                    isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    message.flaggedByAutoMod -> ModAmber.copy(alpha = 0.5f)
-                    else -> MaterialTheme.colorScheme.outlineVariant
-                }
-            ),
+        val bubbleIndentStart = if (!isMine) 28.dp else 0.dp
+        val bubblePad = when {
+            isStandaloneReaction -> PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            hasVoiceClip -> PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            else -> PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+        }
+        val highlightBorder = when {
+            isUnheardVoiceClip && hasVoiceClip -> LiveCoral.copy(alpha = 0.72f)
+            isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+            message.flaggedByAutoMod -> ModAmber.copy(alpha = 0.58f)
+            else -> null
+        }
+        val highlightBg = when {
+            message.deletedByMod -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+            isUnheardVoiceClip && hasVoiceClip && !isMine -> LiveCoral.copy(alpha = 0.10f)
+            else -> null
+        }
+        val bubbleTextColor = when {
+            message.deletedByMod -> MaterialTheme.colorScheme.onSurfaceVariant
+            isMine -> bubbleColors.outgoingContent
+            else -> bubbleColors.incomingContent
+        }
+
+        Column(
+            horizontalAlignment = Alignment.End,
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(bubbleShape)
-                .combinedClickable(
-                    onClick = {
-                        if (!message.deletedByMod) {
-                            onSingleTapMessage()
-                        }
-                    },
-                    onLongClick = {
-                        if (!message.deletedByMod) {
-                            onLongPressMessage()
-                        }
-                    }
-                )
-                .testTag("room_message_bubble_${message.id}")
+                .padding(start = bubbleIndentStart)
+                .widthIn(max = 312.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(
-                    horizontal = 12.dp,
-                    vertical = if (isGroupedWithPrev) 7.dp else 9.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 4.dp else 5.dp)
+            com.example.ui.components.VoxTailedChatBubble(
+                isMine = isMine,
+                showTail = showTail,
+                isGroupedWithPrev = isGroupedWithPrev,
+                isTransparent = isStandaloneReaction,
+                highlightBorderColor = highlightBorder,
+                highlightContainerColor = highlightBg,
+                bubbleColors = bubbleColors,
+                contentPadding = bubblePad,
+                onClick = {
+                    if (!message.deletedByMod) {
+                        onSingleTapMessage()
+                    }
+                },
+                onLongClick = {
+                    if (!message.deletedByMod) {
+                        onLongPressMessage()
+                    }
+                },
+                modifier = Modifier.testTag("room_message_bubble_${message.id}")
             ) {
-                if (!isGroupedWithPrev) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onTapSender)
-                        ) {
-                            val liveRoomSenderName = com.example.ui.components.resolveLiveDisplayName(
-                                message.senderId,
-                                message.senderName
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onTapAvatar)
-                                    .testTag("room_msg_avatar_${message.id}")
-                            ) {
-                                SpeakingAvatarCircle(
-                                    displayName = liveRoomSenderName.ifBlank { "Member" },
-                                    colorHex = senderAvatarColorHex,
-                                    speakingLevel = 0f,
-                                    micActive = false,
-                                    size = 22.dp,
-                                    photoBase64 = senderPhotoBase64,
-                                    userId = message.senderId
-                                )
-                            }
-                            Text(
-                                text = if (isMine) "$liveRoomSenderName (You)" else liveRoomSenderName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = usernameColor(senderTier, isRoomLeader = isSenderRoomLeader, userId = message.senderId),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.openReportUsernameBorder(message.senderId)
-                            )
-                            StaffTierBadge(tier = senderTier, userId = message.senderId)
-                            if (!senderTier.isStaff() && (role == ParticipantRole.HOST || role == ParticipantRole.MODERATOR)) {
-                                RolePillBadge(role = role)
-                            }
-                            if (isPinned) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PushPin,
-                                            contentDescription = "Pinned message",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                        Text(
-                                            text = "Pinned",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                            if (message.flaggedByAutoMod) {
-                                Text(
-                                    text = "FILTERED",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ModAmber
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (message.edited && !message.deletedByMod) {
-                                Text(
-                                    text = "edited ·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.testTag("room_message_edited_badge_${message.id}")
-                                )
-                            }
-                            Text(
-                                text = formatTimestampShort(message.createdAt),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    if (hasVoiceClip) {
-                        RoomPttClipPlayerCard(
-                            message = message,
-                            isMine = isMine,
-                            isPlaying = isPlayingVoice,
-                            progress = voicePlaybackProgress,
-                            isUnheard = isUnheardVoiceClip,
-                            onTogglePlay = onToggleVoicePlay
-                        )
-                    } else {
-                        Text(
-                            text = message.text,
-                            style = if (type == MessageType.REACTION) MaterialTheme.typography.headlineSmall
-                            else MaterialTheme.typography.bodyMedium,
-                            fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
-                            color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                if (hasVoiceClip) {
+                    RoomPttClipPlayerCard(
+                        message = message,
+                        isMine = isMine,
+                        isPlaying = isPlayingVoice,
+                        progress = voicePlaybackProgress,
+                        isUnheard = isUnheardVoiceClip,
+                        bubbleColors = bubbleColors,
+                        onTogglePlay = onToggleVoicePlay
+                    )
                 } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (isPinned) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.padding(bottom = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = "Pinned message",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "Pinned",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        if (message.flaggedByAutoMod) {
-                            Text(
-                                text = "FILTERED",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ModAmber
-                            )
-                        }
-                        if (hasVoiceClip) {
-                            RoomPttClipPlayerCard(
-                                message = message,
-                                isMine = isMine,
-                                isPlaying = isPlayingVoice,
-                                progress = voicePlaybackProgress,
-                                isUnheard = isUnheardVoiceClip,
-                                onTogglePlay = onToggleVoicePlay
-                            )
+                    Text(
+                        text = message.text,
+                        style = if (isStandaloneReaction) {
+                            MaterialTheme.typography.headlineSmall
                         } else {
-                            Text(
-                                text = message.text,
-                                style = if (type == MessageType.REACTION) MaterialTheme.typography.headlineSmall
-                                else MaterialTheme.typography.bodyMedium,
-                                fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
-                                color = if (message.deletedByMod) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.5.sp,
+                                lineHeight = 22.sp
                             )
-                        }
-                        if (message.edited && !message.deletedByMod) {
-                            Text(
-                                text = "edited",
-                                style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .testTag("room_message_edited_badge_${message.id}")
-                            )
-                        }
-                    }
-                }
-
-                // Active Emoji Reaction Pills (stored in Firestore)
-            if (activeReactions.isNotEmpty() && !message.deletedByMod) {
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    activeReactions.forEach { (emoji, uids) ->
-                        val mine = uids.contains(currentUserId)
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (mine) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                            },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (mine) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .combinedClickable(
-                                    onClick = { onToggleReaction(emoji) },
-                                    onLongClick = { onLongPressReaction(emoji, uids) }
-                                )
-                                .testTag("reaction_chip_${message.id}_$emoji")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = emoji,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                                Text(
-                                    text = "${uids.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (mine) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                        },
+                        fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
+                        color = bubbleTextColor
+                    )
                 }
             }
-        }
+
+            // Floating Emoji Reaction Pills tucked cleanly onto the bubble's bottom-right corner
+            if (activeReactions.isNotEmpty() && !message.deletedByMod) {
+                val reactionTriples = remember(activeReactions, currentUserId) {
+                    activeReactions.map { (emoji, uids) ->
+                        Triple(emoji, uids.size, uids.contains(currentUserId))
+                    }
+                }
+                com.example.ui.components.VoxFloatingReactionRow(
+                    reactions = reactionTriples,
+                    alignEnd = true,
+                    overlapBubble = !isStandaloneReaction,
+                    testTagPrefix = "reaction_chip_${message.id}",
+                    onToggleReaction = onToggleReaction,
+                    onLongPressReaction = { emoji ->
+                        val uids = activeReactions.firstOrNull { it.first == emoji }?.second.orEmpty()
+                        onLongPressReaction(emoji, uids)
+                    },
+                    modifier = Modifier.padding(end = if (isMine) 10.dp else 6.dp)
+                )
+            }
         }
     }
 }
@@ -4272,159 +4313,24 @@ private fun RoomPttClipPlayerCard(
     isPlaying: Boolean,
     progress: Float,
     isUnheard: Boolean,
+    bubbleColors: com.example.ui.components.VoxChatBubbleColors = com.example.ui.components.rememberVoxChatBubbleColors(),
     onTogglePlay: () -> Unit
 ) {
-    val barHeights = remember { listOf(10, 18, 26, 16, 28, 22, 14, 24, 30, 18, 12, 22, 16, 10) }
-    val clipTimeLabel = formatTimestampShort(message.createdAt)
-    val accent = if (isPlaying || isUnheard) LiveCoral else MaterialTheme.colorScheme.primary
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("room_ptt_clip_${message.id}")
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (isUnheard) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = LiveCoral,
-                        modifier = Modifier.testTag("room_ptt_unheard_badge_${message.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                            )
-                            Text(
-                                text = "UNHEARD",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp
-                                ),
-                                color = Color.White
-                            )
-                        }
-                    }
-                } else if (!isMine) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
-                    ) {
-                        Text(
-                            text = "HEARD",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = "PTT Clip",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = if (isUnheard) LiveCoral else MaterialTheme.colorScheme.onSurface
-                )
-            }
-            if (clipTimeLabel.isNotBlank()) {
-                Text(
-                    text = clipTimeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onTogglePlay)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = accent,
-                modifier = Modifier.size(44.dp)
-            ) {
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier.testTag("room_ptt_play_${message.id}")
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause PTT clip" else "Play PTT clip",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.height(26.dp)
-                ) {
-                    barHeights.forEachIndexed { index, h ->
-                        val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
-                        val active = isPlaying && fraction <= progress.coerceAtLeast(0.08f)
-                        Box(
-                            modifier = Modifier
-                                .width(3.5.dp)
-                                .height(h.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    when {
-                                        active -> LiveCoral
-                                        isUnheard -> LiveCoral.copy(alpha = 0.55f)
-                                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
-                                    }
-                                )
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = if (isUnheard) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = when {
-                            isPlaying -> "Playing · ${formatVoiceDuration(message.audioDurationSec)}"
-                            isUnheard -> "${formatVoiceDuration(message.audioDurationSec)} · Tap to play"
-                            else -> "${formatVoiceDuration(message.audioDurationSec)} · Tap to replay"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isUnheard) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
+    com.example.ui.components.VoxChatVoiceClipContent(
+        messageId = message.id,
+        title = "PTT Clip",
+        timeLabel = formatTimestampShort(message.createdAt),
+        durationLabel = formatVoiceDuration(message.audioDurationSec),
+        isMine = isMine,
+        isPlaying = isPlaying,
+        playbackProgress = progress,
+        isUnheard = isUnheard,
+        bubbleColors = bubbleColors,
+        playButtonTestTag = "room_ptt_play_${message.id}",
+        containerTestTag = "room_ptt_clip_${message.id}",
+        unheardBadgeTestTag = "room_ptt_unheard_badge_${message.id}",
+        onTogglePlay = onTogglePlay
+    )
 }
 
 @Composable
@@ -4651,6 +4557,11 @@ private fun RoomBottomDock(
                 val vox = VoxTheme.colors
                 val adminRed = usernameColor(StaffTier.ADMIN)
                 val useSignatureMicGradient = micAllowed && isMicActive && !staffCapabilities.isAdmin
+                val activeMicForeground = if (useSignatureMicGradient) {
+                    vox.signatureGradientStart.contrastingForeground()
+                } else {
+                    Color.White
+                }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = when {
@@ -4676,7 +4587,7 @@ private fun RoomBottomDock(
                             contentDescription = "Microphone control",
                             tint = when {
                                 !micAllowed -> MaterialTheme.colorScheme.onErrorContainer
-                                isMicActive -> Color.White
+                                isMicActive -> activeMicForeground
                                 else -> MaterialTheme.colorScheme.primary
                             }
                         )
@@ -4685,7 +4596,7 @@ private fun RoomBottomDock(
                             VoiceWaveformBars(
                                 amplitude = liveAmplitude,
                                 active = true,
-                                barColor = Color.White
+                                barColor = activeMicForeground
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
@@ -4702,7 +4613,7 @@ private fun RoomBottomDock(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = when {
                                 !micAllowed -> MaterialTheme.colorScheme.onErrorContainer
-                                isMicActive -> Color.White
+                                isMicActive -> activeMicForeground
                                 else -> MaterialTheme.colorScheme.onSurface
                             },
                             maxLines = 1,

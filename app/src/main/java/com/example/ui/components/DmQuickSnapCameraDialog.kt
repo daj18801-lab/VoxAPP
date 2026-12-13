@@ -630,7 +630,7 @@ fun DmQuickSnapCameraDialog(
                                         .background(swatch)
                                         .border(
                                             width = if (selected) 3.dp else 1.dp,
-                                            color = if (selected) SnapBlue else Color.Gray.copy(alpha = 0.6f),
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.6f),
                                             shape = CircleShape
                                         )
                                         .clickable { draftTextColor = swatch }
@@ -760,14 +760,14 @@ private fun CameraPermissionFallbackPane(
         ) {
             Surface(
                 shape = CircleShape,
-                color = SnapBlue.copy(alpha = 0.2f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                 modifier = Modifier.size(72.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.CameraAlt,
                         contentDescription = null,
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(34.dp)
                     )
                 }
@@ -790,7 +790,10 @@ private fun CameraPermissionFallbackPane(
             )
             Button(
                 onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = SnapBlue),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
                 modifier = Modifier.testTag("dm_quick_snap_grant_camera_button")
             ) {
                 Text("Allow Camera")
@@ -1606,10 +1609,10 @@ private fun QuickSnapPhotoEditorPane(
                         val selected = filter == selectedFilter
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (selected) SnapBlue else Color.White.copy(alpha = 0.12f),
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) Color.White else Color.White.copy(alpha = 0.2f)
+                                if (selected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.2f)
                             ),
                             modifier = Modifier
                                 .clickable { onSelectFilter(filter) }
@@ -1620,7 +1623,7 @@ private fun QuickSnapPhotoEditorPane(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                                 ),
-                                color = Color.White,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                             )
                         }
@@ -1656,7 +1659,7 @@ private fun QuickSnapPhotoEditorPane(
                                         .background(swatch)
                                         .border(
                                             width = if (selected) 3.dp else 1.dp,
-                                            color = if (selected) SnapBlue else Color.White.copy(alpha = 0.5f),
+                                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.5f),
                                             shape = CircleShape
                                         )
                                         .clickable { onBrushColorChange(swatch) }
@@ -1708,7 +1711,7 @@ private fun QuickSnapPhotoEditorPane(
                             valueRange = 0.006f..0.036f,
                             colors = SliderDefaults.colors(
                                 thumbColor = brushColor,
-                                activeTrackColor = SnapBlue
+                                activeTrackColor = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -1802,8 +1805,8 @@ private fun QuickSnapPhotoEditorPane(
                         enabled = !isExporting,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SnapBlue,
-                            contentColor = Color.White
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                         modifier = Modifier
@@ -1813,7 +1816,7 @@ private fun QuickSnapPhotoEditorPane(
                     ) {
                         if (isExporting) {
                             CircularProgressIndicator(
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2096,8 +2099,8 @@ private fun QuickSnapVideoPreviewPane(
                         enabled = !isExporting,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SnapBlue,
-                            contentColor = Color.White
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                         modifier = Modifier
@@ -2107,7 +2110,7 @@ private fun QuickSnapVideoPreviewPane(
                     ) {
                         if (isExporting) {
                             CircularProgressIndicator(
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -2137,12 +2140,13 @@ private fun EditorToolPillButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val activeFg = if (active) MaterialTheme.colorScheme.onPrimary else Color.White
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (active) SnapBlue else Color.White.copy(alpha = 0.14f),
+        color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.14f),
         border = BorderStroke(
             1.dp,
-            if (active) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.2f)
+            if (active) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.2f)
         ),
         modifier = Modifier
             .height(44.dp)
@@ -2158,13 +2162,13 @@ private fun EditorToolPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color.White,
+                tint = activeFg,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
+                color = activeFg
             )
         }
     }

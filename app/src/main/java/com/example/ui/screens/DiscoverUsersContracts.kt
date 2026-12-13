@@ -155,6 +155,8 @@ class DiscoverUsersActions(
     val media: DiscoverUsersMediaActions = DiscoverUsersMediaActions()
 )
 
+internal const val DISCOVER_PAGE_SIZE = 10
+
 @Stable
 internal class DiscoverUsersUiState {
     var searchOpen by mutableStateOf(false)
@@ -162,6 +164,11 @@ internal class DiscoverUsersUiState {
     var selectedTab by mutableIntStateOf(2) // 2=Posts (default), 8=Top Reels, 7=Stories, 0=People, 3=Suggested, 4=Friends, 6=Top 10
     var selectedTop10Mode by mutableIntStateOf(0) // 0=Most Followed, 1=PTT Minutes Used, 2=Newest Users
     val subTabHistory = mutableStateListOf<Int>()
+
+    // 10-at-a-time infinite-scroll pagination state for Posts, People, and Stories
+    var visiblePeopleCount by mutableIntStateOf(DISCOVER_PAGE_SIZE)
+    var visiblePostsCount by mutableIntStateOf(DISCOVER_PAGE_SIZE)
+    var visibleStoriesCount by mutableIntStateOf(DISCOVER_PAGE_SIZE)
 
     var viewingStoryGroupIndex by mutableStateOf<Int?>(null)
     var viewingStoryInitialSlideIndex by mutableIntStateOf(0)

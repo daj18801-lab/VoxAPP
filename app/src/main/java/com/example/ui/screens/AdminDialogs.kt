@@ -67,6 +67,7 @@ import com.example.data.AdminUserPerkEdits
 import com.example.data.AlertSeverity
 import com.example.data.ChatRoom
 import com.example.data.ProTier
+import com.example.data.RestrictableFeature
 import com.example.data.UserAlert
 import com.example.data.UserProfile
 import com.example.data.UsernamePolicy
@@ -534,6 +535,24 @@ fun EditUserAdminDialog(
     var disableMic by remember(profile.userId) { mutableStateOf(profile.disableMic) }
     var disableVideo by remember(profile.userId) { mutableStateOf(profile.disableVideo) }
     var disableMessaging by remember(profile.userId) { mutableStateOf(profile.disableMessaging) }
+    var disableBuyPttMinutes by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.BUY_PTT_MINUTES))
+    }
+    var disableBuyVoiceMinutes by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.BUY_VOICE_MINUTES))
+    }
+    var disableGifting by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.GIFTING))
+    }
+    var disableViewingDms by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.VIEW_DMS))
+    }
+    var restrictVoiceCalls by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.VOICE_CALLS))
+    }
+    var restrictLockscreen by remember(profile.userId) {
+        mutableStateOf(profile.isFeaturePermanentlyDisabled(RestrictableFeature.LOCKSCREEN))
+    }
     var suspendedUntilMillis by remember(profile.userId) { mutableLongStateOf(profile.suspendedUntilMillis) }
     var suspensionReason by remember(profile.userId) { mutableStateOf(profile.suspensionReason) }
     var selectedTab by remember(profile.userId) { mutableIntStateOf(0) } // 0=Profile, 1=Perks, 2=Restrict
@@ -548,6 +567,12 @@ fun EditUserAdminDialog(
         disableMic,
         disableVideo,
         disableMessaging,
+        disableBuyPttMinutes,
+        disableBuyVoiceMinutes,
+        disableGifting,
+        disableViewingDms,
+        restrictVoiceCalls,
+        restrictLockscreen,
         isCurrentlySuspended
     ).count { it }
 
@@ -838,11 +863,59 @@ fun EditUserAdminDialog(
                             )
                             CompactAdminToggleRow(
                                 title = "Disable Messaging",
-                                subtitle = null,
+                                subtitle = "Block sending direct messages",
                                 checked = disableMessaging,
                                 accent = LiveCoral,
                                 onCheckedChange = { disableMessaging = it },
                                 modifier = Modifier.testTag("admin_disable_messaging_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Viewing DMs",
+                                subtitle = "Block opening and viewing DM conversations",
+                                checked = disableViewingDms,
+                                accent = LiveCoral,
+                                onCheckedChange = { disableViewingDms = it },
+                                modifier = Modifier.testTag("admin_disable_viewing_dms_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Voice Calls",
+                                subtitle = "Block starting or answering private voice calls",
+                                checked = restrictVoiceCalls,
+                                accent = LiveCoral,
+                                onCheckedChange = { restrictVoiceCalls = it },
+                                modifier = Modifier.testTag("admin_restrict_voice_calls_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Lockscreen",
+                                subtitle = "Disable lockscreen PTT controls and preview",
+                                checked = restrictLockscreen,
+                                accent = ModAmber,
+                                onCheckedChange = { restrictLockscreen = it },
+                                modifier = Modifier.testTag("admin_restrict_lockscreen_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Buying PTT Min",
+                                subtitle = "Block purchasing PTT minute packs",
+                                checked = disableBuyPttMinutes,
+                                accent = ModAmber,
+                                onCheckedChange = { disableBuyPttMinutes = it },
+                                modifier = Modifier.testTag("admin_disable_buy_ptt_minutes_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Buying Voice Min",
+                                subtitle = "Block purchasing voice minute packs",
+                                checked = disableBuyVoiceMinutes,
+                                accent = ModAmber,
+                                onCheckedChange = { disableBuyVoiceMinutes = it },
+                                modifier = Modifier.testTag("admin_disable_buy_voice_minutes_switch")
+                            )
+                            CompactAdminToggleRow(
+                                title = "Restrict Gifting",
+                                subtitle = "Block gifting memberships, packs, or gifts to users",
+                                checked = disableGifting,
+                                accent = ModAmber,
+                                onCheckedChange = { disableGifting = it },
+                                modifier = Modifier.testTag("admin_disable_gifting_switch")
                             )
                         }
                     }
@@ -883,7 +956,16 @@ fun EditUserAdminDialog(
                                     perksState.parsedPoints,
                                     perksState.proLifetime,
                                     disableMessaging,
-                                    perksState.toPerkEdits()
+                                    perksState.toPerkEdits().copy(
+                                        disabledFeatureOverrides = mapOf(
+                                            RestrictableFeature.BUY_PTT_MINUTES.key to disableBuyPttMinutes,
+                                            RestrictableFeature.BUY_VOICE_MINUTES.key to disableBuyVoiceMinutes,
+                                            RestrictableFeature.GIFTING.key to disableGifting,
+                                            RestrictableFeature.VIEW_DMS.key to disableViewingDms,
+                                            RestrictableFeature.VOICE_CALLS.key to restrictVoiceCalls,
+                                            RestrictableFeature.LOCKSCREEN.key to restrictLockscreen
+                                        )
+                                    )
                                 )
                                 onDismiss()
                             }

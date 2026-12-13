@@ -2295,8 +2295,8 @@ fun SafetyScreen(
                                                 onClick = { showMassVoxDmDialog = true },
                                                 shape = RoundedCornerShape(9.dp),
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = SnapBlue,
-                                                    contentColor = Color.White
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                                 ),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                                 modifier = Modifier
@@ -3445,6 +3445,7 @@ fun SafetyScreen(
 
                                             val tabOptions = listOf(
                                                 Triple(AppConfig.TAB_ROOMS, "Hide Rooms", "Rooms tab & room perks"),
+                                                Triple(AppConfig.TAB_REELS, "Hide Reels", "Reels video feed tab"),
                                                 Triple(AppConfig.TAB_DISCOVER, "Hide Discover", "Discover feed & people"),
                                                 Triple(AppConfig.TAB_CHATS, "Hide Chats", "Private & Group DMs"),
                                                 Triple(AppConfig.TAB_PROFILE, "Hide Profile", "Profile & Settings")
@@ -6267,8 +6268,8 @@ fun SafetyScreen(
                                 onClick = { massIsUrgent = false },
                                 label = { Text("Update", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SnapBlue,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("admin_mass_dm_type_update")
                             )
@@ -6306,8 +6307,8 @@ fun SafetyScreen(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SnapBlue,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("admin_mass_dm_sender_vox")
                             )
@@ -6323,8 +6324,8 @@ fun SafetyScreen(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SnapBlue,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("admin_mass_dm_sender_username")
                             )
@@ -6376,8 +6377,8 @@ fun SafetyScreen(
                                 },
                                 enabled = massBody.trim().isNotEmpty() && !isSendingMassDm,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (massIsUrgent) LiveCoral else SnapBlue,
-                                    contentColor = Color.White
+                                    containerColor = if (massIsUrgent) LiveCoral else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (massIsUrgent) Color.White else MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -6409,7 +6410,7 @@ fun SafetyScreen(
                 Icon(
                     imageVector = Icons.Rounded.Edit,
                     contentDescription = null,
-                    tint = SnapBlue
+                    tint = MaterialTheme.colorScheme.primary
                 )
             },
             title = {
@@ -6438,8 +6439,8 @@ fun SafetyScreen(
                                     onClick = { attachNameOnEdit = false },
                                     label = { Text("VOX", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SnapBlue,
-                                        selectedLabelColor = Color.White
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     ),
                                     modifier = Modifier.testTag("admin_edit_mass_dm_sender_vox")
                                 )
@@ -6448,8 +6449,8 @@ fun SafetyScreen(
                                     onClick = { attachNameOnEdit = true },
                                     label = { Text("VOX · $adminDisplayName", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = SnapBlue,
-                                        selectedLabelColor = Color.White
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                     ),
                                     modifier = Modifier.testTag("admin_edit_mass_dm_sender_username")
                                 )
@@ -6484,8 +6485,8 @@ fun SafetyScreen(
                     },
                     enabled = editedText.trim().isNotEmpty() && !isSavingEdit,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = SnapBlue,
-                        contentColor = Color.White
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier.testTag("admin_confirm_edit_mass_dm_button")
                 ) {

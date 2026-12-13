@@ -29,13 +29,13 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneInTalk
-import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.StaffTier
+import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.VoxTheme
@@ -364,33 +365,35 @@ internal fun MinimalDriveLockScreenStage(
                 }
                 Spacer(Modifier.height(14.dp))
                 val driveHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
-                val driveHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+                val driveHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
                 val driveHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-                ) {
-                    Text(
-                        text = state.effectivePeerName.ifBlank {
-                            state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
-                        },
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = resolveLockScreenUsernameColor(
+                CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Text(
+                            text = state.effectivePeerName.ifBlank {
+                                state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                            },
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = resolveLockScreenUsernameColor(
+                                tier = driveHeaderTier,
+                                userId = driveHeaderUid,
+                                isSpecialThread = driveHeaderSpecial,
+                                defaultColor = Color.White
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        LockScreenUserBadges(
                             tier = driveHeaderTier,
                             userId = driveHeaderUid,
-                            isSpecialThread = driveHeaderSpecial,
-                            defaultColor = Color.White
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    LockScreenUserBadges(
-                        tier = driveHeaderTier,
-                        userId = driveHeaderUid,
-                        isSpecialThread = driveHeaderSpecial
-                    )
+                            isSpecialThread = driveHeaderSpecial
+                        )
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -435,8 +438,8 @@ internal fun MinimalDriveLockScreenStage(
 }
 
 /**
- * 3. Broadcast Pro (TACTICAL_SPLIT) — Asymmetric dual-pane studio deck with live channel
- *    monitor + stacked quick toggles on the left and a tall ergonomic thumb paddle on the right.
+ * 3. Broadcast Pro (TACTICAL_SPLIT) — Asymmetric dual-pane studio deck with stacked
+ *    quick toggles on the left and a tall ergonomic thumb paddle on the right.
  */
 @Composable
 internal fun BroadcastProLockScreenStage(
@@ -478,108 +481,13 @@ internal fun BroadcastProLockScreenStage(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Left Pane: Channel Status + Stacked Quick Toggles
+                // Left Pane: Stacked Quick Toggles
                 Column(
                     modifier = Modifier
                         .weight(0.95f)
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(if (isShortDeck) 5.dp else 7.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = studioBg,
-                        border = BorderStroke(1.dp, studioBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(if (isShortDeck) 8.dp else 12.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Radio,
-                                    contentDescription = "Active channel",
-                                    tint = state.ringColor,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "CHANNEL",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp
-                                    ),
-                                    color = palette.mutedText,
-                                    maxLines = 1
-                                )
-                            }
-                            val proHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
-                            val proHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
-                            val proHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = state.effectivePeerName.ifBlank {
-                                            state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Standby"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = resolveLockScreenUsernameColor(
-                                            tier = proHeaderTier,
-                                            userId = proHeaderUid,
-                                            isSpecialThread = proHeaderSpecial,
-                                            defaultColor = palette.primaryText
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    LockScreenUserBadges(
-                                        tier = proHeaderTier,
-                                        userId = proHeaderUid,
-                                        isSpecialThread = proHeaderSpecial
-                                    )
-                                }
-                                Text(
-                                    text = state.statusText,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (isShortDeck) 10.sp else 11.sp),
-                                    color = if (isActiveAction) state.liveColor else palette.accent,
-                                    maxLines = if (isShortDeck) 1 else 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    ConsoleQuickTile(
-                        icon = when (state.audioOutputRoute) {
-                            AudioOutputRoute.BLUETOOTH -> Icons.Filled.BluetoothAudio
-                            AudioOutputRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
-                            AudioOutputRoute.EARPIECE -> Icons.Filled.PhoneInTalk
-                        },
-                        label = when (state.audioOutputRoute) {
-                            AudioOutputRoute.BLUETOOTH -> "BT · Mic"
-                            AudioOutputRoute.SPEAKER -> "Loudspeaker"
-                            AudioOutputRoute.EARPIECE -> "Phone"
-                        },
-                        active = state.audioOutputRoute != AudioOutputRoute.EARPIECE,
-                        accent = if (state.audioOutputRoute == AudioOutputRoute.BLUETOOTH) Color(0xFF3B82F6) else Color(0xFF38BDF8),
-                        cardBg = studioBg,
-                        cardBorder = studioBorder,
-                        compactHeight = isShortDeck,
-                        enabled = !state.isControlsLocked,
-                        onClick = actions.onCycleAudioOutputRoute,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     ConsoleQuickTile(
                         icon = if (state.isPttSilentMode) Icons.AutoMirrored.Filled.VolumeOff else Icons.Filled.Hearing,
                         label = if (state.isPttSilentMode) "Quiet On" else "Audio On",
@@ -590,7 +498,10 @@ internal fun BroadcastProLockScreenStage(
                         compactHeight = isShortDeck,
                         enabled = !state.isControlsLocked,
                         onClick = { LivePttSessionManager.setPttSilentMode(context, !state.isPttSilentMode) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("lock_screen_tactical_quick_audio")
                     )
                     ConsoleQuickTile(
                         icon = Icons.Filled.NotificationsActive,
@@ -602,7 +513,10 @@ internal fun BroadcastProLockScreenStage(
                         compactHeight = isShortDeck,
                         enabled = !state.isControlsLocked,
                         onClick = actions.onSendBeep,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("lock_screen_tactical_quick_beep")
                     )
                 }
 
@@ -651,7 +565,46 @@ internal fun BroadcastProLockScreenStage(
                                 modifier = Modifier.size(28.dp)
                             )
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
+                        val proHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+                        val proHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
+                        val proHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+                        val proTargetLabel = if (state.voiceReplyModeActive && state.recentDm != null) {
+                            state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }
+                        } else if (!state.hasLivePttConnection) {
+                            state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                        } else {
+                            state.activeHeaderDm?.threadTitle?.ifBlank { null }
+                                ?: state.effectivePeerName.ifBlank { "Private Chat" }
+                        }
+                        CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = proTargetLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = resolveLockScreenUsernameColor(
+                                        tier = proHeaderTier,
+                                        userId = proHeaderUid,
+                                        isSpecialThread = proHeaderSpecial,
+                                        defaultColor = Color.White
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                LockScreenUserBadges(
+                                    tier = proHeaderTier,
+                                    userId = proHeaderUid,
+                                    isSpecialThread = proHeaderSpecial
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = pttButtonLabel(state),
                             style = MaterialTheme.typography.titleMedium.copy(
@@ -700,7 +653,7 @@ internal fun BroadcastProLockScreenStage(
 private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
     val palette = LocalLockScreenPalette.current
     val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
-    val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+    val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
     val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
     Row(
         modifier = Modifier.fillMaxWidth(),

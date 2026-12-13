@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -574,163 +575,171 @@ fun AdminMinutePacksBillingCard(
                 enter = expandVertically(),
                 exit = shrinkVertically()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Revenue breakdown pills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                val listState = rememberLazyListState()
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .testTag("admin_minute_pack_orders_list")
                     ) {
-                        MinuteBillingStatBox(
-                            label = "PTT Packs",
-                            value = formatMonthlyRevenueUsd(pttGrossCents),
-                            sub = "${pttTxs.size} sold",
-                            accent = VoiceCyan,
-                            modifier = Modifier.weight(1f)
-                        )
-                        MinuteBillingStatBox(
-                            label = "Voice Packs",
-                            value = formatMonthlyRevenueUsd(voiceGrossCents),
-                            sub = "${voiceTxs.size} sold",
-                            accent = SafetyEmerald,
-                            modifier = Modifier.weight(1f)
-                        )
-                        MinuteBillingStatBox(
-                            label = "Gifted",
-                            value = "${giftedTxs.size}",
-                            sub = "User-to-user",
-                            accent = ModAmber,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    // Active bonus balances & 7-day perks across users
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Active Minute Pack Perks Across Users",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                MinutePerkCountChip("Bonus PTT: ${totalBonusPttMin}m ($usersWithBonusPtt users)", VoiceCyan)
-                                MinutePerkCountChip("Bonus Voice: ${totalBonusVoiceMin}m ($usersWithBonusVoice users)", SafetyEmerald)
-                                MinutePerkCountChip("7d Name Color: $active7dColorCount active", ModAmber)
-                                MinutePerkCountChip("7d VIP Badge: $active7dVipBadgeCount active", ModAmber)
-                            }
-                        }
-                    }
-
-                    // Store catalog pricing & bundled perks reference
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "In-App Store Packs & Bundled Perks",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            MinutePackType.pttPacks().forEach { pack ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${pack.title} · ${pack.perkSummary}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = pack.priceLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = VoiceCyan
-                                    )
-                                }
-                            }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 2.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            MinutePackType.voicePacks().forEach { pack ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${pack.title} · ${pack.perkSummary}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = pack.priceLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = SafetyEmerald
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Recent minute pack billing transactions
-                    if (minutePackTxs.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "minute_pack_stats") {
+                            // Revenue breakdown pills
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "Recent Minute Pack Orders & Gifts",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
+                                MinuteBillingStatBox(
+                                    label = "PTT Packs",
+                                    value = formatMonthlyRevenueUsd(pttGrossCents),
+                                    sub = "${pttTxs.size} sold",
+                                    accent = VoiceCyan,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = "${minutePackTxs.size} total",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                MinuteBillingStatBox(
+                                    label = "Voice Packs",
+                                    value = formatMonthlyRevenueUsd(voiceGrossCents),
+                                    sub = "${voiceTxs.size} sold",
+                                    accent = SafetyEmerald,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MinuteBillingStatBox(
+                                    label = "Gifted",
+                                    value = "${giftedTxs.size}",
+                                    sub = "User-to-user",
+                                    accent = ModAmber,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 320.dp)
-                                    .testTag("admin_minute_pack_orders_list")
+                        }
+
+                        item(key = "minute_pack_active_perks") {
+                            // Active bonus balances & 7-day perks across users
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                itemsIndexed(
-                                    items = minutePackTxs,
-                                    key = { idx, tx -> "minute_pack_tx_${idx}_${tx.id}" }
-                                ) { _, tx ->
-                                    val isGift = tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
-                                        tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
-                                    val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
-                                        tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Active Minute Pack Perks Across Users",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        MinutePerkCountChip("Bonus PTT: ${totalBonusPttMin}m ($usersWithBonusPtt users)", VoiceCyan)
+                                        MinutePerkCountChip("Bonus Voice: ${totalBonusVoiceMin}m ($usersWithBonusVoice users)", SafetyEmerald)
+                                        MinutePerkCountChip("7d Name Color: $active7dColorCount active", ModAmber)
+                                        MinutePerkCountChip("7d VIP Badge: $active7dVipBadgeCount active", ModAmber)
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "minute_pack_store_catalog") {
+                            // Store catalog pricing & bundled perks reference
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "In-App Store Packs & Bundled Perks",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    MinutePackType.pttPacks().forEach { pack ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${pack.title} · ${pack.perkSummary}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = pack.priceLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = VoiceCyan
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 2.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+                                    MinutePackType.voicePacks().forEach { pack ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${pack.title} · ${pack.perkSummary}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = pack.priceLabel,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = SafetyEmerald
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (minutePackTxs.isNotEmpty()) {
+                            item(key = "minute_pack_orders_header") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Recent Minute Pack Orders & Gifts",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${minutePackTxs.size} total",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            itemsIndexed(
+                                items = minutePackTxs,
+                                key = { idx, tx -> "minute_pack_tx_${idx}_${tx.id}" }
+                            ) { _, tx ->
+                                val isGift = tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES ||
+                                    tx.typeEnum() == PointTransactionType.GIFT_VOICE_MINUTES
+                                val isPtt = tx.typeEnum() == PointTransactionType.BUY_PTT_MINUTES ||
+                                    tx.typeEnum() == PointTransactionType.GIFT_PTT_MINUTES
                                 val liveBuyerName = resolveLiveDisplayName(
                                     tx.buyerId,
                                     tx.buyerName.ifBlank { tx.buyerId.take(10) }
@@ -829,11 +838,18 @@ fun AdminMinutePacksBillingCard(
                             }
                         }
                     }
+                    if (listState.canScrollForward) {
+                        Text(
+                            text = "Scroll for more ↓",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                    }
                 }
             }
         }
     }
-}
 }
 
 @Composable

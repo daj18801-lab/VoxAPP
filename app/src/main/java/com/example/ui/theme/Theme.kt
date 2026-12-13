@@ -124,29 +124,29 @@ private fun buildLightVoxExtendedColors(
     navUnselectedContent = scheme.onSurfaceVariant,
     navIndicatorDot = scheme.primary,
     adminBadge = VoxBadgeTokens(
-        container = PastelAdminBg,
-        border = PastelAdminBorder,
-        content = PastelAdminText
+        container = Color(0xFFFCE3EB),
+        border = Color(0xFFE07094),
+        content = Color(0xFFB81D4F)
     ),
     supportBadge = VoxBadgeTokens(
-        container = PastelSupportBg,
-        border = PastelSupportBorder,
-        content = PastelSupportText
+        container = Color(0xFFDEF7EB),
+        border = Color(0xFF56C293),
+        content = Color(0xFF0A7346)
     ),
     onlineBadge = VoxBadgeTokens(
-        container = PastelSupportBg,
-        border = PastelSupportBorder,
-        content = PastelSupportText
+        container = Color(0xFFDEF7EB),
+        border = Color(0xFF56C293),
+        content = Color(0xFF0A7346)
     ),
     streakBadge = VoxBadgeTokens(
-        container = PastelStreakBg,
-        border = PastelStreakBorder,
-        content = PastelStreakText
+        container = Color(0xFFFEF0CE),
+        border = Color(0xFFE3A72B),
+        content = Color(0xFF965500)
     ),
     proBadge = VoxBadgeTokens(
-        container = scheme.primaryContainer,
-        border = scheme.primary.copy(alpha = 0.35f),
-        content = scheme.onPrimaryContainer
+        container = lerp(scheme.primary, PureWhite, 0.84f),
+        border = scheme.primary.copy(alpha = 0.62f),
+        content = lerp(scheme.primary, Color(0xFF0B0D18), 0.30f)
     ),
     dangerBadge = VoxBadgeTokens(
         container = PastelDangerBg,
@@ -193,29 +193,29 @@ private fun buildDarkVoxExtendedColors(
         navUnselectedContent = scheme.onSurfaceVariant,
         navIndicatorDot = scheme.primary,
         adminBadge = VoxBadgeTokens(
-            container = AdminNameRedDark.copy(alpha = 0.18f),
-            border = AdminNameRedDark.copy(alpha = 0.52f),
-            content = AdminNameRedDark
+            container = AdminNameRedDark.copy(alpha = 0.26f),
+            border = AdminNameRedDark.copy(alpha = 0.72f),
+            content = Color(0xFFFF8AA2)
         ),
         supportBadge = VoxBadgeTokens(
-            container = SupportNameGreenDark.copy(alpha = 0.16f),
-            border = SupportNameGreenDark.copy(alpha = 0.48f),
-            content = SupportNameGreenDark
+            container = SupportNameGreenDark.copy(alpha = 0.24f),
+            border = SupportNameGreenDark.copy(alpha = 0.68f),
+            content = Color(0xFF5CF2A8)
         ),
         onlineBadge = VoxBadgeTokens(
-            container = PresenceOnlineGreen.copy(alpha = 0.18f),
-            border = PresenceOnlineGreen.copy(alpha = 0.48f),
-            content = SupportNameGreenDark
+            container = PresenceOnlineGreen.copy(alpha = 0.24f),
+            border = PresenceOnlineGreen.copy(alpha = 0.64f),
+            content = Color(0xFF5CF2A8)
         ),
         streakBadge = VoxBadgeTokens(
-            container = ModAmber.copy(alpha = 0.20f),
-            border = ModAmber.copy(alpha = 0.55f),
-            content = Color(0xFFFCD34D)
+            container = ModAmber.copy(alpha = 0.28f),
+            border = Color(0xFFFBBF24).copy(alpha = 0.76f),
+            content = Color(0xFFFDE68A)
         ),
         proBadge = VoxBadgeTokens(
-            container = scheme.primaryContainer.copy(alpha = 0.72f),
-            border = scheme.primary.copy(alpha = 0.52f),
-            content = scheme.onPrimaryContainer
+            container = scheme.primary.copy(alpha = 0.24f),
+            border = scheme.primary.copy(alpha = 0.74f),
+            content = lerp(scheme.primary, Color.White, 0.56f)
         ),
         dangerBadge = VoxBadgeTokens(
             container = LiveCoral.copy(alpha = 0.18f),

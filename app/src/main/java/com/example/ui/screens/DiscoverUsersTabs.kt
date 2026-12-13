@@ -459,8 +459,9 @@ internal fun LazyListScope.discoverPeopleTabItems(
             }
         }
     } else {
+        val visiblePeople = derived.browseUsers.take(uiState.visiblePeopleCount)
         itemsIndexed(
-            items = derived.browseUsers,
+            items = visiblePeople,
             key = { idx, person -> "browse_${person.userId.ifBlank { person.id }}_$idx" }
         ) { _, person ->
             DiscoverUserCard(
@@ -490,6 +491,20 @@ internal fun LazyListScope.discoverPeopleTabItems(
                     )
                 }
             )
+        }
+        if (visiblePeople.size < derived.browseUsers.size) {
+            item(key = "discover_people_load_more") {
+                DiscoverLoadMoreFooter(
+                    shownCount = visiblePeople.size,
+                    totalCount = derived.browseUsers.size,
+                    noun = "people",
+                    testTag = "discover_people_load_more_button",
+                    onLoadMore = {
+                        uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PAGE_SIZE)
+                            .coerceAtMost(derived.browseUsers.size)
+                    }
+                )
+            }
         }
     }
 }
@@ -804,8 +819,9 @@ internal fun LazyListScope.discoverPostsTabItems(
                     }
                 }
             } else {
+                val visiblePosts = derived.filteredPosts.take(uiState.visiblePostsCount)
                 itemsIndexed(
-                    items = derived.filteredPosts,
+                    items = visiblePosts,
                     key = { idx, post -> "feed_${post.id}_$idx" }
                 ) { _, post ->
                     val unlocked = post.isUnlockedFor(
@@ -876,6 +892,20 @@ internal fun LazyListScope.discoverPostsTabItems(
                             }
                         } else null
                     )
+                }
+                if (visiblePosts.size < derived.filteredPosts.size) {
+                    item(key = "discover_posts_load_more") {
+                        DiscoverLoadMoreFooter(
+                            shownCount = visiblePosts.size,
+                            totalCount = derived.filteredPosts.size,
+                            noun = "posts",
+                            testTag = "discover_posts_load_more_button",
+                            onLoadMore = {
+                                uiState.visiblePostsCount = (uiState.visiblePostsCount + DISCOVER_PAGE_SIZE)
+                                    .coerceAtMost(derived.filteredPosts.size)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -2179,7 +2209,8 @@ internal fun LazyListScope.discoverStoriesTabItems(
             }
         }
     } else {
-        val storyRows = derived.discoveryStoryGroups.chunked(2)
+        val visibleStories = derived.discoveryStoryGroups.take(uiState.visibleStoriesCount)
+        val storyRows = visibleStories.chunked(2)
         itemsIndexed(
             items = storyRows,
             key = { rowIdx, row ->
@@ -2217,6 +2248,54 @@ internal fun LazyListScope.discoverStoriesTabItems(
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
+        }
+        if (visibleStories.size < derived.discoveryStoryGroups.size) {
+            item(key = "discover_stories_load_more") {
+                DiscoverLoadMoreFooter(
+                    shownCount = visibleStories.size,
+                    totalCount = derived.discoveryStoryGroups.size,
+                    noun = "stories",
+                    testTag = "discover_stories_load_more_button",
+                    onLoadMore = {
+                        uiState.visibleStoriesCount = (uiState.visibleStoriesCount + DISCOVER_PAGE_SIZE)
+                            .coerceAtMost(derived.discoveryStoryGroups.size)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverLoadMoreFooter(
+    shownCount: Int,
+    totalCount: Int,
+    noun: String,
+    testTag: String,
+    onLoadMore: () -> Unit
+) {
+    val remaining = (totalCount - shownCount).coerceAtLeast(0)
+    val nextBatch = remaining.coerceAtMost(DISCOVER_PAGE_SIZE)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        OutlinedButton(
+            onClick = onLoadMore,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTag)
+        ) {
+            Text(
+                text = "Showing $shownCount of $totalCount $noun · Load $nextBatch more",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

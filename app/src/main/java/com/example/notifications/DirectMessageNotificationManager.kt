@@ -317,7 +317,7 @@ enum class LockScreenLayoutOption(
         id = "TACTICAL_SPLIT",
         label = "Broadcast Pro",
         tagline = "VIP Pro · Dual-Pane Studio",
-        description = "Side-by-side live channel monitor and tall vertical thumb transmit paddle.",
+        description = "Side-by-side quick audio toggles and tall vertical thumb transmit paddle.",
         requiresVipProOrStaff = true
     );
 
@@ -356,6 +356,9 @@ enum class LockScreenLayoutOption(
 object VoxStageNotificationState {
     @Volatile
     var isAppInForeground: Boolean = false
+
+    @Volatile
+    var isMainActivityForeground: Boolean = false
 
     @Volatile
     var activeDmThreadId: String? = null
@@ -1508,6 +1511,7 @@ object DirectMessageNotificationHelper {
         if (missed.isEmpty()) return
         _dndMissedSummaryToShow.value = missed
 
+        if (isAppOpenAndUnlocked(appContext)) return
         if (!hasNotificationPermission(appContext)) return
         ensureChannel(appContext)
 
@@ -1564,6 +1568,54 @@ object DirectMessageNotificationHelper {
         _dndMissedSummaryToShow.value = emptyList()
         DirectMessageNotificationPrefs.clearDndMissedItems(appContext)
         runCatching { NotificationManagerCompat.from(appContext).cancel(50_998) }
+    }
+
+    fun showPttSessionEndedNotification(
+        context: Context,
+        threadId: String,
+        title: String,
+        body: String
+    ) {
+        val appContext = context.applicationContext
+        if (isAppOpenAndUnlocked(appContext)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        ensureChannel(appContext)
+        val tapIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (threadId.isNotBlank()) {
+                putExtra("open_dm_thread_id", threadId)
+            }
+        }
+        val notifId = 51_400 + (threadId.hashCode() and 0x3FF)
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            notifId,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_STANDARD)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for PTT session ended notice", sec)
+        }
     }
 
     fun ensureRecentDmLoaded(context: Context) {
@@ -1855,7 +1907,11 @@ object DirectMessageNotificationHelper {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
-        return VoxStageNotificationState.isAppInForeground && !isDeviceLockedOrScreenOff
+        val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
+            LivePttSessionManager.isLockScreenOpen.value
+        return !isDeviceLockedOrScreenOff &&
+            !isOnVoxLockScreen &&
+            (VoxStageNotificationState.isMainActivityForeground || VoxStageNotificationState.isAppInForeground)
     }
 
     fun cancelIncomingVoiceCall(context: Context, threadId: String) {
@@ -2303,7 +2359,7 @@ object DirectMessageNotificationHelper {
         // also post a brief high-priority beep notification so Android delivers the phone alert.
         val isOnVoxLockScreen = VoxStageNotificationState.isLockScreenOpen ||
             LivePttSessionManager.isLockScreenOpen.value
-        if (!VoxStageNotificationState.isAppInForeground && !isOnVoxLockScreen) {
+        if (!isAppOpenAndUnlocked(context) && !isOnVoxLockScreen) {
             val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(
                     context,
@@ -2636,9 +2692,7 @@ object DirectMessageNotificationHelper {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isDeviceLockedOrScreenOff = pm?.isInteractive == false || km?.isKeyguardLocked == true
-        val isViewingAppNow = !isDeviceLockedOrScreenOff &&
-            !isOnVoxLockScreen &&
-            VoxStageNotificationState.isAppInForeground
+        val isViewingAppNow = isAppOpenAndUnlocked(context)
         val readingThisChatNow = isViewingAppNow &&
             VoxStageNotificationState.activeDmThreadId == thread.id
         if (readingThisChatNow || isOnVoxLockScreen) {
@@ -2661,7 +2715,7 @@ object DirectMessageNotificationHelper {
             return
         }
 
-        // Do not alert through phone OS notifications while the user has the app open and visible.
+        // Never alert through phone OS notifications while the user has the app open and is viewing it.
         if (isViewingAppNow) {
             DirectMessageNotificationPrefs.setLastNotifiedKey(context, currentUserId, thread.id, msgKey)
             return
@@ -3075,6 +3129,7 @@ object DirectMessageNotificationHelper {
             )
         )
 
+        if (isAppOpenAndUnlocked(context)) return
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
         val notifId = FRIEND_ADD_NOTIFICATION_ID_BASE + (dedupeKey.hashCode() and 0x0FFF)
@@ -3299,10 +3354,7 @@ object DirectMessageNotificationHelper {
             return
         }
 
-        val readingThisChatNow = isAppOpenAndUnlocked(context) &&
-            !VoxStageNotificationState.isLockScreenOpen &&
-            VoxStageNotificationState.activeDmThreadId == thread.id
-        if (readingThisChatNow) return
+        if (isAppOpenAndUnlocked(context)) return
 
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
@@ -3370,10 +3422,7 @@ object DirectMessageNotificationHelper {
         if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
         if (thread.isPttDndEnabledFor(currentUserId) || DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) return
 
-        val readingThisChatNow = isAppOpenAndUnlocked(context) &&
-            !VoxStageNotificationState.isLockScreenOpen &&
-            VoxStageNotificationState.activeDmThreadId == thread.id
-        if (readingThisChatNow) return
+        if (isAppOpenAndUnlocked(context)) return
 
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)

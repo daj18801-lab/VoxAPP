@@ -1162,6 +1162,10 @@ class MainViewModel(
         val isAdmin = staffCapabilities.value.isAdmin
         val myProfile = (userProfileState.value as? UiState.Success)?.data
         if (!isAdmin && myProfile != null) {
+            myProfile.featureRestrictionNotice(RestrictableFeature.VIEW_DMS)?.let { notice ->
+                _snackbarEvents.tryEmit(notice)
+                return
+            }
             myProfile.featureRestrictionNotice(RestrictableFeature.DM)?.let { notice ->
                 _snackbarEvents.tryEmit(notice)
                 return
@@ -2214,6 +2218,31 @@ class MainViewModel(
                 _snackbarEvents.tryEmit(err.message ?: "Could not submit report")
             }
         
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun reportReel(
+        reel: Reel,
+        category: ReportCategory,
+        extraDetails: String,
+        onReported: () -> Unit = {}
+    ) {
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.reportReel(
+                    reel = reel,
+                    reporterName = effectiveMyProfile().displayName,
+                    category = category,
+                    extraDetails = extraDetails
+                ).onSuccess {
+                    _snackbarEvents.tryEmit("Reel reported to moderators.")
+                    onReported()
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not submit report")
+                }
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
             }
@@ -4616,7 +4645,14 @@ class MainViewModel(
         onGifted: () -> Unit = {}
     ) {
         if (_isProcessingWallet.value) return
+        val caps = staffCapabilities.value
         val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        if (!caps.isAdmin) {
+            profile.featureRestrictionNotice(RestrictableFeature.GIFTING)?.let { notice ->
+                _snackbarEvents.tryEmit(notice)
+                return
+            }
+        }
         if (profile.pointsBalance < UserProfile.PRO_GIFT_POINTS) {
             _snackbarEvents.tryEmit(
                 "You need ${UserProfile.PRO_GIFT_POINTS} points to gift a 1-Month VOX Pro Pass."
@@ -4660,6 +4696,12 @@ class MainViewModel(
         if (_isProcessingWallet.value) return
         val caps = staffCapabilities.value
         val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        if (playOrderId.isBlank()) {
+            profile.minutePackPurchaseRestrictionNotice(pack, caps.isAdmin)?.let { notice ->
+                _snackbarEvents.tryEmit(notice)
+                return
+            }
+        }
         if (playOrderId.isBlank() && !caps.isStaff && profile.pointsBalance < pack.pointsCost) {
             _snackbarEvents.tryEmit("You need ${pack.pointsCost} VOX Points (${pack.priceLabel}) for ${pack.title}.")
             onInsufficientPoints()
@@ -4707,6 +4749,12 @@ class MainViewModel(
         if (_isProcessingWallet.value) return
         val caps = staffCapabilities.value
         val profile = (userProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
+        if (playOrderId.isBlank() && !caps.isAdmin) {
+            profile.featureRestrictionNotice(RestrictableFeature.GIFTING)?.let { notice ->
+                _snackbarEvents.tryEmit(notice)
+                return
+            }
+        }
         if (playOrderId.isBlank() && !caps.isStaff && profile.pointsBalance < pack.pointsCost) {
             _snackbarEvents.tryEmit("You need ${pack.pointsCost} VOX Points (${pack.priceLabel}) to gift ${pack.title}.")
             onInsufficientPoints()

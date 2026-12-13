@@ -630,11 +630,11 @@ fun GroupDmAdminControlsSheet(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                             border = BorderStroke(
                                                 1.dp,
-                                                if (isPttSpeaker) VoiceCyan else MaterialTheme.colorScheme.outline
+                                                if (isPttSpeaker) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                                             ),
                                             colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = if (isPttSpeaker) VoiceCyan.copy(alpha = 0.16f) else Color.Transparent,
-                                                contentColor = if (isPttSpeaker) VoiceCyan else MaterialTheme.colorScheme.onSurface
+                                                containerColor = if (isPttSpeaker) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                                contentColor = if (isPttSpeaker) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -644,7 +644,7 @@ fun GroupDmAdminControlsSheet(
                                             Icon(
                                                 imageVector = Icons.Rounded.RecordVoiceOver,
                                                 contentDescription = if (isPttSpeaker) "Revoke PTT Speaker" else "Allow PTT Speaker",
-                                                tint = VoiceCyan,
+                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(4.dp))

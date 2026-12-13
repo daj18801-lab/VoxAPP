@@ -16,10 +16,20 @@ import com.example.notifications.KeepAliveNotificationService
 
 class VoxStageApplication : Application() {
 
-    private var startedActivityCount = 0
+    private val startedActivityIds = mutableSetOf<Int>()
+    private val resumedActivityIds = mutableSetOf<Int>()
     private var dmNotificationMonitor: DirectMessageNotificationMonitor? = null
     private var isMonitorStarted = false
     private val monitorStartInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun isMainAppUiActivity(activity: Activity): Boolean =
+        activity !is com.example.media.LockScreenPttActivity &&
+            activity !is com.example.media.IncomingVoiceCallActivity
+
+    private fun syncForegroundFlag() {
+        VoxStageNotificationState.isAppInForeground =
+            startedActivityIds.isNotEmpty() || resumedActivityIds.isNotEmpty()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -48,11 +58,11 @@ class VoxStageApplication : Application() {
 
             override fun onActivityStarted(activity: Activity) {
                 runCatching {
-                    if (activity !is com.example.media.LockScreenPttActivity) {
-                        startedActivityCount += 1
-                        VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                    if (isMainAppUiActivity(activity)) {
+                        startedActivityIds.add(System.identityHashCode(activity))
+                        syncForegroundFlag()
                         PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
-                    } else {
+                    } else if (activity is com.example.media.LockScreenPttActivity) {
                         PresenceCoordinator.onScreenOrLockscreenOpened(
                             context = this@VoxStageApplication,
                             openedExplicitly = false
@@ -68,10 +78,13 @@ class VoxStageApplication : Application() {
 
             override fun onActivityResumed(activity: Activity) {
                 runCatching {
-                    if (activity !is com.example.media.LockScreenPttActivity) {
-                        VoxStageNotificationState.isAppInForeground = true
+                    if (isMainAppUiActivity(activity)) {
+                        val id = System.identityHashCode(activity)
+                        startedActivityIds.add(id)
+                        resumedActivityIds.add(id)
+                        syncForegroundFlag()
                         PresenceCoordinator.onAppOpenedOrForegrounded(this@VoxStageApplication)
-                    } else {
+                    } else if (activity is com.example.media.LockScreenPttActivity) {
                         PresenceCoordinator.onScreenOrLockscreenOpened(
                             context = this@VoxStageApplication,
                             openedExplicitly = false
@@ -85,7 +98,9 @@ class VoxStageApplication : Application() {
 
             override fun onActivityPaused(activity: Activity) {
                 runCatching {
-                    if (activity !is com.example.media.LockScreenPttActivity) {
+                    if (isMainAppUiActivity(activity)) {
+                        resumedActivityIds.remove(System.identityHashCode(activity))
+                        syncForegroundFlag()
                         // Keep the DM snapshot monitor healthy on pause without attempting to
                         // start a new foreground service while the activity is losing focus.
                         startDmMonitorIfSignedIn(syncKeepAlive = false)
@@ -97,9 +112,11 @@ class VoxStageApplication : Application() {
 
             override fun onActivityStopped(activity: Activity) {
                 runCatching {
-                    if (activity !is com.example.media.LockScreenPttActivity) {
-                        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
-                        VoxStageNotificationState.isAppInForeground = startedActivityCount > 0
+                    if (isMainAppUiActivity(activity)) {
+                        val id = System.identityHashCode(activity)
+                        startedActivityIds.remove(id)
+                        resumedActivityIds.remove(id)
+                        syncForegroundFlag()
                         PresenceCoordinator.evaluateAndSyncAsync(this@VoxStageApplication)
                     }
                 }.onFailure { err ->
@@ -108,7 +125,17 @@ class VoxStageApplication : Application() {
             }
 
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
+
+            override fun onActivityDestroyed(activity: Activity) {
+                runCatching {
+                    if (isMainAppUiActivity(activity)) {
+                        val id = System.identityHashCode(activity)
+                        startedActivityIds.remove(id)
+                        resumedActivityIds.remove(id)
+                        syncForegroundFlag()
+                    }
+                }
+            }
         })
     }
 

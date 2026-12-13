@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
@@ -60,12 +61,14 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockPerson
+import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -273,6 +276,7 @@ fun ProfileScreen(
     onSharePostToFeed: (ProfilePost, String, () -> Unit) -> Unit,
     onExternalSharePost: (ProfilePost) -> Unit,
     onOpenUserProfile: (String) -> Unit,
+    onPeekUserProfile: (String) -> Unit = onOpenUserProfile,
     onToggleLikePost: (ProfilePost) -> Unit,
     onEditPost: (ProfilePost, String, String?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onDeletePost: (ProfilePost) -> Unit,
@@ -1186,6 +1190,70 @@ fun ProfileScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    val myDisplayedAge = userProfile?.effectiveAge() ?: 0
+                                    val myDisplayedSex = userProfile?.sexEnum() ?: UserSex.UNSPECIFIED
+                                    if (myDisplayedAge in 13..120 || myDisplayedSex != UserSex.UNSPECIFIED) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .padding(top = 4.dp)
+                                                .testTag("profile_demographics_row")
+                                        ) {
+                                            if (myDisplayedAge in 13..120) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+                                                    modifier = Modifier.testTag("profile_age_badge")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Cake,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Age $myDisplayedAge",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (myDisplayedSex != UserSex.UNSPECIFIED) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
+                                                    modifier = Modifier.testTag("profile_gender_badge")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (myDisplayedSex == UserSex.FEMALE) Icons.Rounded.Female else Icons.Rounded.Male,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = myDisplayedSex.label,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = MaterialTheme.colorScheme.secondary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1683,7 +1751,7 @@ fun ProfileScreen(
                         navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
                         scope.launch { profileListState.animateScrollToItem(0) }
                     },
-                    onOpenUserProfile = onOpenUserProfile
+                    onOpenUserProfile = onPeekUserProfile
                 )
             }
             }
@@ -5619,7 +5687,7 @@ private fun ProMembershipCard(
                             Text(
                                 text = proPrice,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White,
+                                color = VoxTheme.colors.primaryButtonContent,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
@@ -5645,7 +5713,7 @@ private fun ProMembershipCard(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = proButtonBg,
-                                contentColor = Color.White
+                                contentColor = VoxTheme.colors.primaryButtonContent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -5655,7 +5723,7 @@ private fun ProMembershipCard(
                             Text(
                                 text = if (activeTier == ProTier.PRO) "Renew VOX Pro · $proPrice" else "Get VOX Pro · $proPrice",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White,
+                                color = VoxTheme.colors.primaryButtonContent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -5851,7 +5919,6 @@ private fun WalletShopSummaryHeaderCard(
     appOwnerRevenueCents: Long,
     playBillingManager: com.example.billing.PlayBillingManager? = null
 ) {
-    val creatorEarnedPoints = userProfile?.creatorEarnedPoints ?: 0L
     val billingState = playBillingManager?.connectionState?.collectAsStateWithLifecycle()?.value
         ?: com.example.billing.PlayBillingConnectionState.DISCONNECTED
     val billingBanner = playBillingManager?.statusBanner?.collectAsStateWithLifecycle()?.value
@@ -5909,51 +5976,30 @@ private fun WalletShopSummaryHeaderCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wallet_shop_points_balance_card")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "Points Balance",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = userProfile?.formattedPointsBalance() ?: "0 pts",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SafetyEmerald.copy(alpha = 0.14f),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "Creator Earned",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "$creatorEarnedPoints pts",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = SafetyEmerald
-                        )
-                    }
+                    Text(
+                        text = "Points Balance",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = userProfile?.formattedPointsBalance() ?: "0 pts",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
@@ -7097,19 +7143,12 @@ private fun LockScreenLayoutMiniPreview(
                                 .fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1.4f)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.18f))
-                            )
                             repeat(2) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .weight(0.7f)
-                                        .clip(RoundedCornerShape(3.dp))
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(4.dp))
                                         .background(Color.White.copy(alpha = 0.14f))
                                 )
                             }

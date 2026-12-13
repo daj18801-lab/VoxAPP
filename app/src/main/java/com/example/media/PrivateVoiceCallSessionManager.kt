@@ -97,6 +97,9 @@ object PrivateVoiceCallSessionManager {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
+    private val _isReconnectingAudio = MutableStateFlow(false)
+    val isReconnectingAudio: StateFlow<Boolean> = _isReconnectingAudio.asStateFlow()
+
     private val _localVideoTrack = MutableStateFlow<LocalVideoTrack?>(null)
     val localVideoTrack: StateFlow<LocalVideoTrack?> = _localVideoTrack.asStateFlow()
 
@@ -151,9 +154,28 @@ object PrivateVoiceCallSessionManager {
         collectorsStarted = true
 
         scope.launch {
+            roomManager.isReconnecting.collect { reconnecting ->
+                _isReconnectingAudio.value = reconnecting && _activeThreadId.value != null
+            }
+        }
+        scope.launch {
             roomManager.isConnected.collect { connected ->
                 _isConnected.value = connected
-                if (!connected && !_isConnecting.value && !isTogglingCamera && _activeThreadId.value != null) {
+                if (connected) {
+                    _isReconnectingAudio.value = false
+                    // Restore desired mic / mute state smoothly once audio comes back
+                    if (_isVoiceCallActive.value && !_activeThreadId.value.isNullOrBlank()) {
+                        runCatching {
+                            roomManager.setRemoteAudioMuted(_isSpeakerMuted.value)
+                            roomManager.setMicEnabled(_isMicActive.value && !_isSpeakerMuted.value && !_isListenOnlyVoiceCall.value)
+                        }
+                    }
+                } else if (
+                    !_isConnecting.value &&
+                    !roomManager.isReconnecting.value &&
+                    !isTogglingCamera &&
+                    _activeThreadId.value != null
+                ) {
                     val prevThread = _activeThreadId.value
                     clearLocalCallFlags()
                     if (!prevThread.isNullOrBlank()) {
@@ -256,12 +278,36 @@ object PrivateVoiceCallSessionManager {
         return _isVoiceCallActive.value && !current.isNullOrBlank() && current != threadId
     }
 
+    @Volatile
+    var isVoiceCallsRestrictedByAdmin: Boolean = false
+        private set
+
+    @Volatile
+    var voiceCallsRestrictionNotice: String? = null
+        private set
+
+    fun syncVoiceCallsRestrictionState(
+        context: Context,
+        restricted: Boolean,
+        notice: String? = null
+    ) {
+        isVoiceCallsRestrictedByAdmin = restricted
+        voiceCallsRestrictionNotice = notice
+        if (restricted && _isVoiceCallActive.value) {
+            endAnyActiveCall(context)
+        }
+    }
+
     /**
      * Enforces the single active DM video/audio session rule across the entire app.
      * Returns `true to null` if [threadId] is allowed to start/join a session,
      * or `false to userFacingMessage` if another video or voice session is currently active.
      */
     fun canStartOrJoinVoiceCall(threadId: String): Pair<Boolean, String?> {
+        if (isVoiceCallsRestrictedByAdmin) {
+            return false to (voiceCallsRestrictionNotice
+                ?: "Voice calls have been restricted by an administrator.")
+        }
         if (hasAnotherActiveSession(threadId)) {
             val activePeer = _activePeerName.value.ifBlank { "another chat" }
             val sessionLabel = if (_isCamActive.value) "video/audio session" else "voice call"
@@ -730,6 +776,7 @@ object PrivateVoiceCallSessionManager {
         _isMicActive.value = false
         _isCamActive.value = false
         _isConnecting.value = false
+        _isReconnectingAudio.value = false
         _localVideoTrack.value = null
         _remoteVideoTracks.value = emptyMap()
         _remoteVideoStreams.value = emptyList()

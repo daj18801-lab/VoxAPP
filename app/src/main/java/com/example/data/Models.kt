@@ -601,7 +601,13 @@ enum class RestrictableFeature(
     EDIT_PROFILE("EDIT_PROFILE", "Editing Own Profile", "No Profile Edit"),
     POSTING("POSTING", "Posting Updates & Pictures", "No Posting"),
     LOGIN("LOGIN", "Logging Into App", "Login Blocked"),
-    PTT("PTT", "Push-to-Talk (PTT)", "No PTT");
+    PTT("PTT", "Push-to-Talk (PTT)", "No PTT"),
+    BUY_PTT_MINUTES("BUY_PTT_MINUTES", "Buying PTT Minutes", "No PTT Min Buys"),
+    BUY_VOICE_MINUTES("BUY_VOICE_MINUTES", "Buying Voice Minutes", "No Voice Min Buys"),
+    GIFTING("GIFTING", "Gifting to Users", "No Gifting"),
+    VIEW_DMS("VIEW_DMS", "Viewing Direct Messages", "No Viewing DMs"),
+    VOICE_CALLS("VOICE_CALLS", "Voice Calls", "No Voice Calls"),
+    LOCKSCREEN("LOCKSCREEN", "Lockscreen PTT", "No Lockscreen");
 
     companion object {
         fun fromKey(raw: String?): RestrictableFeature? =
@@ -787,6 +793,18 @@ data class UserProfile(
             return "${feature.label} is temporarily suspended ($rem remaining)$detail."
         }
         return null
+    }
+    fun minutePackPurchaseRestrictionNotice(
+        pack: MinutePackType,
+        isAdmin: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        if (isAdmin) return null
+        val feature = when (pack.category) {
+            MinutePackCategory.PTT -> RestrictableFeature.BUY_PTT_MINUTES
+            MinutePackCategory.VOICE -> RestrictableFeature.BUY_VOICE_MINUTES
+        }
+        return featureRestrictionNotice(feature, nowMs)
     }
     fun activeFeatureRestrictionBadges(nowMs: Long = System.currentTimeMillis()): List<Pair<String, Boolean>> =
         RestrictableFeature.entries.mapNotNull { feature ->
@@ -2512,7 +2530,9 @@ data class AdminUserPerkEdits(
     val profileViewersHours: Int? = null,
     // Null = Keep unchanged, "ALL" = unlock all, or specific PttThemeStyle / PttChirpStyle id
     val grantPttThemeId: String? = null,
-    val grantPttChirpId: String? = null
+    val grantPttChirpId: String? = null,
+    // Map of RestrictableFeature.key -> true (permanently disabled) / false (enabled)
+    val disabledFeatureOverrides: Map<String, Boolean> = emptyMap()
 ) {
     val hasAnyChange: Boolean
         get() = bonusPttMinutes != null ||
@@ -3301,6 +3321,8 @@ data class AppConfig(
 
     fun isRoomsTabHidden(): Boolean = isTabHidden(TAB_ROOMS)
 
+    fun isReelsTabHidden(): Boolean = isTabHidden(TAB_REELS)
+
     fun isGlobalVipProActive(nowMs: Long = System.currentTimeMillis()): Boolean =
         globalVipProUntilMillis > nowMs
 
@@ -3313,12 +3335,14 @@ data class AppConfig(
     companion object {
         const val TAB_CHATS = "chats"
         const val TAB_DISCOVER = "discover"
+        const val TAB_REELS = "reels"
         const val TAB_ROOMS = "rooms"
         const val TAB_PROFILE = "profile"
 
         val ALL_CONFIGURABLE_TABS: List<String> = listOf(
             TAB_CHATS,
             TAB_DISCOVER,
+            TAB_REELS,
             TAB_ROOMS,
             TAB_PROFILE
         )

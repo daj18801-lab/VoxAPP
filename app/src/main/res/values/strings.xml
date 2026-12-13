@@ -60,4 +60,5 @@
     <string name="ptt_widget_toggle_desc">Toggle VOX Push-to-Talk transmission</string>
     <string name="ptt_widget_idle_label">VOX PTT</string>
     <string name="ptt_widget_ready_label">Tap to Talk</string>
+    <string name="reconnecting_audio">Reconnecting audio…</string>
 </resources>

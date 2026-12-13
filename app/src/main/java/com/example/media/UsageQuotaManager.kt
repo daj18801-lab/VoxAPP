@@ -840,8 +840,11 @@ object UsageQuotaManager {
             else -> return
         }
 
+        val pttSpeakingNow = LivePttSessionManager.isTransmitting.value ||
+            !LivePttSessionManager.remoteSpeakingName.value.isNullOrBlank() ||
+            LivePttSessionManager.activePttSessions.value.any { !it.remoteSpeakerName.isNullOrBlank() }
         val pttActive = (
-            (LivePttSessionManager.isConnected.value || LivePttSessionManager.isTransmitting.value) &&
+            pttSpeakingNow &&
                 !LivePttSessionManager.isAllPttPausedForVoiceCall.value &&
                 !PrivateVoiceCallSessionManager.isVoiceCallActive.value
             ) || isRoomMicActiveFlag

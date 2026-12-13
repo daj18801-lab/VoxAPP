@@ -482,14 +482,22 @@ private fun DiscoverTopReelCard(
                         size = 28.dp
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = reel.authorName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = usernameColor(reel.authorTierEnum(), userId = reel.authorId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!reel.authorTierEnum().isAdmin()) {
+                        val reelAuthorTier = reel.authorTierEnum()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = reel.authorName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = usernameColor(reelAuthorTier, userId = reel.authorId),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            StaffTierBadge(tier = reelAuthorTier, userId = reel.authorId)
+                        }
+                        if (!reelAuthorTier.isAdmin()) {
                             Text(
                                 text = "@${reel.authorHandle}",
                                 style = MaterialTheme.typography.labelSmall,

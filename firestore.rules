@@ -1806,8 +1806,8 @@ service cloud.firestore {
 
     function isValidUserRestrictionDiff(d) {
       return isOptBool(d, 'disableMessaging') &&
-             isOptList(d, 'disabledFeatures', 12) &&
-             isOptMap(d, 'featureSuspensions', 12) &&
+             isOptList(d, 'disabledFeatures', 20) &&
+             isOptMap(d, 'featureSuspensions', 20) &&
              isOptMap(d, 'unlimitedMediaPasses', 6) &&
              isOptNonNeg(d, 'forceSessionResetAtMillis') &&
              isOptStr0(d, 'forceSessionResetByName', 40) &&
@@ -1922,7 +1922,7 @@ service cloud.firestore {
       let os = oldData.get('featureSuspensions', {});
       let p = newData.featureSuspensions.get('PTT', 0);
       return diffKeys.hasOnly(['featureSuspensions', 'suspensionReason', 'updatedAt']) &&
-             newData.featureSuspensions is map && newData.featureSuspensions.size() <= 12 &&
+             newData.featureSuspensions is map && newData.featureSuspensions.size() <= 20 &&
              newData.featureSuspensions.diff(os).affectedKeys().hasOnly(['PTT']) &&
              p is int && p > request.time.toMillis() && p > os.get('PTT', 0) && p <= request.time.toMillis() + 90000000;
     }

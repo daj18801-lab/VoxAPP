@@ -540,9 +540,9 @@ fun MiniUserPostsDialog(
                         MiniPostQuickActionButton(
                             icon = Icons.Outlined.ChatBubbleOutline,
                             label = if (commentCount > 0) "Comment · $commentCount" else "Comment",
-                            tint = SnapBlue,
-                            containerColor = SnapBlue.copy(alpha = 0.12f),
-                            borderColor = SnapBlue.copy(alpha = 0.35f),
+                            tint = MaterialTheme.colorScheme.primary,
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                             testTag = "mini_post_detail_comment_button",
                             onClick = { showCommentsDialog = true },
                             modifier = Modifier.weight(1f)

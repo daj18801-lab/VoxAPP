@@ -436,8 +436,8 @@ class RoomViewModel(
             lastError = result.exceptionOrNull()
             Log.w(TAG, "LiveKit connection attempt ${attempt + 1} failed: ${lastError?.message}")
         }
-        if (lastError != null && !isLeavingVoluntarily) {
-            _events.tryEmit("Audio/video server error: ${lastError.message}")
+        if (lastError != null && !isLeavingVoluntarily && !liveKitManager.isReconnecting.value) {
+            _events.tryEmit("Having trouble reaching audio — retrying when signal returns.")
         }
     }
 

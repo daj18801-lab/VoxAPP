@@ -79,6 +79,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -759,21 +760,31 @@ fun DiscoveryStoryCard(
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (isMine) "${group.authorName} (You)" else group.authorName,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(
-                            onClickLabel = "View ${group.authorName}'s profile",
-                            onClick = onOpenProfile
+                CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isMine) "${group.authorName} (You)" else group.authorName,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = usernameColor(group.authorTier, userId = group.authorId),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(
+                                    onClickLabel = "View ${group.authorName}'s profile",
+                                    onClick = onOpenProfile
+                                )
+                                .padding(vertical = 2.dp)
+                                .testTag("discover_story_username_${group.authorId}")
                         )
-                        .padding(vertical = 2.dp)
-                        .testTag("discover_story_username_${group.authorId}")
-                )
+                        StaffTierBadge(tier = group.authorTier, userId = group.authorId)
+                    }
+                }
                 Text(
                     text = "${latest.storyTimeAgoLabel()} · ${group.stories.size} ${if (group.stories.size == 1) "story" else "stories"}",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -1852,14 +1863,15 @@ fun FullScreenStoryViewerDialog(
                                         .weight(1f)
                                         .testTag("story_inline_quick_reply_input")
                                 )
+                                val canSendStoryReply = inlineReplyText.isNotBlank() && !isSendingInlineReply
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (inlineReplyText.isNotBlank() && !isSendingInlineReply) SnapBlue else Color.White.copy(alpha = 0.2f),
+                                    color = if (canSendStoryReply) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.2f),
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     IconButton(
                                         onClick = { sendInlineStoryReply(inlineReplyText) },
-                                        enabled = inlineReplyText.isNotBlank() && !isSendingInlineReply,
+                                        enabled = canSendStoryReply,
                                         modifier = Modifier.testTag("story_inline_quick_reply_send")
                                     ) {
                                         if (isSendingInlineReply) {
@@ -1872,7 +1884,7 @@ fun FullScreenStoryViewerDialog(
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.Send,
                                                 contentDescription = "Send quick reply",
-                                                tint = Color.White,
+                                                tint = if (canSendStoryReply) MaterialTheme.colorScheme.onPrimary else Color.White,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -1966,8 +1978,8 @@ fun FullScreenStoryViewerDialog(
                             Surface(
                                 onClick = { editingStory = currentStory },
                                 shape = RoundedCornerShape(999.dp),
-                                color = SnapBlue.copy(alpha = 0.9f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 42.dp)
@@ -1981,13 +1993,13 @@ fun FullScreenStoryViewerDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = "Edit Story",
-                                        tint = Color.White,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Edit Story",
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
+                                        color = MaterialTheme.colorScheme.onPrimary
                                     )
                                 }
                             }

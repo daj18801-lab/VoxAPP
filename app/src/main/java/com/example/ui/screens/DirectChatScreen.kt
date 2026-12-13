@@ -5549,13 +5549,14 @@ private fun DmChatTopHeaderBar(
                     !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.surfaceVariant
                     isMutualPttActive && isGroupAdmin -> ModAmber
                     isMutualPttActive -> SafetyEmerald
-                    isMyPttEnabled -> SnapBlue
+                    isMyPttEnabled -> MaterialTheme.colorScheme.primary
                     isOtherPttEnabled -> ModAmber.copy(alpha = 0.22f)
                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                 },
                 contentColor = when {
                     !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    isMutualPttActive || isMyPttEnabled -> Color.White
+                    isMutualPttActive -> Color.White
+                    isMyPttEnabled -> MaterialTheme.colorScheme.onPrimary
                     isOtherPttEnabled -> ModAmber
                     else -> MaterialTheme.colorScheme.primary
                 },
@@ -5580,9 +5581,9 @@ private fun DmChatTopHeaderBar(
                 DmHeaderCompactIconButton(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     contentDescription = if (showQuickVolumeControl) "Hide volume controls" else "Adjust volume",
-                    containerColor = if (showQuickVolumeControl) VoiceCyan else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = if (showQuickVolumeControl) Color.White else VoiceCyan,
-                    borderColor = VoiceCyan.copy(alpha = 0.55f),
+                    containerColor = if (showQuickVolumeControl) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (showQuickVolumeControl) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                     circleSize = 36.dp,
                     touchWidth = 48.dp,
                     iconSize = 19.dp,
@@ -5973,7 +5974,8 @@ private fun DmMessagesAreaBox(
                                         prevExtraKey = msg.hideSenderName.toString(),
                                         currExtraKey = nextMsg.hideSenderName.toString()
                                     )
-                                val showTimeBreak = idx > 0 && shouldShowTimeDivider(prevCreatedMs, msgCreatedMs)
+                                val showTimeBreak = (idx == 0 && msgCreatedMs > 0L) ||
+                                    (idx > 0 && shouldShowTimeDivider(prevCreatedMs, msgCreatedMs))
                                 val isReadByOther = isMine && showReadReceipts &&
                                     msgCreatedMs > 0L && otherLastReadMs >= msgCreatedMs
                                 val senderDir = directoryByUid[msg.senderId]
@@ -7786,7 +7788,7 @@ private fun DmChatBottomBar(
                             val canSendStaffReply = composerText.trim().isNotEmpty() && !isSending
                             Surface(
                                 shape = CircleShape,
-                                color = if (canSendStaffReply) SnapBlue else MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (canSendStaffReply) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 IconButton(
@@ -7809,13 +7811,13 @@ private fun DmChatBottomBar(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(20.dp),
                                             strokeWidth = 2.dp,
-                                            color = Color.White
+                                            color = MaterialTheme.colorScheme.onPrimary
                                         )
                                     } else {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Send,
                                             contentDescription = "Send official VOX reply",
-                                            tint = if (canSendStaffReply) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = if (canSendStaffReply) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -8574,7 +8576,7 @@ private fun DmChatBottomBar(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
                                         contentDescription = "Send private message",
-                                        tint = Color.White,
+                                        tint = VoxTheme.colors.signatureGradientStart.contrastingForeground(),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -8827,14 +8829,14 @@ private fun DmBottomPttControlsSection(
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.surfaceVariant else SnapBlue
+                                containerColor = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary,
+                                contentColor = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("dm_live_audio_listen_banner_button")
                         ) {
                             Text(
                                 text = if (isMyLiveAudioListenOn) "Turn Off" else "Live Audio",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.onSurface else Color.White
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
                     }
@@ -9026,6 +9028,14 @@ private fun DmBottomPttControlsSection(
                                     voxPtt.primaryButtonBrush
                                 else -> voxPtt.signatureBrush
                             }
+                            val pttForegroundColor = when {
+                                blockedByGroupAdminTalking -> MaterialTheme.colorScheme.onSurfaceVariant
+                                isThisThreadTransmitting || isGroupAdmin -> Color.White
+                                isThisThreadVttFinalizing || isVttOnlyPttMode || !thisThreadRemoteSpeaker.isNullOrBlank() ->
+                                    voxPtt.primaryButtonContent
+                                pttGradientBrush != null -> voxPtt.signatureGradientStart.contrastingForeground()
+                                else -> MaterialTheme.colorScheme.onPrimary
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -9176,7 +9186,7 @@ private fun DmBottomPttControlsSection(
                                         Icon(
                                             imageVector = if (isVttOnlyPttMode) Icons.Rounded.Subtitles else Icons.Rounded.RecordVoiceOver,
                                             contentDescription = if (isVttOnlyPttMode) "Tap or hold for Voice to Text" else "Live Push to Talk",
-                                            tint = if (blockedByGroupAdminTalking) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                                            tint = pttForegroundColor,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -9220,7 +9230,7 @@ private fun DmBottomPttControlsSection(
                                                     "HOLD TO STREAM (${myMaxPttSeconds}s ${if (myMaxPttSeconds >= 60) "PRO" else "FREE"}) · $otherName"
                                             },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = if (blockedByGroupAdminTalking) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                                            color = pttForegroundColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -9236,7 +9246,7 @@ private fun DmBottomPttControlsSection(
                                         },
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer,
-                                        border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.45f)),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                                         modifier = Modifier
                                             .size(52.dp)
                                             .testTag("dm_ptt_system_mic_button")
@@ -9436,14 +9446,14 @@ private fun DmCompactLiveCallBar(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isCamActive) SnapBlue else Color.White.copy(alpha = 0.16f),
+                        color = if (isCamActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f),
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isCamActive) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
                                 contentDescription = "Toggle video",
-                                tint = Color.White,
+                                tint = if (isCamActive) MaterialTheme.colorScheme.onPrimary else Color.White,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -9796,8 +9806,8 @@ private fun DmPreJoinVideoChoiceDialog(
                 Button(
                     onClick = onJoinVideoOnly,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = SnapBlue,
-                        contentColor = Color.White
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -9870,7 +9880,7 @@ private fun DmEditVoxMessageDialog(
             Icon(
                 imageVector = Icons.Rounded.Edit,
                 contentDescription = null,
-                tint = SnapBlue
+                tint = MaterialTheme.colorScheme.primary
             )
         },
         title = {
@@ -9893,8 +9903,8 @@ private fun DmEditVoxMessageDialog(
                                 onClick = { attachSenderOnEdit = false },
                                 label = { Text("VOX", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SnapBlue,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("dm_vox_edit_sender_vox")
                             )
@@ -9903,8 +9913,8 @@ private fun DmEditVoxMessageDialog(
                                 onClick = { attachSenderOnEdit = true },
                                 label = { Text("VOX · $myEffectiveName", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SnapBlue,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier.testTag("dm_vox_edit_sender_username")
                             )
@@ -9939,8 +9949,8 @@ private fun DmEditVoxMessageDialog(
                 },
                 enabled = editDraft.trim().isNotEmpty() && !isSavingVoxEdit,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SnapBlue,
-                    contentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier.testTag("dm_vox_confirm_edit_button")
             ) {
@@ -9975,7 +9985,7 @@ private fun DmEditOwnMessageDialog(
             Icon(
                 imageVector = Icons.Rounded.Edit,
                 contentDescription = null,
-                tint = SnapBlue
+                tint = MaterialTheme.colorScheme.primary
             )
         },
         title = {
@@ -10009,8 +10019,8 @@ private fun DmEditOwnMessageDialog(
                     editDraft.trim() != editMsg.text.trim() &&
                     !isSavingOwnEdit,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SnapBlue,
-                    contentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier.testTag("dm_confirm_edit_own_message_button")
             ) {
@@ -11435,13 +11445,18 @@ private fun SnapChatMessageBlock(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
+            val pillTextColor = if (com.example.ui.theme.VoxTheme.colors.isDark) {
+                accent
+            } else {
+                androidx.compose.ui.graphics.lerp(accent, MaterialTheme.colorScheme.onSurface, 0.22f)
+            }
             Surface(
                 shape = RoundedCornerShape(if (isMissedVoiceCall) 18.dp else 999.dp),
-                color = accent.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                color = accent.copy(alpha = if (com.example.ui.theme.VoxTheme.colors.isDark) 0.18f else 0.14f),
+                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.22f)),
                 modifier = Modifier
                     .clip(RoundedCornerShape(if (isMissedVoiceCall) 18.dp else 999.dp))
                     .then(
@@ -11468,8 +11483,8 @@ private fun SnapChatMessageBlock(
             ) {
                 Column(
                     modifier = Modifier.padding(
-                        horizontal = 14.dp,
-                        vertical = if (isMissedVoiceCall) 9.dp else 7.dp
+                        horizontal = 16.dp,
+                        vertical = if (isMissedVoiceCall) 9.dp else 8.dp
                     ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -11481,13 +11496,13 @@ private fun SnapChatMessageBlock(
                         Icon(
                             imageVector = noticeIcon,
                             contentDescription = noticeDesc,
-                            tint = accent,
+                            tint = pillTextColor,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "${message.text} · ${formatTimestampShort(message.createdAt)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = accent,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = pillTextColor,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -11578,16 +11593,15 @@ private fun SnapChatMessageBlock(
     val myReaction = message.myReaction(currentUserId)
     var revealGroupedTimestamp by remember(message.id) { mutableStateOf(false) }
 
-    val bubbleShape = RoundedCornerShape(
-        topStart = if (isGroupedWithPrev) 6.dp else 14.dp,
-        topEnd = if (isGroupedWithPrev) 6.dp else 14.dp,
-        bottomStart = if (isGroupedWithNext) 6.dp else 14.dp,
-        bottomEnd = if (isGroupedWithNext) 6.dp else 14.dp
-    )
+    val bubbleColors = com.example.ui.components.rememberVoxChatBubbleColors()
+    val alignOutgoing = isMe && !isVoxOfficial
+    val showTail = !isGroupedWithNext || showReadReceipt || hasVoice || groupedReactions.isNotEmpty()
+    val msgTimeShort = formatTimestampShort(message.createdAt)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 2.dp else 4.dp)
+        horizontalAlignment = if (alignOutgoing) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(if (isGroupedWithPrev) 3.dp else 5.dp)
     ) {
         val isGiftReceived = isVoxOfficial && DirectThread.isGiftReceivedThreadId(message.threadId)
         val isOfficialAnonymousVox = isVoxOfficial && message.senderName.equals("VOX", ignoreCase = true)
@@ -11597,154 +11611,239 @@ private fun SnapChatMessageBlock(
             com.example.ui.components.resolveLiveDisplayName(message.senderId, message.senderName)
         }
         if (!isGroupedWithPrev) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = if (onTapSenderAvatar != null && !isHiddenForViewer && !isOfficialAnonymousVox) {
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onTapSenderAvatar)
-                        .testTag("dm_msg_sender_avatar_${message.id}")
-                } else {
-                    Modifier
-                }
-            ) {
-                if (!isHiddenForViewer && !isOfficialAnonymousVox) {
-                    SpeakingAvatarCircle(
-                        displayName = liveSenderName.ifBlank { if (isMe) "Me" else "Member" },
-                        colorHex = senderAvatarColorHex,
-                        speakingLevel = 0f,
-                        micActive = false,
-                        size = 20.dp,
-                        photoBase64 = senderPhotoBase64,
-                        userId = message.senderId
-                    )
-                }
-                Text(
-                    text = when {
-                        isVoxOfficial -> {
-                            val base = message.senderName.ifBlank { "VOX" }.uppercase()
-                            if (isMe && !isOfficialAnonymousVox) "$base · YOU" else base
-                        }
-                        isMe && message.hideSenderName -> "ME · NAME HIDDEN"
-                        isMe -> "ME"
-                        isHiddenForViewer -> "HIDDEN MEMBER"
-                        else -> liveSenderName.uppercase()
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = when {
-                        isGiftReceived -> ModAmber
-                        isOfficialAnonymousVox -> SnapBlue
-                        else -> accentBarColor
-                    },
-                    modifier = Modifier.openReportUsernameBorder(
-                        if (!isMe && !isHiddenForViewer && !isOfficialAnonymousVox) message.senderId else null
-                    )
-                )
-                if (isVoxOfficial) {
-                    if (isGiftReceived) {
+            if (alignOutgoing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    if (isPinned) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = ModAmber.copy(alpha = 0.14f)
+                            color = MaterialTheme.colorScheme.primaryContainer
                         ) {
-                            Text(
-                                text = "GIFT RELAY",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = ModAmber,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned message badge",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Pinned",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                    } else if (isOfficialAnonymousVox) {
+                    }
+                    if (message.isDisappearing()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SnapBlue.copy(alpha = 0.14f)
+                            color = ModAmber.copy(alpha = 0.16f)
                         ) {
-                            Text(
-                                text = "OFFICIAL",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = SnapBlue,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Disappearing countdown",
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = message.remainingExpiryLabel(nowMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ModAmber
+                                )
+                            }
                         }
-                    } else {
+                    }
+                    if (!isHiddenForViewer) {
                         StaffTierBadge(tier = tier, userId = message.senderId)
                     }
-                } else if (!isHiddenForViewer) {
-                    if (!isMe || tier == StaffTier.USER) {
-                        StaffTierBadge(tier = tier, userId = message.senderId)
+                    val meHeaderLabel = buildString {
+                        append(if (message.hideSenderName) "ME · HIDDEN" else "ME")
+                        if (msgTimeShort.isNotBlank()) append(" · $msgTimeShort")
                     }
-                }
-                Text(
-                    text = formatTimestampShort(message.createdAt),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (message.edited) {
                     Text(
-                        text = "· edited",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontStyle = FontStyle.Italic),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("dm_message_edited_badge_${message.id}")
+                        text = meHeaderLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.35.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                     )
-                }
-                if (isPinned) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Pinned message badge",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "Pinned",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                    if (message.edited) {
+                        Text(
+                            text = "· edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("dm_message_edited_badge_${message.id}")
+                        )
                     }
                 }
-                if (message.isDisappearing()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.16f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = if (onTapSenderAvatar != null && !isHiddenForViewer && !isOfficialAnonymousVox) {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onTapSenderAvatar)
+                            .testTag("dm_msg_sender_avatar_${message.id}")
+                    } else {
+                        Modifier
+                    }
+                ) {
+                    if (!isHiddenForViewer && !isOfficialAnonymousVox) {
+                        SpeakingAvatarCircle(
+                            displayName = liveSenderName.ifBlank { "Member" },
+                            colorHex = senderAvatarColorHex,
+                            speakingLevel = 0f,
+                            micActive = false,
+                            size = 28.dp,
+                            photoBase64 = senderPhotoBase64,
+                            userId = message.senderId
+                        )
+                    }
+                    Text(
+                        text = when {
+                            isVoxOfficial -> {
+                                val base = message.senderName.ifBlank { "VOX" }
+                                if (isMe && !isOfficialAnonymousVox) "$base · You" else base
+                            }
+                            isHiddenForViewer -> "Hidden Member"
+                            else -> liveSenderName.ifBlank { "Member" }
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = when {
+                            isGiftReceived -> ModAmber
+                            isOfficialAnonymousVox -> SnapBlue
+                            else -> accentBarColor
+                        },
+                        modifier = Modifier.openReportUsernameBorder(
+                            if (!isMe && !isHiddenForViewer && !isOfficialAnonymousVox) message.senderId else null
+                        )
+                    )
+                    if (isVoxOfficial) {
+                        if (isGiftReceived) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ModAmber.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "GIFT RELAY",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = ModAmber,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (isOfficialAnonymousVox) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SnapBlue.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "OFFICIAL",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = SnapBlue,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
+                            StaffTierBadge(tier = tier, userId = message.senderId)
+                        }
+                    } else if (!isHiddenForViewer) {
+                        StaffTierBadge(tier = tier, userId = message.senderId)
+                    }
+                    if (msgTimeShort.isNotBlank()) {
+                        Text(
+                            text = "· $msgTimeShort",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    }
+                    if (message.edited) {
+                        Text(
+                            text = "· edited",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("dm_message_edited_badge_${message.id}")
+                        )
+                    }
+                    if (isPinned) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = "Disappearing countdown",
-                                tint = ModAmber,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = message.remainingExpiryLabel(nowMs),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = ModAmber
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned message badge",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Pinned",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (message.isDisappearing()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.16f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Disappearing countdown",
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = message.remainingExpiryLabel(nowMs),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ModAmber
+                                )
+                            }
                         }
                     }
                 }
             }
         } else if (isPinned || message.isDisappearing() || message.edited || revealGroupedTimestamp) {
             Row(
-                modifier = Modifier.padding(start = 14.dp),
+                modifier = Modifier.padding(
+                    start = if (alignOutgoing) 0.dp else 34.dp,
+                    end = if (alignOutgoing) 8.dp else 0.dp
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (revealGroupedTimestamp) {
+                if (revealGroupedTimestamp && msgTimeShort.isNotBlank()) {
                     Text(
-                        text = formatTimestampShort(message.createdAt),
+                        text = msgTimeShort,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -11819,14 +11918,30 @@ private fun SnapChatMessageBlock(
                 onToggleReaction = onToggleReaction,
                 onDismissReactStrip = onDismissReactStrip,
                 onQuickReply = onQuickReply,
-                modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)
+                modifier = Modifier.padding(
+                    start = if (alignOutgoing) 0.dp else 30.dp,
+                    end = if (alignOutgoing) 6.dp else 0.dp,
+                    bottom = 2.dp
+                )
             )
         }
 
         var swipeReplyOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
-        Row(
+        val bubbleIndentStart = if (!alignOutgoing && !isHiddenForViewer && !isOfficialAnonymousVox) 28.dp else 0.dp
+        val bubblePad = when {
+            snapBitmap != null -> PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+            isStandaloneThumbsUp -> PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            hasVoice -> PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            else -> PaddingValues(horizontal = 16.dp, vertical = 11.dp)
+        }
+        val bubbleTextColor = if (alignOutgoing) bubbleColors.outgoingContent else bubbleColors.incomingContent
+        val vttMicTint = if (alignOutgoing) bubbleColors.outgoingContent.copy(alpha = 0.92f) else VoiceCyan
+
+        Column(
+            horizontalAlignment = Alignment.End,
             modifier = Modifier
-                .fillMaxWidth()
+                .padding(start = bubbleIndentStart)
+                .widthIn(max = 312.dp)
                 .offset { IntOffset(swipeReplyOffsetX.roundToInt(), 0) }
                 .then(
                     if (onQuickReply != null) {
@@ -11847,609 +11962,420 @@ private fun SnapChatMessageBlock(
                     } else {
                         Modifier
                     }
-                ),
-            verticalAlignment = Alignment.Top
+                )
         ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .width(3.5.dp)
-                    .height(if (snapBitmap != null) 42.dp else if (hasVoice) 44.dp else if (isStandaloneThumbsUp) 38.dp else 26.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accentBarColor)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Surface(
-                shape = bubbleShape,
-                color = if (isStandaloneThumbsUp) {
-                    Color.Transparent
-                } else if (isUnheardVoiceClip && hasVoice) {
-                    LiveCoral.copy(alpha = 0.12f)
-                } else if (isMe) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                },
-                border = if (isUnheardVoiceClip && hasVoice) {
-                    BorderStroke(1.25.dp, LiveCoral.copy(alpha = 0.65f))
-                } else {
-                    null
-                },
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clip(bubbleShape)
-                    .combinedClickable(
-                        onClick = {
-                            onSingleTapMessage()
-                            if (isGroupedWithPrev) {
-                                revealGroupedTimestamp = !revealGroupedTimestamp
-                            }
-                        },
-                        onLongClick = onLongPressMessage
-                    )
-                    .testTag("dm_message_bubble_${message.id}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(
-                        horizontal = if (snapBitmap != null) 6.dp else if (isStandaloneThumbsUp) 4.dp else 12.dp,
-                        vertical = if (snapBitmap != null) 6.dp else if (isStandaloneThumbsUp) 2.dp else 8.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (isViewOnceSnap) {
-                        if (isMe) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .widthIn(min = 190.dp, max = 250.dp)
-                                    .testTag("dm_view_once_sent_card_${message.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = LiveCoral.copy(alpha = 0.16f),
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                                contentDescription = null,
-                                                tint = LiveCoral,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "View-Once Snap Sent",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Deletes after they view it",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                onClick = onOpenViewOnceSnap,
-                                shape = RoundedCornerShape(14.dp),
-                                color = LiveCoral.copy(alpha = 0.12f),
-                                border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .widthIn(min = 205.dp, max = 264.dp)
-                                    .testTag("dm_view_now_snap_button_${message.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = LiveCoral,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PhotoCamera,
-                                                contentDescription = "Open view-once snap",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Photo Snap",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Deletes once viewed",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = LiveCoral
-                                    ) {
-                                        Text(
-                                            text = "View Now",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (isQuickVideo) {
-                        val durSec = message.audioDurationSec.coerceIn(1L, 15L)
-                        if (isMe) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .widthIn(min = 190.dp, max = 250.dp)
-                                    .testTag("dm_view_once_video_sent_card_${message.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = LiveCoral.copy(alpha = 0.16f),
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                                contentDescription = null,
-                                                tint = LiveCoral,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "View-Once Video Sent (0:%02d)".format(durSec),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Deletes after they view it",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                onClick = onOpenQuickVideo,
-                                shape = RoundedCornerShape(14.dp),
-                                color = LiveCoral.copy(alpha = 0.12f),
-                                border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .widthIn(min = 205.dp, max = 264.dp)
-                                    .testTag("dm_view_now_video_button_${message.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = LiveCoral,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Videocam,
-                                                contentDescription = "Open view-once video",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Video · 0:%02d".format(durSec),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Deletes once viewed",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = LiveCoral
-                                    ) {
-                                        Text(
-                                            text = "View Now",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (snapBitmap != null) {
-                        Box(
-                            modifier = Modifier
-                                .widthIn(max = 176.dp)
-                                .heightIn(min = 90.dp, max = 165.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .combinedClickable(
-                                    onClick = { onOpenPhoto(message.imageBase64) },
-                                    onLongClick = onLongPressPhoto
-                                )
-                                .testTag("dm_snap_image_${message.id}")
-                        ) {
-                            Image(
-                                bitmap = snapBitmap,
-                                contentDescription = "Snapped photo from ${message.senderName}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+            com.example.ui.components.VoxTailedChatBubble(
+                isMine = alignOutgoing,
+                showTail = showTail,
+                isGroupedWithPrev = isGroupedWithPrev,
+                isTransparent = isStandaloneThumbsUp,
+                highlightBorderColor = if (isUnheardVoiceClip && hasVoice) LiveCoral.copy(alpha = 0.72f) else null,
+                highlightContainerColor = if (isUnheardVoiceClip && hasVoice && !alignOutgoing) LiveCoral.copy(alpha = 0.10f) else null,
+                bubbleColors = bubbleColors,
+                contentPadding = bubblePad,
+                onClick = {
+                    onSingleTapMessage()
+                    if (isGroupedWithPrev) {
+                        revealGroupedTimestamp = !revealGroupedTimestamp
                     }
-                    if (hasVoice) {
-                        val barHeights = remember { listOf(10, 18, 26, 16, 28, 22, 14, 24, 30, 18, 12, 22, 16, 10) }
-                        val clipTimeLabel = formatTimestampShort(message.createdAt)
-                        val isPttClip = message.text.contains("PTT clip", ignoreCase = true)
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                },
+                onLongClick = onLongPressMessage,
+                modifier = Modifier.testTag("dm_message_bubble_${message.id}")
+            ) {
+                if (isViewOnceSnap) {
+                    if (isMe) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, bubbleTextColor.copy(alpha = 0.30f)),
                             modifier = Modifier
-                                .widthIn(min = 216.dp, max = 280.dp)
-                                .testTag("dm_voice_bubble_${message.id}")
+                                .widthIn(min = 190.dp, max = 250.dp)
+                                .testTag("dm_view_once_sent_card_${message.id}")
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = bubbleTextColor.copy(alpha = 0.18f),
+                                    modifier = Modifier.size(36.dp)
                                 ) {
-                                    if (isUnheardVoiceClip) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = LiveCoral,
-                                            modifier = Modifier.testTag("dm_voice_unheard_badge_${message.id}")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White)
-                                                )
-                                                Text(
-                                                    text = "UNHEARD",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                    } else if (!isMe) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                        ) {
-                                            Text(
-                                                text = "HEARD",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = bubbleTextColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (isPttClip) "PTT Clip" else "Voice Clip",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isUnheardVoiceClip) LiveCoral else MaterialTheme.colorScheme.onSurface
+                                        text = "View-Once Snap Sent",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = bubbleTextColor
+                                    )
+                                    Text(
+                                        text = "Deletes after they view it",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = bubbleTextColor.copy(alpha = 0.80f)
                                     )
                                 }
-                                if (clipTimeLabel.isNotBlank()) {
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = onOpenViewOnceSnap,
+                            shape = RoundedCornerShape(14.dp),
+                            color = LiveCoral.copy(alpha = 0.12f),
+                            border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .widthIn(min = 205.dp, max = 264.dp)
+                                .testTag("dm_view_now_snap_button_${message.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LiveCoral,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PhotoCamera,
+                                            contentDescription = "Open view-once snap",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = clipTimeLabel,
+                                        text = "Photo Snap",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Deletes once viewed",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(onClick = onToggleVoicePlay)
-                            ) {
                                 Surface(
-                                    shape = CircleShape,
-                                    color = if (isPlayingVoice || isUnheardVoiceClip) LiveCoral else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(44.dp)
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = LiveCoral
                                 ) {
-                                    IconButton(
-                                        onClick = onToggleVoicePlay,
-                                        modifier = Modifier.testTag("dm_voice_play_${message.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (isPlayingVoice) "Pause voice clip" else "Play voice clip",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier.height(28.dp)
-                                    ) {
-                                        barHeights.forEachIndexed { index, h ->
-                                            val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
-                                            val active = isPlayingVoice && fraction <= voicePlaybackProgress.coerceAtLeast(0.08f)
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(3.5.dp)
-                                                    .height(h.dp)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(
-                                                        when {
-                                                            active -> LiveCoral
-                                                            isUnheardVoiceClip -> LiveCoral.copy(alpha = 0.55f)
-                                                            else -> accentBarColor.copy(alpha = 0.42f)
-                                                        }
-                                                    )
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = if (isUnheardVoiceClip) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = when {
-                                                isPlayingVoice -> "Playing · ${formatVoiceDuration(message.audioDurationSec)}"
-                                                isUnheardVoiceClip -> "${formatVoiceDuration(message.audioDurationSec)} · Tap to play"
-                                                else -> "${formatVoiceDuration(message.audioDurationSec)} · Tap to replay"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (isUnheardVoiceClip) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Text(
+                                        text = "View Now",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
                                 }
                             }
                         }
                     }
-                    if (isStandaloneThumbsUp) {
-                        Text(
-                            text = message.text.trim(),
-                            fontSize = 36.sp
-                        )
-                    } else if (!isViewOnceSnap && !isQuickVideo && message.text.isNotBlank()) {
-                        val isVttPrefixed = message.text.startsWith("🎙️ ") || message.text.startsWith("🎙 ")
-                        if (isVttPrefixed) {
-                            val cleanVttBody = message.text
-                                .removePrefix("🎙️ ")
-                                .removePrefix("🎙 ")
-                                .trimStart()
+                } else if (isQuickVideo) {
+                    val durSec = message.audioDurationSec.coerceIn(1L, 15L)
+                    if (isMe) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, bubbleTextColor.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .widthIn(min = 190.dp, max = 250.dp)
+                                .testTag("dm_view_once_video_sent_card_${message.id}")
+                        ) {
                             Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = "Voice-to-Text message",
-                                    tint = VoiceCyan,
-                                    modifier = Modifier
-                                        .padding(top = 3.dp)
-                                        .size(16.dp)
-                                        .testTag("dm_vtt_mic_icon_${message.id}")
-                                )
-                                Text(
-                                    text = cleanVttBody,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 22.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = bubbleTextColor.copy(alpha = 0.18f),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = bubbleTextColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "View-Once Video Sent (0:%02d)".format(durSec),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = bubbleTextColor
+                                    )
+                                    Text(
+                                        text = "Deletes after they view it",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = bubbleTextColor.copy(alpha = 0.80f)
+                                    )
+                                }
                             }
-                        } else {
+                        }
+                    } else {
+                        Surface(
+                            onClick = onOpenQuickVideo,
+                            shape = RoundedCornerShape(14.dp),
+                            color = LiveCoral.copy(alpha = 0.12f),
+                            border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .widthIn(min = 205.dp, max = 264.dp)
+                                .testTag("dm_view_now_video_button_${message.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = LiveCoral,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = "Open view-once video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Video · 0:%02d".format(durSec),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Deletes once viewed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = LiveCoral
+                                ) {
+                                    Text(
+                                        text = "View Now",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (snapBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 196.dp)
+                            .heightIn(min = 90.dp, max = 185.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .combinedClickable(
+                                onClick = { onOpenPhoto(message.imageBase64) },
+                                onLongClick = onLongPressPhoto
+                            )
+                            .testTag("dm_snap_image_${message.id}")
+                    ) {
+                        Image(
+                            bitmap = snapBitmap,
+                            contentDescription = "Snapped photo from ${message.senderName}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                if (hasVoice) {
+                    val isPttClip = message.text.contains("PTT clip", ignoreCase = true)
+                    com.example.ui.components.VoxChatVoiceClipContent(
+                        messageId = message.id,
+                        title = if (isPttClip) "PTT Clip" else "Voice Clip",
+                        timeLabel = msgTimeShort,
+                        durationLabel = formatVoiceDuration(message.audioDurationSec),
+                        isMine = alignOutgoing,
+                        isPlaying = isPlayingVoice,
+                        playbackProgress = voicePlaybackProgress,
+                        isUnheard = isUnheardVoiceClip,
+                        bubbleColors = bubbleColors,
+                        playButtonTestTag = "dm_voice_play_${message.id}",
+                        containerTestTag = "dm_voice_bubble_${message.id}",
+                        unheardBadgeTestTag = "dm_voice_unheard_badge_${message.id}",
+                        onTogglePlay = onToggleVoicePlay
+                    )
+                }
+                if (isStandaloneThumbsUp) {
+                    Text(
+                        text = message.text.trim(),
+                        fontSize = 36.sp
+                    )
+                } else if (!isViewOnceSnap && !isQuickVideo && message.text.isNotBlank()) {
+                    val isVttPrefixed = message.text.startsWith("🎙️ ") || message.text.startsWith("🎙 ")
+                    if (isVttPrefixed) {
+                        val cleanVttBody = message.text
+                            .removePrefix("🎙️ ")
+                            .removePrefix("🎙 ")
+                            .trimStart()
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice-to-Text message",
+                                tint = vttMicTint,
+                                modifier = Modifier
+                                    .padding(top = 3.dp)
+                                    .size(16.dp)
+                                    .testTag("dm_vtt_mic_icon_${message.id}")
+                            )
                             Text(
-                                text = message.text,
+                                text = cleanVttBody,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 15.5.sp,
                                     lineHeight = 22.sp
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                                color = bubbleTextColor
                             )
                         }
+                    } else {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.5.sp,
+                                lineHeight = 22.sp
+                            ),
+                            color = bubbleTextColor,
+                            modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                        )
                     }
                 }
             }
-        }
 
-        if (groupedReactions.isNotEmpty() || (isVoxOfficial && !isGiftReceived) || snapBitmap != null) {
-            FlowRow(
-                modifier = Modifier.padding(start = 14.dp, top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                groupedReactions.forEach { (emoji, count) ->
-                    val isMineReaction = myReaction == emoji
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isMineReaction) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isMineReaction) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .combinedClickable(
-                                onClick = { onToggleReaction(emoji) },
-                                onLongClick = { onLongPressReaction(emoji, message.reactorUserIdsFor(emoji)) }
-                            )
-                            .testTag("dm_reaction_chip_${message.id}_$emoji")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(text = emoji, fontSize = 13.sp)
-                            Text(
-                                text = "$count",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isMineReaction) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+            if (groupedReactions.isNotEmpty() || (isVoxOfficial && !isGiftReceived) || snapBitmap != null) {
+                val reactionTriples = remember(groupedReactions, myReaction) {
+                    groupedReactions.map { (emoji, count) ->
+                        Triple(emoji, count, myReaction == emoji)
+                    }
+                }
+                com.example.ui.components.VoxFloatingReactionRow(
+                    reactions = reactionTriples,
+                    alignEnd = true,
+                    overlapBubble = groupedReactions.isNotEmpty() && !isStandaloneThumbsUp,
+                    testTagPrefix = "dm_reaction_chip_${message.id}",
+                    onToggleReaction = onToggleReaction,
+                    onLongPressReaction = { emoji ->
+                        onLongPressReaction(emoji, message.reactorUserIdsFor(emoji))
+                    },
+                    extraTrailingContent = if ((snapBitmap != null && !isVoxOfficial) || (isVoxOfficial && !isGiftReceived)) {
+                        {
+                            if (snapBitmap != null && !isVoxOfficial) {
+                                Surface(
+                                    onClick = onSingleTapMessage,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isReactStripOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isReactStripOpen) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.testTag("dm_photo_react_button_${message.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
+                                            contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to photo",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isReactStripOpen) "Close" else "React",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
-                            )
-                        }
-                    }
-                }
-                if (snapBitmap != null && !isVoxOfficial) {
-                    Surface(
-                        onClick = onSingleTapMessage,
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isReactStripOpen) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (isReactStripOpen) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
                             }
-                        ),
-                        modifier = Modifier.testTag("dm_photo_react_button_${message.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
-                                contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to photo",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = if (isReactStripOpen) "Close" else "React",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-                if (isVoxOfficial && !isGiftReceived) {
-                    Surface(
-                        onClick = onSingleTapMessage,
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isReactStripOpen) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (isReactStripOpen) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        modifier = Modifier.testTag("dm_vox_react_trigger_${message.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
-                                contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to message",
-                                tint = if (isReactStripOpen) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isReactStripOpen) "Close" else "React",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isReactStripOpen) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.primary
+                            if (isVoxOfficial && !isGiftReceived) {
+                                Surface(
+                                    onClick = onSingleTapMessage,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isReactStripOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isReactStripOpen) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier.testTag("dm_vox_react_trigger_${message.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
+                                            contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to message",
+                                            tint = if (isReactStripOpen) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isReactStripOpen) "Close" else "React",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isReactStripOpen) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                        )
+                                    }
                                 }
-                            )
+                            }
                         }
-                    }
-                }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.padding(end = if (alignOutgoing) 10.dp else 6.dp)
+                )
             }
         }
 
@@ -12462,14 +12388,22 @@ private fun SnapChatMessageBlock(
                 onToggleReaction = onToggleReaction,
                 onDismissReactStrip = onDismissReactStrip,
                 onQuickReply = onQuickReply,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp)
+                modifier = Modifier.padding(
+                    start = if (alignOutgoing) 0.dp else bubbleIndentStart,
+                    top = 2.dp,
+                    bottom = 2.dp
+                )
             )
         }
 
         if (showReadReceipt) {
             Row(
                 modifier = Modifier
-                    .padding(start = 14.dp, top = 1.dp)
+                    .padding(
+                        end = if (alignOutgoing) 8.dp else 0.dp,
+                        start = if (alignOutgoing) 0.dp else bubbleIndentStart,
+                        top = if (groupedReactions.isNotEmpty()) 0.dp else 1.dp
+                    )
                     .testTag("dm_read_receipt_${message.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -12477,8 +12411,8 @@ private fun SnapChatMessageBlock(
                 Icon(
                     imageVector = if (isReadByOther) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                     contentDescription = if (isReadByOther) "Read" else "Delivered",
-                    tint = if (isReadByOther) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    tint = if (isReadByOther) bubbleColors.receiptAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
                 )
                 val receiptLabel = if (isReadByOther) {
                     if (showReadTimeLabel && otherReadMillis > 0L) {
@@ -12493,9 +12427,10 @@ private fun SnapChatMessageBlock(
                 Text(
                     text = receiptLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = if (isReadByOther) FontWeight.Bold else FontWeight.Medium
+                        fontWeight = if (isReadByOther) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 12.sp
                     ),
-                    color = if (isReadByOther) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isReadByOther) bubbleColors.receiptAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -111,8 +114,25 @@ class LiveKitRoomManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private val connectMutex = Mutex()
     private var eventJob: Job? = null
+    private var autoReconnectJob: Job? = null
+    private var networkVerifyJob: Job? = null
+    private var keepAliveJob: Job? = null
+    private val networkAvailableSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
+    @Volatile
+    private var intentionalDisconnect: Boolean = false
+
+    @Volatile
+    private var hasEverConnectedToCurrentRoom: Boolean = false
+
+    @Volatile
+    private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var lastActiveNetworkHandle: Long? = null
 
     private val _isConnected = MutableStateFlow(false)
+    private val _isReconnecting = MutableStateFlow(false)
 
     private fun setConnectedState(connected: Boolean) {
         _isConnected.value = connected
@@ -123,7 +143,20 @@ class LiveKitRoomManager(
         }
         _hasAnyActiveSessionFlow.value = activeConnectedManagers.isNotEmpty()
     }
+
+    private fun setReconnectingState(reconnecting: Boolean) {
+        if (_isReconnecting.value == reconnecting) return
+        _isReconnecting.value = reconnecting
+        if (reconnecting) {
+            reconnectingManagers.add(this)
+        } else {
+            reconnectingManagers.remove(this)
+        }
+        _isAnyAudioReconnectingFlow.value = reconnectingManagers.isNotEmpty()
+    }
+
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    val isReconnecting: StateFlow<Boolean> = _isReconnecting.asStateFlow()
 
     private val _localVideoTrack = MutableStateFlow<LocalVideoTrack?>(null)
     val localVideoTrack: StateFlow<LocalVideoTrack?> = _localVideoTrack.asStateFlow()
@@ -244,19 +277,244 @@ class LiveKitRoomManager(
         return room.state == Room.State.CONNECTED
     }
 
+    private fun hasActiveInternetNetwork(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun registerNetworkCallbackIfNeeded() {
+        if (registeredNetworkCallback != null) return
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        lastActiveNetworkHandle = runCatching { cm.activeNetwork?.networkHandle }.getOrNull()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (intentionalDisconnect || !hasEverConnectedToCurrentRoom) return
+                val handle = runCatching { network.networkHandle }.getOrNull()
+                val switchedNetwork = lastActiveNetworkHandle != null && handle != null && handle != lastActiveNetworkHandle
+                val wasReconnecting = _isReconnecting.value
+                lastActiveNetworkHandle = handle
+                networkAvailableSignal.tryEmit(Unit)
+                if ((switchedNetwork || wasReconnecting) && room.state == Room.State.CONNECTED) {
+                    // Network returned or switched cleanly while LiveKit stayed CONNECTED:
+                    // clear any lingering reconnecting pill right away and re-verify shortly
+                    // in case the underlying socket blips during Wi-Fi <-> cellular handoff.
+                    if (wasReconnecting && hasActiveInternetNetwork()) {
+                        setReconnectingState(false)
+                        setConnectedState(true)
+                    }
+                    networkVerifyJob?.cancel()
+                    networkVerifyJob = scope.launch {
+                        delay(1_200L)
+                        if (intentionalDisconnect) return@launch
+                        when (room.state) {
+                            Room.State.CONNECTED -> {
+                                setReconnectingState(false)
+                                setConnectedState(true)
+                            }
+                            Room.State.RECONNECTING -> {
+                                setReconnectingState(true)
+                            }
+                            Room.State.DISCONNECTED -> {
+                                setConnectedState(false)
+                                setReconnectingState(true)
+                                startAutoReconnectLoop()
+                            }
+                            else -> Unit
+                        }
+                    }
+                } else if (room.state == Room.State.DISCONNECTED) {
+                    setConnectedState(false)
+                    setReconnectingState(true)
+                    startAutoReconnectLoop()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (intentionalDisconnect || !hasEverConnectedToCurrentRoom) return
+                val lostHandle = runCatching { network.networkHandle }.getOrNull()
+                if (lostHandle != null && lastActiveNetworkHandle == lostHandle) {
+                    lastActiveNetworkHandle = null
+                }
+                if (!hasActiveInternetNetwork()) {
+                    setReconnectingState(true)
+                    networkVerifyJob?.cancel()
+                    networkVerifyJob = scope.launch {
+                        delay(2_200L)
+                        if (intentionalDisconnect) return@launch
+                        if (hasActiveInternetNetwork() && room.state == Room.State.CONNECTED) {
+                            setReconnectingState(false)
+                        } else if (room.state == Room.State.DISCONNECTED) {
+                            setConnectedState(false)
+                            setReconnectingState(true)
+                            startAutoReconnectLoop()
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            registeredNetworkCallback = callback
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to register default network callback: ${err.message}")
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = registeredNetworkCallback ?: return
+        registeredNetworkCallback = null
+        lastActiveNetworkHandle = null
+        networkVerifyJob?.cancel()
+        networkVerifyJob = null
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    /**
+     * Sends a lightweight periodic keepalive over the LiveKit data channel while connected so
+     * carrier NAT bindings, Wi-Fi routers, and LiveKit rooms never drop an idle Push-to-Talk
+     * session when neither user has spoken for a long period.
+     */
+    private fun startKeepAliveLoop() {
+        if (keepAliveJob?.isActive == true) return
+        keepAliveJob = scope.launch {
+            while (!intentionalDisconnect && hasEverConnectedToCurrentRoom) {
+                delay(KEEPALIVE_INTERVAL_MS)
+                if (intentionalDisconnect || !hasEverConnectedToCurrentRoom) return@launch
+                when (room.state) {
+                    Room.State.CONNECTED -> {
+                        val hasNet = hasActiveInternetNetwork()
+                        if (hasNet) {
+                            val pingOk = runCatching {
+                                room.localParticipant.publishData(
+                                    data = KEEPALIVE_PAYLOAD,
+                                    reliability = DataPublishReliability.LOSSY
+                                )
+                                true
+                            }.getOrDefault(false)
+                            if (pingOk && _isReconnecting.value && room.state == Room.State.CONNECTED) {
+                                setReconnectingState(false)
+                                setConnectedState(true)
+                            }
+                            syncRemoteParticipantCount()
+                        }
+                    }
+                    Room.State.DISCONNECTED -> {
+                        if (!intentionalDisconnect && hasEverConnectedToCurrentRoom) {
+                            Log.d(TAG, "Keepalive detected silent disconnect for $lastRoomName — reconnecting")
+                            setConnectedState(false)
+                            setReconnectingState(true)
+                            startAutoReconnectLoop()
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun isEffectivelyConnected(): Boolean =
+        room.state == Room.State.CONNECTED && hasActiveInternetNetwork()
+
+    fun refreshRemoteParticipantCount(): Int {
+        syncRemoteParticipantCount()
+        return _remoteParticipantCount.value
+    }
+
+    private fun startAutoReconnectLoop() {
+        if (intentionalDisconnect || !hasEverConnectedToCurrentRoom) return
+        val roomName = lastRoomName?.takeIf { it.isNotBlank() } ?: return
+        val identity = lastParticipantIdentity?.takeIf { it.isNotBlank() } ?: return
+        val name = lastParticipantName?.ifBlank { "Member" } ?: "Member"
+        if (autoReconnectJob?.isActive == true) return
+        autoReconnectJob = scope.launch {
+            var attempt = 0
+            while (!intentionalDisconnect && hasEverConnectedToCurrentRoom) {
+                if (_isConnected.value && room.state == Room.State.CONNECTED) {
+                    setReconnectingState(false)
+                    return@launch
+                }
+                // Wait briefly for network availability or calm exponential backoff.
+                val waitMs = when {
+                    attempt == 0 -> 800L
+                    attempt == 1 -> 1_800L
+                    attempt == 2 -> 2_800L
+                    else -> 3_800L
+                }
+                if (!hasActiveInternetNetwork()) {
+                    kotlinx.coroutines.withTimeoutOrNull(waitMs) {
+                        networkAvailableSignal.collect {
+                            if (hasActiveInternetNetwork()) throw kotlinx.coroutines.CancellationException("net_back")
+                        }
+                    }
+                } else {
+                    delay(waitMs)
+                }
+                if (intentionalDisconnect || !hasEverConnectedToCurrentRoom) return@launch
+                if (_isConnected.value && room.state == Room.State.CONNECTED) {
+                    setReconnectingState(false)
+                    return@launch
+                }
+                if (room.state == Room.State.RECONNECTING) {
+                    // Let LiveKit SDK's own ICE restart finish without interrupting it.
+                    attempt++
+                    continue
+                }
+                attempt++
+                val res = connectInternal(
+                    roomName = roomName,
+                    participantIdentity = identity,
+                    participantName = name,
+                    enableAudioRouting = audioRoutingEnabled
+                )
+                if (res.isSuccess) {
+                    Log.d(TAG, "Calm auto-reconnect succeeded for $roomName on attempt $attempt")
+                    setReconnectingState(false)
+                    return@launch
+                } else {
+                    Log.w(TAG, "Auto-reconnect attempt $attempt for $roomName waiting for signal: ${res.exceptionOrNull()?.message}")
+                }
+            }
+        }
+    }
+
     suspend fun connectToRoom(
+        roomName: String,
+        participantIdentity: String,
+        participantName: String,
+        enableAudioRouting: Boolean = true
+    ): Result<Unit> {
+        intentionalDisconnect = false
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        return connectInternal(
+            roomName = roomName,
+            participantIdentity = participantIdentity,
+            participantName = participantName,
+            enableAudioRouting = enableAudioRouting
+        )
+    }
+
+    private suspend fun connectInternal(
         roomName: String,
         participantIdentity: String,
         participantName: String,
         enableAudioRouting: Boolean = true
     ): Result<Unit> = connectMutex.withLock {
         runCatching {
+            if (intentionalDisconnect) {
+                throw kotlinx.coroutines.CancellationException("Disconnected intentionally")
+            }
             lastRoomName = roomName
             lastParticipantIdentity = participantIdentity
             lastParticipantName = participantName
             audioRoutingEnabled = enableAudioRouting
 
             if (_isConnected.value && room.state == Room.State.CONNECTED && connectedRoomName == roomName) {
+                setReconnectingState(false)
                 if (audioRoutingEnabled) {
                     syncDefaultRouteIfNeeded()
                     applyCurrentAudioOutputRoute()
@@ -264,6 +522,7 @@ class LiveKitRoomManager(
                 applyRemoteAudioMuteState()
                 syncRemoteAudioTrackPresence()
                 syncRemoteVideoTracksFromRoom()
+                registerNetworkCallbackIfNeeded()
                 return@runCatching
             }
 
@@ -303,7 +562,11 @@ class LiveKitRoomManager(
             }
 
             connectedRoomName = roomName
+            hasEverConnectedToCurrentRoom = true
+            setReconnectingState(false)
             setConnectedState(true)
+            registerNetworkCallbackIfNeeded()
+            startKeepAliveLoop()
             applyRemoteAudioMuteState()
             syncRemoteAudioTrackPresence()
             syncRemoteVideoTracksFromRoom()
@@ -798,8 +1061,21 @@ class LiveKitRoomManager(
                         syncRemoteVideoTracksFromRoom()
                         syncRemoteAudioTrackPresence()
                     }
+                    is RoomEvent.Reconnecting -> {
+                        if (!intentionalDisconnect) {
+                            Log.d(TAG, "LiveKit reconnecting audio for ${lastRoomName.orEmpty()}")
+                            setReconnectingState(true)
+                            _remoteActiveSpeakerName.value = null
+                            _remoteActiveSpeakerId.value = null
+                        }
+                    }
                     is RoomEvent.Reconnected -> {
+                        Log.d(TAG, "LiveKit audio reconnected for ${lastRoomName.orEmpty()}")
+                        connectedRoomName = lastRoomName
+                        hasEverConnectedToCurrentRoom = true
+                        setReconnectingState(false)
                         setConnectedState(true)
+                        startKeepAliveLoop()
                         applyRemoteAudioMuteState()
                         syncRemoteParticipantCount()
                         syncRemoteAudioTrackPresence()
@@ -828,13 +1104,6 @@ class LiveKitRoomManager(
                     is RoomEvent.Disconnected -> {
                         connectedRoomName = null
                         setConnectedState(false)
-                        if (!hasAnyActiveSession() &&
-                            !LivePttSessionManager.isConnected.value &&
-                            !PrivateVoiceCallSessionManager.isVoiceCallActive.value
-                        ) {
-                            runCatching { audioHandler.stop() }
-                            releaseLoudspeakerRoute()
-                        }
                         _hasRemoteAudioTrack.value = false
                         _remoteParticipantCount.value = 0
                         _remoteMutedParticipants.value = emptyMap()
@@ -843,6 +1112,26 @@ class LiveKitRoomManager(
                         _remoteVideoStreams.value = emptyList()
                         _remoteActiveSpeakerName.value = null
                         _remoteActiveSpeakerId.value = null
+                        if (!intentionalDisconnect &&
+                            hasEverConnectedToCurrentRoom &&
+                            !lastRoomName.isNullOrBlank() &&
+                            !lastParticipantIdentity.isNullOrBlank()
+                        ) {
+                            // Signal drop or Wi-Fi <-> cellular handoff interrupted the socket.
+                            // Show calm "Reconnecting audio..." indicator and auto-recover quietly.
+                            Log.d(TAG, "Unexpected disconnect for $lastRoomName — entering calm reconnect mode")
+                            setReconnectingState(true)
+                            startAutoReconnectLoop()
+                        } else {
+                            setReconnectingState(false)
+                            if (!hasAnyActiveSession() &&
+                                !LivePttSessionManager.isConnected.value &&
+                                !PrivateVoiceCallSessionManager.isVoiceCallActive.value
+                            ) {
+                                runCatching { audioHandler.stop() }
+                                releaseLoudspeakerRoute()
+                            }
+                        }
                     }
                     else -> Unit
                 }
@@ -1137,10 +1426,18 @@ class LiveKitRoomManager(
     }
 
     private fun disconnectInternal() {
+        intentionalDisconnect = true
+        hasEverConnectedToCurrentRoom = false
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        unregisterNetworkCallback()
         eventJob?.cancel()
         eventJob = null
         connectedRoomName = null
         runCatching { room.disconnect() }
+        setReconnectingState(false)
         setConnectedState(false)
         if (!hasAnyActiveSession() &&
             !LivePttSessionManager.isConnected.value &&
@@ -1205,12 +1502,20 @@ class LiveKitRoomManager(
         private const val LIVEKIT_URL = "wss://vox-r29t0v8w.livekit.cloud"
         private const val SANDBOX_ID = "vox-2qnude"
         private const val TOKEN_ENDPOINT_URL = "https://cloud-api.livekit.io/api/sandbox/connection-details"
+        private const val KEEPALIVE_INTERVAL_MS = 25_000L
+        private val KEEPALIVE_PAYLOAD = """{"t":"vox_ka"}""".toByteArray(Charsets.UTF_8)
 
         private val activeConnectedManagers = java.util.Collections.newSetFromMap(
             java.util.concurrent.ConcurrentHashMap<LiveKitRoomManager, Boolean>()
         )
         private val _hasAnyActiveSessionFlow = MutableStateFlow(false)
         val hasAnyActiveSessionFlow: StateFlow<Boolean> = _hasAnyActiveSessionFlow.asStateFlow()
+
+        private val reconnectingManagers = java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<LiveKitRoomManager, Boolean>()
+        )
+        private val _isAnyAudioReconnectingFlow = MutableStateFlow(false)
+        val isAnyAudioReconnectingFlow: StateFlow<Boolean> = _isAnyAudioReconnectingFlow.asStateFlow()
 
         fun hasAnyActiveSession(): Boolean = activeConnectedManagers.isNotEmpty()
     }

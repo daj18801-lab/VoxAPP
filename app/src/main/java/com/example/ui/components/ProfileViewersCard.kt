@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +54,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.LiveDisplayNameRegistry
 import com.example.data.ProfileViewRecord
 import com.example.data.StaffTier
 import com.example.data.UserProfile
@@ -206,21 +210,41 @@ fun WhoViewedMyProfileCard(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                            .testTag("who_viewed_profile_viewers_list")
-                    ) {
-                        itemsIndexed(
-                            items = profileViews,
-                            key = { index, record -> "${index}_${record.id.ifBlank { record.viewerId }}" }
-                        ) { _, record ->
-                            ProfileViewerRow(
-                                record = record,
-                                blurred = false,
-                                onClick = { onOpenUserProfile(record.viewerId) }
+                    val rowState = rememberLazyListState()
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LazyRow(
+                            state = rowState,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("who_viewed_profile_viewers_list")
+                        ) {
+                            itemsIndexed(
+                                items = profileViews,
+                                key = { index, record -> "${index}_${record.id.ifBlank { record.viewerId }}" }
+                            ) { _, record ->
+                                ProfileViewerRow(
+                                    record = record,
+                                    blurred = false,
+                                    onClick = {
+                                        if (record.viewerId.isNotBlank()) {
+                                            onOpenUserProfile(record.viewerId)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if (rowState.canScrollForward || rowState.canScrollBackward) {
+                            Text(
+                                text = when {
+                                    rowState.canScrollForward && rowState.canScrollBackward -> "← Swipe to browse viewers →"
+                                    rowState.canScrollForward -> "Swipe for more viewers →"
+                                    else -> "← Swipe back for recent viewers"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.align(Alignment.End)
                             )
                         }
                     }
@@ -228,18 +252,19 @@ fun WhoViewedMyProfileCard(
             } else {
                 // Free-user blurred teaser preview (masked placeholders + blur for full Android compatibility)
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .blur(12.dp)
                     ) {
                         if (profileViews.isNotEmpty()) {
-                            profileViews.take(3).forEach { record ->
+                            profileViews.take(2).forEach { record ->
                                 ProfileViewerRow(
                                     record = record,
                                     blurred = true,
-                                    onClick = {}
+                                    onClick = {},
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         } else {
@@ -248,28 +273,32 @@ fun WhoViewedMyProfileCard(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(10.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(38.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
                                                 .background(if (idx == 0) ProBlue else VoxElectric)
                                         )
                                         Column {
                                             Text(
                                                 text = label,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "@vox_member · Viewed recently",
+                                                text = "@vox_member",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -377,7 +406,8 @@ fun WhoViewedMyProfileCard(
 private fun ProfileViewerRow(
     record: ProfileViewRecord,
     blurred: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val avatarColor = remember(record.viewerColorHex) { parseHexColor(record.viewerColorHex, VoxElectric) }
     val avatarBitmap = remember(record.viewerPhotoBase64) {
@@ -391,25 +421,36 @@ private fun ProfileViewerRow(
     val relativeTime = remember(record.viewedAtMillis) {
         formatViewerRelativeTime(record.viewedAtMillis)
     }
+    val resolvedName = remember(record.viewerId, record.viewerName) {
+        LiveDisplayNameRegistry.resolveOrNull(record.viewerId)
+            ?.ifBlank { null }
+            ?: record.viewerName.ifBlank { "VOX Member" }
+    }
+    val viewerTier = record.viewerTierEnum()
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !blurred, onClick = onClick)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = modifier
+            .widthIn(min = 148.dp, max = 216.dp)
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = !blurred && record.viewerId.isNotBlank(), onClick = onClick)
             .testTag("profile_viewer_row_${record.viewerId}")
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(if (blurred) avatarColor.copy(alpha = 0.65f) else avatarColor),
                 contentAlignment = Alignment.Center
@@ -419,32 +460,32 @@ private fun ProfileViewerRow(
                         imageVector = Icons.Rounded.Person,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 } else if (avatarBitmap != null) {
                     Image(
                         bitmap = avatarBitmap,
-                        contentDescription = record.viewerName,
+                        contentDescription = resolvedName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     Text(
-                        text = record.viewerName.take(1).uppercase(),
+                        text = resolvedName.take(1).uppercase(),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = if (blurred) "VOX Member" else record.viewerName.ifBlank { "VOX Member" },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    text = if (blurred) "VOX Member" else resolvedName,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                     color = when {
                         blurred -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                        record.viewerTierEnum() == StaffTier.ADMIN -> Color(0xFFEF4444)
-                        record.viewerTierEnum() == StaffTier.SUPPORT -> SafetyEmerald
+                        viewerTier == StaffTier.ADMIN -> Color(0xFFEF4444)
+                        viewerTier == StaffTier.SUPPORT -> SafetyEmerald
                         record.viewerProMember -> ProBlue
                         else -> MaterialTheme.colorScheme.onSurface
                     },
@@ -452,8 +493,8 @@ private fun ProfileViewerRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (blurred) "@•••••••• · $relativeTime" else "@${record.viewerHandle} · $relativeTime",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (blurred) "@•••• · $relativeTime" else "@${record.viewerHandle} · $relativeTime",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

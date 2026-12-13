@@ -2119,12 +2119,6 @@ fun ChatsHomeScreen(
                                                     .testTag("chat_friend_story_name_${group.authorId}")
                                             )
                                             StaffTierBadge(tier = storyAuthorTier, userId = group.authorId)
-                                            if (storyAuthorTier == StaffTier.USER &&
-                                                group.authorId !in LocalVipBadgeUserIds.current &&
-                                                group.authorId in LocalProUserIds.current
-                                            ) {
-                                                ProMemberBadge(tier = storyAuthorTier)
-                                            }
                                             if (group.hasUnviewed) {
                                                 Surface(
                                                     shape = RoundedCornerShape(999.dp),
@@ -2528,6 +2522,22 @@ fun ChatsHomeScreen(
                                 onLongClick = { longPressedReportUser = item }
                             )
                         }
+                    }
+                } else if (!staffCapabilities.isAdmin &&
+                    userProfile?.isFeatureRestricted(com.example.data.RestrictableFeature.VIEW_DMS) == true
+                ) {
+                    val restrictionNotice = userProfile.featureRestrictionNotice(
+                        com.example.data.RestrictableFeature.VIEW_DMS
+                    ) ?: "Viewing Direct Messages has been restricted by an App Admin."
+                    item(key = "chats_view_dms_restricted") {
+                        com.example.ui.components.VoxEmptyStateCard(
+                            icon = Icons.Rounded.Lock,
+                            title = "Direct Messages Restricted",
+                            subtitle = restrictionNotice,
+                            modifier = Modifier
+                                .padding(16.dp)
+                                .testTag("chats_view_dms_restricted_card")
+                        )
                     }
                 } else {
                     when (directThreadsState) {
@@ -4358,8 +4368,10 @@ private fun SnapChatFeedRow(
     }
 
     val talkStreak = if (!isGroup && !isVoxOfficial) thread.activeTalkStreakCount() else 0
-    val hasVipBadge = !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalVipBadgeUserIds.current
-    val hasProBadge = !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalProUserIds.current
+    val hasVipBadge = (!otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalVipBadgeUserIds.current) ||
+        (!isGroup && !isVoxOfficial && otherDirectoryEntry?.hasVipProfileBadge() == true)
+    val hasProBadge = (!otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalProUserIds.current) ||
+        (!isGroup && !isVoxOfficial && otherDirectoryEntry?.isProActive() == true)
     val hasSecondaryBadges = isVoxOfficial ||
         isGroup ||
         otherTier != StaffTier.USER ||
@@ -4601,10 +4613,12 @@ private fun SnapChatFeedRow(
                                 }
                             }
                         } else {
-                            StaffTierBadge(tier = otherTier, userId = otherUidForBadges)
-                            if (otherTier == StaffTier.USER && !hasVipBadge && hasProBadge) {
-                                ProMemberBadge(tier = otherTier)
-                            }
+                            StaffTierBadge(
+                                tier = otherTier,
+                                userId = otherUidForBadges,
+                                isVipFallback = hasVipBadge,
+                                isProFallback = hasProBadge
+                            )
                             if (talkStreak >= 3) {
                                 TalkStreakBadge(
                                     streakDays = talkStreak,
@@ -4855,7 +4869,7 @@ private fun SnapChatFeedRow(
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = if (isActivePtt) "Disconnect Push-to-Talk with $title" else "Connect Push-to-Talk with $title",
-                                tint = Color.White,
+                                tint = if (isActivePtt) Color.White else vox.primaryButtonContent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -5448,20 +5462,12 @@ private fun AddFriendsQuickWindowContent(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                     }
-                                    StaffTierBadge(tier = tier, userId = person.userId)
-                                    val resolvedPersonTier = when {
-                                        person.userId in LocalDisguisedAdminUserIds.current ->
-                                            LocalEffectiveStaffTiersByUserId.current[person.userId] ?: StaffTier.USER
-                                        tier == StaffTier.USER ->
-                                            LocalEffectiveStaffTiersByUserId.current[person.userId] ?: StaffTier.USER
-                                        else -> tier
-                                    }
-                                    if (resolvedPersonTier == StaffTier.USER &&
-                                        person.userId !in LocalVipBadgeUserIds.current &&
-                                        (person.isProActive() || person.userId in LocalProUserIds.current)
-                                    ) {
-                                        ProMemberBadge(tier = resolvedPersonTier)
-                                    }
+                                    StaffTierBadge(
+                                        tier = tier,
+                                        userId = person.userId,
+                                        isVipFallback = person.hasVipProfileBadge(),
+                                        isProFallback = person.isProActive()
+                                    )
                                 }
                             }
                             when {
@@ -5569,19 +5575,6 @@ private fun NewChatPickerRow(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     StaffTierBadge(tier = tier, userId = userId)
-                    val resolvedPickerTier = when {
-                        userId in LocalDisguisedAdminUserIds.current ->
-                            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
-                        tier == StaffTier.USER ->
-                            LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
-                        else -> tier
-                    }
-                    if (resolvedPickerTier == StaffTier.USER &&
-                        userId !in LocalVipBadgeUserIds.current &&
-                        userId in LocalProUserIds.current
-                    ) {
-                        ProMemberBadge(tier = resolvedPickerTier)
-                    }
                 }
                 if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
                     Text(

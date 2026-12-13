@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -213,93 +214,99 @@ fun AdminGiftReversalCard(
                 enter = expandVertically(),
                 exit = shrinkVertically()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it.take(60) },
-                        placeholder = { Text("Search sender, recipient, or gift...") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search gifts",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
+                val listState = rememberLazyListState()
+                LaunchedEffect(filterTab, searchQuery) {
+                    listState.scrollToItem(0)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .testTag("admin_gift_list_${filterTab.name.lowercase()}")
+                    ) {
+                        item(key = "gift_search_bar") {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it.take(60) },
+                                placeholder = { Text("Search sender, recipient, or gift...") },
+                                leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear search",
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Search gifts",
                                         modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear search",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_gift_search_input")
+                            )
+                        }
+
+                        item(key = "gift_filter_chips") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GiftFilterTab.entries.forEach { tab ->
+                                    val count = when (tab) {
+                                        GiftFilterTab.ACTIVE -> activeCount
+                                        GiftFilterTab.RETURNED -> returnedCount
+                                        GiftFilterTab.ALL -> giftTxs.size
+                                    }
+                                    FilterChip(
+                                        selected = filterTab == tab,
+                                        onClick = { filterTab = tab },
+                                        shape = RoundedCornerShape(999.dp),
+                                        label = {
+                                            Text(
+                                                text = "${tab.label} ($count)",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("admin_gift_filter_${tab.name.lowercase()}")
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_gift_search_input")
-                    )
+                        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GiftFilterTab.entries.forEach { tab ->
-                            val count = when (tab) {
-                                GiftFilterTab.ACTIVE -> activeCount
-                                GiftFilterTab.RETURNED -> returnedCount
-                                GiftFilterTab.ALL -> giftTxs.size
-                            }
-                            FilterChip(
-                                selected = filterTab == tab,
-                                onClick = { filterTab = tab },
-                                shape = RoundedCornerShape(999.dp),
-                                label = {
+                        if (filteredGifts.isEmpty()) {
+                            item(key = "gift_empty_state") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Text(
-                                        text = "${tab.label} ($count)",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                        text = when {
+                                            giftTxs.isEmpty() -> "No user-to-user gifts have been sent yet."
+                                            searchQuery.isNotBlank() -> "No gifts match \"$searchQuery\"."
+                                            filterTab == GiftFilterTab.ACTIVE -> "No active gifts waiting to be reversed."
+                                            else -> "No returned gifts yet."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(12.dp)
                                     )
-                                },
-                                modifier = Modifier.testTag("admin_gift_filter_${tab.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    if (filteredGifts.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = when {
-                                    giftTxs.isEmpty() -> "No user-to-user gifts have been sent yet."
-                                    searchQuery.isNotBlank() -> "No gifts match \"$searchQuery\"."
-                                    filterTab == GiftFilterTab.ACTIVE -> "No active gifts waiting to be reversed."
-                                    else -> "No returned gifts yet."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    } else {
-                        val listState = rememberLazyListState()
-                        LaunchedEffect(filterTab, searchQuery) {
-                            listState.scrollToItem(0)
-                        }
-                        LazyColumn(
-                            state = listState,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(vertical = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 380.dp)
-                                .testTag("admin_gift_list_${filterTab.name.lowercase()}")
-                        ) {
+                                }
+                            }
+                        } else {
                             itemsIndexed(
                                 items = filteredGifts,
                                 key = { idx, tx -> "${filterTab.name}_${idx}_${tx.id}" }
@@ -447,37 +454,52 @@ fun AdminGiftReversalCard(
                                                 }
                                             }
                                         } else {
-                                            Button(
-                                                onClick = { onRequestReverseGift(tx) },
-                                                shape = RoundedCornerShape(999.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = VoxTheme.colors.streakBadge.content,
-                                                    contentColor = Color.White
-                                                ),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("admin_reverse_gift_${tx.id}")
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.End
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Undo,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "Take from $recipientName & Return to $senderName",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Button(
+                                                    onClick = { onRequestReverseGift(tx) },
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.primary,
+                                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .height(32.dp)
+                                                        .testTag("admin_reverse_gift_${tx.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Undo,
+                                                        contentDescription = "Take from $recipientName and return to $senderName",
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Take & Return",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                    if (listState.canScrollForward) {
+                        Text(
+                            text = "Scroll for more ↓",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
                     }
                 }
             }
@@ -640,8 +662,8 @@ fun AdminReverseGiftDialog(
                 },
                 enabled = !isSubmitting,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ModAmber,
-                    contentColor = Color.Black
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -651,7 +673,7 @@ fun AdminReverseGiftDialog(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.Black
+                        color = MaterialTheme.colorScheme.onPrimary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }

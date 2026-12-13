@@ -95,6 +95,7 @@ import com.example.data.ReelEditOptions
 import com.example.media.PreparedReelVideo
 import com.example.media.ReelVideoHelper
 import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.contrastingForeground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -395,7 +396,7 @@ fun CreateReelChooserDialog(
                                     icon = Icons.Rounded.AutoAwesome,
                                     label = "Story",
                                     selected = false,
-                                    accentColor = LiveCoral,
+                                    accentColor = MaterialTheme.colorScheme.secondary,
                                     enabled = !isPreparingMedia && onOpenNewStory != null,
                                     onClick = { onOpenNewStory?.invoke() },
                                     modifier = Modifier
@@ -443,118 +444,148 @@ fun CreateReelChooserDialog(
                         }
                     }
 
-                    // Daily tier quota card
-                    Surface(
-                        color = if (limitReached) {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "$tierLabel · $postedTodayCount / $dailyLimit Reels today",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (dailyLimit < Reel.VIP_PRO_DAILY_LIMIT) {
-                                    Text(
-                                        text = "Upgrade",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                onDismiss()
-                                                onOpenUpgrade()
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            .testTag("create_reel_upgrade_btn")
-                                    )
-                                }
-                            }
-                            LinearProgressIndicator(
-                                progress = {
-                                    if (dailyLimit <= 0) 1f else (postedTodayCount.toFloat() / dailyLimit.toFloat()).coerceIn(0f, 1f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
-                            Text(
-                                text = if (limitReached) {
-                                    "Daily limit reached. Free: 1/day · VOX Pro: 3/day · VIP Pro: 6/day."
-                                } else {
-                                    "Free: 1/day · VOX Pro: 3/day · VIP Pro: 6/day"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    CreateReelInlineBody(
+                        postedTodayCount = postedTodayCount,
+                        dailyLimit = dailyLimit,
+                        tierLabel = tierLabel,
+                        isPreparingMedia = isPreparingMedia,
+                        onRecordReel = onRecordReel,
+                        onUploadVideoReel = onUploadVideoReel,
+                        onCreatePhotoReel = onCreatePhotoReel,
+                        onOpenUpgrade = {
+                            onDismiss()
+                            onOpenUpgrade()
                         }
-                    }
-
-                    if (isPreparingMedia) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 18.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "Preparing your Reel...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else {
-                        CreateReelOptionRow(
-                            icon = Icons.Rounded.Videocam,
-                            accent = Color(0xFFEF4444),
-                            title = "Record Video Reel",
-                            subtitle = "Shoot live with front or back camera (max 30s)",
-                            enabled = !limitReached,
-                            tag = "create_reel_record_option",
-                            onClick = onRecordReel
-                        )
-                        CreateReelOptionRow(
-                            icon = Icons.Rounded.UploadFile,
-                            accent = Color(0xFF2563EB),
-                            title = "Upload Video Reel",
-                            subtitle = "Choose a video from your gallery (max 30s)",
-                            enabled = !limitReached,
-                            tag = "create_reel_upload_video_option",
-                            onClick = onUploadVideoReel
-                        )
-                        CreateReelOptionRow(
-                            icon = Icons.Rounded.PhotoLibrary,
-                            accent = Color(0xFF10B981),
-                            title = "Create Picture Reel",
-                            subtitle = "Pick 1 to 5 pictures, add text overlays & filters",
-                            enabled = !limitReached,
-                            tag = "create_reel_photo_option",
-                            onClick = onCreatePhotoReel
-                        )
-                    }
+                    )
 
                     Spacer(Modifier.height(4.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun CreateReelInlineBody(
+    postedTodayCount: Int,
+    dailyLimit: Int,
+    tierLabel: String,
+    isPreparingMedia: Boolean,
+    onRecordReel: () -> Unit,
+    onUploadVideoReel: () -> Unit,
+    onCreatePhotoReel: () -> Unit,
+    onOpenUpgrade: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val limitReached = postedTodayCount >= dailyLimit
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Daily tier quota card
+        Surface(
+            color = if (limitReached) {
+                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$tierLabel · $postedTodayCount / $dailyLimit Reels today",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (dailyLimit < Reel.VIP_PRO_DAILY_LIMIT) {
+                        Text(
+                            text = "Upgrade",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !isPreparingMedia, onClick = onOpenUpgrade)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("create_reel_upgrade_btn")
+                        )
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = {
+                        if (dailyLimit <= 0) 1f else (postedTodayCount.toFloat() / dailyLimit.toFloat()).coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+                Text(
+                    text = if (limitReached) {
+                        "Daily limit reached. Free: 1/day · VOX Pro: 3/day · VIP Pro: 6/day."
+                    } else {
+                        "Free: 1/day · VOX Pro: 3/day · VIP Pro: 6/day"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (isPreparingMedia) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 22.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Preparing your Reel...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        } else {
+            CreateReelOptionRow(
+                icon = Icons.Rounded.Videocam,
+                accent = MaterialTheme.colorScheme.primary,
+                title = "Record Video Reel",
+                subtitle = "Shoot live with front or back camera (max 30s)",
+                enabled = !limitReached,
+                tag = "create_reel_record_option",
+                onClick = onRecordReel
+            )
+            CreateReelOptionRow(
+                icon = Icons.Rounded.UploadFile,
+                accent = MaterialTheme.colorScheme.secondary,
+                title = "Upload Video Reel",
+                subtitle = "Choose a video from your gallery (max 30s)",
+                enabled = !limitReached,
+                tag = "create_reel_upload_video_option",
+                onClick = onUploadVideoReel
+            )
+            CreateReelOptionRow(
+                icon = Icons.Rounded.PhotoLibrary,
+                accent = MaterialTheme.colorScheme.tertiary,
+                title = "Create Picture Reel",
+                subtitle = "Pick 1 to 5 pictures, add text overlays & filters",
+                enabled = !limitReached,
+                tag = "create_reel_photo_option",
+                onClick = onCreatePhotoReel
+            )
         }
     }
 }
@@ -569,6 +600,7 @@ private fun CreateHubTopTabButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedContentColor = accentColor.contrastingForeground()
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -586,13 +618,13 @@ private fun CreateHubTopTabButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

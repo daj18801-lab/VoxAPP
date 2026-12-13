@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +81,25 @@ fun DiscoverUsersScreen(
         nowMillis = nowMillis
     )
 
+    LaunchedEffect(
+        uiState.searchQuery,
+        uiState.peopleSexFilter,
+        uiState.peopleAgeFilter,
+        uiState.peoplePresenceFilter
+    ) {
+        uiState.visiblePeopleCount = DISCOVER_PAGE_SIZE
+    }
+    LaunchedEffect(
+        uiState.searchQuery,
+        uiState.postsFriendsOnly,
+        uiState.postsSexFilter
+    ) {
+        uiState.visiblePostsCount = DISCOVER_PAGE_SIZE
+    }
+    LaunchedEffect(uiState.searchQuery) {
+        uiState.visibleStoriesCount = DISCOVER_PAGE_SIZE
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -105,6 +125,38 @@ fun DiscoverUsersScreen(
             ) {
                 key(uiState.selectedTab) {
                     val tabListState = rememberLazyListState()
+                    LaunchedEffect(
+                        tabListState,
+                        uiState.selectedTab,
+                        derived.browseUsers.size,
+                        derived.filteredPosts.size,
+                        derived.discoveryStoryGroups.size
+                    ) {
+                        snapshotFlow {
+                            val layoutInfo = tabListState.layoutInfo
+                            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                            val totalItems = layoutInfo.totalItemsCount
+                            Triple(lastVisibleIndex, totalItems, tabListState.canScrollBackward)
+                        }.collect { (lastVisibleIndex, totalItems, canScrollBackward) ->
+                            if (totalItems <= 0 || lastVisibleIndex < 0) return@collect
+                            val nearBottom = lastVisibleIndex >= totalItems - 2 && canScrollBackward
+                            if (!nearBottom) return@collect
+                            when (uiState.selectedTab) {
+                                0 -> if (uiState.visiblePeopleCount < derived.browseUsers.size) {
+                                    uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PAGE_SIZE)
+                                        .coerceAtMost(derived.browseUsers.size)
+                                }
+                                2 -> if (uiState.visiblePostsCount < derived.filteredPosts.size) {
+                                    uiState.visiblePostsCount = (uiState.visiblePostsCount + DISCOVER_PAGE_SIZE)
+                                        .coerceAtMost(derived.filteredPosts.size)
+                                }
+                                7 -> if (uiState.visibleStoriesCount < derived.discoveryStoryGroups.size) {
+                                    uiState.visibleStoriesCount = (uiState.visibleStoriesCount + DISCOVER_PAGE_SIZE)
+                                        .coerceAtMost(derived.discoveryStoryGroups.size)
+                                }
+                            }
+                        }
+                    }
                     LazyColumn(
                         state = tabListState,
                         modifier = Modifier.fillMaxSize(),

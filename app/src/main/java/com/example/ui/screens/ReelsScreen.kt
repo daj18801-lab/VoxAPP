@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -73,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,15 +105,18 @@ import com.example.data.Reel
 import com.example.data.ReelChunk
 import com.example.data.ReelComment
 import com.example.data.ReelEditOptions
+import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.media.ReelVideoHelper
+import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.ReelCreativeOverlays
 import com.example.ui.components.ReelFilterAndBrightnessOverlay
 import com.example.ui.components.ReelStudioEditorDialog
+import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
@@ -159,6 +164,7 @@ fun ReelsScreen(
     onIncrementReelShareCount: (String) -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onOpenBuyPoints: () -> Unit,
+    onReportReel: ((Reel, ReportCategory, String, () -> Unit) -> Unit)? = null,
     safetyBadgeCount: Int = 0,
     onOpenSafety: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -173,6 +179,7 @@ fun ReelsScreen(
     var isSavingReelEdit by remember { mutableStateOf(false) }
     var confirmBoostReel by remember { mutableStateOf<Reel?>(null) }
     var confirmDeleteReel by remember { mutableStateOf<Reel?>(null) }
+    var reportingReel by remember { mutableStateOf<Reel?>(null) }
     var isMuted by remember { mutableStateOf(false) }
 
     val dailyLimit = myProfile.dailyReelPostLimit(staffCapabilities.tier)
@@ -319,6 +326,11 @@ fun ReelsScreen(
                             onEditClick = { editingReel = reel },
                             onBoostClick = { confirmBoostReel = reel },
                             onDeleteClick = { confirmDeleteReel = reel },
+                            onReportClick = if (reel.authorId != currentUserId && onReportReel != null) {
+                                { reportingReel = reel }
+                            } else {
+                                null
+                            },
                             onAuthorClick = { onOpenUserProfile(reel.authorId) }
                         )
                     }
@@ -563,6 +575,32 @@ fun ReelsScreen(
         )
     }
 
+    // Report Reel Dialog
+    val reportTarget = reportingReel
+    if (reportTarget != null && onReportReel != null) {
+        val reelPreview = remember(reportTarget.id, reportTarget.caption, reportTarget.overlayText) {
+            reportTarget.caption.trim()
+                .ifBlank { reportTarget.overlayText.trim() }
+                .ifBlank {
+                    if (reportTarget.isPhotoReel()) "Picture Reel"
+                    else "Video Reel (${reportTarget.formattedDuration()})"
+                }
+                .take(120)
+        }
+        ReportContentDialog(
+            contentTypeLabel = "Reel",
+            targetAuthorName = reportTarget.authorName.ifBlank { "Member" },
+            contentPreview = reelPreview,
+            onDismiss = { reportingReel = null },
+            onSubmit = { category, details ->
+                val target = reportTarget
+                onReportReel(target, category, details) {
+                    reportingReel = null
+                }
+            }
+        )
+    }
+
     // Comments Bottom Sheet
     val activeCommentsReel = commentsReel
     if (activeCommentsReel != null) {
@@ -706,6 +744,7 @@ private fun ReelMediaPage(
     onEditClick: () -> Unit,
     onBoostClick: () -> Unit,
     onDeleteClick: () -> Unit,
+    onReportClick: (() -> Unit)? = null,
     onAuthorClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -957,13 +996,13 @@ private fun ReelMediaPage(
                 )
         )
 
-        // Right-side vertical interaction rail (Views, Like, Comment, Save, Share, Sound, Staff Delete)
+        // Right-side vertical interaction rail (Views, Like, Comment, Save, Share, Sound, Report, Staff Delete)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 12.dp, bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1036,6 +1075,17 @@ private fun ReelMediaPage(
                     contentDescription = if (isMuted) "Unmute Reel" else "Mute Reel",
                     testTag = "reel_mute_button_${reel.id}",
                     onClick = onToggleMute
+                )
+            }
+
+            if (onReportClick != null && !isMine) {
+                ReelActionCircleButton(
+                    icon = Icons.Rounded.OutlinedFlag,
+                    label = "Report",
+                    tint = LiveCoral,
+                    contentDescription = "Report Reel",
+                    testTag = "reel_report_button_${reel.id}",
+                    onClick = onReportClick
                 )
             }
 
@@ -1208,28 +1258,29 @@ private fun ReelMediaPage(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val tier = reel.authorTierEnum()
-                        val overlayNameColor = when {
-                            tier.isStaff() -> usernameColor(tier)
-                            authorIsPro -> Color(0xFF5CB0FF)
-                            else -> Color.White
-                        }
-                        Text(
-                            text = reel.authorName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = overlayNameColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (tier.isStaff()) {
-                            StaffTierBadge(tier = tier)
-                        } else if (authorIsPro) {
-                            ProMemberBadge(tier = tier)
+                    CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val tier = reel.authorTierEnum()
+                            Text(
+                                text = reel.authorName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = usernameColor(
+                                    tier = tier,
+                                    isPro = authorIsPro,
+                                    userId = reel.authorId
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            StaffTierBadge(
+                                tier = tier,
+                                userId = reel.authorId,
+                                isProFallback = authorIsPro
+                            )
                         }
                     }
                     Row(

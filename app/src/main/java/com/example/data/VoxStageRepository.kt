@@ -2057,6 +2057,7 @@ class VoxStageRepository(
             val needsExistingProfileRead = perkEdits.unlimitedPassAction == AdminTimedPerkAction.GRANT ||
                 !perkEdits.grantPttThemeId.isNullOrBlank() ||
                 !perkEdits.grantPttChirpId.isNullOrBlank() ||
+                perkEdits.disabledFeatureOverrides.isNotEmpty() ||
                 (targetUserId != uid && (pointsBalance != null || safeBonusPttMin != null || safeBonusVoiceMin != null || proLifetime == true))
             val existingProfile = if (needsExistingProfileRead) {
                 runCatching {
@@ -2081,6 +2082,24 @@ class VoxStageRepository(
                 "suspensionReason" to safeReason,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            val validRestrictionKeys = RestrictableFeature.entries.map { it.key }.toSet()
+            val appliedRestrictionShortLabels = mutableListOf<String>()
+            if (perkEdits.disabledFeatureOverrides.isNotEmpty()) {
+                val mergedDisabled = existingProfile?.disabledFeatures
+                    .orEmpty()
+                    .filter { it in validRestrictionKeys }
+                    .toMutableSet()
+                perkEdits.disabledFeatureOverrides.forEach { (rawKey, isDisabled) ->
+                    val feature = RestrictableFeature.fromKey(rawKey) ?: return@forEach
+                    if (isDisabled) {
+                        mergedDisabled.add(feature.key)
+                        appliedRestrictionShortLabels.add(feature.shortLabel)
+                    } else {
+                        mergedDisabled.remove(feature.key)
+                    }
+                }
+                userUpdates["disabledFeatures"] = mergedDisabled.toList()
+            }
             val giftedItems = mutableListOf<String>()
             if (pointsBalance != null) {
                 val clampedPts = pointsBalance.coerceIn(0L, 1_000_000L)
@@ -2379,7 +2398,7 @@ class VoxStageRepository(
             }
             val auditCategory = when {
                 globallyBanned || suspendedUntilMillis > nowMsAudit -> StaffAuditCategory.BAN
-                disableMic || disableVideo || disableMessaging -> StaffAuditCategory.MUTE
+                disableMic || disableVideo || disableMessaging || appliedRestrictionShortLabels.isNotEmpty() -> StaffAuditCategory.MUTE
                 proLifetime != null || pointsBalance != null || perkEdits.hasAnyChange -> StaffAuditCategory.PERK_TIER
                 else -> StaffAuditCategory.OTHER
             }
@@ -2389,6 +2408,7 @@ class VoxStageRepository(
                 if (disableMic) add("Mic Off")
                 if (disableVideo) add("Video Off")
                 if (disableMessaging) add("DMs Off")
+                addAll(appliedRestrictionShortLabels)
                 if (membershipAuditLabel.isNotBlank()) {
                     add(membershipAuditLabel)
                 } else if (proLifetime == true) {
@@ -8557,6 +8577,74 @@ class VoxStageRepository(
                 "reporterId" to uid,
                 "reporterName" to safeReporterName,
                 "roomId" to post.id.take(260),
+                "roomTitle" to roomTitle,
+                "roomHostId" to uid,
+                "targetUserId" to targetUid.take(128),
+                "targetName" to safeTargetName,
+                "category" to category.name,
+                "details" to combinedDetails,
+                "status" to ReportStatus.OPEN.name,
+                "resolutionNote" to "",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            commitReportWithAutomatedStrikes(
+                reportRef = ref,
+                reportPayload = payload,
+                reporterId = uid,
+                reporterName = safeReporterName,
+                targetUserId = targetUid.take(128),
+                targetName = safeTargetName,
+                category = category.name,
+                details = combinedDetails
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reportReel(
+        reel: Reel,
+        reporterName: String,
+        category: ReportCategory,
+        extraDetails: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val ref = db.collection("safetyReports").document()
+        val path = ref.path
+        return try {
+            require(reel.id.isNotBlank()) { "Reel reference is missing." }
+            val targetUid = reel.authorId.trim()
+            val safeTargetName = reel.authorName.trim().ifBlank { "Member" }.take(40)
+            require(targetUid.isNotBlank()) { "Reel author is missing." }
+            val safeReporterName = reporterName.trim().ifBlank { "Member" }.take(40)
+            val excerpt = when {
+                reel.caption.isNotBlank() -> "\"${reel.caption.trim().take(140)}\""
+                reel.overlayText.isNotBlank() -> "\"${reel.overlayText.trim().take(140)}\""
+                reel.isPhotoReel() -> "[Picture Reel]"
+                else -> "[Video Reel (${reel.formattedDuration()})]"
+            }
+            val note = extraDetails.trim()
+            val combinedDetails = buildString {
+                append("Reported Reel (")
+                append(category.label)
+                append("): ")
+                append(excerpt)
+                if (note.isNotEmpty()) {
+                    append(" — ")
+                    append(note)
+                }
+            }.take(400)
+            val roomTitle = "Reel by $safeTargetName".take(60)
+            val payload = mapOf(
+                "reporterId" to uid,
+                "reporterName" to safeReporterName,
+                "roomId" to reel.id.take(260),
                 "roomTitle" to roomTitle,
                 "roomHostId" to uid,
                 "targetUserId" to targetUid.take(128),

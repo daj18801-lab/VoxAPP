@@ -30,15 +30,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CardMembership
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
@@ -93,6 +96,7 @@ import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ProfilePost
 import com.example.data.ReportCategory
+import com.example.data.UserSex
 import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UiState
@@ -505,7 +509,11 @@ fun UserProfileScreen(
                                                 color = usernameColor(tier, isPro = user.isProActive(), userId = user.userId),
                                                 modifier = Modifier.openReportUsernameBorder(user.userId)
                                             )
-                                            StaffTierBadge(tier = tier, userId = user.userId)
+                                            StaffTierBadge(
+                                                tier = tier,
+                                                userId = user.userId,
+                                                showMembershipBadge = false
+                                            )
                                             if (!tier.isStaff() && user.hasVipProfileBadge()) {
                                                 VipProfileBadge(tier = tier)
                                             } else if (!tier.isStaff() && user.isProActive()) {
@@ -572,6 +580,69 @@ fun UserProfileScreen(
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
+                                        }
+
+                                        val displayedAge = if (isDisguisedAdminForViewer) 0 else user.effectiveAge()
+                                        val displayedSex = if (isDisguisedAdminForViewer) UserSex.UNSPECIFIED else user.sexEnum()
+                                        if (displayedAge in 13..120 || displayedSex != UserSex.UNSPECIFIED) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.testTag("user_profile_demographics_row")
+                                            ) {
+                                                if (displayedAge in 13..120) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+                                                        modifier = Modifier.testTag("user_profile_age_badge")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Cake,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Age $displayedAge",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (displayedSex != UserSex.UNSPECIFIED) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
+                                                        modifier = Modifier.testTag("user_profile_gender_badge")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (displayedSex == UserSex.FEMALE) Icons.Rounded.Female else Icons.Rounded.Male,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.secondary,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                            Text(
+                                                                text = displayedSex.label,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.secondary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         // Dedicated Bio Section

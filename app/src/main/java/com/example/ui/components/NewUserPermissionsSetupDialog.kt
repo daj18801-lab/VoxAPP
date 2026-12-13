@@ -455,8 +455,8 @@ fun NewUserPermissionsSetupDialog(
                         },
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (allReady) SafetyEmerald else SnapBlue,
-                            contentColor = Color.White
+                            containerColor = if (allReady) SafetyEmerald else MaterialTheme.colorScheme.primary,
+                            contentColor = if (allReady) Color.White else MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()

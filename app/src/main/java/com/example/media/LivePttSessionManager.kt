@@ -92,9 +92,13 @@ object LivePttSessionManager {
     private var liveKitManager: LiveKitRoomManager? = null
     private var speakerCollectorJob: Job? = null
     private var connectedCollectorJob: Job? = null
+    private var reconnectingCollectorJob: Job? = null
+    private var pttReconnectTimeoutJob: Job? = null
     private var remoteParticipantCollectorJob: Job? = null
     private var soloDisconnectGraceJob: Job? = null
     private var transmitLimitJob: Job? = null
+
+    private const val PTT_RECONNECT_TIMEOUT_MS = 45_000L
 
     /** True once at least one other participant has been active in the current live PTT session. */
     @Volatile
@@ -145,9 +149,12 @@ object LivePttSessionManager {
         val manager: LiveKitRoomManager,
         @Volatile var isConnected: Boolean = false,
         @Volatile var isConnecting: Boolean = true,
+        @Volatile var isReconnecting: Boolean = false,
         @Volatile var remoteSpeakerName: String? = null,
         var speakerJob: Job? = null,
-        var connectedJob: Job? = null
+        var connectedJob: Job? = null,
+        var reconnectingJob: Job? = null,
+        var reconnectTimeoutJob: Job? = null
     )
 
     private val secondaryConnections = ConcurrentHashMap<String, SecondaryPttConnection>()
@@ -259,6 +266,9 @@ object LivePttSessionManager {
 
     private val _isConnecting = MutableStateFlow(false)
     val isConnecting: StateFlow<Boolean> = _isConnecting.asStateFlow()
+
+    private val _isReconnectingAudio = MutableStateFlow(false)
+    val isReconnectingAudio: StateFlow<Boolean> = _isReconnectingAudio.asStateFlow()
 
     private val _isTransmitting = MutableStateFlow(false)
     val isTransmitting: StateFlow<Boolean> = _isTransmitting.asStateFlow()
@@ -503,7 +513,11 @@ object LivePttSessionManager {
 
     fun isThreadActiveOrConnected(threadId: String): Boolean {
         if (threadId.isBlank()) return false
-        if (_activeThreadId.value == threadId && (_isConnected.value || _isConnecting.value)) return true
+        if (_activeThreadId.value == threadId &&
+            (_isConnected.value || _isConnecting.value || _isReconnectingAudio.value)
+        ) {
+            return true
+        }
         return secondaryConnections.containsKey(threadId)
     }
 
@@ -528,21 +542,23 @@ object LivePttSessionManager {
     private fun refreshActivePttSessionsState() {
         val list = mutableListOf<ActivePttSessionInfo>()
         val primaryTid = _activeThreadId.value
-        if (!primaryTid.isNullOrBlank() && (_isConnected.value || _isConnecting.value)) {
+        if (!primaryTid.isNullOrBlank() &&
+            (_isConnected.value || _isConnecting.value || _isReconnectingAudio.value)
+        ) {
             list += ActivePttSessionInfo(
                 threadId = primaryTid,
                 peerName = _activePeerName.value.ifBlank {
                     threadPeerNameById[primaryTid].orEmpty().ifBlank { "Private Chat" }
                 },
                 isConnected = _isConnected.value,
-                isConnecting = _isConnecting.value,
+                isConnecting = _isConnecting.value || _isReconnectingAudio.value,
                 isListenOnly = _isListenOnlyMode.value,
                 isPrimary = true,
                 remoteSpeakerName = _remoteSpeakingName.value
             )
         }
         secondaryConnections.values
-            .filter { it.threadId != primaryTid && (it.isConnected || it.isConnecting) }
+            .filter { it.threadId != primaryTid && (it.isConnected || it.isConnecting || it.isReconnecting) }
             .sortedBy { it.peerName.lowercase(Locale.US) }
             .forEach { sec ->
                 list += ActivePttSessionInfo(
@@ -1170,9 +1186,19 @@ object LivePttSessionManager {
         com.example.notifications.VoxStageNotificationState.isLockScreenOpen = open
         val changed = _isLockScreenOpen.value != open
         _isLockScreenOpen.value = open
-        if (!changed) return
+        // If LockScreenPttActivity closed and MainActivity is NOT in the foreground (e.g., user
+        // unlocked straight to their phone's main home screen or another app), MainActivity.onStop()
+        // previously skipped setting _isAppInBackground because _isLockScreenOpen was true.
+        // Immediately restore _isAppInBackground = true so the Live Transmitting banner appears.
+        val backgroundFlipped = !open &&
+            !com.example.notifications.VoxStageNotificationState.isMainActivityForeground &&
+            !_isAppInBackground.value
+        if (backgroundFlipped) {
+            _isAppInBackground.value = true
+        }
+        if (!changed && !backgroundFlipped) return
         val tid = _activeThreadId.value
-        val hasLive = _isConnected.value || _isConnecting.value
+        val hasLive = _isConnected.value || _isConnecting.value || _isReconnectingAudio.value
         if (open && _isTransmitting.value) {
             // Do not leave banner hold transmission stuck if lock screen takes focus
             setTransmitting(appContext, false, threadId = tid)
@@ -1188,6 +1214,17 @@ object LivePttSessionManager {
                 showFloatingOverlay = shouldShowFloatingOverlayFor(tid)
             )
         }
+    }
+
+    internal fun syncBackgroundStateIfUnlockedAndNotForeground(): Boolean {
+        if (!_isLockScreenOpen.value &&
+            !com.example.notifications.VoxStageNotificationState.isMainActivityForeground &&
+            !_isAppInBackground.value
+        ) {
+            _isAppInBackground.value = true
+            return true
+        }
+        return false
     }
 
     /** True = Active DM thread requires auto voice-to-text (someone enabled VTT or DND in the thread). */
@@ -2062,12 +2099,39 @@ object LivePttSessionManager {
             policy?.myListenOnlyOn == true
         if (!isActiveHere) return
         if (!soloAutoEndTriggeredThreadIds.add(threadId)) return
+        val peerLabel = threadPeerNameById[threadId]?.takeIf { it.isNotBlank() }
+            ?: _activePeerName.value.takeIf { it.isNotBlank() && _activeThreadId.value == threadId }
+            ?: "Your partner"
         hadOtherPttParticipantByThreadId.remove(threadId)
         if (_activeThreadId.value == threadId) {
             soloDisconnectGraceJob?.cancel()
             soloDisconnectGraceJob = null
         }
         Log.d(TAG, "Auto-ending solo PTT session for $threadId ($reason)")
+        when (reason) {
+            "livekit_peer_dropped_timeout" -> {
+                val msg = "Push-to-Talk ended — $peerLabel lost audio connection."
+                _limitReachedEvents.tryEmit(msg)
+                com.example.notifications.DirectMessageNotificationHelper.showPttSessionEndedNotification(
+                    context = context.applicationContext,
+                    threadId = threadId,
+                    title = "Push-to-Talk Ended",
+                    body = "$peerLabel lost audio connection for 45s — session ended."
+                )
+            }
+            "firestore_peer_disconnected", "firestore_peer_disconnected_secondary" -> {
+                val msg = "Push-to-Talk ended — $peerLabel disconnected."
+                _limitReachedEvents.tryEmit(msg)
+                if (_isAppInBackground.value) {
+                    com.example.notifications.DirectMessageNotificationHelper.showPttSessionEndedNotification(
+                        context = context.applicationContext,
+                        threadId = threadId,
+                        title = "Push-to-Talk Ended",
+                        body = "$peerLabel disconnected — Push-to-Talk session ended."
+                    )
+                }
+            }
+        }
         endPttSessionAndDisableInThread(
             context = context.applicationContext,
             threadId = threadId,
@@ -2368,8 +2432,52 @@ object LivePttSessionManager {
         }
     }
 
+    @Volatile
+    var isLockScreenRestrictedByAdmin: Boolean = false
+        private set
+
+    @Volatile
+    var lockScreenRestrictionNotice: String? = null
+        private set
+
+    @Volatile
+    var isViewingDmsRestrictedByAdmin: Boolean = false
+        private set
+
+    fun syncLockScreenRestrictionState(
+        context: Context,
+        restricted: Boolean,
+        notice: String? = null
+    ) {
+        val appContext = context.applicationContext
+        isLockScreenRestrictedByAdmin = restricted
+        lockScreenRestrictionNotice = notice
+        if (restricted) {
+            if (_isLockScreenPttEnabled.value || DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) {
+                setLockScreenPttEnabled(appContext, false)
+            }
+            LockScreenPttActivity.finishIfRunning()
+        }
+    }
+
+    fun syncViewingDmsRestrictionState(restricted: Boolean) {
+        isViewingDmsRestrictedByAdmin = restricted
+    }
+
     fun setLockScreenPttEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
+        if (enabled && isLockScreenRestrictedByAdmin) {
+            _isLockScreenPttEnabled.value = false
+            DirectMessageNotificationPrefs.setLockScreenPttEnabled(appContext, false)
+            val msg = lockScreenRestrictionNotice
+                ?: "Lockscreen PTT has been restricted by an administrator."
+            mainHandler.post {
+                runCatching {
+                    android.widget.Toast.makeText(appContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         _isLockScreenPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setLockScreenPttEnabled(appContext, enabled)
         if (!enabled) {
@@ -2437,6 +2545,7 @@ object LivePttSessionManager {
                 LockScreenPttActivity.dismissedUntilNextScreenOff = false
             }
             if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
+            if (isLockScreenRestrictedByAdmin) return
             if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
             if (action == Intent.ACTION_SCREEN_ON) {
                 if (LockScreenPttActivity.dismissedUntilNextScreenOff) return
@@ -2478,6 +2587,7 @@ object LivePttSessionManager {
     private fun ensureLockScreenStandbyIfEnabled(context: Context) {
         val appContext = context.applicationContext
         registerProcessLockScreenReceiver(appContext)
+        if (isLockScreenRestrictedByAdmin) return
         if (!DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)) return
         if (runCatching { Firebase.auth.currentUser }.getOrNull() == null) return
         if (_isAllPttPausedForVoiceCall.value) return
@@ -3796,7 +3906,8 @@ object LivePttSessionManager {
         notifyDmUsers: Boolean = true,
         senderDisplayNameOverride: String? = null,
         senderTierOverride: StaffTier? = null,
-        markAsUserEnded: Boolean = true
+        markAsUserEnded: Boolean = true,
+        isSignalDropTimeout: Boolean = false
     ) {
         val appContext = context.applicationContext
         val primaryTid = threadId?.takeIf { it.isNotBlank() }
@@ -4082,10 +4193,19 @@ object LivePttSessionManager {
                         "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
                         else -> realTier
                     }
-                    val noticeText = "📡 ${senderName.take(40)} disconnected from Push-to-Talk"
                     val nowMs = System.currentTimeMillis()
 
                     disabledTargets.forEach { target ->
+                        val activeParticipantsInSession = (target.pttEnabledUserIds + target.pttListenOnlyUserIds).distinct()
+                        val isTwoUserPttSession = !target.isGroup || activeParticipantsInSession.size <= 2
+                        val noticeText = when {
+                            isSignalDropTimeout && isTwoUserPttSession ->
+                                "📡 ${senderName.take(40)}'s audio dropped for 45s — Push-to-Talk session ended."
+                            isSignalDropTimeout ->
+                                "📡 ${senderName.take(40)}'s audio dropped for 45s and left Push-to-Talk."
+                            else ->
+                                "📡 ${senderName.take(40)} disconnected from Push-to-Talk"
+                        }
                         val effectiveGroupAdmin = target.groupAdminId.ifBlank {
                             target.userAId.ifBlank { target.participantIds.firstOrNull().orEmpty() }
                         }
@@ -5630,8 +5750,47 @@ object LivePttSessionManager {
         sec.connectedJob = scope.launch {
             sec.manager.isConnected.collect { connected ->
                 sec.isConnected = connected
-                if (connected) sec.isConnecting = false
+                if (connected) {
+                    sec.isConnecting = false
+                    sec.isReconnecting = false
+                    sec.reconnectTimeoutJob?.cancel()
+                    sec.reconnectTimeoutJob = null
+                }
                 refreshActivePttSessionsState()
+            }
+        }
+        sec.reconnectingJob?.cancel()
+        sec.reconnectingJob = scope.launch {
+            sec.manager.isReconnecting.collect { reconnecting ->
+                sec.isReconnecting = reconnecting
+                refreshActivePttSessionsState()
+                if (reconnecting) {
+                    if (sec.reconnectTimeoutJob?.isActive != true) {
+                        sec.reconnectTimeoutJob = scope.launch {
+                            delay(PTT_RECONNECT_TIMEOUT_MS)
+                            if (secondaryConnections[sec.threadId] === sec &&
+                                !sec.manager.isEffectivelyConnected() &&
+                                (sec.manager.isReconnecting.value || !sec.manager.isConnected.value)
+                            ) {
+                                Log.w(TAG, "Secondary PTT audio did not recover within 45s for ${sec.threadId} — ending session")
+                                _limitReachedEvents.tryEmit(
+                                    "Push-to-Talk with ${sec.peerName.ifBlank { "chat" }} ended — audio didn't reconnect within 45s."
+                                )
+                                endPttSessionAndDisableInThread(
+                                    context = appContext,
+                                    threadId = sec.threadId,
+                                    disconnectAllDmThreads = false,
+                                    notifyDmUsers = true,
+                                    markAsUserEnded = true,
+                                    isSignalDropTimeout = true
+                                )
+                            }
+                        }
+                    }
+                } else if (sec.manager.isConnected.value) {
+                    sec.reconnectTimeoutJob?.cancel()
+                    sec.reconnectTimeoutJob = null
+                }
             }
         }
     }
@@ -5735,6 +5894,11 @@ object LivePttSessionManager {
         speakerCollectorJob = null
         connectedCollectorJob?.cancel()
         connectedCollectorJob = null
+        reconnectingCollectorJob?.cancel()
+        reconnectingCollectorJob = null
+        pttReconnectTimeoutJob?.cancel()
+        pttReconnectTimeoutJob = null
+        _isReconnectingAudio.value = false
         remoteParticipantCollectorJob?.cancel()
         remoteParticipantCollectorJob = null
         soloDisconnectGraceJob?.cancel()
@@ -5814,10 +5978,71 @@ object LivePttSessionManager {
         connectedCollectorJob = scope.launch {
             manager.isConnected.collect { connected ->
                 _isConnected.value = connected
-                if (!connected) {
+                if (connected) {
+                    _isReconnectingAudio.value = false
+                    pttReconnectTimeoutJob?.cancel()
+                    pttReconnectTimeoutJob = null
+                } else {
                     _isTransmitting.value = false
                 }
                 refreshActivePttSessionsState()
+            }
+        }
+        reconnectingCollectorJob?.cancel()
+        pttReconnectTimeoutJob?.cancel()
+        pttReconnectTimeoutJob = null
+        _isReconnectingAudio.value = manager.isReconnecting.value && _activeThreadId.value == threadId
+        reconnectingCollectorJob = scope.launch {
+            manager.isReconnecting.collect { reconnecting ->
+                if (_activeThreadId.value != threadId) return@collect
+                _isReconnectingAudio.value = reconnecting
+                refreshActivePttSessionsState()
+                if (reconnecting) {
+                    if (_isTransmitting.value) {
+                        _isTransmitting.value = false
+                        _transmittingElapsedSec.value = 0
+                        onTransmittingStateChanged?.invoke(threadId, false)
+                    }
+                    if (pttReconnectTimeoutJob?.isActive != true) {
+                        pttReconnectTimeoutJob = scope.launch {
+                            delay(PTT_RECONNECT_TIMEOUT_MS)
+                            if (_activeThreadId.value == threadId &&
+                                liveKitManager === manager
+                            ) {
+                                if (manager.isEffectivelyConnected()) {
+                                    _isReconnectingAudio.value = false
+                                    refreshActivePttSessionsState()
+                                    return@launch
+                                }
+                                if (manager.isReconnecting.value || !manager.isConnected.value) {
+                                    Log.w(TAG, "PTT audio did not reconnect within 45s for $threadId — ending PTT session")
+                                    _limitReachedEvents.tryEmit(
+                                        "Push-to-Talk ended — audio didn't reconnect within 45s."
+                                    )
+                                    if (_isAppInBackground.value) {
+                                        com.example.notifications.DirectMessageNotificationHelper.showPttSessionEndedNotification(
+                                            context = appContext,
+                                            threadId = threadId,
+                                            title = "Push-to-Talk Ended",
+                                            body = "Audio didn't reconnect within 45 seconds — session ended."
+                                        )
+                                    }
+                                    endPttSessionAndDisableInThread(
+                                        context = appContext,
+                                        threadId = threadId,
+                                        disconnectAllDmThreads = false,
+                                        notifyDmUsers = true,
+                                        markAsUserEnded = true,
+                                        isSignalDropTimeout = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (manager.isConnected.value) {
+                    pttReconnectTimeoutJob?.cancel()
+                    pttReconnectTimeoutJob = null
+                }
             }
         }
         remoteParticipantCollectorJob?.cancel()
@@ -5833,15 +6058,21 @@ object LivePttSessionManager {
                     if (firestoreOthers <= 0) {
                         triggerSoloSessionAutoEnd(appContext, threadId, "livekit_last_peer_left")
                     } else {
+                        // Give the other user the full 45s signal-drop reconnect window before ending
+                        // this side's PTT session; if they don't return within 45s, end & notify peer.
                         soloDisconnectGraceJob?.cancel()
                         soloDisconnectGraceJob = scope.launch {
-                            delay(2_500L)
+                            delay(PTT_RECONNECT_TIMEOUT_MS)
                             if (_activeThreadId.value == threadId &&
+                                liveKitManager === manager &&
                                 _isConnected.value &&
                                 activeSessionHadOtherParticipant &&
-                                manager.remoteParticipantCount.value == 0
+                                manager.isEffectivelyConnected()
                             ) {
-                                triggerSoloSessionAutoEnd(appContext, threadId, "livekit_peer_dropped_timeout")
+                                val freshRemoteCount = manager.refreshRemoteParticipantCount()
+                                if (freshRemoteCount == 0) {
+                                    triggerSoloSessionAutoEnd(appContext, threadId, "livekit_peer_dropped_timeout")
+                                }
                             }
                         }
                     }
@@ -5861,6 +6092,10 @@ object LivePttSessionManager {
         sec.speakerJob = null
         sec.connectedJob?.cancel()
         sec.connectedJob = null
+        sec.reconnectingJob?.cancel()
+        sec.reconnectingJob = null
+        sec.reconnectTimeoutJob?.cancel()
+        sec.reconnectTimeoutJob = null
 
         val uid = cachedMyUserId.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
         val prevTid = _activeThreadId.value
@@ -5928,6 +6163,10 @@ object LivePttSessionManager {
         sec.speakerJob = null
         sec.connectedJob?.cancel()
         sec.connectedJob = null
+        sec.reconnectingJob?.cancel()
+        sec.reconnectingJob = null
+        sec.reconnectTimeoutJob?.cancel()
+        sec.reconnectTimeoutJob = null
         runCatching { sec.manager.disconnect() }
     }
 
@@ -6264,6 +6503,13 @@ object LivePttSessionManager {
                 val isGroupAdminForTarget = groupAdminThreadId == targetThreadId
                 val policy = threadPttPolicyById[targetThreadId]
 
+                if (_isReconnectingAudio.value ||
+                    (_activeThreadId.value == targetThreadId && liveKitManager?.isReconnecting?.value == true)
+                ) {
+                    // Calmly wait while "Reconnecting audio..." pill is visible instead of showing an error alert.
+                    return@launch
+                }
+
                 val ready = if (liveKitManager?.isConnected?.value == true && _activeThreadId.value == targetThreadId) {
                     true
                 } else if (uid.isNotBlank() && isUserOptedInPttForThread(targetThreadId)) {
@@ -6272,8 +6518,8 @@ object LivePttSessionManager {
                     false
                 }
                 if (!ready) {
-                    if (isUserOptedInPttForThread(targetThreadId)) {
-                        _limitReachedEvents.tryEmit("Live PTT could not connect — check your connection and try again.")
+                    if (isUserOptedInPttForThread(targetThreadId) && !_isReconnectingAudio.value) {
+                        _limitReachedEvents.tryEmit("Reconnecting audio… hold to talk once signal returns.")
                     }
                     return@launch
                 }
@@ -6282,9 +6528,11 @@ object LivePttSessionManager {
                 }
                 val micEnabled = liveKitManager?.setMicEnabled(true) == true
                 if (!micEnabled) {
-                    _limitReachedEvents.tryEmit("Live PTT microphone could not start — reconnecting, please hold to talk again.")
-                    if (uid.isNotBlank()) {
-                        connectInternal(appContext, targetThreadId, targetPeer, uid, name, listenOnly = false)
+                    if (!_isReconnectingAudio.value && liveKitManager?.isReconnecting?.value != true) {
+                        _limitReachedEvents.tryEmit("Reconnecting audio… please hold to talk again.")
+                        if (uid.isNotBlank()) {
+                            connectInternal(appContext, targetThreadId, targetPeer, uid, name, listenOnly = false)
+                        }
                     }
                     return@launch
                 }
@@ -7156,6 +7404,10 @@ object LivePttSessionManager {
         speakerCollectorJob = null
         connectedCollectorJob?.cancel()
         connectedCollectorJob = null
+        reconnectingCollectorJob?.cancel()
+        reconnectingCollectorJob = null
+        pttReconnectTimeoutJob?.cancel()
+        pttReconnectTimeoutJob = null
         remoteParticipantCollectorJob?.cancel()
         remoteParticipantCollectorJob = null
         soloDisconnectGraceJob?.cancel()
@@ -7187,6 +7439,7 @@ object LivePttSessionManager {
         UsageQuotaManager.flushNow()
         _isConnected.value = false
         _isConnecting.value = false
+        _isReconnectingAudio.value = false
         connectingThreadId = null
         _isListenOnlyMode.value = false
         _isVoiceToTextOnlyTransmitting.value = false

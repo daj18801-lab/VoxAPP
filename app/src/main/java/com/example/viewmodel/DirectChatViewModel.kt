@@ -1581,7 +1581,9 @@ class DirectChatViewModel(
             onSuccess = { true },
             onFailure = { err ->
                 Log.w(TAG, "Private call LiveKit connection failed", err)
-                _snackbarEvents.tryEmit(err.message ?: "Live connection failed")
+                if (!PrivateVoiceCallSessionManager.isReconnectingAudio.value) {
+                    _snackbarEvents.tryEmit("Unable to reach audio right now — check your signal and try again.")
+                }
                 false
             }
         )

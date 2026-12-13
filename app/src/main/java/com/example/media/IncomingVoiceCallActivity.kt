@@ -80,6 +80,7 @@ import com.example.data.DirectThread
 import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.FriendCustomizationPrefs
+import com.example.ui.theme.AppThemePreferences
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxStageTheme
@@ -153,8 +154,12 @@ class IncomingVoiceCallActivity : ComponentActivity() {
             return
         }
 
+        val activeTheme = AppThemePreferences.getLastResolvedTheme(this)
         setContent {
-            VoxStageTheme(darkTheme = true, forceDarkStatusBarBackground = true) {
+            VoxStageTheme(
+                themeOption = activeTheme,
+                forceDarkStatusBarBackground = activeTheme.isDark
+            ) {
                 val isMicActive by PrivateVoiceCallSessionManager.isMicActive.collectAsStateWithLifecycle()
                 val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
                 val activeCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()

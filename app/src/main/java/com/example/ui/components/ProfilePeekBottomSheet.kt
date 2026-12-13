@@ -37,12 +37,15 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -93,6 +96,7 @@ import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ProfilePost
 import com.example.data.StaffTier
+import com.example.data.UserSex
 import com.example.media.StoryViewTracker
 import com.example.notifications.UserFavoritesPrefs
 import com.example.ui.theme.LiveCoral
@@ -177,6 +181,8 @@ fun ProfilePeekBottomSheet(
     fallbackColorHex: String = "#0088FF",
     fallbackPhotoBase64: String = "",
     fallbackTier: StaffTier = StaffTier.USER,
+    fallbackAge: Int = 0,
+    fallbackSex: UserSex = UserSex.UNSPECIFIED,
     roleSubtitle: String = "",
     isRoomLeader: Boolean = false,
     currentUserId: String,
@@ -224,6 +230,19 @@ fun ProfilePeekBottomSheet(
         ""
     } else {
         directoryEntry?.effectiveBio()?.trim().orEmpty()
+    }
+    val resolvedAge = if (isDisguisedAdminForViewer) {
+        0
+    } else {
+        (directoryEntry?.effectiveAge() ?: 0).takeIf { it in 13..120 }
+            ?: fallbackAge.takeIf { it in 13..120 }
+            ?: 0
+    }
+    val resolvedSex = if (isDisguisedAdminForViewer) {
+        UserSex.UNSPECIFIED
+    } else {
+        directoryEntry?.sexEnum()?.takeIf { it != UserSex.UNSPECIFIED }
+            ?: fallbackSex
     }
     val resolvedColorHex = directoryEntry?.avatarColorHex?.ifBlank { null }
         ?: fallbackColorHex.ifBlank { "#0088FF" }
@@ -525,15 +544,32 @@ fun ProfilePeekBottomSheet(
                 }
             }
 
-            // Tier & Status Badges Row
+            // Tier, Demographics & Status Badges Row
             val hasTempVipBadge = !isDisguisedAdminForViewer && directoryEntry?.hasVipProfileBadge() == true
-            val showBadges = effectiveRoleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
+            val hasAgeOrGender = resolvedAge in 13..120 || resolvedSex != UserSex.UNSPECIFIED
+            val showBadges = hasAgeOrGender || effectiveRoleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
             if (showBadges) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (resolvedAge in 13..120) {
+                        ProfilePeekBadgePill(
+                            label = "Age $resolvedAge",
+                            tint = MaterialTheme.colorScheme.primary,
+                            leadingIcon = Icons.Rounded.Cake,
+                            modifier = Modifier.testTag("profile_peek_age_badge")
+                        )
+                    }
+                    if (resolvedSex != UserSex.UNSPECIFIED) {
+                        ProfilePeekBadgePill(
+                            label = resolvedSex.label,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            leadingIcon = if (resolvedSex == UserSex.FEMALE) Icons.Rounded.Female else Icons.Rounded.Male,
+                            modifier = Modifier.testTag("profile_peek_gender_badge")
+                        )
+                    }
                     if (effectiveRoleSubtitle.isNotBlank()) {
                         ProfilePeekBadgePill(
                             label = effectiveRoleSubtitle,
@@ -1084,8 +1120,8 @@ fun ProfilePeekBottomSheet(
                                 onMessageUser()
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SnapBlue,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -1319,12 +1355,14 @@ fun ProfilePeekBottomSheet(
 private fun ProfilePeekBadgePill(
     label: String,
     tint: Color,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f))
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f)),
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),

@@ -94,7 +94,7 @@ fun GiftedProPassStoreCard(
     val costPts = UserProfile.PRO_GIFT_POINTS
     val hasEnoughPoints = pointsBalance >= costPts
     val progress = (pointsBalance.toFloat() / costPts.toFloat()).coerceIn(0f, 1f)
-    val earnedTotal = (userProfile?.creatorEarnedPoints ?: 0L) + (userProfile?.referralEarnedPoints ?: 0L)
+    val earnedTotal = userProfile?.referralEarnedPoints ?: 0L
 
     var showGiftDialog by remember { mutableStateOf(false) }
     var preselectedEntry by remember { mutableStateOf<DirectoryEntry?>(null) }
@@ -165,7 +165,7 @@ fun GiftedProPassStoreCard(
             }
 
             Text(
-                text = "Stack up $costPts points from streaks, referrals, or creator earnings and gift a full 30-day VOX Pro pass (1-min PTT, 10-member Group DM, 50-user Public/Private Chat Rooms & Blue Pro badge) to any friend or live room host.",
+                text = "Stack up $costPts points from streaks, referrals, or your wallet and gift a full 30-day VOX Pro pass (1-min PTT, 10-member Group DM, 50-user Public/Private Chat Rooms & Blue Pro badge) to any friend or live room host.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

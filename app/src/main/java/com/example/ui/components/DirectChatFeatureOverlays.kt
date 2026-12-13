@@ -823,8 +823,6 @@ fun PriorityChirpPinnedInboxCard(
                             LocalEffectiveStaffTiersByUserId.current[senderUserId] ?: StaffTier.USER
                         else -> senderTier
                     }
-                    val senderHasVip = !senderUserId.isNullOrBlank() && senderUserId in LocalVipBadgeUserIds.current
-                    val senderHasPro = !senderUserId.isNullOrBlank() && senderUserId in LocalProUserIds.current
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -843,9 +841,6 @@ fun PriorityChirpPinnedInboxCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         StaffTierBadge(tier = resolvedSenderTier, userId = senderUserId)
-                        if (resolvedSenderTier == StaffTier.USER && !senderHasVip && senderHasPro) {
-                            ProMemberBadge(tier = resolvedSenderTier)
-                        }
                     }
                     if (!typingLabel.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))

@@ -67,6 +67,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
@@ -164,6 +165,7 @@ import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
+import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.LocalCustomNameColors
 import com.example.ui.components.LocalDisguisedAdminUserIds
 import com.example.ui.components.LocalEffectiveStaffTiersByUserId
@@ -233,6 +235,16 @@ class LockScreenPttActivity : ComponentActivity() {
     private var volumeDownDictationStoppedOnDown = false
 
     private var isPreviewLaunch by mutableStateOf(false)
+    private var isManualLaunchSession: Boolean = false
+    private var userPresentReceiverRegistered: Boolean = false
+    private val userPresentReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_USER_PRESENT) return
+            if (isPreviewLaunch || isManualLaunchSession) return
+            if (isDictating || typingReplyTargetDm != null || LivePttSessionManager.isTransmitting.value) return
+            runCatching { dismissLockScreenUntilNextScreenOff() }
+        }
+    }
     private var showRecentDm by mutableStateOf(true)
     private var isControlsLocked by mutableStateOf(false)
     private var recentDms by mutableStateOf<List<LockScreenRecentDm>>(emptyList())
@@ -1200,17 +1212,38 @@ class LockScreenPttActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (LivePttSessionManager.isLockScreenRestrictedByAdmin) {
+            val msg = LivePttSessionManager.lockScreenRestrictionNotice
+                ?: "Lockscreen PTT has been restricted by an administrator."
+            runCatching {
+                android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+            finish()
+            return
+        }
         runCatching {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         activeInstanceRef = java.lang.ref.WeakReference(this)
         isPreviewLaunch = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
         val isManualLaunch = intent?.getBooleanExtra(EXTRA_MANUAL_LAUNCH, false) == true
+        isManualLaunchSession = isManualLaunch
         if (isPreviewLaunch || isManualLaunch) {
             dismissedUntilNextScreenOff = false
         } else if (dismissedUntilNextScreenOff) {
             finish()
             return
+        }
+        if (!userPresentReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    userPresentReceiver,
+                    android.content.IntentFilter(Intent.ACTION_USER_PRESENT),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                userPresentReceiverRegistered = true
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             runCatching { setShowWhenLocked(true) }
@@ -1226,9 +1259,13 @@ class LockScreenPttActivity : ComponentActivity() {
         }
         runCatching { LivePttSessionManager.setLockScreenOpen(this, true) }
 
-        showRecentDm = runCatching {
-            DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
-        }.getOrDefault(true)
+        showRecentDm = if (LivePttSessionManager.isViewingDmsRestrictedByAdmin) {
+            false
+        } else {
+            runCatching {
+                DirectMessageNotificationPrefs.isLockScreenRecentDmEnabled(this)
+            }.getOrDefault(true)
+        }
         runCatching { refreshLockScreenBackgroundPrefs() }
         runCatching { DirectMessageNotificationHelper.ensureRecentDmLoaded(this) }
         DirectMessageNotificationHelper.recentDmForLockScreen.value?.let { cached ->
@@ -1721,6 +1758,7 @@ class LockScreenPttActivity : ComponentActivity() {
         setIntent(intent)
         isPreviewLaunch = intent.getBooleanExtra(EXTRA_PREVIEW_MODE, false) == true
         val isManualLaunch = intent.getBooleanExtra(EXTRA_MANUAL_LAUNCH, false) == true
+        isManualLaunchSession = isManualLaunch
         if (isPreviewLaunch || isManualLaunch) {
             dismissedUntilNextScreenOff = false
         } else if (dismissedUntilNextScreenOff) {
@@ -1776,14 +1814,19 @@ class LockScreenPttActivity : ComponentActivity() {
                 } else {
                     baseTopThreads
                 }
-                val peerIdsToLookup = topThreads
+                val activePttThreadId = LivePttSessionManager.activeThreadId.value
+                    ?: LivePttSessionManager.getSavedLastThreadId(appContext).takeIf { it.isNotBlank() }
+                val activePttThread = activePttThreadId?.let { id ->
+                    eligibleThreads.firstOrNull { it.id == id }
+                }
+                val peerIdsToLookup = ((topThreads + listOfNotNull(activePttThread))
                     .mapNotNull { thread ->
                         when {
                             thread.voxOfficial -> null
                             thread.isGroup -> thread.lastMessageSenderId.takeIf { it.isNotBlank() && it != uid }
                             else -> thread.otherUserId(uid).takeIf { it.isNotBlank() }
                         }
-                    }
+                    } + uid)
                     .distinct()
 
                 val directoryByUid: Map<String, DirectoryEntry> = coroutineScope {
@@ -2700,7 +2743,16 @@ class LockScreenPttActivity : ComponentActivity() {
         cancelDictation()
     }
 
+    override fun onStop() {
+        super.onStop()
+        LivePttSessionManager.setLockScreenOpen(this, false)
+    }
+
     override fun onDestroy() {
+        if (userPresentReceiverRegistered) {
+            userPresentReceiverRegistered = false
+            runCatching { unregisterReceiver(userPresentReceiver) }
+        }
         if (activeInstanceRef?.get() === this) {
             activeInstanceRef = null
         }
@@ -3338,14 +3390,23 @@ class LockScreenPttActivity : ComponentActivity() {
                 putExtra(EXTRA_MANUAL_LAUNCH, true)
             }
 
-        fun launchPreview(context: Context): Boolean =
-            runCatching {
+        fun launchPreview(context: Context): Boolean {
+            if (LivePttSessionManager.isLockScreenRestrictedByAdmin) {
+                val msg = LivePttSessionManager.lockScreenRestrictionNotice
+                    ?: "Lockscreen PTT has been restricted by an administrator."
+                runCatching {
+                    android.widget.Toast.makeText(context.applicationContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+                return true
+            }
+            return runCatching {
                 val targetContext = context.findActivityOrNull() ?: context.applicationContext
                 targetContext.startActivity(createPreviewIntent(targetContext))
                 true
             }.onFailure { err ->
                 Log.w(TAG, "Unable to launch LockScreenPttActivity preview", err)
             }.getOrDefault(false)
+        }
     }
 }
 
@@ -3509,8 +3570,11 @@ private fun LockScreenPttContent(
     val peerName by LivePttSessionManager.activePeerName.collectAsStateWithLifecycle()
     val isConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
     val isConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val isPttReconnectingAudio by LivePttSessionManager.isReconnectingAudio.collectAsStateWithLifecycle()
     val isVoiceCallActive by PrivateVoiceCallSessionManager.isVoiceCallActive.collectAsStateWithLifecycle()
     val isVoiceCallConnectingFlow by PrivateVoiceCallSessionManager.isConnecting.collectAsStateWithLifecycle()
+    val isVoiceCallReconnectingAudio by PrivateVoiceCallSessionManager.isReconnectingAudio.collectAsStateWithLifecycle()
+    val isAnyAudioReconnecting by LiveKitRoomManager.isAnyAudioReconnectingFlow.collectAsStateWithLifecycle()
     val activeVoiceCallThreadId by PrivateVoiceCallSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val activeVoiceCallPeerName by PrivateVoiceCallSessionManager.activePeerName.collectAsStateWithLifecycle()
     val isVoiceCallConnecting = isVoiceCallBusy || isVoiceCallConnectingFlow
@@ -3659,13 +3723,22 @@ private fun LockScreenPttContent(
         }
     }
 
+    LaunchedEffect(Unit) {
+        LivePttSessionManager.limitReachedEvents.collect { msg ->
+            if (msg.isNotBlank()) {
+                beepFeedbackIsError = false
+                beepFeedbackText = msg
+            }
+        }
+    }
+
     LaunchedEffect(isLockScreenPttEnabled, isPreviewLaunch) {
         if (!isLockScreenPttEnabled && !isPreviewLaunch) {
             onClose()
         }
     }
 
-    val hasLivePttConnection = (isConnected || isConnecting) && !activeThreadId.isNullOrBlank()
+    val hasLivePttConnection = (isConnected || isConnecting || isPttReconnectingAudio) && !activeThreadId.isNullOrBlank()
     val autoRecentDmVttMode = !isDndEffectivelyOn && !hasLivePttConnection && recentDm != null && recentDm?.voxOfficial != true
     val voiceReplyModeActive = !isDndEffectivelyOn && (
         (showRecentDm && isDmReplySelected && recentDm != null && recentDm?.voxOfficial != true) ||
@@ -3772,7 +3845,10 @@ private fun LockScreenPttContent(
     var overlayStageUiState: LockScreenStageUiState? = null
     var overlayStageActions: LockScreenStageActions? = null
 
-    CompositionLocalProvider(LocalLockScreenPalette provides lockPalette) {
+    CompositionLocalProvider(
+        LocalLockScreenPalette provides lockPalette,
+        LocalBadgeOnDarkSurface provides isDarkLockCanvas
+    ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-bleed lock screen background (custom VOX Pro photo or gradient theme)
         if (customBgBitmap != null) {
@@ -3806,6 +3882,15 @@ private fun LockScreenPttContent(
                     )
             )
         }
+
+        com.example.ui.components.ReconnectingAudioPill(
+            visible = isAnyAudioReconnecting || isPttReconnectingAudio || isVoiceCallReconnectingAudio,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 10.dp)
+                .zIndex(20f)
+        )
 
         Column(
             modifier = Modifier
@@ -4149,13 +4234,20 @@ private fun LockScreenPttContent(
         }
         } // end recentDmSection
 
-        val activeHeaderDm = if (voiceReplyModeActive) recentDm else effectiveDmList.firstOrNull { it.threadId == effectivePttThreadId }
+        val activeHeaderDm = if (voiceReplyModeActive) {
+            recentDm
+        } else {
+            effectiveDmList.firstOrNull { it.threadId == effectivePttThreadId }
+                ?: recentDm?.takeIf { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
+                ?: effectiveDmList.firstOrNull { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
+        }
         val activeAudioRouteLabel = when (audioOutputRoute) {
             AudioOutputRoute.SPEAKER -> "Loudspeaker"
             AudioOutputRoute.EARPIECE -> "Phone Speaker"
             AudioOutputRoute.BLUETOOTH -> "Bluetooth · BT Mic"
         }
         val statusText = when {
+            isPttReconnectingAudio || isVoiceCallReconnectingAudio -> "Reconnecting audio…"
             isVoiceCallActive -> "On Voice Call · ${activeVoiceCallPeerName.ifBlank { "Private Chat" }}"
             isOutgoingVoiceCallRinging -> "Calling ${outgoingVoiceCallPeerName.ifBlank { "Private Chat" }}…"
             isVoiceCallConnecting -> "Connecting voice call…"
@@ -4231,6 +4323,7 @@ private fun LockScreenPttContent(
             remoteSpeakingName = remoteSpeakingName,
             effectivePttThreadId = effectivePttThreadId,
             effectivePeerName = effectivePeerName,
+            currentUserId = currentUserId,
             recentDm = recentDm,
             activeHeaderDm = activeHeaderDm,
             connectPttCandidate = connectPttCandidate,
@@ -4661,11 +4754,6 @@ internal fun LockScreenUserBadges(
     val effectiveTier = resolveLockScreenEffectiveTier(tier, cleanUid)
     if (effectiveTier.isStaff() || cleanUid.isNotBlank()) {
         StaffTierBadge(tier = effectiveTier, userId = cleanUid.ifBlank { null })
-    }
-    val hasVipBadge = cleanUid.isNotBlank() && cleanUid in LocalVipBadgeUserIds.current
-    val hasProBadge = cleanUid.isNotBlank() && cleanUid in LocalProUserIds.current
-    if (effectiveTier == StaffTier.USER && !hasVipBadge && hasProBadge) {
-        ProMemberBadge(tier = effectiveTier)
     }
 }
 

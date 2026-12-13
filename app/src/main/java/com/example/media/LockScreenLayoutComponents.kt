@@ -116,6 +116,7 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxTheme
+import com.example.ui.theme.contrastingForeground
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -267,6 +268,7 @@ internal data class LockScreenStageUiState(
     val remoteSpeakingName: String?,
     val effectivePttThreadId: String?,
     val effectivePeerName: String,
+    val currentUserId: String = "",
     val recentDm: LockScreenRecentDm?,
     val activeHeaderDm: LockScreenRecentDm?,
     val connectPttCandidate: Pair<String, String>?,
@@ -679,7 +681,8 @@ private fun LockScreenAudioRouteSegment(
     } else {
         Modifier
     }
-    val fgColor = if (selected) Color.White else palette.primaryText.copy(alpha = contentAlpha)
+    val selectedFgColor = if (!palette.isDarkCanvas) vox.activePillContent else Color.White
+    val fgColor = if (selected) selectedFgColor else palette.primaryText.copy(alpha = contentAlpha)
 
     Box(
         modifier = modifier
@@ -708,7 +711,7 @@ private fun LockScreenAudioRouteSegment(
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Bluetooth microphone active",
-                        tint = if (selected) Color.White else palette.accent,
+                        tint = if (selected) selectedFgColor else palette.accent,
                         modifier = Modifier.size(11.dp)
                     )
                 }
@@ -1018,7 +1021,7 @@ internal fun LockScreenActionDock(
             // 3. Live PTT Connect / Disconnect / Switch
             val pttUseDarkPill = isConnectedToTarget || switchedTarget
             val pttTint = when {
-                pttUseDarkPill -> Color.White
+                pttUseDarkPill -> vox.activePillContent
                 else -> vox.signatureGradientStart
             }
             val pttLabel = when {
@@ -1075,7 +1078,7 @@ internal fun LockScreenActionDock(
                         text = pttLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (pttUseDarkPill) Color.White else palette.primaryText,
+                        color = if (pttUseDarkPill) vox.activePillContent else palette.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1223,6 +1226,11 @@ internal fun LockScreenHeroPttDial(
                         )
                     )
             )
+            val dialForeground = if (isActiveAction) {
+                state.liveColor.contrastingForeground()
+            } else {
+                vox.signatureGradientStart.contrastingForeground()
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -1231,7 +1239,7 @@ internal fun LockScreenHeroPttDial(
                 Icon(
                     imageVector = pttButtonIcon(state),
                     contentDescription = pttButtonContentDescription(state),
-                    tint = Color.White,
+                    tint = dialForeground,
                     modifier = Modifier.size(iconSize)
                 )
                 Spacer(Modifier.height(4.dp))
@@ -1242,7 +1250,7 @@ internal fun LockScreenHeroPttDial(
                         lineHeight = if (coreSize >= 112.dp) 15.sp else 13.sp
                     ),
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = dialForeground,
                     textAlign = TextAlign.Center,
                     maxLines = 2
                 )
@@ -1252,7 +1260,7 @@ internal fun LockScreenHeroPttDial(
                         text = subHint,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = dialForeground.copy(alpha = 0.86f),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1485,7 +1493,7 @@ internal fun CleanStudioGlassLockScreenStage(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
                             val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1707,7 +1715,7 @@ internal fun ExecutiveCompactLockScreenStage(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm)
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
                             val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

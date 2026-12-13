@@ -17,6 +17,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -106,6 +109,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -139,6 +143,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.contrastingForeground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,8 +152,20 @@ import kotlin.math.roundToInt
 
 enum class QuickCreateMode {
     POST,
-    STORY
+    STORY,
+    REEL
 }
+
+data class QuickCreateReelConfig(
+    val postedTodayCount: Int,
+    val dailyLimit: Int,
+    val tierLabel: String,
+    val isPreparingMedia: Boolean,
+    val onRecordReel: () -> Unit,
+    val onUploadVideoReel: () -> Unit,
+    val onCreatePhotoReel: () -> Unit,
+    val onOpenUpgrade: () -> Unit
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -176,25 +193,41 @@ fun QuickCreatePostSheet(
         preparedVideo: PreparedReelVideo?,
         onPosted: () -> Unit
     ) -> Unit = { _, _, _, _, _ -> },
-    onOpenNewReel: (() -> Unit)? = null
+    onOpenNewReel: (() -> Unit)? = null,
+    reelCreateConfig: QuickCreateReelConfig? = null
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
     val initialPostDraft = remember { DraftStoragePrefs.loadPostDraft(context) }
     val initialStoryDraft = remember { DraftStoragePrefs.loadStoryDraft(context) }
 
-    var createMode by remember(initialMode) { mutableStateOf(initialMode) }
+    val resolvedInitialMode = if (initialMode == QuickCreateMode.REEL && reelCreateConfig == null) {
+        QuickCreateMode.POST
+    } else {
+        initialMode
+    }
+
+    var createMode by remember(resolvedInitialMode) { mutableStateOf(resolvedInitialMode) }
     var postText by remember {
         mutableStateOf(
-            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.caption else initialPostDraft.text
+            when (resolvedInitialMode) {
+                QuickCreateMode.STORY -> initialStoryDraft.caption
+                QuickCreateMode.POST -> initialPostDraft.text
+                QuickCreateMode.REEL -> ""
+            }
         )
     }
     var selectedPostBgHex by remember { mutableStateOf(initialPostDraft.bgColorHex) }
     var selectedPostTextHex by remember { mutableStateOf(initialPostDraft.textColorHex) }
     var draftPhotoBase64 by remember {
         mutableStateOf(
-            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.photoBase64 else initialPostDraft.photoBase64
+            when (resolvedInitialMode) {
+                QuickCreateMode.STORY -> initialStoryDraft.photoBase64
+                QuickCreateMode.POST -> initialPostDraft.photoBase64
+                QuickCreateMode.REEL -> ""
+            }
         )
     }
     var draftPreparedVideo by remember { mutableStateOf<PreparedReelVideo?>(null) }
@@ -211,7 +244,11 @@ fun QuickCreatePostSheet(
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var wasDraftRestored by remember {
         mutableStateOf(
-            if (initialMode == QuickCreateMode.STORY) initialStoryDraft.hasContent() else initialPostDraft.hasContent()
+            when (resolvedInitialMode) {
+                QuickCreateMode.STORY -> initialStoryDraft.hasContent()
+                QuickCreateMode.POST -> initialPostDraft.hasContent()
+                QuickCreateMode.REEL -> false
+            }
         )
     }
     var justPublishedMode by remember { mutableStateOf<QuickCreateMode?>(null) }
@@ -240,7 +277,11 @@ fun QuickCreatePostSheet(
     val overlayTextColor = overlayColorPalette[overlayTextColorIndex.coerceIn(0, overlayColorPalette.lastIndex)]
     val density = LocalDensity.current
 
+    val isReelMode = createMode == QuickCreateMode.REEL && reelCreateConfig != null
+    val isReelPreparing = isReelMode && reelCreateConfig?.isPreparingMedia == true
+
     fun flushActiveDraftNow() {
+        if (createMode == QuickCreateMode.REEL) return
         if (justPublishedMode == createMode) return
         if (createMode == QuickCreateMode.STORY) {
             DraftStoragePrefs.saveStoryDraft(
@@ -271,38 +312,50 @@ fun QuickCreatePostSheet(
     }
 
     BackHandler {
-        flushActiveDraftNow()
-        onDismiss()
+        if (!isReelPreparing) {
+            flushActiveDraftNow()
+            onDismiss()
+        }
     }
 
     fun switchCreateMode(nextMode: QuickCreateMode) {
         if (nextMode == createMode) return
+        if (nextMode == QuickCreateMode.REEL && reelCreateConfig == null) return
+        if (nextMode == QuickCreateMode.REEL) {
+            focusManager.clearFocus(force = true)
+        }
         flushActiveDraftNow()
         justPublishedMode = null
         createMode = nextMode
         statusNotice = null
-        if (nextMode == QuickCreateMode.STORY) {
-            val saved = DraftStoragePrefs.loadStoryDraft(context)
-            postText = saved.caption
-            draftPhotoBase64 = saved.photoBase64
-            selectedStoryBg = StoryBackgroundStyle.entries.firstOrNull {
-                it.id.equals(saved.backgroundStyleId, ignoreCase = true)
-            } ?: StoryBackgroundStyle.SUNSET
-            overlayXFraction = saved.overlayXFraction
-            overlayYFraction = saved.overlayYFraction
-            overlayTextSizeSp = saved.overlayTextSizeSp
-            overlayTextColorIndex = saved.overlayTextColorIndex
-            overlayBackdropMode = saved.overlayBackdropMode
-            wasDraftRestored = saved.hasContent()
-        } else {
-            val saved = DraftStoragePrefs.loadPostDraft(context)
-            draftPreparedVideo = null
-            postText = saved.text
-            draftPhotoBase64 = saved.photoBase64
-            selectedPostBgHex = saved.bgColorHex
-            selectedPostTextHex = saved.textColorHex
-            boostToTop = saved.boostToTop
-            wasDraftRestored = saved.hasContent()
+        when (nextMode) {
+            QuickCreateMode.STORY -> {
+                val saved = DraftStoragePrefs.loadStoryDraft(context)
+                postText = saved.caption
+                draftPhotoBase64 = saved.photoBase64
+                selectedStoryBg = StoryBackgroundStyle.entries.firstOrNull {
+                    it.id.equals(saved.backgroundStyleId, ignoreCase = true)
+                } ?: StoryBackgroundStyle.SUNSET
+                overlayXFraction = saved.overlayXFraction
+                overlayYFraction = saved.overlayYFraction
+                overlayTextSizeSp = saved.overlayTextSizeSp
+                overlayTextColorIndex = saved.overlayTextColorIndex
+                overlayBackdropMode = saved.overlayBackdropMode
+                wasDraftRestored = saved.hasContent()
+            }
+            QuickCreateMode.POST -> {
+                val saved = DraftStoragePrefs.loadPostDraft(context)
+                draftPreparedVideo = null
+                postText = saved.text
+                draftPhotoBase64 = saved.photoBase64
+                selectedPostBgHex = saved.bgColorHex
+                selectedPostTextHex = saved.textColorHex
+                boostToTop = saved.boostToTop
+                wasDraftRestored = saved.hasContent()
+            }
+            QuickCreateMode.REEL -> {
+                wasDraftRestored = false
+            }
         }
     }
 
@@ -466,9 +519,12 @@ fun QuickCreatePostSheet(
         }
     }
 
+    val showReelTab = reelCreateConfig != null || onOpenNewReel != null
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
         Column(
@@ -477,7 +533,7 @@ fun QuickCreatePostSheet(
                 .weight(1f, fill = false)
                 .verticalScroll(scrollState)
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 10.dp),
+                .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
         Row(
@@ -487,24 +543,34 @@ fun QuickCreatePostSheet(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isStoryMode) "Add to Your Story" else "Quick Post to Profile",
+                    text = when {
+                        isReelMode -> "Create Reel"
+                        isStoryMode -> "Add to Your Story"
+                        else -> "Quick Post to Profile"
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (isStoryMode) {
-                        "Photo, text background, or 15s video clip · Auto-deletes in 24h"
-                    } else {
-                        "Customize colors, add a snap or photo, and share right from Chat"
+                    text = when {
+                        isReelMode -> "Max 30 seconds · Add text, pictures & filters"
+                        isStoryMode -> "Photo, text background, or 15s video clip · Auto-deletes in 24h"
+                        else -> "Customize colors, add a snap or photo, and share right from Chat"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(
-                onClick = onDismiss,
+                onClick = {
+                    if (!isReelPreparing) {
+                        flushActiveDraftNow()
+                        onDismiss()
+                    }
+                },
+                enabled = !isReelPreparing,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .testTag("quick_create_close_button")
             ) {
                 Icon(
@@ -514,12 +580,14 @@ fun QuickCreatePostSheet(
             }
         }
 
-        // Top Mode Switcher: Post | Story | (optional) Reel
+        // Top Mode Switcher: Post | Story | (optional) Reel — switches in-place in the same window
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("create_hub_top_switcher")
         ) {
             Row(
                 modifier = Modifier
@@ -529,9 +597,10 @@ fun QuickCreatePostSheet(
             ) {
                 ModeSegmentButton(
                     icon = Icons.Rounded.EditNote,
-                    label = if (onOpenNewReel != null) "Post" else "Add Post",
-                    selected = !isStoryMode,
+                    label = if (showReelTab) "Post" else "Add Post",
+                    selected = !isStoryMode && !isReelMode,
                     accentColor = MaterialTheme.colorScheme.primary,
+                    enabled = !isReelPreparing,
                     onClick = { switchCreateMode(QuickCreateMode.POST) },
                     modifier = Modifier
                         .weight(1f)
@@ -539,23 +608,29 @@ fun QuickCreatePostSheet(
                 )
                 ModeSegmentButton(
                     icon = Icons.Rounded.AutoAwesome,
-                    label = if (onOpenNewReel != null) "Story" else "Add Story (24h)",
+                    label = if (showReelTab) "Story" else "Add Story (24h)",
                     selected = isStoryMode,
-                    accentColor = LiveCoral,
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    enabled = !isReelPreparing,
                     onClick = { switchCreateMode(QuickCreateMode.STORY) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("quick_create_mode_story")
                 )
-                if (onOpenNewReel != null) {
+                if (showReelTab) {
                     ModeSegmentButton(
                         icon = Icons.Rounded.VideoLibrary,
                         label = "Reel",
-                        selected = false,
+                        selected = isReelMode,
                         accentColor = MaterialTheme.colorScheme.primary,
+                        enabled = !isReelPreparing,
                         onClick = {
-                            flushActiveDraftNow()
-                            onOpenNewReel()
+                            if (reelCreateConfig != null) {
+                                switchCreateMode(QuickCreateMode.REEL)
+                            } else {
+                                flushActiveDraftNow()
+                                onOpenNewReel?.invoke()
+                            }
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -565,6 +640,19 @@ fun QuickCreatePostSheet(
             }
         }
 
+        if (isReelMode && reelCreateConfig != null) {
+            CreateReelInlineBody(
+                postedTodayCount = reelCreateConfig.postedTodayCount,
+                dailyLimit = reelCreateConfig.dailyLimit,
+                tierLabel = reelCreateConfig.tierLabel,
+                isPreparingMedia = reelCreateConfig.isPreparingMedia,
+                onRecordReel = reelCreateConfig.onRecordReel,
+                onUploadVideoReel = reelCreateConfig.onUploadVideoReel,
+                onCreatePhotoReel = reelCreateConfig.onCreatePhotoReel,
+                onOpenUpgrade = reelCreateConfig.onOpenUpgrade,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+            )
+        } else {
         // Auto-saved Draft Status Pill with 1-tap Discard
         val hasCurrentDraftContent = postText.isNotBlank() || draftPhotoBase64.isNotBlank() || draftPreparedVideo != null
         if (hasCurrentDraftContent) {
@@ -1348,8 +1436,10 @@ fun QuickCreatePostSheet(
             }
         }
         }
+        }
 
-        // Pinned primary submit bar — always stays visible directly above the keyboard
+        // Pinned primary submit bar — always stays visible directly above the keyboard in Post & Story modes
+        if (!isReelMode) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         Box(
             modifier = Modifier
@@ -1458,8 +1548,8 @@ fun QuickCreatePostSheet(
                 (storyLimitReached || postText.isNotBlank() || draftPhotoBase64.isNotBlank() || draftPreparedVideo != null),
             shape = RoundedCornerShape(999.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isStoryMode) LiveCoral else MaterialTheme.colorScheme.primary,
-                contentColor = Color.White
+                containerColor = if (isStoryMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                contentColor = if (isStoryMode) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1468,7 +1558,7 @@ fun QuickCreatePostSheet(
         ) {
             if (isPublishingPost) {
                 CircularProgressIndicator(
-                    color = Color.White,
+                    color = if (isStoryMode) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1496,6 +1586,7 @@ fun QuickCreatePostSheet(
             )
         }
         }
+        }
     }
 }
 
@@ -1506,10 +1597,13 @@ private fun ModeSegmentButton(
     selected: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
+    val selectedContentColor = accentColor.contrastingForeground()
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) accentColor else Color.Transparent,
         modifier = modifier.heightIn(min = 48.dp)
@@ -1524,13 +1618,13 @@ private fun ModeSegmentButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

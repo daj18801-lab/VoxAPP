@@ -169,7 +169,8 @@ fun ReportContentDialog(
 ) {
     val defaultCategory = remember(contentTypeLabel) {
         if (contentTypeLabel.equals("Picture", ignoreCase = true) ||
-            contentTypeLabel.equals("Story", ignoreCase = true)
+            contentTypeLabel.equals("Story", ignoreCase = true) ||
+            contentTypeLabel.equals("Reel", ignoreCase = true)
         ) {
             ReportCategory.INAPPROPRIATE_MEDIA
         } else {

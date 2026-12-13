@@ -84,6 +84,7 @@ import com.example.ui.theme.SupportNameGreenLight
 import com.example.ui.theme.UserNameBlueDark
 import com.example.ui.theme.UserNameBlueLight
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxBadgeTokens
 import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.readableOnCurrentTheme
 import com.google.firebase.Timestamp
@@ -166,6 +167,13 @@ val LocalDisguisedAdminUserIds = compositionLocalOf<Set<String>> { emptySet() }
  */
 val LocalEffectiveStaffTiersByUserId = compositionLocalOf<Map<String, StaffTier>> { emptyMap() }
 
+/**
+ * Optional surface-brightness override for user badges and colored usernames when rendered
+ * over a dark canvas/scrim (e.g., Lockscreen dark presets, Story photo scrims, Reels, or
+ * vivid gradient PTT paddles) while the active app theme is Light, or vice versa.
+ */
+val LocalBadgeOnDarkSurface = compositionLocalOf<Boolean?> { null }
+
 @Composable
 fun resolveLiveDisplayName(userId: String?, fallback: String): String {
     if (userId.isNullOrBlank()) return fallback
@@ -235,7 +243,7 @@ fun usernameColor(
     } else {
         tier
     }
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = LocalBadgeOnDarkSurface.current ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
     val proIds = LocalProUserIds.current
     val resolvedPro = isPro || (userId != null && userId in proIds)
     val resolvedBusinessGold = isBusinessGoldForStaff(userId, isBusiness)
@@ -245,8 +253,86 @@ fun usernameColor(
         resolvedBusinessGold -> if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
         isRoomLeader -> if (isDark) RoomLeaderPurpleDark else RoomLeaderPurpleLight
         resolvedPro -> if (isDark) UserNameBlueDark else UserNameBlueLight
-        else -> MaterialTheme.colorScheme.onSurface
+        else -> if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface
     }
+}
+
+@Composable
+private fun resolveSurfaceBadgeTokens(
+    themeTokens: VoxBadgeTokens,
+    darkFallback: VoxBadgeTokens,
+    lightFallback: VoxBadgeTokens
+): VoxBadgeTokens {
+    val overrideDark = LocalBadgeOnDarkSurface.current ?: return themeTokens
+    val themeIsDark = VoxTheme.colors.isDark
+    return when {
+        overrideDark == themeIsDark -> themeTokens
+        overrideDark -> darkFallback
+        else -> lightFallback
+    }
+}
+
+@Composable
+private fun resolvedAdminBadgeTokens(): VoxBadgeTokens = resolveSurfaceBadgeTokens(
+    themeTokens = VoxTheme.colors.adminBadge,
+    darkFallback = VoxBadgeTokens(
+        container = Color(0xFF3A1021).copy(alpha = 0.86f),
+        border = AdminNameRedDark.copy(alpha = 0.80f),
+        content = Color(0xFFFF8AA2)
+    ),
+    lightFallback = VoxBadgeTokens(
+        container = Color(0xFFFCE3EB),
+        border = Color(0xFFE07094),
+        content = Color(0xFFB81D4F)
+    )
+)
+
+@Composable
+private fun resolvedSupportBadgeTokens(): VoxBadgeTokens = resolveSurfaceBadgeTokens(
+    themeTokens = VoxTheme.colors.supportBadge,
+    darkFallback = VoxBadgeTokens(
+        container = Color(0xFF0A3323).copy(alpha = 0.86f),
+        border = SupportNameGreenDark.copy(alpha = 0.78f),
+        content = Color(0xFF5CF2A8)
+    ),
+    lightFallback = VoxBadgeTokens(
+        container = Color(0xFFDEF7EB),
+        border = Color(0xFF56C293),
+        content = Color(0xFF0A7346)
+    )
+)
+
+@Composable
+private fun resolvedVipBadgeTokens(): VoxBadgeTokens = resolveSurfaceBadgeTokens(
+    themeTokens = VoxTheme.colors.streakBadge,
+    darkFallback = VoxBadgeTokens(
+        container = Color(0xFF3B2806).copy(alpha = 0.88f),
+        border = Color(0xFFFBBF24).copy(alpha = 0.82f),
+        content = Color(0xFFFDE68A)
+    ),
+    lightFallback = VoxBadgeTokens(
+        container = Color(0xFFFEF0CE),
+        border = Color(0xFFE3A72B),
+        content = Color(0xFF965500)
+    )
+)
+
+@Composable
+private fun resolvedProBadgeTokens(): VoxBadgeTokens {
+    val primary = MaterialTheme.colorScheme.primary
+    return resolveSurfaceBadgeTokens(
+        themeTokens = VoxTheme.colors.proBadge,
+        darkFallback = VoxBadgeTokens(
+            container = Color(0xFF142447).copy(alpha = 0.88f),
+            border = lerp(primary, Color(0xFF60A5FA), 0.45f).copy(alpha = 0.85f),
+            content = Color(0xFFDBEAFE)
+        ),
+        lightFallback = VoxBadgeTokens(
+            container = lerp(primary, Color.White, 0.84f),
+            border = primary.copy(alpha = 0.62f),
+            content = lerp(primary, Color(0xFF0B0D18), 0.30f)
+        )
+    )
 }
 
 @Composable
@@ -255,7 +341,7 @@ fun BusinessAccountBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val badge = VoxTheme.colors.streakBadge
+    val badge = resolvedVipBadgeTokens()
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
@@ -278,9 +364,9 @@ fun ProMemberBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val badge = VoxTheme.colors.proBadge
+    val badge = resolvedProBadgeTokens()
     Surface(
-        modifier = modifier,
+        modifier = modifier.testTag("pro_member_badge"),
         shape = RoundedCornerShape(999.dp),
         color = badge.container,
         border = BorderStroke(1.dp, badge.border)
@@ -288,7 +374,7 @@ fun ProMemberBadge(
         Text(
             text = "PRO",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
             color = badge.content,
             maxLines = 1,
             softWrap = false,
@@ -303,7 +389,7 @@ fun VipProfileBadge(
     modifier: Modifier = Modifier
 ) {
     if (tier.isStaff()) return
-    val badge = VoxTheme.colors.streakBadge
+    val badge = resolvedVipBadgeTokens()
     Surface(
         modifier = modifier.testTag("vip_profile_badge"),
         shape = RoundedCornerShape(999.dp),
@@ -335,7 +421,7 @@ fun VipProfileBadge(
 
 @Composable
 fun VipInlineBadge(modifier: Modifier = Modifier) {
-    val badge = VoxTheme.colors.streakBadge
+    val badge = resolvedVipBadgeTokens()
     Surface(
         modifier = modifier.testTag("vip_inline_badge"),
         shape = RoundedCornerShape(999.dp),
@@ -357,7 +443,10 @@ fun VipInlineBadge(modifier: Modifier = Modifier) {
 fun StaffTierBadge(
     tier: StaffTier,
     modifier: Modifier = Modifier,
-    userId: String? = null
+    userId: String? = null,
+    showMembershipBadge: Boolean = true,
+    isVipFallback: Boolean = false,
+    isProFallback: Boolean = false
 ) {
     val effectiveTier = when {
         !userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current ->
@@ -367,16 +456,20 @@ fun StaffTierBadge(
         else -> tier
     }
     if (effectiveTier == StaffTier.USER) {
-        if (!userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current) {
-            VipInlineBadge(modifier = modifier)
+        if (showMembershipBadge) {
+            val isVip = (!userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current) || isVipFallback
+            val isPro = (!userId.isNullOrBlank() && userId in LocalProUserIds.current) || isProFallback
+            when {
+                isVip -> VipInlineBadge(modifier = modifier)
+                isPro -> ProMemberBadge(tier = effectiveTier, modifier = modifier)
+            }
         }
         return
     }
-    val vox = VoxTheme.colors
     val badge = when (effectiveTier) {
-        StaffTier.ADMIN -> vox.adminBadge
-        StaffTier.SUPPORT -> vox.supportBadge
-        StaffTier.USER -> vox.neutralBadge
+        StaffTier.ADMIN -> resolvedAdminBadgeTokens()
+        StaffTier.SUPPORT -> resolvedSupportBadgeTokens()
+        StaffTier.USER -> VoxTheme.colors.neutralBadge
     }
     Surface(
         modifier = modifier,

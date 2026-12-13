@@ -195,12 +195,6 @@ fun OpenReportedUserRow(
                         else -> item.staffTier
                     }
                     StaffTierBadge(tier = resolvedReportTier, userId = item.targetUserId)
-                    if (resolvedReportTier == StaffTier.USER &&
-                        item.targetUserId !in LocalVipBadgeUserIds.current &&
-                        item.targetUserId in LocalProUserIds.current
-                    ) {
-                        ProMemberBadge(tier = resolvedReportTier)
-                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = LiveCoral
