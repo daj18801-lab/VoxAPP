@@ -3703,6 +3703,7 @@ class DirectMessageNotificationMonitor(
     private var lastForceRebindElapsedMs: Long = 0L
     private var lastLiveServerSnapshotElapsedMs: Long = 0L
     private var pendingErrorRebindRunnable: Runnable? = null
+    private var pendingSecondaryListenersRunnable: Runnable? = null
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -3746,6 +3747,8 @@ class DirectMessageNotificationMonitor(
     private fun rebindForUser(uid: String?) {
         pendingErrorRebindRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingErrorRebindRunnable = null
+        pendingSecondaryListenersRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSecondaryListenersRunnable = null
         runCatching { threadsRegistration?.remove() }
         threadsRegistration = null
         runCatching { friendshipsRegistration?.remove() }
@@ -4519,6 +4522,20 @@ class DirectMessageNotificationMonitor(
                     }
                 }
 
+            val deferredSecondary = Runnable {
+                pendingSecondaryListenersRunnable = null
+                if (activeUserId != uid) return@Runnable
+                attachDeferredSecondaryListeners(db, uid)
+            }
+            pendingSecondaryListenersRunnable = deferredSecondary
+            mainHandler.postDelayed(deferredSecondary, 1_800L)
+        } catch (err: Exception) {
+            Log.w(TAG, "Unable to attach DM notification listener", err)
+        }
+    }
+
+    private fun attachDeferredSecondaryListeners(db: FirebaseFirestore, uid: String) {
+        try {
             directoryRegistration = db.collection("userDirectory")
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
@@ -4865,7 +4882,7 @@ class DirectMessageNotificationMonitor(
                     }
                 }
         } catch (err: Exception) {
-            Log.w(TAG, "Unable to attach DM notification listener", err)
+            Log.w(TAG, "Unable to attach deferred notification listeners", err)
         }
     }
 

@@ -87,6 +87,7 @@ import com.example.media.LivePttSessionManager
 import com.example.media.PreparedReelVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +100,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -481,25 +483,35 @@ class MainViewModel(
                 initialValue = null
             )
 
+    private val deferredStartupReady: Flow<Boolean> = flow {
+        emit(false)
+        delay(1_500L)
+        emit(true)
+    }
+
     val allModerationFilesState: StateFlow<List<UserModerationFile>> =
-        isStaffFlow.flatMapLatest { staff ->
-            if (!staff) flowOf(emptyList())
-            else repository.observeAllModerationFiles().catch { emit(emptyList()) }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        combine(isStaffFlow, deferredStartupReady) { staff, ready -> staff && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (!active) flowOf(emptyList())
+                else repository.observeAllModerationFiles().catch { emit(emptyList()) }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val suspensionRequestsState: StateFlow<List<SuspensionRequest>> =
-        isStaffFlow.flatMapLatest { staff ->
-            if (!staff) flowOf(emptyList())
-            else repository.observeSuspensionRequests().catch { emit(emptyList()) }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        combine(isStaffFlow, deferredStartupReady) { staff, ready -> staff && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (!active) flowOf(emptyList())
+                else repository.observeSuspensionRequests().catch { emit(emptyList()) }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     private val verifiedPinsByRoomId = mutableMapOf<String, String>()
 
@@ -612,14 +624,16 @@ class MainViewModel(
         )
 
     val businessHelpThreadsState: StateFlow<List<DirectThread>> =
-        isStaffFlow.flatMapLatest { isStaffNow ->
-            if (!isStaffNow) flowOf(emptyList())
-            else repository.observeBusinessHelpThreads().catch { emit(emptyList()) }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        combine(isStaffFlow, deferredStartupReady) { isStaffNow, ready -> isStaffNow && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (!active) flowOf(emptyList())
+                else repository.observeBusinessHelpThreads().catch { emit(emptyList()) }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val supportTicketsState: StateFlow<List<SupportTicket>> =
         isStaffFlow.flatMapLatest { isStaffNow ->
@@ -672,20 +686,22 @@ class MainViewModel(
 
     // Dynamic Admin-only collections (activates automatically for both Owner Admin and promoted App Admins)
     val staffRolesState: StateFlow<List<StaffRole>> =
-        isAdminFlow.flatMapLatest { isAdminNow ->
-            if (isAdminNow) {
-                repository.observeAllStaffRoles().catch { error ->
-                    Log.w(TAG, "Error observing staff roles", unwrapFirestoreError(error))
-                    emit(emptyList())
+        combine(isAdminFlow, deferredStartupReady) { isAdminNow, ready -> isAdminNow && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (active) {
+                    repository.observeAllStaffRoles().catch { error ->
+                        Log.w(TAG, "Error observing staff roles", unwrapFirestoreError(error))
+                        emit(emptyList())
+                    }
+                } else {
+                    flowOf(emptyList())
                 }
-            } else {
-                flowOf(emptyList())
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val staffInvitesState: StateFlow<List<StaffInvite>> =
         isAdminFlow.flatMapLatest { isAdminNow ->
@@ -704,20 +720,22 @@ class MainViewModel(
         )
 
     val allUsersState: StateFlow<List<UserProfile>> =
-        isAdminFlow.flatMapLatest { isAdminNow ->
-            if (isAdminNow) {
-                repository.observeAllUsersForAdmin().catch { error ->
-                    Log.w(TAG, "Error observing user directory", unwrapFirestoreError(error))
-                    emit(emptyList())
+        combine(isAdminFlow, deferredStartupReady) { isAdminNow, ready -> isAdminNow && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (active) {
+                    repository.observeAllUsersForAdmin().catch { error ->
+                        Log.w(TAG, "Error observing user directory", unwrapFirestoreError(error))
+                        emit(emptyList())
+                    }
+                } else {
+                    flowOf(emptyList())
                 }
-            } else {
-                flowOf(emptyList())
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val allAlertsState: StateFlow<List<UserAlert>> =
         isAdminFlow.flatMapLatest { isAdminNow ->
@@ -830,30 +848,34 @@ class MainViewModel(
         )
 
     val adminNotificationsState: StateFlow<List<AdminNotification>> =
-        isStaffFlow.flatMapLatest { isStaffNow ->
-            if (isStaffNow) {
-                repository.observeAdminNotifications().catch { emit(emptyList()) }
-            } else {
-                flowOf(emptyList())
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        combine(isStaffFlow, deferredStartupReady) { isStaffNow, ready -> isStaffNow && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (active) {
+                    repository.observeAdminNotifications().catch { emit(emptyList()) }
+                } else {
+                    flowOf(emptyList())
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val allDeviceRecordsState: StateFlow<List<BannedDevice>> =
-        isStaffFlow.flatMapLatest { isStaffNow ->
-            if (isStaffNow) {
-                repository.observeAllDeviceRecords().catch { emit(emptyList()) }
-            } else {
-                flowOf(emptyList())
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = emptyList()
-        )
+        combine(isStaffFlow, deferredStartupReady) { isStaffNow, ready -> isStaffNow && ready }
+            .distinctUntilChanged()
+            .flatMapLatest { active ->
+                if (active) {
+                    repository.observeAllDeviceRecords().catch { emit(emptyList()) }
+                } else {
+                    flowOf(emptyList())
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyList()
+            )
 
     val usageLimitHitsState: StateFlow<List<UsageLimitHit>> =
         isAdminFlow.flatMapLatest { isAdminNow ->

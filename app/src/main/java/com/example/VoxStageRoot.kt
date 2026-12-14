@@ -204,7 +204,7 @@ fun VoxStageRoot(
                             activeTesterSession = activeTesterSession?.copy(tier = newTier)
                         },
                         onLogOffAndWipe = { reason ->
-                            TesterSessionManager.logOffAndDeleteAll(context)
+                            runCatching { TesterSessionManager.logOffAndDeleteAll(context) }
                             activeTesterSession = null
                             testerNoticeMessage = reason
                         }
@@ -212,7 +212,7 @@ fun VoxStageRoot(
                 }
             } else {
                 if (currentTester != null) {
-                    TesterSessionManager.logOffAndDeleteAll(context)
+                    runCatching { TesterSessionManager.logOffAndDeleteAll(context) }
                     activeTesterSession = null
                     testerNoticeMessage = "Tester account was turned off by the Administrator — all tester activity has been deleted."
                 }
@@ -224,7 +224,7 @@ fun VoxStageRoot(
                     onAuthSuccess = {
                         com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
                         runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(context, clearInitializedUid = true) }
-                        TesterSessionManager.logOffAndDeleteAll(context)
+                        runCatching { TesterSessionManager.logOffAndDeleteAll(context) }
                         testerNoticeMessage = null
                         activeTesterSession = null
                         pendingAdminRelogin = false

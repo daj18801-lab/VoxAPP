@@ -639,8 +639,9 @@ class LockScreenPttActivity : ComponentActivity() {
         voiceCallSignalListener?.remove()
         voiceCallSignalListener = db.collection("directThreads").document(thread.id)
             .addSnapshotListener { snapshot, _ ->
-                val updated = snapshot?.toObject(DirectThread::class.java)?.copy(id = snapshot.id)
-                    ?: return@addSnapshotListener
+                val updated = runCatching {
+                    snapshot?.toObject(DirectThread::class.java)?.copy(id = snapshot.id)
+                }.getOrNull() ?: return@addSnapshotListener
                 if (expectedCallId.isNotBlank() && updated.voiceCallId != expectedCallId) return@addSnapshotListener
 
                 when (updated.voiceCallState) {

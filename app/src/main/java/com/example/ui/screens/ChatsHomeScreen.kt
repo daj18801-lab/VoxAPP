@@ -479,36 +479,22 @@ fun ChatsHomeScreen(
             selectedFilter = nextFilter
         }
     }
-    var showNewChatSheet by remember { mutableStateOf(false) }
-    var showAddFriendsDialog by remember { mutableStateOf(false) }
-    var showQuickCreateSheet by remember { mutableStateOf(false) }
-    var quickCreateInitialMode by remember { mutableStateOf(QuickCreateMode.POST) }
-    var viewingStoryGroupIndex by remember { mutableStateOf<Int?>(null) }
-    var viewingStoryInitialSlideIndex by remember { mutableIntStateOf(0) }
-    var viewingFriendsOnlyStories by remember { mutableStateOf(false) }
-    var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
-    var profilePeekUserId by remember { mutableStateOf<String?>(null) }
+    val modalState = remember(currentUserId) { ChatsHomeModalState() }
 
-    BackHandler(enabled = profilePeekUserId != null) {
-        profilePeekUserId = null
+    BackHandler(enabled = modalState.profilePeekUserId != null) {
+        modalState.profilePeekUserId = null
     }
 
     val pendingStoryResume by NavigationBreadcrumbManager.pendingStoryResume.collectAsStateWithLifecycle()
     LaunchedEffect(pendingStoryResume) {
         val resume = NavigationBreadcrumbManager.consumeStoryResumeIfMatches("chats")
         if (resume != null) {
-            viewingFriendsOnlyStories = resume.friendsOnly
-            viewingStoryInitialSlideIndex = resume.storyIndex
-            viewingStoryGroupIndex = resume.groupIndex
+            modalState.viewingFriendsOnlyStories = resume.friendsOnly
+            modalState.viewingStoryInitialSlideIndex = resume.storyIndex
+            modalState.viewingStoryGroupIndex = resume.groupIndex
         }
     }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
-    var showPostActivityNotifSheet by remember { mutableStateOf(false) }
-    var bellSheetNewlyOpenedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    // Diagnostic: keep welcome tour closed on initial frame so we see if auto-showing VoxWelcomeGuideDialog triggers the crash
-    var showWelcomeGuide by remember(currentUserId) {
-        mutableStateOf(false)
-    }
     var quickStartDismissed by remember(currentUserId) {
         mutableStateOf(com.example.ui.components.VoxQuickStartPrefs.isQuickStartCardDismissed(context, currentUserId))
     }
@@ -537,14 +523,14 @@ fun ChatsHomeScreen(
             LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
         }
     }
-    LaunchedEffect(showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
-        if (showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
+    LaunchedEffect(modalState.showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
+        if (modalState.showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
             val liveUnseenIds = recentPostActivities
                 .map { it.id }
                 .filter { it.isNotBlank() && it !in seenBellNotificationIds }
                 .toSet()
             if (liveUnseenIds.isNotEmpty()) {
-                bellSheetNewlyOpenedIds = bellSheetNewlyOpenedIds + liveUnseenIds
+                modalState.bellSheetNewlyOpenedIds = modalState.bellSheetNewlyOpenedIds + liveUnseenIds
                 com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
                     context = context,
                     userId = currentUserId,
@@ -553,115 +539,18 @@ fun ChatsHomeScreen(
             }
         }
     }
-    fun closeBellSheet() {
-        bellSheetNewlyOpenedIds = emptySet()
-        showPostActivityNotifSheet = false
-    }
-    var longPressedThread by remember { mutableStateOf<DirectThread?>(null) }
-    var addUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
-    var removeUserTargetThread by remember { mutableStateOf<DirectThread?>(null) }
-    var confirmRemoveDmThread by remember { mutableStateOf<DirectThread?>(null) }
     var swipedOpenThreadId by remember { mutableStateOf<String?>(null) }
     var pendingPttMicThread by remember { mutableStateOf<DirectThread?>(null) }
     var pendingVoiceCallMicThread by remember { mutableStateOf<DirectThread?>(null) }
-    // Support Desk state & dialogs (moved from Discovery into main Chat tab)
-    var supportSubFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Open, 2=Resolved, 3=Staff
-    var showCreateTicketDialog by remember { mutableStateOf(false) }
-    var ticketTargetStaff by remember { mutableStateOf<DirectoryEntry?>(null) }
-    var ticketBeingReplied by remember { mutableStateOf<SupportTicket?>(null) }
-    var longPressedTicket by remember { mutableStateOf<SupportTicket?>(null) }
-    var viewingTicket by remember { mutableStateOf<SupportTicket?>(null) }
-    var editingTicket by remember { mutableStateOf<SupportTicket?>(null) }
-    var deletingTicket by remember { mutableStateOf<SupportTicket?>(null) }
-    // Open Reports tab moderation dialogs (Staff & Admin only)
-    var longPressedReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var viewingReportsTarget by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var resolvingReportTarget by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var sendingAlertToReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var askingAdminForReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var addingNoteToReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var mutingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var banningReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var suspendingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var restrictingReportUser by remember { mutableStateOf<OpenReportedUserItem?>(null) }
-    var loadedRestrictProfile by remember { mutableStateOf<UserProfile?>(null) }
-    var loadingRestrictProfile by remember { mutableStateOf(false) }
-    LaunchedEffect(restrictingReportUser?.targetUserId) {
-        val target = restrictingReportUser
-        if (target == null) {
-            loadedRestrictProfile = null
-            loadingRestrictProfile = false
-        } else {
-            loadingRestrictProfile = true
-            loadedRestrictProfile = onLoadUserProfileForRestrictions(target.targetUserId)
-            loadingRestrictProfile = false
-        }
-    }
+    // Support Desk sub-filter (0=All, 1=Open, 2=Resolved, 3=Staff)
+    var supportSubFilter by remember { mutableIntStateOf(0) }
 
-    val hasAnyOpenOverlay = reportTarget != null ||
-        viewingStoryGroupIndex != null ||
-        showQuickCreateSheet ||
-        showNewChatSheet ||
-        showPostActivityNotifSheet ||
-        longPressedThread != null ||
-        addUserTargetThread != null ||
-        removeUserTargetThread != null ||
-        confirmRemoveDmThread != null ||
-        swipedOpenThreadId != null ||
-        deletingTicket != null ||
-        editingTicket != null ||
-        viewingTicket != null ||
-        longPressedTicket != null ||
-        ticketBeingReplied != null ||
-        showCreateTicketDialog ||
-        longPressedReportUser != null ||
-        viewingReportsTarget != null ||
-        resolvingReportTarget != null ||
-        sendingAlertToReportUser != null ||
-        askingAdminForReportUser != null ||
-        addingNoteToReportUser != null ||
-        mutingReportUser != null ||
-        banningReportUser != null ||
-        suspendingReportUser != null ||
-        restrictingReportUser != null ||
-        showWelcomeGuide
+    val hasAnyOpenOverlay = modalState.hasAnyBackOverlay(swipedOpenThreadId)
 
     BackHandler(enabled = hasAnyOpenOverlay || filterHistory.isNotEmpty() || canNavigateBackTab) {
         when {
-            reportTarget != null -> reportTarget = null
-            viewingStoryGroupIndex != null -> {
-                viewingStoryGroupIndex = null
-                viewingStoryInitialSlideIndex = 0
-                viewingFriendsOnlyStories = false
-            }
-            showQuickCreateSheet -> showQuickCreateSheet = false
-            showNewChatSheet -> showNewChatSheet = false
-            showPostActivityNotifSheet -> closeBellSheet()
-            longPressedThread != null -> longPressedThread = null
-            addUserTargetThread != null -> addUserTargetThread = null
-            removeUserTargetThread != null -> removeUserTargetThread = null
-            confirmRemoveDmThread != null -> confirmRemoveDmThread = null
+            modalState.dismissTopBackOverlay() -> Unit
             swipedOpenThreadId != null -> swipedOpenThreadId = null
-            deletingTicket != null -> deletingTicket = null
-            editingTicket != null -> editingTicket = null
-            viewingTicket != null -> viewingTicket = null
-            longPressedTicket != null -> longPressedTicket = null
-            ticketBeingReplied != null -> ticketBeingReplied = null
-            showCreateTicketDialog -> {
-                showCreateTicketDialog = false
-                ticketTargetStaff = null
-            }
-            longPressedReportUser != null -> longPressedReportUser = null
-            viewingReportsTarget != null -> viewingReportsTarget = null
-            resolvingReportTarget != null -> resolvingReportTarget = null
-            sendingAlertToReportUser != null -> sendingAlertToReportUser = null
-            askingAdminForReportUser != null -> askingAdminForReportUser = null
-            addingNoteToReportUser != null -> addingNoteToReportUser = null
-            mutingReportUser != null -> mutingReportUser = null
-            banningReportUser != null -> banningReportUser = null
-            suspendingReportUser != null -> suspendingReportUser = null
-            restrictingReportUser != null -> restrictingReportUser = null
-            showWelcomeGuide -> showWelcomeGuide = false
             filterHistory.isNotEmpty() -> {
                 selectedFilter = filterHistory.removeAt(filterHistory.lastIndex)
             }
@@ -920,7 +809,7 @@ fun ChatsHomeScreen(
                                         onClickLabel = "Open my mini profile",
                                         onClick = {
                                             if (currentUserId.isNotBlank()) {
-                                                profilePeekUserId = currentUserId
+                                                modalState.profilePeekUserId = currentUserId
                                             } else {
                                                 onOpenProfileTab()
                                             }
@@ -1196,7 +1085,7 @@ fun ChatsHomeScreen(
                                     iconTint = vox.iconCircleContent,
                                     tag = "chats_open_guide_button",
                                     compact = isNarrowPane,
-                                    onClick = { showWelcomeGuide = true }
+                                    onClick = { modalState.showWelcomeGuide = true }
                                 )
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.Notifications,
@@ -1217,7 +1106,7 @@ fun ChatsHomeScreen(
                                             .map { it.id }
                                             .filter { it.isNotBlank() && it !in seenSet }
                                             .toSet()
-                                        bellSheetNewlyOpenedIds = unseenIds
+                                        modalState.bellSheetNewlyOpenedIds = unseenIds
                                         if (unseenIds.isNotEmpty()) {
                                             com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
                                                 context = context,
@@ -1225,7 +1114,7 @@ fun ChatsHomeScreen(
                                                 ids = unseenIds
                                             )
                                         }
-                                        showPostActivityNotifSheet = true
+                                        modalState.showPostActivityNotifSheet = true
                                     }
                                 )
                                 TopBarSafetyShieldButton(
@@ -1324,7 +1213,7 @@ fun ChatsHomeScreen(
                                     .heightIn(min = 44.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(vox.primaryButtonBrush, RoundedCornerShape(999.dp))
-                                    .clickable { showNewChatSheet = true }
+                                    .clickable { modalState.showNewChatSheet = true }
                                     .padding(horizontal = if (isNarrowPane) 12.dp else 16.dp, vertical = 10.dp)
                                     .testTag("fab_new_private_chat"),
                                 contentAlignment = Alignment.Center
@@ -1706,14 +1595,14 @@ fun ChatsHomeScreen(
                                                     hasUnviewedStory = hasUnviewedStory,
                                                     onAvatarClick = {
                                                         if (hasStory) {
-                                                            viewingFriendsOnlyStories = false
-                                                            viewingStoryGroupIndex = friendStoryIndex
+                                                            modalState.viewingFriendsOnlyStories = false
+                                                            modalState.viewingStoryGroupIndex = friendStoryIndex
                                                         } else {
-                                                            profilePeekUserId = otherId
+                                                            modalState.profilePeekUserId = otherId
                                                         }
                                                     },
                                                     onClick = {
-                                                        profilePeekUserId = otherId
+                                                        modalState.profilePeekUserId = otherId
                                                     }
                                                 )
                                             }
@@ -1809,9 +1698,9 @@ fun ChatsHomeScreen(
                         item(key = "new_user_quick_start") {
                             com.example.ui.components.NewUserQuickStartBanner(
                                 displayName = userProfile?.effectiveDisplayName().orEmpty(),
-                                onStartChat = { showNewChatSheet = true },
+                                onStartChat = { modalState.showNewChatSheet = true },
                                 onOpenRooms = onOpenRoomsTab,
-                                onOpenTour = { showWelcomeGuide = true },
+                                onOpenTour = { modalState.showWelcomeGuide = true },
                                 onDismiss = {
                                     quickStartDismissed = true
                                     com.example.ui.components.VoxQuickStartPrefs.dismissQuickStartCard(context, currentUserId)
@@ -1895,8 +1784,8 @@ fun ChatsHomeScreen(
                                                     label = "My Story",
                                                     selected = false,
                                                     onClick = {
-                                                        viewingFriendsOnlyStories = false
-                                                        viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                        modalState.viewingFriendsOnlyStories = false
+                                                        modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
                                                     },
                                                     modifier = Modifier.testTag("chats_stories_my_story_button")
                                                 )
@@ -1906,8 +1795,8 @@ fun ChatsHomeScreen(
                                                 selected = true,
                                                 icon = Icons.Rounded.Add,
                                                 onClick = {
-                                                    quickCreateInitialMode = QuickCreateMode.STORY
-                                                    showQuickCreateSheet = true
+                                                    modalState.quickCreateInitialMode = QuickCreateMode.STORY
+                                                    modalState.showQuickCreateSheet = true
                                                 },
                                                 modifier = Modifier.testTag("chats_stories_add_button")
                                             )
@@ -1960,8 +1849,8 @@ fun ChatsHomeScreen(
                                                 label = "My Story",
                                                 selected = false,
                                                 onClick = {
-                                                    viewingFriendsOnlyStories = false
-                                                    viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                    modalState.viewingFriendsOnlyStories = false
+                                                    modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
                                                 },
                                                 modifier = Modifier.testTag("chats_stories_my_story_button")
                                             )
@@ -1971,8 +1860,8 @@ fun ChatsHomeScreen(
                                             selected = true,
                                             icon = Icons.Rounded.Add,
                                             onClick = {
-                                                quickCreateInitialMode = QuickCreateMode.STORY
-                                                showQuickCreateSheet = true
+                                                modalState.quickCreateInitialMode = QuickCreateMode.STORY
+                                                modalState.showQuickCreateSheet = true
                                             },
                                             modifier = Modifier.testTag("chats_stories_add_button")
                                         )
@@ -1993,8 +1882,8 @@ fun ChatsHomeScreen(
                                 actionIcon = Icons.Rounded.Add,
                                 actionTestTag = "chats_empty_post_story_button",
                                 onActionClick = {
-                                    quickCreateInitialMode = QuickCreateMode.STORY
-                                    showQuickCreateSheet = true
+                                    modalState.quickCreateInitialMode = QuickCreateMode.STORY
+                                    modalState.showQuickCreateSheet = true
                                 },
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                             )
@@ -2029,13 +1918,13 @@ fun ChatsHomeScreen(
                                     .clip(RoundedCornerShape(18.dp))
                                     .combinedClickable(
                                         onClick = {
-                                            viewingFriendsOnlyStories = true
-                                            viewingStoryGroupIndex = idx
+                                            modalState.viewingFriendsOnlyStories = true
+                                            modalState.viewingStoryGroupIndex = idx
                                         },
                                         onLongClick = if (group.authorId != currentUserId && onReportContent != null) {
                                             {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                reportTarget = ReportContentTarget(
+                                                modalState.reportTarget = ReportContentTarget(
                                                     post = latestStory,
                                                     contentTypeLabel = "Story"
                                                 )
@@ -2115,7 +2004,7 @@ fun ChatsHomeScreen(
                                                     .clickable(
                                                         onClickLabel = "View ${group.authorName}'s mini profile"
                                                     ) {
-                                                        profilePeekUserId = group.authorId
+                                                        modalState.profilePeekUserId = group.authorId
                                                     }
                                                     .padding(vertical = 2.dp)
                                                     .testTag("chat_friend_story_name_${group.authorId}")
@@ -2246,8 +2135,8 @@ fun ChatsHomeScreen(
                                     selected = true,
                                     icon = Icons.Rounded.Add,
                                     onClick = {
-                                        ticketTargetStaff = null
-                                        showCreateTicketDialog = true
+                                        modalState.ticketTargetStaff = null
+                                        modalState.showCreateTicketDialog = true
                                     },
                                     modifier = Modifier.testTag("chats_create_support_ticket_button")
                                 )
@@ -2386,8 +2275,8 @@ fun ChatsHomeScreen(
                                             )
                                         },
                                         onOpenTicketWithStaff = {
-                                            ticketTargetStaff = member
-                                            showCreateTicketDialog = true
+                                            modalState.ticketTargetStaff = member
+                                            modalState.showCreateTicketDialog = true
                                         }
                                     )
                                 }
@@ -2424,9 +2313,9 @@ fun ChatsHomeScreen(
                                         ticket = ticket,
                                         currentUserId = currentUserId,
                                         isStaff = staffCapabilities.isStaff,
-                                        onViewTicket = { viewingTicket = ticket },
-                                        onLongPressTicket = { longPressedTicket = ticket },
-                                        onReplyTicket = { ticketBeingReplied = ticket },
+                                        onViewTicket = { modalState.viewingTicket = ticket },
+                                        onLongPressTicket = { modalState.longPressedTicket = ticket },
+                                        onReplyTicket = { modalState.ticketBeingReplied = ticket },
                                         onCloseTicket = { onCloseSupportTicket(ticket.id) }
                                     )
                                 }
@@ -2520,8 +2409,8 @@ fun ChatsHomeScreen(
                         ) { _, item ->
                             OpenReportedUserRow(
                                 item = item,
-                                onClick = { viewingReportsTarget = item },
-                                onLongClick = { longPressedReportUser = item }
+                                onClick = { modalState.viewingReportsTarget = item },
+                                onLongClick = { modalState.longPressedReportUser = item }
                             )
                         }
                     }
@@ -2585,9 +2474,9 @@ fun ChatsHomeScreen(
                                     actionLabel = "New Chat",
                                     actionIcon = Icons.Rounded.Add,
                                     actionTestTag = "empty_new_chat_button",
-                                    onActionClick = { showNewChatSheet = true },
+                                    onActionClick = { modalState.showNewChatSheet = true },
                                     secondaryActionLabel = "Quick Tour",
-                                    onSecondaryActionClick = { showWelcomeGuide = true },
+                                    onSecondaryActionClick = { modalState.showWelcomeGuide = true },
                                     modifier = Modifier.padding(16.dp)
                                 )
                             }
@@ -2620,7 +2509,7 @@ fun ChatsHomeScreen(
                                         },
                                         onDeleteClick = {
                                             swipedOpenThreadId = null
-                                            confirmRemoveDmThread = thread
+                                            modalState.confirmRemoveDmThread = thread
                                         }
                                     ) {
                                         SnapChatFeedRow(
@@ -2639,7 +2528,7 @@ fun ChatsHomeScreen(
                                             },
                                             onLongClick = {
                                                 swipedOpenThreadId = null
-                                                longPressedThread = thread
+                                                modalState.longPressedThread = thread
                                             },
                                             onAvatarClick = {
                                                 if (swipedOpenThreadId != null) {
@@ -2650,7 +2539,7 @@ fun ChatsHomeScreen(
                                             },
                                             onRemoveClick = {
                                                 swipedOpenThreadId = null
-                                                confirmRemoveDmThread = thread
+                                                modalState.confirmRemoveDmThread = thread
                                             }
                                         )
                                     }
@@ -2685,7 +2574,7 @@ fun ChatsHomeScreen(
                                         },
                                         onDeleteClick = {
                                             swipedOpenThreadId = null
-                                            confirmRemoveDmThread = thread
+                                            modalState.confirmRemoveDmThread = thread
                                         }
                                     ) {
                                         val prioritySpeaker = (if (effectiveLivePttThreadId == thread.id) {
@@ -2726,7 +2615,7 @@ fun ChatsHomeScreen(
                                             onLongClick = if (!isSubAccount) {
                                                 {
                                                     swipedOpenThreadId = null
-                                                    longPressedThread = thread
+                                                    modalState.longPressedThread = thread
                                                 }
                                             } else {
                                                 null
@@ -2833,7 +2722,7 @@ fun ChatsHomeScreen(
                                     },
                                     onDeleteClick = {
                                         swipedOpenThreadId = null
-                                        confirmRemoveDmThread = thread
+                                        modalState.confirmRemoveDmThread = thread
                                     }
                                 ) {
                                     SnapChatFeedRow(
@@ -2930,7 +2819,7 @@ fun ChatsHomeScreen(
                                         onLongClick = {
                                             swipedOpenThreadId = null
                                             if (!isSubAccount) {
-                                                longPressedThread = thread
+                                                modalState.longPressedThread = thread
                                             }
                                         },
                                         onAvatarClick = {
@@ -2939,7 +2828,7 @@ fun ChatsHomeScreen(
                                             } else if (thread.isGroup) {
                                                 onOpenThread(thread.id)
                                             } else if (otherUid.isNotBlank()) {
-                                                profilePeekUserId = otherUid
+                                                modalState.profilePeekUserId = otherUid
                                             }
                                         }
                                     )
@@ -2990,1106 +2879,137 @@ fun ChatsHomeScreen(
         }
     }
 
-    if (showWelcomeGuide && !suppressAutoWelcomeGuide) {
-        com.example.ui.components.VoxWelcomeGuideDialog(
-            onDismiss = {
-                showWelcomeGuide = false
-                com.example.ui.components.VoxQuickStartPrefs.markWelcomeTourSeen(context, currentUserId)
-            }
-        )
-    }
-
-    if (showNewChatSheet) {
-        Dialog(
-            onDismissRequest = { showNewChatSheet = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            val vox = VoxTheme.colors
-            val popupStyle = VoxTheme.popupStyle
-            Surface(
-                shape = popupStyle.dialogShape,
-                color = popupStyle.surfaceColor(vox),
-                tonalElevation = 0.dp,
-                shadowElevation = popupStyle.shadowElevation,
-                border = popupStyle.borderStroke(vox),
-                modifier = Modifier
-                    .fillMaxWidth(0.94f)
-                    .widthIn(max = 520.dp)
-                    .testTag("new_private_chat_dialog")
-            ) {
-                com.example.ui.components.VoxLayoutAccentFrame {
-                    NewPrivateChatSheetContent(
-                        friends = acceptedFriends,
-                        directoryUsers = otherDirectoryUsers,
-                        directoryByUid = directoryByUid,
-                        currentUserId = currentUserId,
-                        viewerIsStaff = staffCapabilities.isStaff,
-                        nowMillis = nowMillis,
-                        onClose = { showNewChatSheet = false },
-                        onSelectUser = { uid, name, color, tier ->
-                            showNewChatSheet = false
-                            onStartChatWithUser(uid, name, color, tier)
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showAddFriendsDialog) {
-        Dialog(
-            onDismissRequest = { showAddFriendsDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            val vox = VoxTheme.colors
-            val popupStyle = VoxTheme.popupStyle
-            Surface(
-                shape = popupStyle.dialogShape,
-                color = popupStyle.surfaceColor(vox),
-                tonalElevation = 0.dp,
-                shadowElevation = popupStyle.shadowElevation,
-                border = popupStyle.borderStroke(vox),
-                modifier = Modifier
-                    .fillMaxWidth(0.95f)
-                    .widthIn(max = 540.dp)
-                    .heightIn(max = 640.dp)
-                    .testTag("chats_add_friends_dialog")
-            ) {
-                com.example.ui.components.VoxLayoutAccentFrame {
-                    AddFriendsQuickWindowContent(
-                        friendships = friendships,
-                        directoryUsers = otherDirectoryUsers,
-                        currentUserId = currentUserId,
-                        viewerIsStaff = staffCapabilities.isStaff,
-                        nowMillis = nowMillis,
-                        onClose = { showAddFriendsDialog = false },
-                        onOpenFullFriends = {
-                            showAddFriendsDialog = false
-                            onOpenFriendsTab()
-                        },
-                        onSendFriendRequest = onSendFriendRequest,
-                        onSendFriendRequestByHandle = onSendFriendRequestByHandle,
-                        onAcceptFriendRequest = onAcceptFriendRequest,
-                        onDeclineOrRemoveFriendship = onDeclineOrRemoveFriendship,
-                        onStartChat = { uid, name, color, tier ->
-                            showAddFriendsDialog = false
-                            onStartChatWithUser(uid, name, color, tier)
-                        },
-                        onOpenUserProfile = { uid ->
-                            showAddFriendsDialog = false
-                            onOpenUserProfile(uid)
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showQuickCreateSheet) {
-        val quickCreateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val vox = VoxTheme.colors
-        val popupStyle = VoxTheme.popupStyle
-        ModalBottomSheet(
-            onDismissRequest = { showQuickCreateSheet = false },
-            sheetState = quickCreateSheetState,
-            shape = popupStyle.sheetShape,
-            containerColor = popupStyle.surfaceColor(vox),
-            contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
-        ) {
-            com.example.ui.components.VoxLayoutTopAccentStrip()
-            QuickCreatePostSheet(
-                isPublishingPost = isPublishingPost,
-                viewerIsAdultVerified = viewerIsAdultVerified,
-                onRequestAgeVerification = onRequestAgeVerification,
-                onCreatePost = onCreateQuickPost,
-                onInsufficientPointsForBoost = onOpenBuyPoints,
-                onDismiss = { showQuickCreateSheet = false },
-                initialMode = quickCreateInitialMode,
-                userProfile = userProfile,
-                staffTier = staffCapabilities.tier,
-                onCreateStory = onCreateStory
-            )
-        }
-    }
-
-    viewingStoryGroupIndex?.let { initialIdx ->
-        val viewerGroups = if (viewingFriendsOnlyStories) friendStoryGroups else groupedStories
-        if (viewerGroups.isNotEmpty()) {
-            FullScreenStoryViewerDialog(
-                storyGroups = viewerGroups,
-                initialGroupIndex = initialIdx.coerceIn(0, viewerGroups.lastIndex),
-                initialStoryIndex = viewingStoryInitialSlideIndex,
-                sourceScreen = "chats",
-                currentUserId = currentUserId,
-                isAdmin = staffCapabilities.isAdmin,
-                onReactToStory = onReactToStory,
-                onDeleteStory = onDeleteStory,
-                onMessageAuthor = { authorId, authorName, authorColor, authorTier ->
-                    onStartChatWithUser(authorId, authorName, authorColor, authorTier)
-                },
-                onOpenAuthorProfile = onOpenUserProfile,
-                onDismiss = {
-                    viewingStoryGroupIndex = null
-                    viewingStoryInitialSlideIndex = 0
-                    viewingFriendsOnlyStories = false
-                },
-                onLoadStoryVideoChunks = onLoadStoryVideoChunks,
-                onEditStory = onEditStory,
-                onLikeStory = onLikeStory,
-                onObserveStoryComments = onObserveStoryComments,
-                onAddStoryComment = onAddStoryComment,
-                onReplyStoryComment = onReplyStoryComment,
-                onToggleStoryCommentReaction = onToggleStoryCommentReaction,
-                onEditStoryComment = onEditStoryComment,
-                onDeleteStoryComment = onDeleteStoryComment,
-                onQuickReplyToStory = onQuickReplyToStoryAuthor,
-                onReportContent = onReportContent
-            )
-        } else {
-            viewingStoryGroupIndex = null
-            viewingStoryInitialSlideIndex = 0
-            viewingFriendsOnlyStories = false
-        }
-    }
-
-    longPressedThread?.let { selectedThread ->
-        val freshThread = allThreads.firstOrNull { it.id == selectedThread.id } ?: selectedThread
-        val isSelectedForVolVtt = !isAnyPttOrVoiceCallLive && volumeDownVttTargetThreadId == freshThread.id
-        val isSelectedForVolVoiceNote = !isAnyPttOrVoiceCallLive && volumeDownVoiceNoteTargetThreadId == freshThread.id
-        val isAlwaysPttOn = freshThread.id in alwaysPttThreadIds
-        val validThreadIdSet = allThreads.map { it.id }.toSet()
-        val alwaysPttMaxLimit = userProfile?.maxAlwaysPttDms(staffCapabilities.tier) ?: com.example.data.ProTier.FREE.maxAlwaysPttDms
-        val alwaysPttTierLabel = userProfile?.effectiveProTier(staffCapabilities.tier)?.label ?: com.example.data.ProTier.FREE.label
-        val alwaysPttActiveCount = alwaysPttThreadIds.count { it in validThreadIdSet }
-        DirectThreadLongPressDialog(
-            thread = freshThread,
+    if (modalState.hasAnyQuickOrStoryDialog) {
+        ChatsHomeQuickAndStoryDialogs(
+            context = context,
+            modalState = modalState,
             currentUserId = currentUserId,
-            isAppAdmin = staffCapabilities.isAdmin,
-            myStaffTier = staffCapabilities.tier,
-            activePttThreadId = effectiveLivePttThreadId,
+            userProfile = userProfile,
+            staffCapabilities = staffCapabilities,
+            directThreadsState = directThreadsState,
+            friendships = friendships,
+            acceptedFriends = acceptedFriends,
+            otherDirectoryUsers = otherDirectoryUsers,
             directoryByUid = directoryByUid,
-            isVoiceCallActiveOnThread = isVoiceCallActive && activeVoiceCallThreadId == freshThread.id,
-            isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
-            isSelectedForVolumeDownVtt = isSelectedForVolVtt,
-            isVolVttBannerHidden = isVolVttBannerHidden,
-            isSelectedForVolumeDownVoiceNote = isSelectedForVolVoiceNote,
-            isVolVoiceNoteBannerHidden = isVolVoiceNoteBannerHidden,
-            isAlwaysPttSelected = isAlwaysPttOn,
-            alwaysPttCount = alwaysPttActiveCount,
-            alwaysPttMaxLimit = alwaysPttMaxLimit,
-            onToggleAlwaysPtt = {
-                longPressedThread = null
-                val nextAlways = !isAlwaysPttOn
-                val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
-                    context = context,
-                    threadId = freshThread.id,
-                    enabled = nextAlways,
-                    userId = currentUserId,
-                    maxAllowed = alwaysPttMaxLimit,
-                    tierLabel = alwaysPttTierLabel,
-                    validThreadIds = validThreadIdSet
-                )
-                android.widget.Toast.makeText(
-                    context,
-                    if (toggleResult.success) {
-                        if (toggleResult.enabled) {
-                            "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone hits PTT Live"
-                        } else {
-                            "Always PTT OFF"
-                        }
-                    } else {
-                        toggleResult.errorMessage ?: "Always PTT limit reached"
-                    },
-                    if (toggleResult.success) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG
-                ).show()
-            },
-            onStartVoiceCall = {
-                longPressedThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget()
-                LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
-                val hasMic = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (hasMic) {
-                    onStartVoiceCallForThread(freshThread)
-                } else {
-                    pendingVoiceCallMicThread = freshThread
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-            onToggleVolumeDownVttTarget = {
-                longPressedThread = null
-                if (isSelectedForVolVtt) {
-                    LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
-                    android.widget.Toast.makeText(
-                        context,
-                        "Vol Down Voice-to-Text target cleared",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                } else if (!LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) {
-                        selectThreadForVolumeDownVtt(freshThread)
-                    } else {
-                        pendingVolumeVttMicThread = freshThread
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }
-            },
-            onToggleVolVttBannerHidden = {
-                longPressedThread = null
-                val nextHidden = !isVolVttBannerHidden
-                LivePttSessionManager.setVolVttBannerHidden(context, nextHidden)
-                android.widget.Toast.makeText(
-                    context,
-                    if (nextHidden) {
-                        "Vol- VTT banner hidden — Vol Down still replies to this DM"
-                    } else {
-                        "Vol- VTT banner shown"
-                    },
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-            },
-            onToggleVolumeDownVoiceNoteTarget = {
-                longPressedThread = null
-                if (isSelectedForVolVoiceNote) {
-                    LivePttSessionManager.clearVolumeDownVoiceNoteTarget(ifMatchesThreadId = freshThread.id)
-                    android.widget.Toast.makeText(
-                        context,
-                        "Vol Down Voice Notes target cleared",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                } else if (!LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) {
-                        selectThreadForVolumeDownVoiceNote(freshThread)
-                    } else {
-                        pendingVolumeVoiceNoteMicThread = freshThread
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }
-            },
-            onToggleVolVoiceNoteBannerHidden = {
-                longPressedThread = null
-                val nextHidden = !isVolVoiceNoteBannerHidden
-                LivePttSessionManager.setVolVoiceNoteBannerHidden(context, nextHidden)
-                android.widget.Toast.makeText(
-                    context,
-                    if (nextHidden) {
-                        "Vol- Voice Notes banner hidden — Vol Down still sends voice notes to this DM"
-                    } else {
-                        "Vol- Voice Notes banner shown"
-                    },
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-            },
-            onDismiss = { longPressedThread = null },
-            onAddUserToGroup = {
-                longPressedThread = null
-                addUserTargetThread = freshThread
-            },
-            onRemoveUser = {
-                longPressedThread = null
-                removeUserTargetThread = freshThread
-            },
-            onRemoveDm = {
-                longPressedThread = null
-                confirmRemoveDmThread = freshThread
-            },
-            onConnectPtt = {
-                longPressedThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget()
-                LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
-                val hasMic = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (hasMic) {
-                    onConnectPttForThread(freshThread)
-                } else {
-                    pendingPttMicThread = freshThread
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-            onDisconnectPtt = {
-                longPressedThread = null
-                onDisconnectPttForThread(freshThread)
-            }
-        )
-    }
-
-    addUserTargetThread?.let { targetThread ->
-        val freshThread = allThreads.firstOrNull { it.id == targetThread.id } ?: targetThread
-        AddUserToDirectThreadDialog(
-            thread = freshThread,
-            currentUserId = currentUserId,
-            directoryUsers = otherDirectoryUsers,
-            onDismiss = { addUserTargetThread = null },
-            onSelectUser = { candidate ->
-                addUserTargetThread = null
-                onAddUserToThread(freshThread, candidate)
-            }
-        )
-    }
-
-    removeUserTargetThread?.let { targetThread ->
-        val freshThread = allThreads.firstOrNull { it.id == targetThread.id } ?: targetThread
-        RemoveUserFromDirectThreadDialog(
-            thread = freshThread,
-            currentUserId = currentUserId,
-            directoryByUid = directoryByUid,
-            myStaffTier = staffCapabilities.tier,
-            onDismiss = { removeUserTargetThread = null },
-            onConfirmRemoveUser = { uid, name ->
-                removeUserTargetThread = null
-                onRemoveUserFromThread(freshThread, uid, name)
-            }
-        )
-    }
-
-    confirmRemoveDmThread?.let { targetThread ->
-        val freshThread = allThreads.firstOrNull { it.id == targetThread.id } ?: targetThread
-        ConfirmRemoveDirectThreadDialog(
-            thread = freshThread,
-            currentUserId = currentUserId,
-            isAppAdmin = staffCapabilities.isAdmin,
-            onDismiss = { confirmRemoveDmThread = null },
-            onConfirm = {
-                confirmRemoveDmThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
-                onRemoveDirectThread(freshThread)
-            }
-        )
-    }
-
-    // Open Reports Tab — Long-press menu + Resolve sub-menu & action dialogs
-    longPressedReportUser?.let { item ->
-        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
-        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
-        OpenReportUserLongPressMenuDialog(
-            item = freshItem,
-            isAdmin = staffCapabilities.isAdmin,
-            onOpenReport = {
-                longPressedReportUser = null
-                viewingReportsTarget = freshItem
-            },
-            onResolve = {
-                longPressedReportUser = null
-                resolvingReportTarget = freshItem
-            },
-            onSendMessage = {
-                longPressedReportUser = null
-                sendingAlertToReportUser = freshItem
-            },
-            onOpenDm = {
-                longPressedReportUser = null
-                onStartChatWithUser(freshItem.targetUserId, freshItem.displayName, freshItem.avatarColorHex, freshItem.staffTier)
-            },
-            onAskForAdmin = {
-                longPressedReportUser = null
-                askingAdminForReportUser = freshItem
-            },
-            onAddNote = {
-                longPressedReportUser = null
-                addingNoteToReportUser = freshItem
-            },
-            onCloseReportAsResolved = {
-                longPressedReportUser = null
-                onCloseReportsForUser(
-                    freshItem.reports.map { it.id },
-                    ReportStatus.RESOLVED,
-                    "Closed and marked resolved from Open Reports list"
-                )
-            },
-            onDismiss = { longPressedReportUser = null }
-        )
-    }
-
-    viewingReportsTarget?.let { item ->
-        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
-        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
-        StaffUserReportsDialog(
-            targetName = freshItem.displayName,
-            reports = freshItem.reports,
-            onOpenActions = { longPressedReportUser = freshItem },
-            onResolve = { resolvingReportTarget = freshItem },
-            onDismiss = { viewingReportsTarget = null }
-        )
-    }
-
-    resolvingReportTarget?.let { item ->
-        val freshReports = openSafetyReports.filter { it.targetUserId == item.targetUserId }
-        val freshItem = item.copy(reports = freshReports.ifEmpty { item.reports })
-        ResolveReportActionMenuDialog(
-            item = freshItem,
-            isAdmin = staffCapabilities.isAdmin,
-            onMute = {
-                resolvingReportTarget = null
-                mutingReportUser = freshItem
-            },
-            onBanOrRequestBan = {
-                resolvingReportTarget = null
-                banningReportUser = freshItem
-            },
-            onSuspend = {
-                resolvingReportTarget = null
-                suspendingReportUser = freshItem
-            },
-            onRestrictPrivileges = {
-                resolvingReportTarget = null
-                restrictingReportUser = freshItem
-            },
-            onCloseReportNoAction = {
-                resolvingReportTarget = null
-                onCloseReportsForUser(
-                    freshItem.reports.map { it.id },
-                    ReportStatus.DISMISSED,
-                    "Closed by staff (no action taken)"
-                )
-            },
-            onDismiss = { resolvingReportTarget = null }
-        )
-    }
-
-    if (staffCapabilities.isAdmin) {
-        sendingAlertToReportUser?.let { item ->
-            SendOrEditAlertDialog(
-                existingAlert = null,
-                targetName = item.displayName,
-                onSave = { title, message, severity, _ ->
-                    onSendDirectAlert(item.targetUserId, item.displayName, title, message, severity)
-                    sendingAlertToReportUser = null
-                },
-                onDismiss = { sendingAlertToReportUser = null }
-            )
-        }
-    }
-
-    askingAdminForReportUser?.let { item ->
-        AskForAdminDialog(
-            targetName = item.displayName,
-            openReportCount = item.openCount,
-            onConfirm = { reason ->
-                onAskForAdminForReport(
-                    item.targetUserId,
-                    item.displayName,
-                    item.openCount,
-                    item.reports.firstOrNull()?.id.orEmpty(),
-                    reason
-                )
-                askingAdminForReportUser = null
-            },
-            onDismiss = { askingAdminForReportUser = null }
-        )
-    }
-
-    addingNoteToReportUser?.let { item ->
-        val notesFlow = remember(item.targetUserId) { onObserveUserFileNotes(item.targetUserId) }
-        AddStaffNoteDialog(
-            targetName = item.displayName,
-            existingNotesFlow = notesFlow,
-            isAdmin = staffCapabilities.isAdmin,
-            onDeleteNote = if (staffCapabilities.isAdmin) {
-                { note ->
-                    onDeleteUserFileNote(item.targetUserId, item.displayName, note.id)
-                }
-            } else null,
-            onSaveNote = { noteText ->
-                onAddStaffNote(
-                    item.targetUserId,
-                    item.displayName,
-                    noteText,
-                    item.reports.firstOrNull()?.id.orEmpty()
-                )
-                addingNoteToReportUser = null
-            },
-            onDismiss = { addingNoteToReportUser = null }
-        )
-    }
-
-    mutingReportUser?.let { item ->
-        StaffMuteDurationDialog(
-            targetName = item.displayName,
-            onConfirmMute = { minutes, reason ->
-                onMuteUserFromReport(
-                    item.targetUserId,
-                    item.displayName,
-                    minutes,
-                    reason,
-                    item.reports.map { it.id }
-                )
-                mutingReportUser = null
-            },
-            onDismiss = { mutingReportUser = null }
-        )
-    }
-
-    banningReportUser?.let { item ->
-        RequestBanOrAdminBanDialog(
-            targetName = item.displayName,
-            isAdmin = staffCapabilities.isAdmin,
-            onConfirm = { reason ->
-                onBanOrRequestBanFromReport(
-                    item.targetUserId,
-                    item.displayName,
-                    reason,
-                    item.reports.map { it.id }
-                )
-                banningReportUser = null
-            },
-            onDismiss = { banningReportUser = null }
-        )
-    }
-
-    suspendingReportUser?.let { item ->
-        SuspendUserDialog(
-            targetName = item.displayName,
-            onSuspend = { minutes, reason ->
-                onSuspendUserFromReport(
-                    item.targetUserId,
-                    item.displayName,
-                    minutes,
-                    reason,
-                    item.reports.map { it.id }
-                )
-                suspendingReportUser = null
-            },
-            onDismiss = { suspendingReportUser = null }
-        )
-    }
-
-    restrictingReportUser?.let { item ->
-        FeatureRestrictionsDialog(
-            targetName = item.displayName,
-            targetProfile = loadedRestrictProfile,
-            isLoadingProfile = loadingRestrictProfile,
-            isAdmin = staffCapabilities.isAdmin,
-            onSave = { disabledFeatures, featureSuspensions, reason ->
-                onRestrictPrivilegesFromReport(
-                    item.targetUserId,
-                    item.displayName,
-                    disabledFeatures,
-                    featureSuspensions,
-                    reason,
-                    item.reports.map { it.id }
-                )
-                restrictingReportUser = null
-            },
-            onDismiss = { restrictingReportUser = null }
-        )
-    }
-
-    if (showPostActivityNotifSheet) {
-        var localFollowedBackIds by remember(showPostActivityNotifSheet) { mutableStateOf<Set<String>>(emptySet()) }
-        Dialog(
-            onDismissRequest = { closeBellSheet() },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            val vox = VoxTheme.colors
-            val popupStyle = VoxTheme.popupStyle
-            Surface(
-                shape = popupStyle.dialogShape,
-                color = popupStyle.surfaceColor(vox),
-                tonalElevation = 0.dp,
-                shadowElevation = popupStyle.shadowElevation,
-                border = popupStyle.borderStroke(vox),
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 420.dp)
-                    .testTag("chats_notifications_window")
-            ) {
-                com.example.ui.components.VoxLayoutAccentFrame {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Notifications",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (bellSheetNewlyOpenedIds.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = "${bellSheetNewlyOpenedIds.size} New",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
-                                        )
-                                    }
-                                }
-                                if (recentPostActivities.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Text(
-                                            text = "${recentPostActivities.size} All",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "All notifications stay saved here · Only new ones alert you",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { closeBellSheet() },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close notifications",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-
-                    if (recentPostActivities.isEmpty()) {
-                        Text(
-                            text = "No notifications yet. Likes, comments, stories, followers, invites & alerts will always stay saved here so you can scroll through them anytime.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 160.dp, max = 560.dp)
-                                .testTag("chats_post_activity_list"),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                            contentPadding = PaddingValues(bottom = 6.dp)
-                        ) {
-                            items(recentPostActivities.size, key = { idx -> "bell_${idx}_${recentPostActivities[idx].id.ifBlank { "item" }}" }) { idx ->
-                                val item = recentPostActivities[idx]
-                                val isNew = item.id in bellSheetNewlyOpenedIds
-                                val isFollowerNotif = (item.isFollower || item.id.startsWith("new_follower_")) &&
-                                    item.actorId.isNotBlank() &&
-                                    item.actorId != currentUserId
-                                val alreadyFollowingBack = isFollowerNotif &&
-                                    (item.actorId in followingUserIds || item.actorId in localFollowedBackIds)
-
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isNew) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    border = BorderStroke(
-                                        width = if (isNew) 1.2.dp else 1.dp,
-                                        color = if (isNew) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            closeBellSheet()
-                                            onOpenPostActivityNotification(item)
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isNew) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = item.badgeEmoji.ifBlank { "🔔" },
-                                                    style = MaterialTheme.typography.labelLarge
-                                                )
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Text(
-                                                    text = item.title,
-                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                        fontWeight = if (isNew) FontWeight.ExtraBold else FontWeight.SemiBold
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                if (isNew) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = MaterialTheme.colorScheme.primary
-                                                    ) {
-                                                        Text(
-                                                            text = "NEW",
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                fontSize = 8.5.sp
-                                                            ),
-                                                            color = MaterialTheme.colorScheme.onPrimary,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                        )
-                                                    }
-                                                } else {
-                                                    Text(
-                                                        text = "Read",
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontWeight = FontWeight.Medium,
-                                                            fontSize = 9.sp
-                                                        ),
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                                    )
-                                                }
-                                            }
-                                            val cleanBody = remember(item.body) {
-                                                stripVoxPostStyleTag(item.body)
-                                            }
-                                            if (cleanBody.isNotBlank() && !isFollowerNotif) {
-                                                Text(
-                                                    text = cleanBody,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                if (item.timestampMillis > 0L) {
-                                                    Text(
-                                                        text = formatTimestampShort(
-                                                            com.google.firebase.Timestamp(java.util.Date(item.timestampMillis))
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                                    )
-                                                } else {
-                                                    Spacer(modifier = Modifier.width(1.dp))
-                                                }
-                                                if (isFollowerNotif) {
-                                                    if (alreadyFollowingBack) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            color = SafetyEmerald.copy(alpha = 0.16f),
-                                                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.5f)),
-                                                            modifier = Modifier.testTag("notif_following_badge_${item.actorId}")
-                                                        ) {
-                                                            Text(
-                                                                text = "Following ✓",
-                                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                color = SafetyEmerald,
-                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                            )
-                                                        }
-                                                    } else {
-                                                        Button(
-                                                            onClick = {
-                                                                localFollowedBackIds = localFollowedBackIds + item.actorId
-                                                                onFollowBackUser(item.actorId, item.actorName)
-                                                            },
-                                                            shape = RoundedCornerShape(999.dp),
-                                                            colors = ButtonDefaults.buttonColors(
-                                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                                            ),
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                                            modifier = Modifier
-                                                                .height(26.dp)
-                                                                .testTag("notif_follow_back_${item.actorId}")
-                                                        ) {
-                                                            Text(
-                                                                text = "Follow Back",
-                                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                maxLines = 1,
-                                                                softWrap = false
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-            }
-        }
-    }
-
-    if (showCreateTicketDialog) {
-        CreateSupportTicketDialog(
-            initialStaffMember = ticketTargetStaff,
-            onDismiss = {
-                showCreateTicketDialog = false
-                ticketTargetStaff = null
-            },
-            onSubmit = { category, subject, details, assignedStaffId, assignedStaffName ->
-                onCreateSupportTicket(
-                    category,
-                    subject,
-                    details,
-                    assignedStaffId,
-                    assignedStaffName
-                ) {
-                    showCreateTicketDialog = false
-                    ticketTargetStaff = null
-                }
-            }
-        )
-    }
-
-    ticketBeingReplied?.let { ticket ->
-        RespondSupportTicketDialog(
-            ticket = ticket,
-            onDismiss = { ticketBeingReplied = null },
-            onSubmit = { status, response ->
-                onRespondToSupportTicket(ticket.id, status, response) {
-                    ticketBeingReplied = null
-                }
-            }
-        )
-    }
-
-    longPressedTicket?.let { ticket ->
-        val requesterEntry = directoryByUid[ticket.requesterId]
-        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
-        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
-        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
-        SupportTicketLongPressMenuDialog(
-            ticket = ticket,
-            currentUserId = currentUserId,
-            isStaff = staffCapabilities.isStaff,
-            requesterEntry = requesterEntry,
-            onViewTicket = { viewingTicket = ticket },
-            onReplyTicket = { ticketBeingReplied = ticket },
-            onEditTicket = { editingTicket = ticket },
-            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
-            onDmUser = {
-                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
-            },
-            onDeleteTicket = { deletingTicket = ticket },
-            onQuickUpdateStatus = { newStatus ->
-                onRespondToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
-            },
-            onDismiss = { longPressedTicket = null }
-        )
-    }
-
-    viewingTicket?.let { ticket ->
-        val requesterEntry = directoryByUid[ticket.requesterId]
-        val requesterName = ticket.requesterName.ifBlank { requesterEntry?.displayName ?: "Member" }
-        val requesterColor = requesterEntry?.avatarColorHex ?: "#0088FF"
-        val requesterTier = requesterEntry?.tierEnum() ?: StaffTier.fromRaw(ticket.requesterTier)
-        ViewSupportTicketDialog(
-            ticket = ticket,
-            currentUserId = currentUserId,
-            isStaff = staffCapabilities.isStaff,
-            onReply = { ticketBeingReplied = ticket },
-            onEdit = { editingTicket = ticket },
-            onViewUserProfile = { onOpenUserProfile(ticket.requesterId) },
-            onDmUser = {
-                onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
-            },
-            onDismiss = { viewingTicket = null }
-        )
-    }
-
-    editingTicket?.let { ticket ->
-        EditSupportTicketDialog(
-            ticket = ticket,
-            onDismiss = { editingTicket = null },
-            onSubmit = { category, subject, details ->
-                onEditSupportTicket(ticket.id, category, subject, details) {
-                    editingTicket = null
-                }
-            }
-        )
-    }
-
-    deletingTicket?.let { ticket ->
-        ConfirmDeleteSupportTicketDialog(
-            ticket = ticket,
-            isStaff = staffCapabilities.isStaff,
-            onConfirm = {
-                onDeleteSupportTicket(ticket) {
-                    deletingTicket = null
-                }
-            },
-            onDismiss = { deletingTicket = null }
-        )
-    }
-
-    reportTarget?.let { target ->
-        ReportContentDialog(
-            contentTypeLabel = target.contentTypeLabel,
-            targetAuthorName = target.targetAuthorName,
-            contentPreview = target.contentPreview,
-            onDismiss = { reportTarget = null },
-            onSubmit = { category, details ->
-                onReportContent?.invoke(
-                    target.post,
-                    target.contentTypeLabel,
-                    category,
-                    details,
-                    target.comment
-                ) {
-                    reportTarget = null
-                }
-            }
-        )
-    }
-
-    profilePeekUserId?.let { peekUid ->
-        val isPeekingSelf = peekUid == currentUserId
-        val rawPeekEntry = directoryByUid[peekUid]
-        val peekEntry = if (isPeekingSelf && userProfile != null) {
-            (rawPeekEntry ?: DirectoryEntry(userId = peekUid)).copy(
-                userId = peekUid,
-                displayName = userProfile.displayName.ifBlank { rawPeekEntry?.displayName.orEmpty() },
-                customDisplayName = userProfile.customDisplayName,
-                handle = userProfile.handle.ifBlank { rawPeekEntry?.handle.orEmpty() },
-                bio = userProfile.bio,
-                avatarColorHex = userProfile.avatarColorHex.ifBlank { rawPeekEntry?.avatarColorHex ?: "#0088FF" },
-                photoBase64 = userProfile.photoBase64.ifBlank { rawPeekEntry?.photoBase64.orEmpty() },
-                staffTier = staffCapabilities.tier.name,
-                proMember = userProfile.proMember,
-                proExpiresAtMillis = userProfile.proExpiresAtMillis,
-                proLifetime = userProfile.proLifetime,
-                proTier = userProfile.proTier,
-                profileBoostedUntilMillis = userProfile.profileBoostedUntilMillis,
-                tempVipBadgeUntilMillis = userProfile.tempVipBadgeUntilMillis,
-                online = true,
-                appearanceStatus = userProfile.appearanceStatus
-            )
-        } else {
-            rawPeekEntry
-        }
-        val peekFriendship = friendships.firstOrNull { it.otherUserId(currentUserId) == peekUid }
-        val peekThreads = (directThreadsState as? UiState.Success)?.data.orEmpty()
-        val peekThread = peekThreads.firstOrNull { !it.isGroup && it.otherUserId(currentUserId) == peekUid }
-        val fallbackName = peekEntry?.effectiveDisplayName()?.ifBlank { null }
-            ?: (if (isPeekingSelf) userProfile?.effectiveDisplayName()?.ifBlank { null } else null)
-            ?: peekFriendship?.otherName(currentUserId)?.ifBlank { null }
-            ?: peekThread?.otherName(currentUserId)?.ifBlank { null }
-            ?: "Member"
-        val fallbackColor = peekEntry?.avatarColorHex?.ifBlank { null }
-            ?: (if (isPeekingSelf) userProfile?.avatarColorHex?.ifBlank { null } else null)
-            ?: peekFriendship?.otherColorHex(currentUserId)?.ifBlank { null }
-            ?: peekThread?.otherColorHex(currentUserId)?.ifBlank { null }
-            ?: "#0088FF"
-        val fallbackTier = peekEntry?.tierEnum()
-            ?: (if (isPeekingSelf) staffCapabilities.tier else null)
-            ?: peekFriendship?.otherTier(currentUserId)
-            ?: peekThread?.otherTier(currentUserId)
-            ?: StaffTier.USER
-        ProfilePeekBottomSheet(
-            targetUserId = peekUid,
-            directoryEntry = peekEntry,
-            fallbackDisplayName = fallbackName,
-            fallbackColorHex = fallbackColor,
-            fallbackPhotoBase64 = peekEntry?.photoBase64.orEmpty(),
-            fallbackTier = fallbackTier,
-            currentUserId = currentUserId,
-            isViewerStaff = staffCapabilities.isStaff,
-            friendship = peekFriendship,
+            nowMillis = nowMillis,
+            isPublishingPost = isPublishingPost,
+            viewerIsAdultVerified = viewerIsAdultVerified,
             activeStories = activeStories,
-            onLoadRecentPosts = onLoadUserRecentPosts,
-            onOpenPost = onOpenPost,
-            showMessageButton = !isPeekingSelf,
-            onWatchStory = { group ->
-                profilePeekUserId = null
-                val groupIdx = groupedStories.indexOfFirst { it.authorId == group.authorId }
-                if (groupIdx >= 0) {
-                    viewingFriendsOnlyStories = false
-                    viewingStoryInitialSlideIndex = 0
-                    viewingStoryGroupIndex = groupIdx
-                } else if (isPeekingSelf) {
-                    onOpenProfileTab()
-                } else {
-                    onOpenUserProfile(peekUid)
-                }
+            groupedStories = groupedStories,
+            friendStoryGroups = friendStoryGroups,
+            suppressAutoWelcomeGuide = suppressAutoWelcomeGuide,
+            onStartChatWithUser = onStartChatWithUser,
+            onCreateQuickPost = onCreateQuickPost,
+            onRequestAgeVerification = onRequestAgeVerification,
+            onOpenBuyPoints = onOpenBuyPoints,
+            onOpenUserProfile = onOpenUserProfile,
+            onOpenFriendsTab = onOpenFriendsTab,
+            onOpenProfileTab = onOpenProfileTab,
+            onSendFriendRequest = onSendFriendRequest,
+            onSendFriendRequestByHandle = onSendFriendRequestByHandle,
+            onAcceptFriendRequest = onAcceptFriendRequest,
+            onDeclineOrRemoveFriendship = onDeclineOrRemoveFriendship,
+            onCreateStory = onCreateStory,
+            onReactToStory = onReactToStory,
+            onLikeStory = onLikeStory,
+            onObserveStoryComments = onObserveStoryComments,
+            onAddStoryComment = onAddStoryComment,
+            onEditStoryComment = onEditStoryComment,
+            onDeleteStoryComment = onDeleteStoryComment,
+            onEditStory = onEditStory,
+            onDeleteStory = onDeleteStory,
+            onLoadStoryVideoChunks = onLoadStoryVideoChunks,
+            onQuickReplyToStoryAuthor = onQuickReplyToStoryAuthor,
+            onReplyStoryComment = onReplyStoryComment,
+            onToggleStoryCommentReaction = onToggleStoryCommentReaction,
+            onReportContent = onReportContent,
+            onLoadUserRecentPosts = onLoadUserRecentPosts,
+            onOpenPost = onOpenPost
+        )
+    }
+
+    if (modalState.hasAnyThreadActionDialog) {
+        ChatsHomeThreadActionDialogs(
+            context = context,
+            modalState = modalState,
+            currentUserId = currentUserId,
+            userProfile = userProfile,
+            staffCapabilities = staffCapabilities,
+            allThreads = allThreads,
+            otherDirectoryUsers = otherDirectoryUsers,
+            directoryByUid = directoryByUid,
+            effectiveLivePttThreadId = effectiveLivePttThreadId,
+            activeVoiceCallThreadId = activeVoiceCallThreadId,
+            isVoiceCallActive = isVoiceCallActive,
+            isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
+            volumeDownVttTargetThreadId = volumeDownVttTargetThreadId,
+            isVolVttBannerHidden = isVolVttBannerHidden,
+            volumeDownVoiceNoteTargetThreadId = volumeDownVoiceNoteTargetThreadId,
+            isVolVoiceNoteBannerHidden = isVolVoiceNoteBannerHidden,
+            alwaysPttThreadIds = alwaysPttThreadIds,
+            onStartVoiceCallForThread = onStartVoiceCallForThread,
+            onRequestMicForVoiceCall = { thread ->
+                pendingVoiceCallMicThread = thread
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
-            onAddFriend = { entry -> onSendFriendRequest(entry) },
-            onAcceptFriendRequest = { f -> onAcceptFriendRequest(f) },
-            onMessageUser = {
-                onStartChatWithUser(peekUid, fallbackName, fallbackColor, fallbackTier)
+            onSelectVolumeDownVtt = selectThreadForVolumeDownVtt,
+            onRequestMicForVolumeVtt = { thread ->
+                pendingVolumeVttMicThread = thread
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
-            onOpenFullProfile = {
-                if (isPeekingSelf) {
-                    onOpenProfileTab()
-                } else {
-                    onOpenUserProfile(peekUid)
-                }
+            onSelectVolumeDownVoiceNote = selectThreadForVolumeDownVoiceNote,
+            onRequestMicForVolumeVoiceNote = { thread ->
+                pendingVolumeVoiceNoteMicThread = thread
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
-            onDismiss = { profilePeekUserId = null }
+            onConnectPttForThread = onConnectPttForThread,
+            onRequestMicForPtt = { thread ->
+                pendingPttMicThread = thread
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+            onDisconnectPttForThread = onDisconnectPttForThread,
+            onAddUserToThread = onAddUserToThread,
+            onRemoveUserFromThread = onRemoveUserFromThread,
+            onRemoveDirectThread = onRemoveDirectThread
+        )
+    }
+
+    if (modalState.hasAnyReportModerationDialog) {
+        ChatsHomeReportModerationDialogs(
+            modalState = modalState,
+            staffCapabilities = staffCapabilities,
+            openSafetyReports = openSafetyReports,
+            onStartChatWithUser = onStartChatWithUser,
+            onObserveUserFileNotes = onObserveUserFileNotes,
+            onDeleteUserFileNote = onDeleteUserFileNote,
+            onSendDirectAlert = onSendDirectAlert,
+            onAskForAdminForReport = onAskForAdminForReport,
+            onAddStaffNote = onAddStaffNote,
+            onCloseReportsForUser = onCloseReportsForUser,
+            onMuteUserFromReport = onMuteUserFromReport,
+            onBanOrRequestBanFromReport = onBanOrRequestBanFromReport,
+            onSuspendUserFromReport = onSuspendUserFromReport,
+            onLoadUserProfileForRestrictions = onLoadUserProfileForRestrictions,
+            onRestrictPrivilegesFromReport = onRestrictPrivilegesFromReport
+        )
+    }
+
+    if (modalState.hasAnyBellOrSupportDialog) {
+        ChatsHomeBellAndSupportDialogs(
+            modalState = modalState,
+            currentUserId = currentUserId,
+            staffCapabilities = staffCapabilities,
+            directoryByUid = directoryByUid,
+            recentPostActivities = recentPostActivities,
+            followingUserIds = followingUserIds,
+            onOpenPostActivityNotification = onOpenPostActivityNotification,
+            onFollowBackUser = onFollowBackUser,
+            onStartChatWithUser = onStartChatWithUser,
+            onOpenUserProfile = onOpenUserProfile,
+            onCreateSupportTicket = onCreateSupportTicket,
+            onRespondToSupportTicket = onRespondToSupportTicket,
+            onEditSupportTicket = onEditSupportTicket,
+            onDeleteSupportTicket = onDeleteSupportTicket
         )
     }
 }
@@ -4986,7 +3906,7 @@ private fun ChatsGroupSectionHeader(
 }
 
 @Composable
-private fun NewPrivateChatSheetContent(
+internal fun NewPrivateChatSheetContent(
     friends: List<Friendship>,
     directoryUsers: List<DirectoryEntry>,
     directoryByUid: Map<String, DirectoryEntry>,
@@ -5153,7 +4073,7 @@ private fun NewPrivateChatSheetContent(
 }
 
 @Composable
-private fun AddFriendsQuickWindowContent(
+internal fun AddFriendsQuickWindowContent(
     friendships: List<Friendship>,
     directoryUsers: List<DirectoryEntry>,
     currentUserId: String,
@@ -5866,7 +4786,7 @@ private fun ChatsTopFilterPillButton(
     }
 }
 
-private fun stripVoxPostStyleTag(raw: String): String {
+internal fun stripVoxPostStyleTag(raw: String): String {
     return raw
         .replace(Regex("""\[\[VOX_POST_STYLE:[^\]]*]]+*"""), "")
         .trim()

@@ -10973,7 +10973,7 @@ class VoxStageRepository(
             query.snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        doc.safeToObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }
                 }
                 .catch { error ->
@@ -10994,7 +10994,7 @@ class VoxStageRepository(
             query.snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        doc.safeToObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }
                 }
                 .catch { error ->
@@ -11055,7 +11055,7 @@ class VoxStageRepository(
         return query.snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
-                    doc.toObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    doc.safeToObject(UserFollow::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
             }
             .catch { error ->
@@ -11074,7 +11074,7 @@ class VoxStageRepository(
         return query.snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
-                    doc.toObject(AppBroadcast::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    doc.safeToObject(AppBroadcast::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
             }
             .catch { error ->
@@ -14543,7 +14543,7 @@ class VoxStageRepository(
         if (userId.isBlank()) return flowOf(null)
         return db.collection("referrals").document(userId)
             .snapshots()
-            .map { snap -> snap.toObject(ReferralRecord::class.java) }
+            .map { snap -> snap.safeToObject(ReferralRecord::class.java) }
             .catch { e ->
                 if (e is CancellationException) throw e
                 emit(null)
@@ -14557,7 +14557,7 @@ class VoxStageRepository(
             .snapshots()
             .map { snap ->
                 snap.documents
-                    .mapNotNull { it.toObject(ReferralRecord::class.java) }
+                    .mapNotNull { it.safeToObject(ReferralRecord::class.java) }
                     .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
             }
             .catch { e ->
@@ -14978,7 +14978,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     snap.documents.mapNotNull { doc ->
-                        doc.toObject(
+                        doc.safeToObject(
                             ProfileViewRecord::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )?.copy(id = doc.id)
