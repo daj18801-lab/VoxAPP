@@ -64,13 +64,85 @@ class AppLaunchSmokeTest {
 
     @Test
     fun mainActivity_launchesWithoutCrashing() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        appContext.getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE).edit().clear().commit()
         val controller = Robolectric.buildActivity(MainActivity::class.java)
-            .create()
-            .start()
-            .resume()
+            .setup()
         val activity = controller.get()
         assertNotNull(activity)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val savedTrace = appContext.getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE)
+            .getString("last_trace", null)
+        assertEquals("Unexpected vox_boot_diag trace: $savedTrace", null, savedTrace)
+        val recordedCrash = com.example.security.CrashDiagnosticsStore.lastCrash.value
+        assertEquals("Unexpected CrashDiagnosticsStore crash: ${recordedCrash?.formattedForClipboard()}", null, recordedCrash)
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun protobufAndFirestoreRuntime_initializeCleanly() {
+        val uncaughtErrors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            uncaughtErrors.add(throwable)
+        }
+        try {
+            listOf(
+                "com.google.firestore.v1.Document",
+                "com.google.firestore.v1.ListenRequest",
+                "com.google.protobuf.Timestamp",
+                "livekit.LivekitRtc\$SignalRequest"
+            ).forEach { clsName ->
+                val cls = Class.forName(clsName)
+                val inst = cls.getMethod("getDefaultInstance").invoke(null)
+                assertNotNull("Failed to instantiate $clsName", inst)
+                val bytes = inst.javaClass.getMethod("toByteArray").invoke(inst) as ByteArray
+                val parsed = cls.getMethod("parseFrom", ByteArray::class.java).invoke(null, bytes)
+                assertNotNull("Failed to round-trip parse $clsName", parsed)
+            }
+
+            // Exercise gRPC ServiceLoader + OkHttp channel builder used by FirebaseFirestore
+            val mcbCls = Class.forName("io.grpc.ManagedChannelBuilder")
+            val builder = mcbCls.getMethod("forAddress", String::class.java, Int::class.javaPrimitiveType)
+                .invoke(null, "firestore.googleapis.com", 443)
+            val channel = mcbCls.getMethod("build").invoke(builder)
+            assertNotNull("gRPC ManagedChannel build failed", channel)
+            Class.forName("io.grpc.ManagedChannel").getMethod("shutdownNow").invoke(channel)
+
+            val appContext = ApplicationProvider.getApplicationContext<Context>()
+            val dbId = appContext.getString(R.string.firestore_database_id)
+            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+            assertNotNull(db)
+            val reg = db.collection("appConfig").document("main").addSnapshotListener { _, _ -> }
+            Thread.sleep(600L)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            reg.remove()
+
+            // Verify WorkManager initialization and scheduling
+            com.example.notifications.DirectMessageSyncWorker.schedule(appContext)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+            assertTrue(
+                "Uncaught background exceptions during runtime init: ${uncaughtErrors.joinToString { android.util.Log.getStackTraceString(it) }}",
+                uncaughtErrors.isEmpty()
+            )
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(prevHandler)
+        }
+    }
+
+    @Test
+    fun mandatoryPolicyAgreementDialog_composesCleanly() {
+        composeTestRule.setContent {
+            VoxStageTheme {
+                com.example.ui.components.MandatoryPolicyAgreementDialog(
+                    isSaving = false,
+                    errorMessage = null,
+                    onAccept = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
     }
 
     @Test

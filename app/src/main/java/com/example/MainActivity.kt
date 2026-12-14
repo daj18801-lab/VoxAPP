@@ -354,13 +354,15 @@ private data class TopDestination(
     val testTag: String
 )
 
-private val topDestinations = listOf(
-    TopDestination(ROUTE_CHATS, "Chats", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
-    TopDestination(ROUTE_DISCOVER_USERS, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover_users"),
-    TopDestination(ROUTE_REELS, "Reels", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_reels"),
-    TopDestination(ROUTE_DISCOVER, "Rooms", Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq, "nav_discover"),
-    TopDestination(ROUTE_PROFILE, "Profile", Icons.Rounded.Person, Icons.Outlined.PersonOutline, "nav_profile")
-)
+private val topDestinations: List<TopDestination> by lazy {
+    listOf(
+        TopDestination(ROUTE_CHATS, "Chats", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chats"),
+        TopDestination(ROUTE_DISCOVER_USERS, "Discover", Icons.Rounded.Explore, Icons.Outlined.Explore, "nav_discover_users"),
+        TopDestination(ROUTE_REELS, "Reels", Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_reels"),
+        TopDestination(ROUTE_DISCOVER, "Rooms", Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq, "nav_discover"),
+        TopDestination(ROUTE_PROFILE, "Profile", Icons.Rounded.Person, Icons.Outlined.PersonOutline, "nav_profile")
+    )
+}
 
 private fun triggerUrgentBuzzVibration(context: Context) {
     try {
@@ -652,74 +654,36 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
-        val savedBootTrace = runCatching {
+        runCatching {
             getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE)
-                .getString("last_trace", null)
-                ?.takeIf { it.isNotBlank() }
-        }.getOrNull()
-        val probeTrace = if (savedBootTrace == null) runStagedStartupProbes(this) else null
-        val crashState = mutableStateOf<String?>(savedBootTrace ?: probeTrace)
-        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val trace = android.util.Log.getStackTraceString(throwable)
-            runCatching {
-                getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("last_trace", "Thread: ${thread.name}\n$trace")
-                    .commit()
-            }
-            crashState.value = "Thread: ${thread.name}\n$trace"
-            prevHandler?.uncaughtException(thread, throwable)
+                .edit()
+                .remove("last_trace")
+                .apply()
         }
         setContent {
-            val activeCrash = crashState.value
-            if (activeCrash != null) {
-                StartupCrashFallbackScreen(
-                    errorText = activeCrash,
-                    onRetry = {
-                        runCatching {
-                            getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE)
-                                .edit()
-                                .remove("last_trace")
-                                .commit()
-                        }
-                        crashState.value = runStagedStartupProbes(this)
-                    },
-                    onContinueAnyway = {
-                        runCatching {
-                            getSharedPreferences("vox_boot_diag", Context.MODE_PRIVATE)
-                                .edit()
-                                .remove("last_trace")
-                                .commit()
-                        }
-                        crashState.value = null
-                    }
-                )
-            } else {
-                val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
-                val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
-                val targetRoomId by pendingRoomId.collectAsStateWithLifecycle()
-                val targetAddUserPttThreadId by pendingAddUserPttThreadId.collectAsStateWithLifecycle()
-                val targetAddUserVoiceCallThreadId by pendingAddUserVoiceCallThreadId.collectAsStateWithLifecycle()
-                val targetAcceptVoiceCallThreadId by pendingAcceptVoiceCallThreadId.collectAsStateWithLifecycle()
-                val pipMode by isInPipMode.collectAsStateWithLifecycle()
-                VoxStageRoot(
-                    pendingDmThreadId = targetDmThreadId,
-                    onConsumePendingDmThread = { _pendingDmThreadId.value = null },
-                    pendingUserProfileId = targetUserProfileId,
-                    onConsumePendingUserProfile = { _pendingUserProfileId.value = null },
-                    pendingRoomId = targetRoomId,
-                    onConsumePendingRoom = { _pendingRoomId.value = null },
-                    pendingAddUserPttThreadId = targetAddUserPttThreadId,
-                    onConsumePendingAddUserPttThread = { _pendingAddUserPttThreadId.value = null },
-                    pendingAddUserVoiceCallThreadId = targetAddUserVoiceCallThreadId,
-                    onConsumePendingAddUserVoiceCallThread = { _pendingAddUserVoiceCallThreadId.value = null },
-                    pendingAcceptVoiceCallThreadId = targetAcceptVoiceCallThreadId,
-                    onConsumePendingAcceptVoiceCallThread = { _pendingAcceptVoiceCallThreadId.value = null },
-                    isInPipMode = pipMode,
-                    onEnterPipMode = { enterFloatingVideoPipMode() }
-                )
-            }
+            val targetDmThreadId by pendingDmThreadId.collectAsStateWithLifecycle()
+            val targetUserProfileId by pendingUserProfileId.collectAsStateWithLifecycle()
+            val targetRoomId by pendingRoomId.collectAsStateWithLifecycle()
+            val targetAddUserPttThreadId by pendingAddUserPttThreadId.collectAsStateWithLifecycle()
+            val targetAddUserVoiceCallThreadId by pendingAddUserVoiceCallThreadId.collectAsStateWithLifecycle()
+            val targetAcceptVoiceCallThreadId by pendingAcceptVoiceCallThreadId.collectAsStateWithLifecycle()
+            val pipMode by isInPipMode.collectAsStateWithLifecycle()
+            VoxStageRoot(
+                pendingDmThreadId = targetDmThreadId,
+                onConsumePendingDmThread = { _pendingDmThreadId.value = null },
+                pendingUserProfileId = targetUserProfileId,
+                onConsumePendingUserProfile = { _pendingUserProfileId.value = null },
+                pendingRoomId = targetRoomId,
+                onConsumePendingRoom = { _pendingRoomId.value = null },
+                pendingAddUserPttThreadId = targetAddUserPttThreadId,
+                onConsumePendingAddUserPttThread = { _pendingAddUserPttThreadId.value = null },
+                pendingAddUserVoiceCallThreadId = targetAddUserVoiceCallThreadId,
+                onConsumePendingAddUserVoiceCallThread = { _pendingAddUserVoiceCallThreadId.value = null },
+                pendingAcceptVoiceCallThreadId = targetAcceptVoiceCallThreadId,
+                onConsumePendingAcceptVoiceCallThread = { _pendingAcceptVoiceCallThreadId.value = null },
+                isInPipMode = pipMode,
+                onEnterPipMode = { enterFloatingVideoPipMode() }
+            )
         }
     }
 
@@ -968,388 +932,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun resolveFirestoreInstance(context: Context, databaseId: String): FirebaseFirestore {
-    val cleanId = databaseId.trim()
-    if (cleanId.isNotEmpty()) {
-        runCatching { FirebaseFirestore.getInstance(cleanId) }
-            .getOrNull()
-            ?.let { return it }
-    }
-    return runCatching { FirebaseFirestore.getInstance() }
-        .getOrElse {
-            throw IllegalStateException("FirebaseFirestore could not be initialized", it)
-        }
-}
 
-private fun runStagedStartupProbes(context: Context): String? {
-    val steps = listOf<Pair<String, () -> Unit>>(
-        "Step 1: FirebaseApp" to {
-            if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
-                com.google.firebase.FirebaseApp.initializeApp(context)
-            }
-        },
-        "Step 2: FirebaseAuth" to {
-            val auth = Firebase.auth
-            val _uid = auth.currentUser?.uid
-        },
-        "Step 3: Firestore Instance" to {
-            val dbId = runCatching { context.getString(R.string.firestore_database_id) }.getOrDefault("")
-            val _db = resolveFirestoreInstance(context, dbId)
-        },
-        "Step 4: AppThemePreferences & Layout" to {
-            AppThemePreferences.ensureLoaded(context)
-            AppLayoutPreferences.ensureLoaded(context)
-        },
-        "Step 5: LivePttSessionManager" to {
-            LivePttSessionManager.syncAudioPrefs(context)
-        },
-        "Step 6: PresenceCoordinator" to {
-            PresenceCoordinator.registerProcessReceiver(context)
-        },
-        "Step 7: UsageQuotaManager" to {
-            val _snap = com.example.media.UsageQuotaManager.snapshot.value
-        },
-        "Step 8: AppConnectionShutdownManager" to {
-            val _clearing = com.example.media.AppConnectionShutdownManager.isClearingOnLogin.value
-        },
-        "Step 9: DirectMessageNotificationHelper" to {
-            DirectMessageNotificationHelper.ensureChannel(context)
-        }
-    )
-    for ((label, block) in steps) {
-        try {
-            block()
-        } catch (t: Throwable) {
-            val trace = Log.getStackTraceString(t)
-            return "$label failed:\n$trace"
-        }
-    }
-    return null
-}
-
-@Composable
-private fun StartupCrashFallbackScreen(
-    errorText: String,
-    onRetry: () -> Unit,
-    onContinueAnyway: () -> Unit
-) {
-    val context = LocalContext.current
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFFF6F5FA)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "VOX Startup Error Report",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color(0xFFDC2626)
-            )
-            Text(
-                text = "Copy or screenshot this exact stack trace so we can fix it immediately:",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF374151)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        runCatching {
-                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cb?.setPrimaryClip(android.content.ClipData.newPlainText("VOX Crash", errorText))
-                        }
-                    }
-                ) {
-                    Text("Copy Error")
-                }
-                OutlinedButton(onClick = onRetry) {
-                    Text("Retry")
-                }
-                TextButton(onClick = onContinueAnyway) {
-                    Text("Continue")
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.White,
-                border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Text(
-                    text = errorText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = Color(0xFF111827),
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun VoxStageRoot(
-    pendingDmThreadId: String? = null,
-    onConsumePendingDmThread: () -> Unit = {},
-    pendingUserProfileId: String? = null,
-    onConsumePendingUserProfile: () -> Unit = {},
-    pendingRoomId: String? = null,
-    onConsumePendingRoom: () -> Unit = {},
-    pendingAddUserPttThreadId: String? = null,
-    onConsumePendingAddUserPttThread: () -> Unit = {},
-    pendingAddUserVoiceCallThreadId: String? = null,
-    onConsumePendingAddUserVoiceCallThread: () -> Unit = {},
-    pendingAcceptVoiceCallThreadId: String? = null,
-    onConsumePendingAcceptVoiceCallThread: () -> Unit = {},
-    isInPipMode: Boolean = false,
-    onEnterPipMode: () -> Unit = {}
-) {
-    val context = LocalContext.current
-    val auth = runCatching { Firebase.auth }.getOrNull()
-    val currentUser by (auth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null))
-        .collectAsStateWithLifecycle(initialValue = runCatching { auth?.currentUser }.getOrNull())
-    val user = currentUser
-
-    val firestoreDatabaseId = remember(context) {
-        runCatching { context.getString(R.string.firestore_database_id) }.getOrDefault("")
-    }
-    val publicConfigRepo = remember(context, firestoreDatabaseId) {
-        VoxStageRepository(resolveFirestoreInstance(context, firestoreDatabaseId))
-    }
-    val appConfig by publicConfigRepo.observeAppConfig().collectAsStateWithLifecycle(initialValue = AppConfig())
-
-    var activeTesterSession by remember {
-        mutableStateOf<TesterSession?>(TesterSessionManager.getActiveSession(context))
-    }
-    var testerNoticeMessage by remember { mutableStateOf<String?>(null) }
-    var pendingAdminRelogin by remember { mutableStateOf(false) }
-
-    val rootLifecycleOwner = LocalLifecycleOwner.current
-    var showFirstOpenOverlayDialog by remember(context) {
-        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-        mutableStateOf(
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                !canDraw &&
-                !DirectMessageNotificationPrefs.hasPromptedOverlayOnFirstOpen(context)
-        )
-    }
-    DisposableEffect(rootLifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-            ) {
-                DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
-                showFirstOpenOverlayDialog = false
-            }
-        }
-        rootLifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { rootLifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(Unit) {
-        AppThemePreferences.ensureLoaded(context)
-    }
-    val selectedSignedOutTheme by AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
-
-    if (user == null) {
-        LaunchedEffect(Unit) {
-            com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
-            runCatching { CallRingtoneEngine.stopAll() }
-            runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(context) }
-            runCatching { LivePttSessionManager.disconnectAllForAppClose(context) }
-            runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(context, clearInitializedUid = true) }
-            runCatching { ActiveRoomSessionManager.clearAllForShutdown() }
-        }
-        val activeSignedOutTheme = remember(selectedSignedOutTheme) {
-            AppThemePreferences.resolveTheme(selectedSignedOutTheme, nightModeEnabled = false)
-        }
-        LaunchedEffect(activeSignedOutTheme.isDark) {
-            runCatching {
-                (context as? ComponentActivity)?.enableEdgeToEdge(
-                    statusBarStyle = if (!activeSignedOutTheme.isDark) {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (!activeSignedOutTheme.isDark) {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    }
-                )
-            }
-        }
-        val currentTester = activeTesterSession
-        VoxStageTheme(
-            darkTheme = activeSignedOutTheme.isDark,
-            themeOption = activeSignedOutTheme
-        ) {
-            if (currentTester != null && appConfig.trialLoginsEnabled) {
-                key(currentTester.sessionId) {
-                    TesterVoxStageApp(
-                        testerSession = currentTester,
-                        appConfig = appConfig,
-                        onTierChanged = { newTier ->
-                            activeTesterSession = activeTesterSession?.copy(tier = newTier)
-                        },
-                        onLogOffAndWipe = { reason ->
-                            TesterSessionManager.logOffAndDeleteAll(context)
-                            activeTesterSession = null
-                            testerNoticeMessage = reason
-                        }
-                    )
-                }
-            } else {
-                if (currentTester != null) {
-                    TesterSessionManager.logOffAndDeleteAll(context)
-                    activeTesterSession = null
-                    testerNoticeMessage = "Tester account was turned off by the Administrator — all tester activity has been deleted."
-                }
-                AuthScreen(
-                    appConfig = appConfig,
-                    testerNoticeMessage = testerNoticeMessage,
-                    pendingAdminRelogin = pendingAdminRelogin,
-                    onAdminReloginHandled = { pendingAdminRelogin = false },
-                    onAuthSuccess = {
-                        com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
-                        runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(context, clearInitializedUid = true) }
-                        TesterSessionManager.logOffAndDeleteAll(context)
-                        testerNoticeMessage = null
-                        activeTesterSession = null
-                        pendingAdminRelogin = false
-                    },
-                    onTesterLoginStarted = { startedSession ->
-                        testerNoticeMessage = null
-                        activeTesterSession = startedSession
-                    }
-                )
-            }
-            if (showFirstOpenOverlayDialog && currentTester != null) {
-                FirstOpenOverlayPermissionDialog(
-                    onOpenSettings = {
-                        DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
-                        showFirstOpenOverlayDialog = false
-                        openAlwaysOnTopSettings(context)
-                    },
-                    onDismiss = {
-                        DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
-                        showFirstOpenOverlayDialog = false
-                    }
-                )
-            }
-        }
-    } else {
-        val uid = user.uid
-        key(uid) {
-            AuthenticatedVoxStageApp(
-                currentUserId = uid,
-                initialDisplayName = user.displayName ?: "Studio Host",
-                initialEmail = user.email ?: "",
-                initialEmailVerified = user.isEmailVerified,
-                pendingDmThreadId = pendingDmThreadId,
-                onConsumePendingDmThread = onConsumePendingDmThread,
-                pendingUserProfileId = pendingUserProfileId,
-                onConsumePendingUserProfile = onConsumePendingUserProfile,
-                pendingRoomId = pendingRoomId,
-                onConsumePendingRoom = onConsumePendingRoom,
-                pendingAddUserPttThreadId = pendingAddUserPttThreadId,
-                onConsumePendingAddUserPttThread = onConsumePendingAddUserPttThread,
-                pendingAddUserVoiceCallThreadId = pendingAddUserVoiceCallThreadId,
-                onConsumePendingAddUserVoiceCallThread = onConsumePendingAddUserVoiceCallThread,
-                pendingAcceptVoiceCallThreadId = pendingAcceptVoiceCallThreadId,
-                onConsumePendingAcceptVoiceCallThread = onConsumePendingAcceptVoiceCallThread,
-                isInPipMode = isInPipMode,
-                onEnterPipMode = onEnterPipMode,
-                onRequestAdminRelogin = {
-                    pendingAdminRelogin = true
-                    testerNoticeMessage = "Admin preview closed — signing you back in as Admin."
-                }
-            )
-        }
-    }
-}
-
-private fun openAlwaysOnTopSettings(context: Context) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-    val pkgIntent = Intent(
-        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-        Uri.parse("package:${context.packageName}")
-    ).apply {
-        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    val opened = runCatching {
-        context.startActivity(pkgIntent)
-    }.isSuccess
-    if (!opened) {
-        val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(fallback) }
-    }
-}
-
-@Composable
-private fun FirstOpenOverlayPermissionDialog(
-    onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("first_open_overlay_permission_dialog"),
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Layers,
-                contentDescription = "Display over other apps",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp)
-            )
-        },
-        title = {
-            Text(
-                text = "Allow Always On Top",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Text(
-                text = "Enable \"Display over other apps\" (Always on top) in your phone settings so VOX Floating Push-to-Talk and urgent alerts can stay accessible while you use other apps.",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("first_open_overlay_open_settings_button")
-            ) {
-                Text("Open Settings")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("first_open_overlay_not_now_button")
-            ) {
-                Text("Not Now")
-            }
-        }
-    )
-}
 
 @Composable
 internal fun AuthenticatedVoxStageApp(

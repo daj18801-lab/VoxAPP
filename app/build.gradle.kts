@@ -57,6 +57,14 @@ android {
     compose = true
     buildConfig = true
   }
+  packaging {
+    dex {
+      useLegacyPackaging = false
+    }
+    jniLibs {
+      excludes += listOf("lib/armeabi/**", "lib/mips/**", "lib/mips64/**")
+    }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
