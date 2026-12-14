@@ -148,25 +148,74 @@ fun EnableVolumeDownPttInDialog() {
         }
         val wrappedCallback = object : Window.Callback by originalCallback {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
-                    DirectMessageNotificationPrefs.isVolumeDownPttEnabled(context)
-                ) {
+                val volumeDownPttOn = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(context) &&
+                    !LivePttSessionManager.isLockScreenVolumeAdjustActive.value
+                if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && volumeDownPttOn) {
                     when (event.action) {
                         KeyEvent.ACTION_DOWN -> {
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
                             if (event.repeatCount == 0) {
+                                if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(context, nowMs)) {
+                                    isVolumeDownPttHeld = false
+                                    LivePttSessionManager.adjustActiveStreamVolume(
+                                        context,
+                                        android.media.AudioManager.ADJUST_LOWER
+                                    )
+                                    return true
+                                }
                                 if (LivePttSessionManager.handleHardwarePttKey(context, pressed = true)) {
                                     isVolumeDownPttHeld = true
                                     LivePttSessionManager.triggerPttHaptic(context)
                                     return true
                                 }
+                            } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                                LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                                LivePttSessionManager.adjustActiveStreamVolume(
+                                    context,
+                                    android.media.AudioManager.ADJUST_LOWER
+                                )
+                                return true
                             } else if (isVolumeDownPttHeld) {
                                 return true
                             }
                         }
                         KeyEvent.ACTION_UP -> {
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
                             if (isVolumeDownPttHeld) {
                                 isVolumeDownPttHeld = false
                                 LivePttSessionManager.handleHardwarePttKey(context, pressed = false)
+                                return true
+                            } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                                return true
+                            }
+                        }
+                    }
+                } else if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && volumeDownPttOn) {
+                    when (event.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            if (event.repeatCount == 0) {
+                                if (LivePttSessionManager.onVolumeUpHardwarePressCheckQuickVolume(context, nowMs)) {
+                                    isVolumeDownPttHeld = false
+                                    LivePttSessionManager.adjustActiveStreamVolume(
+                                        context,
+                                        android.media.AudioManager.ADJUST_RAISE
+                                    )
+                                    return true
+                                }
+                            } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                                LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                                LivePttSessionManager.adjustActiveStreamVolume(
+                                    context,
+                                    android.media.AudioManager.ADJUST_RAISE
+                                )
+                                return true
+                            }
+                        }
+                        KeyEvent.ACTION_UP -> {
+                            if (LivePttSessionManager.isQuickVolumeAdjustWindowActive()) {
                                 return true
                             }
                         }

@@ -488,6 +488,7 @@ fun DirectChatScreen(
     val floatingDockedThreadId by LivePttSessionManager.floatingButtonDockedThreadId.collectAsStateWithLifecycle()
     val activePttTheme by LivePttSessionManager.activePttTheme.collectAsStateWithLifecycle()
     val isGlobalPttVttEnabled by LivePttSessionManager.isPttVoiceToTextEnabled.collectAsStateWithLifecycle()
+    val volumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
     val livePttTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
     val lastPttTranscriptFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val pttVttTargetThreadId by LivePttSessionManager.vttTargetThreadId.collectAsStateWithLifecycle()
@@ -1944,7 +1945,8 @@ fun DirectChatScreen(
         userProfile.remainingPictureUploads()
     }
 
-    val isMyPttVttOn = thread?.isPttVoiceToTextEnabledFor(viewModel.currentUserId) == true
+    val isMyPttVttOn = (thread?.isPttVoiceToTextEnabledFor(viewModel.currentUserId) == true) ||
+        (thread != null && volumeDownVttTargetThreadId == thread.id)
     val isLockScreenDndOn by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val isIncomingPttMutedToVtt by LivePttSessionManager.isIncomingPttMutedToVtt.collectAsStateWithLifecycle()
     val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) ||
@@ -2175,7 +2177,7 @@ fun DirectChatScreen(
                             stoppedVttOnDown = false
                         } else if (LivePttSessionManager.isVoiceToTextOnlyTransmitting.value) {
                             val heldMs = android.os.SystemClock.elapsedRealtime() - vttPressDownAtMs
-                            if (heldMs >= 400L) {
+                            if (heldMs >= 300L) {
                                 LivePttSessionManager.setTransmitting(
                                     context = context,
                                     transmitting = false,
@@ -6184,10 +6186,10 @@ private fun DmMessagesAreaBox(
             Surface(
                 onClick = onOpenQuickSnapCamera,
                 shape = CircleShape,
-                color = SnapBlue,
-                contentColor = Color.White,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowElevation = 6.dp,
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
@@ -6201,7 +6203,7 @@ private fun DmMessagesAreaBox(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Open quick snap camera",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -6494,6 +6496,16 @@ private fun DmChatTopBannersAndPanel(
                 },
                 onToggleVolumeDownPtt = { next ->
                     LivePttSessionManager.setVolumeDownPttEnabled(context, next)
+                    if (next && isMyPttVttOn && !LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
+                        LivePttSessionManager.selectVolumeDownVttTarget(
+                            context = context,
+                            threadId = activeThread.id,
+                            peerName = otherName,
+                            myUserId = viewModel.currentUserId,
+                            myDisplayName = myEffectiveName,
+                            syncThreadVtt = false
+                        )
+                    }
                     scope.launch {
                         snackbarHostState.showTopMessage(
                             if (next) "Volume Down key PTT enabled — hold Volume Down to talk."
@@ -6536,7 +6548,11 @@ private fun DmChatTopBannersAndPanel(
                             onRequestMicPermissionFor("PTT_VTT")
                         }
                     }
-                    viewModel.setPttVoiceToText(next)
+                    viewModel.setPttVoiceToText(
+                        enabled = next,
+                        peerName = otherName,
+                        myDisplayName = myEffectiveName
+                    )
                 },
                 onToggleLiveAudio = { next ->
                     viewModel.setPttListenOnly(
@@ -7035,7 +7051,11 @@ private fun DmChatTopBannersAndPanel(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "PTT Voice-to-Text ON · Hold PTT below to send voice as text (no live audio)",
+                        text = if (isVolumeDownPttEnabled) {
+                            "PTT Voice-to-Text ON · Hold Vol- to send voice as text (no live audio)"
+                        } else {
+                            "PTT Voice-to-Text ON · Hold PTT below to send voice as text (no live audio)"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = SafetyEmerald,
                         modifier = Modifier.weight(1f),
@@ -7962,8 +7982,7 @@ private fun DmChatBottomBar(
 
                 val isStandaloneVttOnlyActive = thread != null &&
                     (!isMyPttEnabled || isVolumeDownPttEnabled) &&
-                    !isThisThreadLivePttConnected &&
-                    !isThisThreadLivePttConnecting &&
+                    ((!isThisThreadLivePttConnected && !isThisThreadLivePttConnecting) || isVttOnlyPttMode) &&
                     ((isThisThreadTransmitting && isVoiceToTextOnlyTransmitting) || isThisThreadVttFinalizing)
                 val showStandaloneHardwareVttBar = isStandaloneVttOnlyActive &&
                     (isVolumeDownPttEnabled || !isMyPttVttOn)
@@ -8881,7 +8900,7 @@ private fun DmBottomPttControlsSection(
                     isMyPttEnabled &&
                     !isVttOnlyPttMode &&
                     (isThisThreadLivePttConnected || isThisThreadLivePttConnecting)
-                val hideBottomPttForVolumeDown = isVolumeDownPttEnabled && isMyPttEnabled
+                val hideBottomPttForVolumeDown = isVolumeDownPttEnabled && (isMyPttEnabled || isMyPttVttOn)
                 val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
                 val showLiveVttTranscript = !isVolumeDownPttEnabled &&
                     (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
@@ -9286,7 +9305,11 @@ private fun DmBottomPttControlsSection(
                                     )
                                     Text(
                                         text = if (isMyPttVttOn) {
-                                            "Voice-to-Text ON · PTT sends text to DM (no live audio broadcast)"
+                                            if (isVolumeDownPttEnabled) {
+                                                "Voice-to-Text ON · Use Volume Down to send text to DM (no live audio)"
+                                            } else {
+                                                "Voice-to-Text ON · PTT sends text to DM (no live audio broadcast)"
+                                            }
                                         } else {
                                             "$otherName has PTT OFF · PTT will send as Voice-to-Text until they enable PTT or Live Audio"
                                         },
@@ -11931,7 +11954,7 @@ private fun SnapChatMessageBlock(
         val bubblePad = when {
             snapBitmap != null -> PaddingValues(horizontal = 6.dp, vertical = 6.dp)
             isStandaloneThumbsUp -> PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-            hasVoice -> PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            hasVoice -> PaddingValues(horizontal = 10.dp, vertical = 7.dp)
             else -> PaddingValues(horizontal = 16.dp, vertical = 11.dp)
         }
         val bubbleTextColor = if (alignOutgoing) bubbleColors.outgoingContent else bubbleColors.incomingContent
@@ -11941,7 +11964,7 @@ private fun SnapChatMessageBlock(
             horizontalAlignment = Alignment.End,
             modifier = Modifier
                 .padding(start = bubbleIndentStart)
-                .widthIn(max = 312.dp)
+                .widthIn(max = if (hasVoice && message.text.isBlank()) 248.dp else 312.dp)
                 .offset { IntOffset(swipeReplyOffsetX.roundToInt(), 0) }
                 .then(
                     if (onQuickReply != null) {

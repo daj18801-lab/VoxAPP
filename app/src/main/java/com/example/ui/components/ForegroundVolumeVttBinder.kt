@@ -146,7 +146,7 @@ fun RegisterVolumeDownVttWindowTarget(
                             LivePttSessionManager.vttTargetThreadId.value == targetKey
                         ) {
                             val heldMs = SystemClock.elapsedRealtime() - pressDownAtMs
-                            if (heldMs >= 400L) {
+                            if (heldMs >= 300L) {
                                 LivePttSessionManager.stopCustomForegroundVtt(
                                     context = context,
                                     targetKey = targetKey,

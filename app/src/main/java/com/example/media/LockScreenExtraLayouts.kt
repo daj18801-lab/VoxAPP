@@ -22,13 +22,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +54,7 @@ import com.example.ui.components.usernameColor
 import com.example.ui.theme.VoxTheme
 
 /**
- * 1. Command Console — Clean studio header, 4-button horizontal utility strip,
+ * 1. Command Console — Clean studio header, 2-button horizontal utility strip,
  *    and a wide, comfortable thumb transmit bar.
  */
 @Composable
@@ -90,30 +87,11 @@ internal fun CommandConsoleLockScreenStage(
         recentDmSection()
         Spacer(Modifier.height(8.dp))
 
-        // 4-Tile Quick Strip (Speaker · Quiet · Beep · Volume)
+        // 2-Tile Quick Strip (Quiet/Audio · Beep)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ConsoleQuickTile(
-                icon = when (state.audioOutputRoute) {
-                    AudioOutputRoute.BLUETOOTH -> Icons.Filled.BluetoothAudio
-                    AudioOutputRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
-                    AudioOutputRoute.EARPIECE -> Icons.Filled.PhoneInTalk
-                },
-                label = when (state.audioOutputRoute) {
-                    AudioOutputRoute.BLUETOOTH -> "BT · Mic"
-                    AudioOutputRoute.SPEAKER -> "Speaker"
-                    AudioOutputRoute.EARPIECE -> "Phone"
-                },
-                active = state.audioOutputRoute != AudioOutputRoute.EARPIECE,
-                accent = if (state.audioOutputRoute == AudioOutputRoute.BLUETOOTH) Color(0xFF3B82F6) else Color(0xFF38BDF8),
-                cardBg = panelBg,
-                cardBorder = panelBorder,
-                enabled = !state.isControlsLocked,
-                onClick = actions.onCycleAudioOutputRoute,
-                modifier = Modifier.weight(1f)
-            )
             ConsoleQuickTile(
                 icon = if (state.isPttSilentMode) Icons.AutoMirrored.Filled.VolumeOff else Icons.Filled.Hearing,
                 label = if (state.isPttSilentMode) "Quiet On" else "Audio On",
@@ -134,23 +112,6 @@ internal fun CommandConsoleLockScreenStage(
                 cardBorder = panelBorder,
                 enabled = !state.isControlsLocked,
                 onClick = actions.onSendBeep,
-                modifier = Modifier.weight(1f)
-            )
-            ConsoleQuickTile(
-                icon = Icons.Filled.GraphicEq,
-                label = if (state.isVolumeAdjustMode) "Volume" else "Vol Key",
-                active = state.isVolumeDownPttEnabled,
-                accent = Color(0xFFA78BFA),
-                cardBg = panelBg,
-                cardBorder = panelBorder,
-                enabled = !state.isControlsLocked,
-                onClick = {
-                    if (state.isVolumeDownPttEnabled) {
-                        actions.onToggleVolumeAdjustMode()
-                    } else {
-                        LivePttSessionManager.setVolumeDownPttEnabled(context, true)
-                    }
-                },
                 modifier = Modifier.weight(1f)
             )
         }

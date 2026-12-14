@@ -2819,7 +2819,7 @@ fun SafetyScreen(
                             val appSections = listOf(
                                 Triple("global_vip_pro", "All Perks", Icons.Rounded.CardGiftcard),
                                 Triple("vox_chat", "VOX CHAT", Icons.Rounded.Forum),
-                                Triple("login_banner", "Login & Trials", Icons.Rounded.Campaign),
+                                Triple("login_banner", "Login & Tester", Icons.Rounded.Campaign),
                                 Triple("app_tabs", "App Tabs", Icons.Rounded.Tune)
                             )
                             VoxChatBlockRow {
@@ -3217,7 +3217,7 @@ fun SafetyScreen(
                                             verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Text(
-                                                text = "Login Banner & Trial Access",
+                                                text = "Login Banner & Tester Account",
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -3238,7 +3238,7 @@ fun SafetyScreen(
                                                     color = if (trialLoginsEnabledDraft) SnapBlue.copy(alpha = 0.14f) else LiveCoral.copy(alpha = 0.14f)
                                                 ) {
                                                     Text(
-                                                        text = if (trialLoginsEnabledDraft) "Trials ON" else "Trials OFF",
+                                                        text = if (trialLoginsEnabledDraft) "Tester ON" else "Tester OFF",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = if (trialLoginsEnabledDraft) SnapBlue else LiveCoral,
@@ -3318,11 +3318,11 @@ fun SafetyScreen(
                                             ) {
                                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                                     Text(
-                                                        text = "Allow 1-Day Trial Logins",
+                                                        text = "Enable Tester Account Login",
                                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                                     )
                                                     Text(
-                                                        text = "Disable to require Google Sign-In only",
+                                                        text = "Let users type a username & toggle Free, VOX Pro & VIP Pro (deleted on log off)",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -3354,7 +3354,7 @@ fun SafetyScreen(
                                                     .testTag("admin_save_banner_button")
                                             ) {
                                                 Text(
-                                                    text = "Save Banner & Trial Settings",
+                                                    text = "Save Banner & Tester Settings",
                                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                                                 )
                                             }

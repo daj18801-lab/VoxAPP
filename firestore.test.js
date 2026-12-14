@@ -10871,6 +10871,58 @@ test("Voice note per-tier duration & monthly count quotas enforced on DMs, Rooms
   );
 });
 
+test("Users can save acceptedPolicyVersion and acceptedPolicyAt on signup and self-update; invalid or cross-user writes fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  // New signup profile creation with acceptedPolicyVersion & acceptedPolicyAt succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      validProfilePayload(ALICE_UID, {
+        acceptedPolicyVersion: "1.0",
+        acceptedPolicyAt: pastDate(1500),
+      })
+    )
+  );
+
+  // Existing user created without policy fields can self-update acceptedPolicyVersion & acceptedPolicyAt
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set(validProfilePayload(BOB_UID))
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      acceptedPolicyVersion: "1.0",
+      acceptedPolicyAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid empty policy version or future timestamp is rejected
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      acceptedPolicyVersion: "",
+      acceptedPolicyAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).update({
+      acceptedPolicyVersion: "1.0",
+      acceptedPolicyAt: futureDate(60000),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Another user cannot tamper with Alice's policy acceptance fields
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      acceptedPolicyVersion: "0.0",
+      acceptedPolicyAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
 
 
 

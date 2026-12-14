@@ -391,7 +391,7 @@ fun VoxChatVoiceClipContent(
     modifier: Modifier = Modifier
 ) {
     val barHeights = remember {
-        listOf(9, 17, 25, 16, 28, 21, 14, 24, 30, 21, 15, 25, 18, 12, 17, 10)
+        listOf(6, 12, 17, 11, 19, 14, 9, 16, 20, 14, 10, 16, 12, 8, 11, 7)
     }
     val titleColor = when {
         isMine -> bubbleColors.outgoingContent
@@ -419,9 +419,9 @@ fun VoxChatVoiceClipContent(
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
-            .widthIn(min = 228.dp, max = 286.dp)
+            .widthIn(min = 176.dp, max = 222.dp)
             .testTag(containerTestTag)
     ) {
         Row(
@@ -431,7 +431,7 @@ fun VoxChatVoiceClipContent(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isUnheard) {
                     Surface(
@@ -444,13 +444,13 @@ fun VoxChatVoiceClipContent(
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.5.dp)
+                                    .size(4.5.dp)
                                     .clip(CircleShape)
                                     .background(Color.White)
                             )
@@ -458,8 +458,8 @@ fun VoxChatVoiceClipContent(
                                 text = "UNHEARD",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.4.sp
+                                    fontSize = 9.sp,
+                                    letterSpacing = 0.35.sp
                                 ),
                                 color = Color.White
                             )
@@ -474,19 +474,19 @@ fun VoxChatVoiceClipContent(
                             text = "HEARD",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.4.sp
+                                fontSize = 9.sp,
+                                letterSpacing = 0.35.sp
                             ),
                             color = bubbleColors.incomingHeardPillText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                         )
                     }
                 }
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge.copy(
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp
+                        fontSize = 12.sp
                     ),
                     color = titleColor
                 )
@@ -494,7 +494,7 @@ fun VoxChatVoiceClipContent(
             if (timeLabel.isNotBlank()) {
                 Text(
                     text = timeLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                     color = timeColor
                 )
             }
@@ -502,17 +502,17 @@ fun VoxChatVoiceClipContent(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onTogglePlay)
         ) {
             Surface(
                 shape = CircleShape,
                 color = playBgColor,
                 shadowElevation = if (isMine) 1.dp else 0.dp,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 IconButton(
                     onClick = onTogglePlay,
@@ -522,19 +522,19 @@ fun VoxChatVoiceClipContent(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlaying) "Pause $title" else "Play $title",
                         tint = playIconTint,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-                    modifier = Modifier.height(30.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.6.dp),
+                    modifier = Modifier.height(20.dp)
                 ) {
                     barHeights.forEachIndexed { index, h ->
                         val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
@@ -552,7 +552,7 @@ fun VoxChatVoiceClipContent(
                         }
                         Box(
                             modifier = Modifier
-                                .width(3.2.dp)
+                                .width(2.6.dp)
                                 .height(h.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(barColor)
@@ -561,13 +561,13 @@ fun VoxChatVoiceClipContent(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
                         tint = subTextColor,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = when {
@@ -575,9 +575,9 @@ fun VoxChatVoiceClipContent(
                             isUnheard -> "$durationLabel · Tap to play"
                             else -> "$durationLabel · Tap to replay"
                         },
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp
+                            fontSize = 11.sp
                         ),
                         color = subTextColor
                     )

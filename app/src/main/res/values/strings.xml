@@ -61,4 +61,13 @@
     <string name="ptt_widget_idle_label">VOX PTT</string>
     <string name="ptt_widget_ready_label">Tap to Talk</string>
     <string name="reconnecting_audio">Reconnecting audio…</string>
+    <string name="legal_terms_of_service">Terms of Service</string>
+    <string name="legal_privacy_policy">Privacy Policy</string>
+    <string name="legal_vox_policy_label">VOX Policy</string>
+    <string name="legal_vox_policy_open_desc">Open VOX Policy in browser</string>
+    <string name="legal_close">Close</string>
+    <string name="legal_continue">Continue</string>
+    <string name="legal_section_title">Legal &amp; Policies</string>
+    <string name="legal_gate_title">Review &amp; Accept Policies</string>
+    <string name="legal_gate_subtitle">Before continuing on VOX, please confirm you are at least 13 years old and review our Terms of Service and Privacy Policy.</string>
 </resources>

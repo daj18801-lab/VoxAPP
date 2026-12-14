@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.SystemClock
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
@@ -27,13 +28,14 @@ import kotlin.math.sqrt
  * Low-latency speech capture engine for hardware Volume Down Voice-to-Text.
  *
  * Eliminates the typical 400ms-1200ms cold-start delay of Android's [SpeechRecognizer] via:
- * 1. Instant in-process [AudioRecord] pre-buffer pipe (`EXTRA_AUDIO_SOURCE` on Android 13+ / API 33+),
- *    capturing PCM audio within ~10-25ms of `KEYCODE_VOLUME_DOWN` so the very first spoken syllables
- *    are buffered in kernel pipe memory while the speech service wakes up.
- * 2. Real IPC pre-binding + locale verification via `checkRecognitionSupport` (API 33+) during warm-up,
- *    so the `RecognitionService` is already bound and we know up front whether the user's locale is
- *    installed on-device instead of wasting 1-3 seconds failing over on every press.
- * 3. Cached availability lookups and low-latency [RecognizerIntent] tuning.
+ * 1. Parallel instant in-process [AudioRecord] pre-buffer pipe (`EXTRA_AUDIO_SOURCE` on Android 13+ / API 33+):
+ *    creates the kernel pipe in <0.1ms and launches the `THREAD_PRIORITY_URGENT_AUDIO` capture worker on a
+ *    warm thread pool *in parallel* with `SpeechRecognizer.startListening`, so AudioRecord HAL bring-up and
+ *    remote RecognitionService wake-up overlap completely instead of blocking serially on the main thread.
+ * 2. Real IPC pre-binding + locale verification via `checkRecognitionSupport` (API 33+) during warm-up and
+ *    keep-warm refreshes, so the `RecognitionService` stays bound and we know up front whether the user's
+ *    locale is installed on-device instead of wasting 1-3 seconds failing over on every press.
+ * 3. Cached availability/buffer lookups and ultra-responsive [RecognizerIntent] endpointer tuning.
  * 4. Automatic one-strike fallback if an OEM recognition service rejects `EXTRA_AUDIO_SOURCE`,
  *    on-device recognition, or `EXTRA_PREFER_OFFLINE`.
  */
@@ -44,8 +46,11 @@ object FastSpeechCaptureHelper {
     const val CHANNEL_COUNT = 1
     const val AUDIO_ENCODING = AudioFormat.ENCODING_PCM_16BIT
 
-    // 20ms PCM16 mono chunk at 16 kHz = 320 samples = 640 bytes
-    private const val READ_CHUNK_BYTES = 640
+    // 10ms PCM16 mono chunk at 16 kHz = 160 samples = 320 bytes for ultra-low pipe streaming latency
+    private const val READ_CHUNK_BYTES = 320
+
+    // Re-ping checkRecognitionSupport periodically on idle return so the RecognitionService stays warm
+    private const val PREBIND_KEEP_WARM_INTERVAL_MS = 20_000L
 
     private const val ERROR_SERVER_DISCONNECTED = 11
     private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
@@ -56,11 +61,18 @@ object FastSpeechCaptureHelper {
         Thread(runnable, "VoxSpeechWarmup").apply { isDaemon = true }
     }
 
+    private val audioPipeExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "VoxFastSpeechPipe").apply { isDaemon = true }
+    }
+
     @Volatile
     private var cachedDefaultAvailable: Boolean? = null
 
     @Volatile
     private var cachedOnDeviceAvailable: Boolean? = null
+
+    @Volatile
+    private var cachedMinBufSize: Int = 0
 
     /**
      * Null = not yet checked via checkRecognitionSupport.
@@ -81,6 +93,12 @@ object FastSpeechCaptureHelper {
 
     @Volatile
     private var lastWarmupLocaleTag: String = ""
+
+    @Volatile
+    private var lastPreboundRecognizerHash: Int = 0
+
+    @Volatile
+    private var lastPreboundAtMs: Long = 0L
 
     fun isDefaultRecognitionAvailable(context: Context): Boolean {
         cachedDefaultAvailable?.let { return it }
@@ -161,16 +179,35 @@ object FastSpeechCaptureHelper {
     fun resetCachedCapabilitiesForTest() {
         cachedDefaultAvailable = null
         cachedOnDeviceAvailable = null
+        cachedMinBufSize = 0
         onDeviceLocaleVerified = null
         supportCheckInFlight = false
         audioSourcePipeUnsupported = false
         offlineExtraUnsupported = false
         lastWarmupLocaleTag = ""
+        lastPreboundRecognizerHash = 0
+        lastPreboundAtMs = 0L
+    }
+
+    private fun getCachedMinBufferSize(): Int {
+        val existing = cachedMinBufSize
+        if (existing > 0) return existing
+        val minBuf = runCatching {
+            AudioRecord.getMinBufferSize(
+                SAMPLE_RATE_HZ,
+                AudioFormat.CHANNEL_IN_MONO,
+                AUDIO_ENCODING
+            )
+        }.getOrDefault(0)
+        if (minBuf > 0) {
+            cachedMinBufSize = minBuf
+        }
+        return minBuf
     }
 
     /**
      * Builds a low-latency [RecognizerIntent.ACTION_RECOGNIZE_SPEECH] intent tuned for
-     * fast Volume Down voice pickup and snappy partial/final results.
+     * instant Volume Down voice pickup and snappy partial/final results.
      */
     fun buildFastSpeechIntent(
         context: Context,
@@ -193,11 +230,11 @@ object FastSpeechCaptureHelper {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
 
-            // Responsive endpointer thresholds so short words ("Ok", "On my way") pick up and
-            // finalize quickly instead of stalling for 1.5s+ before completing.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 350L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            // Aggressive low-latency endpointer thresholds so even quick 1-word replies ("Yo", "Ok",
+            // "Here") pick up immediately and finalize super fast instead of waiting 1s+ in silence.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 120L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
 
             if (audioSourceReadFd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audioSourceReadFd)
@@ -210,9 +247,9 @@ object FastSpeechCaptureHelper {
 
     /**
      * Triggers an asynchronous `checkRecognitionSupport` IPC call on Android 13+ (API 33+)
-     * during warm-up. This forces Android's SpeechRecognizer to bind the underlying
-     * `RecognitionService` ahead of time AND verifies whether the current locale's on-device
-     * speech model is actually installed.
+     * during warm-up and periodic standby refreshes. Forces Android's SpeechRecognizer to bind
+     * the underlying `RecognitionService` ahead of time AND caches audio buffer metadata on a
+     * background thread so pressing Volume Down has zero cold-start overhead.
      */
     fun prebindAndVerifySupport(
         context: Context,
@@ -220,14 +257,28 @@ object FastSpeechCaptureHelper {
         isOnDeviceRecognizer: Boolean,
         onOnDeviceLocaleUnavailable: () -> Unit = {}
     ) {
+        // Pre-cache AudioRecord minBufferSize off the main thread so first press skips AudioFlinger query
+        if (cachedMinBufSize <= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { supportExecutor.execute { getCachedMinBufferSize() } }
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val langTag = Locale.getDefault().toLanguageTag().ifBlank { "en-US" }
-        if (supportCheckInFlight && lastWarmupLocaleTag == langTag) return
-        if (lastWarmupLocaleTag == langTag && onDeviceLocaleVerified != null && !isOnDeviceRecognizer) {
+        val recognizerHash = System.identityHashCode(recognizer)
+        val now = SystemClock.elapsedRealtime()
+        val sameInstanceRecentlyBound =
+            recognizerHash == lastPreboundRecognizerHash &&
+                lastWarmupLocaleTag == langTag &&
+                (now - lastPreboundAtMs) < PREBIND_KEEP_WARM_INTERVAL_MS
+        if (supportCheckInFlight && lastWarmupLocaleTag == langTag && recognizerHash == lastPreboundRecognizerHash) {
+            return
+        }
+        if (sameInstanceRecentlyBound && (!isOnDeviceRecognizer || onDeviceLocaleVerified != null)) {
             return
         }
         supportCheckInFlight = true
         lastWarmupLocaleTag = langTag
+        lastPreboundRecognizerHash = recognizerHash
+        lastPreboundAtMs = now
         val appCtx = context.applicationContext
         val probeIntent = buildFastSpeechIntent(appCtx, useOnDevice = isOnDeviceRecognizer)
         runCatching {
@@ -237,6 +288,7 @@ object FastSpeechCaptureHelper {
                 object : RecognitionSupportCallback {
                     override fun onSupportResult(recognitionSupport: RecognitionSupport) {
                         supportCheckInFlight = false
+                        lastPreboundAtMs = SystemClock.elapsedRealtime()
                         if (isOnDeviceRecognizer) {
                             val installed = recognitionSupport.installedOnDeviceLanguages
                             val localeMatches = matchesLocaleList(langTag, installed)
@@ -283,11 +335,12 @@ object FastSpeechCaptureHelper {
     }
 
     /**
-     * Starts an in-process [AudioRecord] writing 16kHz mono PCM16 audio into a kernel pipe
-     * (`ParcelFileDescriptor.createPipe()`) so audio capture begins within ~10-25ms of pressing
-     * Volume Down — before Android's remote `SpeechRecognizer` finishes waking up.
+     * Immediately allocates a kernel pipe (`ParcelFileDescriptor.createPipe()`) in <0.1ms and
+     * launches the in-process [AudioRecord] capture on a pre-warmed `THREAD_PRIORITY_URGENT_AUDIO`
+     * worker thread so the main thread can call `SpeechRecognizer.startListening(intent)` right away
+     * in parallel — eliminating serial HAL + RecognitionService startup lag.
      *
-     * Returns null safely if the device is below API 33, mic cannot be opened, or pipe creation fails.
+     * Returns null safely if the device is below API 33, pipe creation fails, or pipe was marked unsupported.
      */
     @SuppressLint("MissingPermission")
     fun startInstantAudioPipe(
@@ -298,59 +351,57 @@ object FastSpeechCaptureHelper {
             return null
         }
         var pipeFds: Array<ParcelFileDescriptor>? = null
-        var audioRecord: AudioRecord? = null
         return try {
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE_HZ,
-                AudioFormat.CHANNEL_IN_MONO,
-                AUDIO_ENCODING
-            )
-            if (minBuf <= 0) return null
-            val bufferSize = maxOf(minBuf * 4, 8192)
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE_HZ,
-                AudioFormat.CHANNEL_IN_MONO,
-                AUDIO_ENCODING,
-                bufferSize
-            )
-            audioRecord = recorder
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { recorder.release() }
-                return null
-            }
             val fds = ParcelFileDescriptor.createPipe()
             pipeFds = fds
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                runCatching { recorder.stop() }
-                runCatching { recorder.release() }
-                runCatching { fds[0].close() }
-                runCatching { fds[1].close() }
-                return null
-            }
             InstantAudioPipe(
-                audioRecord = recorder,
                 readFd = fds[0],
                 writeFd = fds[1],
                 onRmsLevel = onRmsLevel,
                 onPipeRejectedByRecognizer = onPipeRejectedByRecognizer
-            ).also { it.startStreaming() }
+            ).also { it.startStreamingAsync() }
         } catch (err: Throwable) {
             Log.w(TAG, "InstantAudioPipe unavailable, falling back to standard mic: ${err.message}")
-            runCatching { audioRecord?.stop() }
-            runCatching { audioRecord?.release() }
             pipeFds?.forEach { fd -> runCatching { fd.close() } }
             null
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun createLowLatencyAudioRecord(): AudioRecord? {
+        val minBuf = getCachedMinBufferSize()
+        if (minBuf <= 0) return null
+        val bufferSize = maxOf(minBuf * 2, 3200)
+        val audioFormat = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE_HZ)
+            .setEncoding(AUDIO_ENCODING)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in sources) {
+            val recorder = runCatching {
+                AudioRecord.Builder()
+                    .setAudioSource(source)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+            }.getOrNull() ?: continue
+            if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                return recorder
+            }
+            runCatching { recorder.release() }
+        }
+        return null
+    }
+
     /**
-     * Manages a live in-process [AudioRecord] feeding PCM16 audio into a `ParcelFileDescriptor` pipe
-     * passed to [SpeechRecognizer] via `RecognizerIntent.EXTRA_AUDIO_SOURCE`.
+     * Manages a live in-process [AudioRecord] feeding 10ms PCM16 chunks into a `ParcelFileDescriptor`
+     * pipe passed to [SpeechRecognizer] via `RecognizerIntent.EXTRA_AUDIO_SOURCE`.
      */
     class InstantAudioPipe(
-        private val audioRecord: AudioRecord,
         val readFd: ParcelFileDescriptor,
         private val writeFd: ParcelFileDescriptor,
         private val onRmsLevel: (Float) -> Unit,
@@ -359,7 +410,11 @@ object FastSpeechCaptureHelper {
         private val stopped = AtomicBoolean(false)
         private val localReadClosed = AtomicBoolean(false)
         private val writeClosed = AtomicBoolean(false)
+        private val audioLock = Any()
         private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var activeAudioRecord: AudioRecord? = null
 
         @Volatile
         var hadVoiceEnergy: Boolean = false
@@ -369,20 +424,43 @@ object FastSpeechCaptureHelper {
         var totalBytesWritten: Long = 0L
             private set
 
-        private var readerThread: Thread? = null
-
-        fun startStreaming() {
-            val thread = Thread({
+        fun startStreamingAsync() {
+            audioPipeExecutor.execute {
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
-                val buffer = ByteArray(READ_CHUNK_BYTES)
-                val outStream = FileOutputStream(writeFd.fileDescriptor)
+                if (stopped.get()) {
+                    closeWriteFdOnce()
+                    return@execute
+                }
+                var recorder: AudioRecord? = null
                 var rejected = false
                 try {
+                    val created = createLowLatencyAudioRecord()
+                    if (created == null) {
+                        if (!stopped.get()) rejected = true
+                        return@execute
+                    }
+                    recorder = created
+                    synchronized(audioLock) {
+                        if (stopped.get()) {
+                            runCatching { created.release() }
+                            recorder = null
+                            return@execute
+                        }
+                        activeAudioRecord = created
+                    }
+                    created.startRecording()
+                    if (created.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        if (!stopped.get()) rejected = true
+                        return@execute
+                    }
+
+                    val buffer = ByteArray(READ_CHUNK_BYTES)
+                    val outStream = FileOutputStream(writeFd.fileDescriptor)
                     while (!stopped.get()) {
-                        val bytesRead = audioRecord.read(buffer, 0, buffer.size)
+                        val bytesRead = created.read(buffer, 0, buffer.size)
                         if (bytesRead > 0) {
                             val rmsNormalized = computeNormalizedRms(buffer, bytesRead)
-                            if (rmsNormalized >= 0.14f) {
+                            if (rmsNormalized >= 0.07f) {
                                 hadVoiceEnergy = true
                             }
                             onRmsLevel(rmsNormalized)
@@ -403,18 +481,17 @@ object FastSpeechCaptureHelper {
                         }
                     }
                 } catch (_: Throwable) {
-                    // Clean exit on stop/release
+                    if (!stopped.get() && totalBytesWritten == 0L) {
+                        rejected = true
+                    }
                 } finally {
-                    releaseAudioAndWriteFd()
+                    releaseAudioAndWriteFd(recorder)
                     if (rejected && !stopped.get()) {
                         stopped.set(true)
                         mainHandler.post { onPipeRejectedByRecognizer() }
                     }
                 }
-            }, "VoxFastSpeechPipe")
-            thread.isDaemon = true
-            readerThread = thread
-            thread.start()
+            }
         }
 
         /**
@@ -433,20 +510,31 @@ object FastSpeechCaptureHelper {
          */
         fun stopAndCloseWriteEnd() {
             if (!stopped.compareAndSet(false, true)) return
-            releaseAudioAndWriteFd()
+            releaseAudioAndWriteFd(null)
             closeLocalReadEnd()
         }
 
-        private fun releaseAudioAndWriteFd() {
-            runCatching {
-                if (audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    audioRecord.stop()
-                }
-            }
-            runCatching { audioRecord.release() }
+        private fun closeWriteFdOnce() {
             if (writeClosed.compareAndSet(false, true)) {
                 runCatching { writeFd.close() }
             }
+        }
+
+        private fun releaseAudioAndWriteFd(fallbackRecorder: AudioRecord?) {
+            val toRelease = synchronized(audioLock) {
+                val current = activeAudioRecord ?: fallbackRecorder
+                activeAudioRecord = null
+                current
+            }
+            if (toRelease != null) {
+                runCatching {
+                    if (toRelease.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        toRelease.stop()
+                    }
+                }
+                runCatching { toRelease.release() }
+            }
+            closeWriteFdOnce()
         }
 
         private fun computeNormalizedRms(pcm16Le: ByteArray, length: Int): Float {
@@ -462,8 +550,8 @@ object FastSpeechCaptureHelper {
                 idx += 2
             }
             val rms = sqrt(sumSq / sampleCount)
-            // Normalize conversational speech (~300..9000 PCM16 amplitude) into 0f..1f
-            return ((rms - 180.0) / 5500.0).toFloat().coerceIn(0f, 1f)
+            // Normalize conversational speech (~180..8000 PCM16 amplitude) into 0f..1f
+            return ((rms - 110.0) / 5000.0).toFloat().coerceIn(0f, 1f)
         }
     }
 }

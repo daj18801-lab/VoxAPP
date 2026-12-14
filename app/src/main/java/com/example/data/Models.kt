@@ -707,6 +707,8 @@ data class UserProfile(
     val displayNameChangedAtMillis: Long = 0L,
     val previousBio: String = "",
     val bioChangedAtMillis: Long = 0L,
+    val acceptedPolicyVersion: String = "",
+    val acceptedPolicyAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

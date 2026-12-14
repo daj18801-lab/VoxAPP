@@ -303,7 +303,7 @@ enum class LockScreenLayoutOption(
         id = "COMMAND_CONSOLE",
         label = "Command Console",
         tagline = "VIP Pro · Studio Console",
-        description = "Live broadcast header, 4-button top command strip, and wide bottom thumb transmit bar.",
+        description = "Live broadcast header, quick Audio/Beep command strip, and wide bottom thumb transmit bar.",
         requiresVipProOrStaff = true
     ),
     MINIMAL_DRIVE(
@@ -397,6 +397,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
     private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
     private const val KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED = "ptt_volume_down_voice_note_enabled"
+    private const val KEY_VOL_VOICE_NOTE_INITIALIZED_UID = "ptt_vol_voice_note_initialized_uid"
     private const val KEY_VOL_VOICE_NOTE_BANNER_HIDDEN = "vol_voice_note_banner_hidden"
     private const val KEY_LOCK_SCREEN_DND_ENABLED = "ptt_lock_screen_dnd_enabled"
     private const val KEY_DND_MISSED_ITEMS_JSON = "dnd_missed_items_json"
@@ -418,6 +419,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_SEEN_BELL_NOTIF_IDS_PREFIX = "seen_bell_notif_ids_"
     private const val KEY_BELL_NOTIF_HISTORY_PREFIX = "bell_notif_history_json_"
     private const val KEY_ALWAYS_PTT_THREAD_IDS_PREFIX = "always_ptt_thread_ids_"
+    private const val KEY_INSTALL_BASELINE_MS_PREFIX = "notif_install_baseline_ms_"
+    private const val KEY_SEEDED_INVITE_IDS_PREFIX = "seeded_invite_ids_"
     private const val MAX_BELL_NOTIF_HISTORY = 500
     private const val KEY_FRIEND_ONLINE_NOTIFY_ENABLED = "friend_online_notify_enabled"
     private const val KEY_LAST_FRIEND_ONLINE_NOTIF_PREFIX = "last_friend_online_notif_"
@@ -578,6 +581,19 @@ object DirectMessageNotificationPrefs {
 
     fun setVolumeDownVoiceNoteEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED, enabled).apply()
+    }
+
+    fun getVolVoiceNoteInitializedUid(context: Context): String =
+        prefs(context).getString(KEY_VOL_VOICE_NOTE_INITIALIZED_UID, "").orEmpty()
+
+    fun setVolVoiceNoteInitializedUid(context: Context, uid: String?) {
+        val editor = prefs(context).edit()
+        if (uid.isNullOrBlank()) {
+            editor.remove(KEY_VOL_VOICE_NOTE_INITIALIZED_UID)
+        } else {
+            editor.putString(KEY_VOL_VOICE_NOTE_INITIALIZED_UID, uid)
+        }
+        editor.apply()
     }
 
     fun isVolVoiceNoteBannerHidden(context: Context): Boolean =
@@ -954,6 +970,37 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean("${KEY_SEEDED_PREFIX}$uid", true).apply()
     }
 
+    /**
+     * Records and returns the timestamp when [uid] first signed in on this app install.
+     * Used to suppress historical pre-reinstall notifications, broadcasts, and alerts that
+     * the user was already alerted about prior to uninstalling/reinstalling.
+     */
+    fun getOrInitInstallBaselineMillis(
+        context: Context,
+        uid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        if (uid.isBlank()) return nowMs
+        val key = "${KEY_INSTALL_BASELINE_MS_PREFIX}$uid"
+        val existing = prefs(context).getLong(key, 0L)
+        if (existing > 0L) return existing
+        prefs(context).edit().putLong(key, nowMs).apply()
+        return nowMs
+    }
+
+    fun hasSeededOrNotifiedInvite(context: Context, uid: String, inviteId: String): Boolean {
+        if (uid.isBlank() || inviteId.isBlank()) return true
+        val existing = prefs(context).getStringSet("${KEY_SEEDED_INVITE_IDS_PREFIX}$uid", emptySet()).orEmpty()
+        return inviteId in existing
+    }
+
+    fun markInviteNotified(context: Context, uid: String, inviteId: String) {
+        if (uid.isBlank() || inviteId.isBlank()) return
+        val existing = prefs(context).getStringSet("${KEY_SEEDED_INVITE_IDS_PREFIX}$uid", emptySet()).orEmpty()
+        val trimmed = (existing + inviteId).toList().takeLast(200).toSet()
+        prefs(context).edit().putStringSet("${KEY_SEEDED_INVITE_IDS_PREFIX}$uid", trimmed).apply()
+    }
+
     fun getDismissedBroadcastIds(context: Context, uid: String): Set<String> {
         if (uid.isBlank()) return emptySet()
         return prefs(context)
@@ -1211,6 +1258,7 @@ object DirectMessageNotificationHelper {
     private const val VOICE_CALL_REJECT_REQ_BASE = 58_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
+    private const val HISTORICAL_REINSTALL_GRACE_MS = 60_000L
 
     private val ALERT_VIBRATION_PATTERN = longArrayOf(0L, 420L, 180L, 420L, 180L, 620L)
     private val BEEP_VIBRATION_PATTERN = longArrayOf(0L, 240L, 110L, 300L)
@@ -2138,11 +2186,17 @@ object DirectMessageNotificationHelper {
         ownerUserId: String,
         alertId: String,
         title: String,
-        message: String
+        message: String,
+        createdAtMillis: Long = 0L
     ) {
         if (ownerUserId.isBlank() || alertId.isBlank()) return
         if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, ownerUserId, alertId)) return
         DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, ownerUserId, alertId)
+
+        val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(context, ownerUserId)
+        if (createdAtMillis > 0L && createdAtMillis < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS)) {
+            return
+        }
 
         val safeTitle = title.ifBlank { "App Owner Protection Alert" }
         val safeBody = message.ifBlank { "A staff member attempted to edit or remove your App Owner account." }
@@ -2159,7 +2213,7 @@ object DirectMessageNotificationHelper {
                 body = safeBody,
                 badgeEmoji = "🛡️",
                 isPicture = false,
-                timestampMillis = System.currentTimeMillis()
+                timestampMillis = if (createdAtMillis > 0L) createdAtMillis else System.currentTimeMillis()
             )
         )
     }
@@ -2173,12 +2227,18 @@ object DirectMessageNotificationHelper {
         adminUserId: String,
         notifDocId: String,
         title: String,
-        message: String
+        message: String,
+        createdAtMillis: Long = 0L
     ) {
         if (adminUserId.isBlank() || notifDocId.isBlank()) return
         val dedupeKey = "admin_esc_$notifDocId"
         if (DirectMessageNotificationPrefs.hasNotifiedOwnerProtectionAlert(context, adminUserId, dedupeKey)) return
         DirectMessageNotificationPrefs.markOwnerProtectionAlertNotified(context, adminUserId, dedupeKey)
+
+        val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(context, adminUserId)
+        if (createdAtMillis > 0L && createdAtMillis < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS)) {
+            return
+        }
 
         val safeTitle = title.ifBlank { "Staff Requested Admin Review" }
         val safeBody = message.ifBlank { "A Support Staff member requested Admin assistance on an open report." }
@@ -2194,7 +2254,7 @@ object DirectMessageNotificationHelper {
                 body = safeBody,
                 badgeEmoji = "⚖️",
                 isPicture = false,
-                timestampMillis = System.currentTimeMillis()
+                timestampMillis = if (createdAtMillis > 0L) createdAtMillis else System.currentTimeMillis()
             )
         )
     }
@@ -2644,6 +2704,22 @@ object DirectMessageNotificationHelper {
             key = msgKey
         )
         if (msgKey == lastNotified || wasDismissed) return
+
+        // On a fresh reinstall, never re-alert unread DMs whose timestamp predates this install
+        val threadUpdatedMs = thread.updatedAt?.toDate()?.time ?: 0L
+        val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(context, currentUserId)
+        if (lastNotified.isBlank() &&
+            threadUpdatedMs > 0L &&
+            threadUpdatedMs < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS)
+        ) {
+            DirectMessageNotificationPrefs.setLastNotifiedKey(
+                context = context,
+                uid = currentUserId,
+                threadId = thread.id,
+                key = msgKey
+            )
+            return
+        }
 
         // While Do Not Disturb is ON, silently capture the incoming DM / missed-call log so the user
         // receives NO notification now, and will be shown a "Missed While on DND" summary when DND turns off.
@@ -3095,6 +3171,8 @@ object DirectMessageNotificationHelper {
         isAccepted: Boolean
     ) {
         if (currentUserId.isBlank() || otherUserId.isBlank() || otherUserId == currentUserId) return
+        val bellEventId = "friend_add_${friendshipId}_${if (isAccepted) "acc" else "req"}"
+        if (DirectMessageNotificationPrefs.hasSeenBellNotification(context, currentUserId, bellEventId)) return
         val dedupeKey = "${currentUserId}_${friendshipId}_${if (isAccepted) "acc" else "req"}"
         if (!notifiedFriendAddKeys.add(dedupeKey)) return
 
@@ -3117,7 +3195,7 @@ object DirectMessageNotificationHelper {
             context = context,
             currentUserId = currentUserId,
             event = PostActivityNotificationEvent(
-                id = "friend_add_${friendshipId}_${if (isAccepted) "acc" else "req"}",
+                id = bellEventId,
                 postId = "",
                 actorId = otherUserId,
                 actorName = resolvedName,
@@ -3483,14 +3561,21 @@ object DirectMessageNotificationHelper {
         event: IncomingInvitePopupEvent
     ) {
         if (currentUserId.isBlank() || event.id.isBlank()) return
+        val bellInviteId = "invite_${event.id}"
+        if (DirectMessageNotificationPrefs.hasSeededOrNotifiedInvite(context, currentUserId, event.id) ||
+            DirectMessageNotificationPrefs.hasSeenBellNotification(context, currentUserId, bellInviteId)
+        ) {
+            return
+        }
         val dedupeKey = "${currentUserId}_${event.id}"
         if (!notifiedInviteKeys.add(dedupeKey)) return
+        DirectMessageNotificationPrefs.markInviteNotified(context, currentUserId, event.id)
 
         recordBellNotification(
             context = context,
             currentUserId = currentUserId,
             event = PostActivityNotificationEvent(
-                id = "invite_${event.id}",
+                id = bellInviteId,
                 postId = "",
                 actorId = "",
                 actorName = event.inviterName,
@@ -3595,6 +3680,7 @@ class DirectMessageNotificationMonitor(
     private var initialSnapshotProcessed: Boolean = false
     private var friendshipsInitialized: Boolean = false
     private var myFollowersInitialized: Boolean = false
+    private var roomTransferInitialized: Boolean = false
     private var directoryInitialized: Boolean = false
     private var myPostsInitialized: Boolean = false
     private var myReelsInitialized: Boolean = false
@@ -3680,6 +3766,7 @@ class DirectMessageNotificationMonitor(
         initialSnapshotProcessed = false
         friendshipsInitialized = false
         myFollowersInitialized = false
+        roomTransferInitialized = false
         directoryInitialized = false
         myPostsInitialized = false
         myReelsInitialized = false
@@ -3706,6 +3793,9 @@ class DirectMessageNotificationMonitor(
             DirectMessageSyncWorker.cancel(appContext)
             return
         }
+
+        // Record the install baseline timestamp for this user before attaching any Firestore listeners
+        DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)
 
         // Load persisted Always PTT threads & bell notification history for the signed-in user
         LivePttSessionManager.loadAlwaysPttThreadsForUser(appContext, uid)
@@ -3751,9 +3841,16 @@ class DirectMessageNotificationMonitor(
                     if (!snapshot.metadata.isFromCache) {
                         lastLiveServerSnapshotElapsedMs = SystemClock.elapsedRealtime()
                     }
+                    // On a fresh reinstall, Firestore first emits an empty local-cache snapshot
+                    // before the server responds. Never consume that empty cache as the initial
+                    // baseline, or all historical threads will arrive next as DocumentChange.ADDED.
+                    if (!initialSnapshotProcessed && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
 
                     val wasBaselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
+                    val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)
 
                     if (!initialSnapshotProcessed) {
                         initialSnapshotProcessed = true
@@ -3901,17 +3998,15 @@ class DirectMessageNotificationMonitor(
                             ) {
                                 return@forEach
                             }
-                            val updatedMs = thread.updatedAt?.toDate()?.time ?: 0L
-                            val isBrandNew = updatedMs > 0L && (nowMs - updatedMs) <= RECENT_ARRIVAL_WINDOW_MS
-                            if (wasBaselineSeeded || isBrandNew) {
+                            if (wasBaselineSeeded) {
                                 DirectMessageNotificationHelper.notifyPrivateMessageIfNew(
                                     context = appContext,
                                     thread = thread,
                                     currentUserId = uid
                                 )
                             } else {
-                                // First-time sign-in baseline: remember existing historical unread threads
-                                // without flooding the user with old notifications.
+                                // First-time sign-in / reinstall baseline: silently remember all
+                                // existing historical unread threads without re-alerting the user.
                                 DirectMessageNotificationPrefs.setLastNotifiedKey(
                                     context = appContext,
                                     uid = uid,
@@ -4052,7 +4147,13 @@ class DirectMessageNotificationMonitor(
                             // 4. New DM Invite / Group DM Invite routing
                             //    (Popup when app is open; OS phone notification when app is in background)
                             var handledAsDmInvite = false
+                            val threadEventMs = thread.updatedAt?.toDate()?.time
+                                ?: thread.createdAt?.toDate()?.time
+                                ?: 0L
+                            val isPreInstallThread = threadEventMs > 0L &&
+                                threadEventMs < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS)
                             if (change.type == DocumentChange.Type.ADDED &&
+                                !isPreInstallThread &&
                                 !thread.voxOfficial &&
                                 !thread.hasAnyBlock() &&
                                 !thread.isUserKicked(uid)
@@ -4163,6 +4264,9 @@ class DirectMessageNotificationMonitor(
                 .whereArrayContains("userIds", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!friendshipsInitialized && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
                         val allFriendships = snapshot.documents
                             .mapNotNull { runCatching { it.toObject(Friendship::class.java) }.getOrNull() }
@@ -4230,8 +4334,13 @@ class DirectMessageNotificationMonitor(
                 .whereEqualTo("followingId", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!myFollowersInitialized && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
                         val nowMs = System.currentTimeMillis()
+                        val wasBaselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
+                        val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)
                         if (!myFollowersInitialized) {
                             myFollowersInitialized = true
                             snapshot.documents.forEach { doc ->
@@ -4241,7 +4350,12 @@ class DirectMessageNotificationMonitor(
                                 if (fid.isBlank() || fid == uid) return@forEach
                                 seenFollowerIds.add(fid)
                                 val createdMs = follow.createdAt?.toDate()?.time ?: 0L
-                                if (createdMs > 0L && (nowMs - createdMs) <= RECENT_ARRIVAL_WINDOW_MS && fid !in mutuallyBlockedUserIds) {
+                                if (wasBaselineSeeded &&
+                                    createdMs > 0L &&
+                                    createdMs >= (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS) &&
+                                    (nowMs - createdMs) <= RECENT_ARRIVAL_WINDOW_MS &&
+                                    fid !in mutuallyBlockedUserIds
+                                ) {
                                     val cachedName = latestDirectoryEntries[fid]?.effectiveDisplayName()?.trim().orEmpty()
                                     if (cachedName.isNotBlank()) {
                                         DirectMessageNotificationHelper.notifyNewFollower(
@@ -4292,6 +4406,9 @@ class DirectMessageNotificationMonitor(
                             if (change.type == DocumentChange.Type.ADDED && seenFollowerIds.add(fid)) {
                                 if (fid in mutuallyBlockedUserIds) continue
                                 val followedAtMs = follow.createdAt?.toDate()?.time ?: nowMs
+                                if (followedAtMs > 0L && followedAtMs < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS)) {
+                                    continue
+                                }
                                 val cachedName = latestDirectoryEntries[fid]?.effectiveDisplayName()?.trim().orEmpty()
                                 if (cachedName.isNotBlank()) {
                                     DirectMessageNotificationHelper.notifyNewFollower(
@@ -4337,20 +4454,35 @@ class DirectMessageNotificationMonitor(
             roomTransferRegistration = db.collection("roomTransfers")
                 .document(uid)
                 .addSnapshotListener { doc, error ->
-                    if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                    if (error != null || doc == null) return@addSnapshotListener
+                    if (!roomTransferInitialized && doc.metadata.isFromCache && !doc.exists()) {
+                        return@addSnapshotListener
+                    }
+                    val isInitialTransferSnapshot = !roomTransferInitialized
+                    roomTransferInitialized = true
+                    if (!doc.exists()) return@addSnapshotListener
                     runCatching {
                         val transfer = doc.toObject(RoomTransfer::class.java) ?: return@runCatching
                         if (transfer.consumed) return@runCatching
                     val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
+                    val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)
+                    val isStalePreInstallTransfer =
+                        (isInitialTransferSnapshot && !DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)) ||
+                        (tsKey > 0L && tsKey < (installBaselineMs - HISTORICAL_REINSTALL_GRACE_MS))
                     val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
                     val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
                     if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
+                        val inviteId = "transfer_dm_${transfer.targetThreadId}_$tsKey"
+                        if (isStalePreInstallTransfer) {
+                            DirectMessageNotificationPrefs.markInviteNotified(appContext, uid, inviteId)
+                            return@runCatching
+                        }
                         val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
                         DirectMessageNotificationHelper.notifyInviteIfNew(
                             context = appContext,
                             currentUserId = uid,
                             event = IncomingInvitePopupEvent(
-                                id = "transfer_dm_${transfer.targetThreadId}_$tsKey",
+                                id = inviteId,
                                 isRoomInvite = false,
                                 title = supportLabel,
                                 subtitle = "DM Invite",
@@ -4361,12 +4493,17 @@ class DirectMessageNotificationMonitor(
                             )
                         )
                     } else if (transfer.targetRoomId.isNotBlank()) {
+                        val inviteId = "transfer_room_${transfer.targetRoomId}_$tsKey"
+                        if (isStalePreInstallTransfer) {
+                            DirectMessageNotificationPrefs.markInviteNotified(appContext, uid, inviteId)
+                            return@runCatching
+                        }
                         val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
                         DirectMessageNotificationHelper.notifyInviteIfNew(
                             context = appContext,
                             currentUserId = uid,
                             event = IncomingInvitePopupEvent(
-                                id = "transfer_room_${transfer.targetRoomId}_$tsKey",
+                                id = inviteId,
                                 isRoomInvite = true,
                                 title = roomTitle,
                                 subtitle = "Room Invite",
@@ -4385,6 +4522,9 @@ class DirectMessageNotificationMonitor(
             directoryRegistration = db.collection("userDirectory")
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!directoryInitialized && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
                         val nowMs = System.currentTimeMillis()
                         if (!directoryInitialized) {
@@ -4448,6 +4588,9 @@ class DirectMessageNotificationMonitor(
                 .whereEqualTo("authorId", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!myPostsInitialized && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
                         if (!myPostsInitialized) {
                             myPostsInitialized = true
@@ -4616,6 +4759,9 @@ class DirectMessageNotificationMonitor(
                 .whereEqualTo("authorId", uid)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
+                    if (!myReelsInitialized && snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                        return@addSnapshotListener
+                    }
                     runCatching {
                         if (!myReelsInitialized) {
                             myReelsInitialized = true
@@ -4888,6 +5034,7 @@ class DirectMessageNotificationMonitor(
     companion object {
         private const val TAG = "DMNotificationMonitor"
         private const val RECENT_ARRIVAL_WINDOW_MS = 45_000L
+        private const val HISTORICAL_REINSTALL_GRACE_MS = 60_000L
         private const val BACKGROUND_ALERT_FRESH_WINDOW_MS = 10 * 60 * 1000L
         private const val FRIEND_ONLINE_STALE_MS = 3 * 60 * 1000L
         private const val FORCE_REBIND_COOLDOWN_MS = 15_000L

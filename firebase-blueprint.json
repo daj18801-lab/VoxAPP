@@ -70,6 +70,8 @@
         "companyThreadId": { "type": "string", "description": "Private Group DM thread ID that a company sub-account is restricted to." },
         "subAccountId": { "type": "string", "description": "Document ID in companySubAccounts claimed by this employee." },
         "doNotDisturb": { "type": "boolean", "description": "Do Not Disturb toggle silencing non-urgent alerts while allowing urgent alerts to break through." },
+        "acceptedPolicyVersion": { "type": "string", "description": "Version string of Terms of Service and Privacy Policy accepted by the user (e.g. '1.0')." },
+        "acceptedPolicyAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp()) when the user accepted the Terms of Service and Privacy Policy." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },

@@ -1807,13 +1807,38 @@ class DirectChatViewModel(
         }
     }
 
-    fun setPttVoiceToText(enabled: Boolean) {
+    fun setPttVoiceToText(
+        enabled: Boolean,
+        peerName: String = "",
+        myDisplayName: String = ""
+    ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         LivePttSessionManager.setPttVoiceToTextForThread(
             context = appContext,
             threadId = threadId,
             enabled = enabled
         )
+        if (!enabled) {
+            LivePttSessionManager.clearVolumeDownVttTarget(
+                ifMatchesThreadId = threadId,
+                syncThreadVtt = false
+            )
+        } else if (LivePttSessionManager.isVolumeDownPttEnabled.value &&
+            !LivePttSessionManager.isAnyPttOrVoiceCallLive()
+        ) {
+            val resolvedPeer = peerName.ifBlank {
+                if (thread.isGroup) thread.displayTitle(currentUserId)
+                else thread.otherName(currentUserId)
+            }.ifBlank { "Private Chat" }
+            LivePttSessionManager.selectVolumeDownVttTarget(
+                context = appContext,
+                threadId = threadId,
+                peerName = resolvedPeer,
+                myUserId = currentUserId,
+                myDisplayName = myDisplayName,
+                syncThreadVtt = false
+            )
+        }
         viewModelScope.launch {
             repository.setDirectThreadPttVoiceToText(thread = thread, enabled = enabled)
                 .onSuccess {

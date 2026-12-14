@@ -71,6 +71,11 @@ class DirectMessageSyncWorker(
             }
 
             val nowMs = System.currentTimeMillis()
+            val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(
+                context = applicationContext,
+                uid = currentUid,
+                nowMs = nowMs
+            )
             val baselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(applicationContext, currentUid)
             var newestIncomingThread: DirectThread? = null
             var newestIncomingMs = 0L
@@ -117,6 +122,39 @@ class DirectMessageSyncWorker(
                             context = applicationContext,
                             thread = thread,
                             currentUserId = currentUid
+                        )
+                    }
+                } else {
+                    if (thread.lastAlertAtMillis > 0L && thread.lastAlertSenderId != currentUid) {
+                        DirectMessageNotificationPrefs.setLastFriendAlertMillis(
+                            context = applicationContext,
+                            uid = currentUid,
+                            threadId = thread.id,
+                            alertMillis = thread.lastAlertAtMillis
+                        )
+                    }
+                    if (thread.isGroup && thread.lastGroupAlertAtMillis > 0L && thread.lastGroupAlertSenderId != currentUid) {
+                        DirectMessageNotificationPrefs.setLastGroupAlertMillis(
+                            context = applicationContext,
+                            uid = currentUid,
+                            threadId = thread.id,
+                            alertMillis = thread.lastGroupAlertAtMillis
+                        )
+                    }
+                    if (!thread.isGroup && thread.lastPriorityChirpAtMillis > 0L) {
+                        DirectMessageNotificationPrefs.setLastPriorityChirpMillis(
+                            context = applicationContext,
+                            uid = currentUid,
+                            threadId = thread.id,
+                            chirpMillis = thread.lastPriorityChirpAtMillis
+                        )
+                    }
+                    if (thread.lastBeepAtMillis > 0L && thread.lastBeepSenderId != currentUid) {
+                        DirectMessageNotificationPrefs.setLastPttBeepMillis(
+                            context = applicationContext,
+                            uid = currentUid,
+                            threadId = thread.id,
+                            beepMillis = thread.lastBeepAtMillis
                         )
                     }
                 }
@@ -181,40 +219,52 @@ class DirectMessageSyncWorker(
                 val transfer = transferSnap.toObject(com.example.data.RoomTransfer::class.java)
                 if (transfer != null && !transfer.consumed) {
                     val tsKey = transfer.createdAt?.toDate()?.time ?: 0L
+                    val isPreInstallTransfer = !baselineSeeded ||
+                        (tsKey > 0L && tsKey < (installBaselineMs - 60_000L))
                     val note = if (transfer.reason.isNotBlank()) " (${transfer.reason})" else ""
                     val inviterName = transfer.movedByAdminName.ifBlank { "Someone" }
                     if (transfer.isSupportDmTransfer() && transfer.targetThreadId.isNotBlank()) {
-                        val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
-                        DirectMessageNotificationHelper.notifyInviteIfNew(
-                            context = applicationContext,
-                            currentUserId = currentUid,
-                            event = IncomingInvitePopupEvent(
-                                id = "transfer_dm_${transfer.targetThreadId}_$tsKey",
-                                isRoomInvite = false,
-                                title = supportLabel,
-                                subtitle = "DM Invite",
-                                body = "$inviterName invited you to chat with $supportLabel$note",
-                                targetThreadId = transfer.targetThreadId,
-                                inviterName = inviterName,
-                                consumesRoomTransfer = true
+                        val inviteId = "transfer_dm_${transfer.targetThreadId}_$tsKey"
+                        if (isPreInstallTransfer) {
+                            DirectMessageNotificationPrefs.markInviteNotified(applicationContext, currentUid, inviteId)
+                        } else {
+                            val supportLabel = transfer.targetSupportName.ifBlank { "Support" }
+                            DirectMessageNotificationHelper.notifyInviteIfNew(
+                                context = applicationContext,
+                                currentUserId = currentUid,
+                                event = IncomingInvitePopupEvent(
+                                    id = inviteId,
+                                    isRoomInvite = false,
+                                    title = supportLabel,
+                                    subtitle = "DM Invite",
+                                    body = "$inviterName invited you to chat with $supportLabel$note",
+                                    targetThreadId = transfer.targetThreadId,
+                                    inviterName = inviterName,
+                                    consumesRoomTransfer = true
+                                )
                             )
-                        )
+                        }
                     } else if (transfer.targetRoomId.isNotBlank()) {
-                        val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
-                        DirectMessageNotificationHelper.notifyInviteIfNew(
-                            context = applicationContext,
-                            currentUserId = currentUid,
-                            event = IncomingInvitePopupEvent(
-                                id = "transfer_room_${transfer.targetRoomId}_$tsKey",
-                                isRoomInvite = true,
-                                title = roomTitle,
-                                subtitle = "Room Invite",
-                                body = "$inviterName invited you to join \"$roomTitle\"$note",
-                                targetRoomId = transfer.targetRoomId,
-                                inviterName = inviterName,
-                                consumesRoomTransfer = true
+                        val inviteId = "transfer_room_${transfer.targetRoomId}_$tsKey"
+                        if (isPreInstallTransfer) {
+                            DirectMessageNotificationPrefs.markInviteNotified(applicationContext, currentUid, inviteId)
+                        } else {
+                            val roomTitle = transfer.targetRoomTitle.ifBlank { "Chat Room" }
+                            DirectMessageNotificationHelper.notifyInviteIfNew(
+                                context = applicationContext,
+                                currentUserId = currentUid,
+                                event = IncomingInvitePopupEvent(
+                                    id = inviteId,
+                                    isRoomInvite = true,
+                                    title = roomTitle,
+                                    subtitle = "Room Invite",
+                                    body = "$inviterName invited you to join \"$roomTitle\"$note",
+                                    targetRoomId = transfer.targetRoomId,
+                                    inviterName = inviterName,
+                                    consumesRoomTransfer = true
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

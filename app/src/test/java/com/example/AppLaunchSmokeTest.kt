@@ -118,15 +118,63 @@ class AppLaunchSmokeTest {
             VoxStageTheme {
                 AuthScreen(
                     appConfig = AppConfig(),
-                    trialNoticeMessage = null,
+                    testerNoticeMessage = null,
                     pendingAdminRelogin = false,
                     onAdminReloginHandled = {},
                     onAuthSuccess = {},
-                    onTrialLoginStarted = {}
+                    onTesterLoginStarted = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun testerAccount_togglesTiersAndDeletesAllDataOnLogOff() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val started = com.example.auth.TesterSessionManager.startTesterSession(
+            context = appContext,
+            rawUsername = "AlexTester",
+            initialTier = com.example.auth.TesterTier.FREE
+        ).getOrThrow()
+
+        assertEquals("AlexTester", started.username)
+        assertEquals(com.example.auth.TesterTier.FREE, started.tier)
+        assertNotNull(com.example.auth.TesterSessionManager.getActiveSession(appContext))
+
+        // Populate sandbox state and verify Free vs VOX Pro vs VIP Pro enforcement
+        com.example.ui.screens.tester.TesterSandboxStore.ensureInitialized(
+            sessionId = started.sessionId,
+            username = started.username,
+            tier = started.tier
+        )
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.addPost("Hello from Free").isSuccess)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectTheme(com.example.ui.theme.AppThemeOption.ROYAL_VIOLET).isFailure)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectLayout(AppLayoutOption.SIDE_RAIL).isFailure)
+
+        // Toggle to VOX Pro -> custom themes unlock, VIP layouts still locked
+        com.example.ui.screens.tester.TesterSandboxStore.setTier(com.example.auth.TesterTier.VOX_PRO)
+        com.example.auth.TesterSessionManager.updateTier(appContext, com.example.auth.TesterTier.VOX_PRO)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectTheme(com.example.ui.theme.AppThemeOption.ROYAL_VIOLET).isSuccess)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectLayout(AppLayoutOption.SIDE_RAIL).isFailure)
+
+        // Toggle to VIP Pro -> VIP layouts & name colors unlock
+        com.example.ui.screens.tester.TesterSandboxStore.setTier(com.example.auth.TesterTier.VIP_PRO)
+        com.example.auth.TesterSessionManager.updateTier(appContext, com.example.auth.TesterTier.VIP_PRO)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectLayout(AppLayoutOption.SIDE_RAIL).isSuccess)
+        assertTrue(com.example.ui.screens.tester.TesterSandboxStore.selectNameColor("#00D4FF").isSuccess)
+
+        // Log off -> everything created in the tester session must be completely deleted
+        com.example.auth.TesterSessionManager.logOffAndDeleteAll(appContext)
+        assertEquals(null, com.example.auth.TesterSessionManager.getActiveSession(appContext))
+        val wiped = com.example.ui.screens.tester.TesterSandboxStore.state.value
+        assertEquals("", wiped.sessionId)
+        assertEquals("", wiped.username)
+        assertTrue(wiped.posts.isEmpty())
+        assertTrue(wiped.threads.isEmpty())
+        assertTrue(wiped.reels.isEmpty())
+        assertTrue(wiped.rooms.isEmpty())
+        assertEquals(0, wiped.totalActionsCreated)
     }
 
     @Test

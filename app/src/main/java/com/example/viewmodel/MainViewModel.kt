@@ -118,7 +118,9 @@ class MainViewModel(
     val currentUserId: String,
     initialDisplayName: String,
     val initialEmail: String,
-    val initialEmailVerified: Boolean
+    val initialEmailVerified: Boolean,
+    private val initialAcceptedPolicyVersion: String = "",
+    private val onAcceptedPolicyPersisted: () -> Unit = {}
 ) : ViewModel() {
 
     private val isBootstrappedAdmin: Boolean =
@@ -928,10 +930,14 @@ class MainViewModel(
                     repository.ensureUserProfile(
                         displayName = safeName,
                         emailPrefix = emailPrefix,
-                        staffTier = staffCapabilities.value.tier
+                        staffTier = staffCapabilities.value.tier,
+                        acceptedPolicyVersion = initialAcceptedPolicyVersion
                     )
                 }.getOrElse { Result.failure(it) }
                 profileInitResult.onSuccess { createdNewProfile ->
+                    if (initialAcceptedPolicyVersion.isNotBlank()) {
+                        runCatching { onAcceptedPolicyPersisted() }
+                    }
                     if (createdNewProfile) {
                         _isNewAccountSession.value = true
                     }
@@ -970,6 +976,21 @@ class MainViewModel(
 
     suspend fun setOnlinePresenceNow(online: Boolean) {
         repository.updateOnlinePresence(online)
+    }
+
+    fun acceptLegalPolicies(
+        policyVersion: String = com.example.ui.components.LegalPolicyConfig.CURRENT_POLICY_VERSION,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch(vmExceptionHandler) {
+            val result = repository.acceptLegalPolicies(policyVersion)
+            result.onSuccess {
+                runCatching { onAcceptedPolicyPersisted() }
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not save policy acceptance")
+            }
+            onResult(result)
+        }
     }
 
     private fun currentActorName(): String =

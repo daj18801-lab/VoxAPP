@@ -177,8 +177,8 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.auth.AuthScreen
 import com.example.auth.SubAccountLoginPrefs
-import com.example.auth.TrialSession
-import com.example.auth.TrialSessionManager
+import com.example.auth.TesterSession
+import com.example.auth.TesterSessionManager
 import com.example.auth.authStateFlow
 import com.example.auth.signOutFromVoxStage
 import com.example.billing.PlayBillingEvent
@@ -306,7 +306,7 @@ import com.example.ui.screens.ReelsScreen
 import com.example.ui.screens.RoomScreen
 import com.example.ui.screens.SafetyScreen
 import com.example.ui.screens.UserProfileScreen
-import com.example.ui.screens.TrialVoxStageApp
+import com.example.ui.screens.TesterVoxStageApp
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
@@ -782,31 +782,80 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
-            DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this) &&
+        val volumeDownPttOn = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)
+        val canHandleQuickVolume = volumeDownPttOn &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
             !isSoftKeyboardVisible()
-        ) {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && canHandleQuickVolume) {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = android.os.SystemClock.elapsedRealtime()
+                    val nowMs = SystemClock.elapsedRealtime()
+                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
                     if (event.repeatCount == 0) {
+                        if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(this, nowMs)) {
+                            isVolumeDownPttHeld = false
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                            LivePttSessionManager.adjustActiveStreamVolume(
+                                this,
+                                android.media.AudioManager.ADJUST_LOWER
+                            )
+                            return true
+                        }
                         if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
                             isVolumeDownPttHeld = true
                             LivePttSessionManager.isForegroundKeyVolumeDownHeld = true
                             LivePttSessionManager.triggerPttHaptic(this)
                             return true
                         }
+                    } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                        LivePttSessionManager.adjustActiveStreamVolume(
+                            this,
+                            android.media.AudioManager.ADJUST_LOWER
+                        )
+                        return true
                     } else if (isVolumeDownPttHeld) {
                         return true
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = android.os.SystemClock.elapsedRealtime()
+                    val nowMs = SystemClock.elapsedRealtime()
+                    LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
                     if (isVolumeDownPttHeld) {
                         isVolumeDownPttHeld = false
                         LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+                        return true
+                    } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        return true
+                    }
+                }
+            }
+        } else if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && canHandleQuickVolume) {
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (event.repeatCount == 0) {
+                        if (LivePttSessionManager.onVolumeUpHardwarePressCheckQuickVolume(this, nowMs)) {
+                            isVolumeDownPttHeld = false
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                            LivePttSessionManager.adjustActiveStreamVolume(
+                                this,
+                                android.media.AudioManager.ADJUST_RAISE
+                            )
+                            return true
+                        }
+                    } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                        LivePttSessionManager.adjustActiveStreamVolume(
+                            this,
+                            android.media.AudioManager.ADJUST_RAISE
+                        )
+                        return true
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (LivePttSessionManager.isQuickVolumeAdjustWindowActive()) {
                         return true
                     }
                 }
@@ -844,6 +893,11 @@ class MainActivity : ComponentActivity() {
         com.example.notifications.VoxStageNotificationState.isAppInForeground = true
         if (LivePttSessionManager.isLockScreenOpen.value || com.example.notifications.VoxStageNotificationState.isLockScreenOpen) {
             runCatching { LivePttSessionManager.setLockScreenOpen(applicationContext, false) }
+        }
+        if (DirectMessageNotificationPrefs.isVolumeDownPttEnabled(applicationContext) &&
+            !LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
+        ) {
+            runCatching { LivePttSessionManager.warmUpPttSpeechRecognizer(applicationContext) }
         }
     }
 
@@ -1072,10 +1126,10 @@ fun VoxStageRoot(
     }
     val appConfig by publicConfigRepo.observeAppConfig().collectAsStateWithLifecycle(initialValue = AppConfig())
 
-    var activeTrialSession by remember {
-        mutableStateOf<TrialSession?>(TrialSessionManager.getActiveValidSession(context))
+    var activeTesterSession by remember {
+        mutableStateOf<TesterSession?>(TesterSessionManager.getActiveSession(context))
     }
-    var trialNoticeMessage by remember { mutableStateOf<String?>(null) }
+    var testerNoticeMessage by remember { mutableStateOf<String?>(null) }
     var pendingAdminRelogin by remember { mutableStateOf(false) }
 
     val rootLifecycleOwner = LocalLifecycleOwner.current
@@ -1113,6 +1167,7 @@ fun VoxStageRoot(
             runCatching { CallRingtoneEngine.stopAll() }
             runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(context) }
             runCatching { LivePttSessionManager.disconnectAllForAppClose(context) }
+            runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(context, clearInitializedUid = true) }
             runCatching { ActiveRoomSessionManager.clearAllForShutdown() }
         }
         val activeSignedOutTheme = remember(selectedSignedOutTheme) {
@@ -1140,44 +1195,52 @@ fun VoxStageRoot(
                 )
             }
         }
-        val currentTrial = activeTrialSession
+        val currentTester = activeTesterSession
         VoxStageTheme(
             darkTheme = activeSignedOutTheme.isDark,
             themeOption = activeSignedOutTheme
         ) {
-            if (currentTrial != null && appConfig.trialLoginsEnabled && !currentTrial.isExpired()) {
-                TrialVoxStageApp(
-                    trialSession = currentTrial,
-                    appConfig = appConfig,
-                    onExitToGoogleSignIn = { reason ->
-                        TrialSessionManager.deactivateTrial(context)
-                        activeTrialSession = null
-                        trialNoticeMessage = reason
-                    }
-                )
+            if (currentTester != null && appConfig.trialLoginsEnabled) {
+                key(currentTester.sessionId) {
+                    TesterVoxStageApp(
+                        testerSession = currentTester,
+                        appConfig = appConfig,
+                        onTierChanged = { newTier ->
+                            activeTesterSession = activeTesterSession?.copy(tier = newTier)
+                        },
+                        onLogOffAndWipe = { reason ->
+                            TesterSessionManager.logOffAndDeleteAll(context)
+                            activeTesterSession = null
+                            testerNoticeMessage = reason
+                        }
+                    )
+                }
             } else {
-                if (currentTrial != null) {
-                    TrialSessionManager.deactivateTrial(context)
-                    activeTrialSession = null
+                if (currentTester != null) {
+                    TesterSessionManager.logOffAndDeleteAll(context)
+                    activeTesterSession = null
+                    testerNoticeMessage = "Tester account was turned off by the Administrator — all tester activity has been deleted."
                 }
                 AuthScreen(
                     appConfig = appConfig,
-                    trialNoticeMessage = trialNoticeMessage,
+                    testerNoticeMessage = testerNoticeMessage,
                     pendingAdminRelogin = pendingAdminRelogin,
                     onAdminReloginHandled = { pendingAdminRelogin = false },
                     onAuthSuccess = {
                         com.example.media.AppConnectionShutdownManager.resetLoginSessionState()
-                        trialNoticeMessage = null
-                        activeTrialSession = null
+                        runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(context, clearInitializedUid = true) }
+                        TesterSessionManager.logOffAndDeleteAll(context)
+                        testerNoticeMessage = null
+                        activeTesterSession = null
                         pendingAdminRelogin = false
                     },
-                    onTrialLoginStarted = { startedSession ->
-                        trialNoticeMessage = null
-                        activeTrialSession = startedSession
+                    onTesterLoginStarted = { startedSession ->
+                        testerNoticeMessage = null
+                        activeTesterSession = startedSession
                     }
                 )
             }
-            if (showFirstOpenOverlayDialog && currentTrial != null) {
+            if (showFirstOpenOverlayDialog && currentTester != null) {
                 FirstOpenOverlayPermissionDialog(
                     onOpenSettings = {
                         DirectMessageNotificationPrefs.setPromptedOverlayOnFirstOpen(context, true)
@@ -1215,7 +1278,7 @@ fun VoxStageRoot(
                 onEnterPipMode = onEnterPipMode,
                 onRequestAdminRelogin = {
                     pendingAdminRelogin = true
-                    trialNoticeMessage = "Admin preview closed — signing you back in as Admin."
+                    testerNoticeMessage = "Admin preview closed — signing you back in as Admin."
                 }
             )
         }
@@ -1340,12 +1403,18 @@ internal fun AuthenticatedVoxStageApp(
             initializer {
                 val db = runCatching { resolveFirestoreInstance(context, firestoreDatabaseId) }
                     .getOrElse { FirebaseFirestore.getInstance() }
+                val pendingPolicyVersion = com.example.ui.components.PolicyAcceptancePrefs
+                    .getPendingAcceptanceVersion(context)
                 MainViewModel(
                     repository = VoxStageRepository(db),
                     currentUserId = currentUserId,
                     initialDisplayName = initialDisplayName,
                     initialEmail = initialEmail,
-                    initialEmailVerified = initialEmailVerified
+                    initialEmailVerified = initialEmailVerified,
+                    initialAcceptedPolicyVersion = pendingPolicyVersion,
+                    onAcceptedPolicyPersisted = {
+                        com.example.ui.components.PolicyAcceptancePrefs.clearPendingAcceptance(context)
+                    }
                 )
             }
         }
@@ -1501,7 +1570,7 @@ internal fun AuthenticatedVoxStageApp(
     val isUploadingReel by mainViewModel.isUploadingReel.collectAsStateWithLifecycle()
     var pendingOpenReelId by remember(currentUserId) { mutableStateOf<String?>(null) }
     var showGlobalQuickCreateSheet by remember(currentUserId) { mutableStateOf(false) }
-    var globalQuickCreateMode by remember(currentUserId) { mutableStateOf(QuickCreateMode.REEL) }
+    var globalQuickCreateMode by remember(currentUserId) { mutableStateOf(QuickCreateMode.POST) }
     val openGlobalCreateHub: (QuickCreateMode) -> Unit = { mode ->
         globalQuickCreateMode = mode
         showGlobalQuickCreateSheet = true
@@ -1703,15 +1772,21 @@ internal fun AuthenticatedVoxStageApp(
         onDispose { overlayCheckLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val installNotifBaselineMs = remember(currentUserId) {
+        DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(context, currentUserId)
+    }
     var dismissedNonUrgentAlertKeys by remember(currentUserId) {
         mutableStateOf(DirectMessageNotificationPrefs.getDismissedNonUrgentAlertKeys(context, currentUserId))
     }
     var activePopupAlert by remember(currentUserId) { mutableStateOf<UserAlert?>(null) }
-    val nextPendingUserAlert = remember(unreadAlerts, dismissedNonUrgentAlertKeys, isDndActive) {
+    val nextPendingUserAlert = remember(unreadAlerts, dismissedNonUrgentAlertKeys, isDndActive, installNotifBaselineMs) {
         unreadAlerts.firstOrNull { alert ->
             val key = "${alert.id}_${alert.updatedAt?.seconds ?: 0L}"
             val isUrgent = alert.severityEnum() == AlertSeverity.URGENT
-            if (isDndActive && !isUrgent) false
+            val alertTs = (alert.updatedAt ?: alert.createdAt)?.toDate()?.time ?: 0L
+            val isPreInstallHistorical = !isUrgent && alertTs > 0L && alertTs < (installNotifBaselineMs - 60_000L)
+            if (isPreInstallHistorical) false
+            else if (isDndActive && !isUrgent) false
             else key !in dismissedNonUrgentAlertKeys
         }
     }
@@ -1744,6 +1819,9 @@ internal fun AuthenticatedVoxStageApp(
                     DirectMessageNotificationPrefs.markNonUrgentAlertDismissed(context, currentUserId, key)
                 }
                 dismissedNonUrgentAlertKeys = dismissedNonUrgentAlertKeys + key
+                if (nextPendingUserAlert.id.isNotBlank()) {
+                    mainViewModel.acknowledgeAlert(nextPendingUserAlert.id)
+                }
             }
         }
     }
@@ -1758,9 +1836,12 @@ internal fun AuthenticatedVoxStageApp(
         mutableStateOf(DirectMessageNotificationPrefs.getDismissedBroadcastIds(context, currentUserId))
     }
     var activePopupBroadcast by remember(currentUserId) { mutableStateOf<AppBroadcast?>(null) }
-    val nextUnreadAppBroadcast = remember(appBroadcasts, dismissedBroadcastIds, isDndActive) {
+    val nextUnreadAppBroadcast = remember(appBroadcasts, dismissedBroadcastIds, isDndActive, installNotifBaselineMs) {
         appBroadcasts.firstOrNull {
+            val broadcastTs = it.createdAt?.toDate()?.time ?: 0L
+            val isPreInstallHistorical = broadcastTs > 0L && broadcastTs < (installNotifBaselineMs - 60_000L)
             it.id.isNotBlank() &&
+                !isPreInstallHistorical &&
                 it.id !in dismissedBroadcastIds &&
                 (!isDndActive || it.severityEnum() == AlertSeverity.URGENT)
         }
@@ -2065,7 +2146,8 @@ internal fun AuthenticatedVoxStageApp(
                         ownerUserId = currentUserId,
                         alertId = "admin_${notif.id}",
                         title = notif.title,
-                        message = notif.message
+                        message = notif.message,
+                        createdAtMillis = (notif.createdAt ?: notif.updatedAt)?.toDate()?.time ?: 0L
                     )
                 }
             unreadAlerts
@@ -2079,7 +2161,8 @@ internal fun AuthenticatedVoxStageApp(
                         ownerUserId = currentUserId,
                         alertId = "alert_${alert.id}",
                         title = alert.title,
-                        message = alert.message
+                        message = alert.message,
+                        createdAtMillis = (alert.createdAt ?: alert.updatedAt)?.toDate()?.time ?: 0L
                     )
                 }
         }.onFailure { err ->
@@ -2106,7 +2189,8 @@ internal fun AuthenticatedVoxStageApp(
                         adminUserId = currentUserId,
                         notifDocId = notif.id,
                         title = notif.title,
-                        message = notif.message
+                        message = notif.message,
+                        createdAtMillis = (notif.createdAt ?: notif.updatedAt)?.toDate()?.time ?: 0L
                     )
                 }
         }.onFailure { err ->
@@ -2132,7 +2216,8 @@ internal fun AuthenticatedVoxStageApp(
                         adminUserId = currentUserId,
                         notifDocId = notifKey,
                         title = if (isAdminReq) "Admin Requested in DM ($chatLabel)" else "DM Help Requested ($chatLabel)",
-                        message = helpThread.staffHelpReason.ifBlank { "Tap Safety Center to join this DM and assist." }
+                        message = helpThread.staffHelpReason.ifBlank { "Tap Safety Center to join this DM and assist." },
+                        createdAtMillis = helpThread.staffHelpRequestedAtMillis
                     )
                 }
         }.onFailure { err ->
@@ -4137,7 +4222,7 @@ internal fun AuthenticatedVoxStageApp(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 CenterCreateReelNavButton(
-                                                    onClick = { openGlobalCreateHub(QuickCreateMode.REEL) },
+                                                    onClick = { openGlobalCreateHub(QuickCreateMode.POST) },
                                                     compact = true
                                                 )
                                             }
@@ -4242,7 +4327,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             CenterCreateReelNavButton(
-                                                                onClick = { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                                                onClick = { openGlobalCreateHub(QuickCreateMode.POST) }
                                                             )
                                                         }
                                                     }
@@ -4342,7 +4427,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             CenterCreateReelNavButton(
-                                                                onClick = { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                                                onClick = { openGlobalCreateHub(QuickCreateMode.POST) }
                                                             )
                                                         }
                                                     }
@@ -4448,7 +4533,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             CenterCreateReelNavButton(
-                                                                onClick = { openGlobalCreateHub(QuickCreateMode.REEL) },
+                                                                onClick = { openGlobalCreateHub(QuickCreateMode.POST) },
                                                                 compact = true
                                                             )
                                                         }
@@ -4554,7 +4639,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             CenterCreateReelNavButton(
-                                                                onClick = { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                                                onClick = { openGlobalCreateHub(QuickCreateMode.POST) }
                                                             )
                                                         }
                                                     }
@@ -4666,7 +4751,7 @@ internal fun AuthenticatedVoxStageApp(
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             CenterCreateReelNavButton(
-                                                                onClick = { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                                                onClick = { openGlobalCreateHub(QuickCreateMode.POST) }
                                                             )
                                                         }
                                                     }
@@ -4766,7 +4851,7 @@ internal fun AuthenticatedVoxStageApp(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 CenterCreateReelNavButton(
-                                                    onClick = { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                                    onClick = { openGlobalCreateHub(QuickCreateMode.POST) }
                                                 )
                                             }
                                         }
@@ -4819,7 +4904,7 @@ internal fun AuthenticatedVoxStageApp(
                                     onSelect = { navigateToTopTab(it.route) },
                                     dividerOnEnd = true,
                                     onCreateReel = if (showCreateReelNavButton) {
-                                        { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                        { openGlobalCreateHub(QuickCreateMode.POST) }
                                     } else {
                                         null
                                     },
@@ -6165,7 +6250,7 @@ internal fun AuthenticatedVoxStageApp(
                                 onSelect = { navigateToTopTab(it.route) },
                                 dividerOnEnd = false,
                                 onCreateReel = if (showCreateReelNavButton) {
-                                    { openGlobalCreateHub(QuickCreateMode.REEL) }
+                                    { openGlobalCreateHub(QuickCreateMode.POST) }
                                 } else {
                                     null
                                 },
@@ -8494,6 +8579,42 @@ internal fun AuthenticatedVoxStageApp(
                             }
                         },
                         onDismiss = { showAgeVerificationDialog = false }
+                    )
+                }
+
+                // Mandatory Terms of Service & Privacy Policy gate for existing accounts that
+                // have not yet recorded acceptance for the current policy version in Firestore.
+                val realProfileForPolicyGate = (realUserProfileState as? UiState.Success)?.data
+                val hasPendingOnboardingPolicy = remember(realProfileForPolicyGate?.acceptedPolicyVersion, currentUserId) {
+                    com.example.ui.components.PolicyAcceptancePrefs
+                        .getPendingAcceptanceVersion(context) == com.example.ui.components.LegalPolicyConfig.CURRENT_POLICY_VERSION
+                }
+                var isSavingPolicyAcceptance by remember(currentUserId) { mutableStateOf(false) }
+                var policyAcceptanceError by remember(currentUserId) { mutableStateOf<String?>(null) }
+                var localPolicyAcceptedThisSession by remember(currentUserId) { mutableStateOf(false) }
+                val requiresPolicyAcceptanceGate = realProfileForPolicyGate != null &&
+                    realProfileForPolicyGate.acceptedPolicyVersion != com.example.ui.components.LegalPolicyConfig.CURRENT_POLICY_VERSION &&
+                    !hasPendingOnboardingPolicy &&
+                    !localPolicyAcceptedThisSession &&
+                    !realProfileForPolicyGate.globallyBanned
+                if (requiresPolicyAcceptanceGate) {
+                    com.example.ui.components.MandatoryPolicyAgreementDialog(
+                        isSaving = isSavingPolicyAcceptance,
+                        errorMessage = policyAcceptanceError,
+                        onAccept = {
+                            isSavingPolicyAcceptance = true
+                            policyAcceptanceError = null
+                            mainViewModel.acceptLegalPolicies(
+                                policyVersion = com.example.ui.components.LegalPolicyConfig.CURRENT_POLICY_VERSION
+                            ) { result ->
+                                isSavingPolicyAcceptance = false
+                                result.onSuccess {
+                                    localPolicyAcceptedThisSession = true
+                                }.onFailure { err ->
+                                    policyAcceptanceError = err.message ?: "Could not save agreement. Please try again."
+                                }
+                            }
+                        }
                     )
                 }
 

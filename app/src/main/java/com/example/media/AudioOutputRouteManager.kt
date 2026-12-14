@@ -384,18 +384,16 @@ object AudioOutputRouteManager {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) btCommDevice != null
                 else hasBluetoothCommunicationDevice(appContext)
                 )
-            val btAvailableNow = _isBluetoothAvailable.value || hasBtComm
             val keepNormalModeForBgVolumePtt =
-                route == AudioOutputRoute.SPEAKER &&
-                    !btAvailableNow && (
-                        !forceInCommunicationMode ||
-                            LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
-                        )
+                route == AudioOutputRoute.SPEAKER && (
+                    !forceInCommunicationMode ||
+                        LivePttSessionManager.shouldUseNormalModeForBackgroundVolumePtt()
+                    )
             if (keepNormalModeForBgVolumePtt) {
                 if (audioManager.mode != AudioManager.MODE_NORMAL) {
                     audioManager.mode = AudioManager.MODE_NORMAL
                 }
-            } else if (forceInCommunicationMode || hasBtComm || btAvailableNow || route == AudioOutputRoute.EARPIECE) {
+            } else if (forceInCommunicationMode || hasBtComm || route == AudioOutputRoute.BLUETOOTH || route == AudioOutputRoute.EARPIECE) {
                 if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                 }

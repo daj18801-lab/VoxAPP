@@ -24,12 +24,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,17 +66,22 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.AppConfig
 import com.example.security.DeviceBanManager
+import com.example.ui.components.LegalPolicyConfig
+import com.example.ui.components.LegalPolicyModalSheet
+import com.example.ui.components.LegalPolicyType
+import com.example.ui.components.PolicyAcceptancePrefs
+import com.example.ui.components.PolicyAgreementCheckboxRow
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 
 @Composable
 fun AuthScreen(
     appConfig: AppConfig = AppConfig(),
-    trialNoticeMessage: String? = null,
+    testerNoticeMessage: String? = null,
     pendingAdminRelogin: Boolean = false,
     onAdminReloginHandled: () -> Unit = {},
     onAuthSuccess: () -> Unit,
-    onTrialLoginStarted: (TrialSession) -> Unit = {}
+    onTesterLoginStarted: (TesterSession) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -83,15 +90,13 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var hasAcceptedPolicies by remember { mutableStateOf(false) }
+    var activeLegalPolicySheet by remember { mutableStateOf<LegalPolicyType?>(null) }
 
-    var trialNameInput by remember {
-        mutableStateOf(TrialSessionManager.loadSession(context)?.displayName.orEmpty())
-    }
-    var trialError by remember { mutableStateOf<String?>(null) }
+    var testerUsernameInput by remember { mutableStateOf("") }
+    var selectedStartTier by remember { mutableStateOf(TesterTier.FREE) }
+    var testerError by remember { mutableStateOf<String?>(null) }
 
-    val hasExpiredTrial = remember(context, trialNoticeMessage) {
-        TrialSessionManager.hasTrialExpired(context)
-    }
     val isLocallyDeviceBanned = remember(context) {
         runCatching { DeviceBanManager.isLocallyDeviceBanned(context) }.getOrDefault(false)
     }
@@ -109,7 +114,7 @@ fun AuthScreen(
                 credentialManager = credentialManager,
                 onAuthSuccess = {
                     isLoading = false
-                    TrialSessionManager.deactivateTrial(context)
+                    TesterSessionManager.logOffAndDeleteAll(context)
                     onAuthSuccess()
                 },
                 onAuthError = { msg ->
@@ -331,7 +336,7 @@ fun AuthScreen(
                             )
                             Text(
                                 text = buildString {
-                                    append("This device is banned and cannot sign in with alternate emails or trial accounts.")
+                                    append("This device is banned and cannot sign in with alternate emails or tester accounts.")
                                     if (localDeviceBanReason.isNotBlank()) {
                                         append(" ($localDeviceBanReason)")
                                     }
@@ -343,7 +348,7 @@ fun AuthScreen(
                     }
                 }
 
-                if (!trialNoticeMessage.isNullOrBlank()) {
+                if (!testerNoticeMessage.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = ModAmber.copy(alpha = 0.16f),
@@ -351,9 +356,10 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
+                            .testTag("tester_notice_banner")
                     ) {
                         Text(
-                            text = trialNoticeMessage,
+                            text = testerNoticeMessage,
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(14.dp)
@@ -399,12 +405,25 @@ fun AuthScreen(
                     subtitle = "Real-time messaging, stories & posts to meet new people, and custom themes & layouts."
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                PolicyAgreementCheckboxRow(
+                    checked = hasAcceptedPolicies,
+                    onCheckedChange = { hasAcceptedPolicies = it },
+                    onOpenTerms = { activeLegalPolicySheet = LegalPolicyType.TERMS_OF_SERVICE },
+                    onOpenPrivacy = { activeLegalPolicySheet = LegalPolicyType.PRIVACY_POLICY }
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = {
                         errorMessage = null
                         runCatching { SubAccountLoginPrefs.clearAll(context) }
+                        PolicyAcceptancePrefs.markPendingAcceptance(
+                            context,
+                            LegalPolicyConfig.CURRENT_POLICY_VERSION
+                        )
                         isLoading = true
                         runCatching {
                             onGoogleSignInClicked(
@@ -412,7 +431,11 @@ fun AuthScreen(
                                 credentialManager = credentialManager,
                                 onAuthSuccess = {
                                     isLoading = false
-                                    runCatching { TrialSessionManager.deactivateTrial(context) }
+                                    PolicyAcceptancePrefs.markPendingAcceptance(
+                                        context,
+                                        LegalPolicyConfig.CURRENT_POLICY_VERSION
+                                    )
+                                    runCatching { TesterSessionManager.logOffAndDeleteAll(context) }
                                     onAuthSuccess()
                                 },
                                 onAuthError = { msg ->
@@ -429,7 +452,7 @@ fun AuthScreen(
                             errorMessage = err.message ?: "Could not start Google Sign-In"
                         }
                     },
-                    enabled = !isLoading && !isCheckingAutoSignIn,
+                    enabled = hasAcceptedPolicies && !isLoading && !isCheckingAutoSignIn,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -468,7 +491,7 @@ fun AuthScreen(
                 ) {
                     HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
-                        text = "OR 1-DAY TRIAL",
+                        text = "OR TESTER ACCOUNT",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -477,12 +500,14 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 1-Day Trial Login Card
+                // Admin-controlled Tester Account Card
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tester_account_login_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -493,13 +518,13 @@ fun AuthScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = if (!appConfig.trialLoginsEnabled) Icons.Rounded.Lock else Icons.Rounded.HourglassBottom,
-                                contentDescription = "1-Day Trial Login",
-                                tint = if (!appConfig.trialLoginsEnabled || hasExpiredTrial) LiveCoral else MaterialTheme.colorScheme.primary,
+                                imageVector = if (!appConfig.trialLoginsEnabled) Icons.Rounded.Lock else Icons.Rounded.Science,
+                                contentDescription = "Tester Account Login",
+                                tint = if (!appConfig.trialLoginsEnabled || isLocallyDeviceBanned) LiveCoral else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Try VOX for 1 Day",
+                                text = "Tester Account",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -508,42 +533,34 @@ fun AuthScreen(
                         when {
                             isLocallyDeviceBanned -> {
                                 Text(
-                                    text = "Trial logins are disabled because this device is banned from VOX.",
+                                    text = "Tester account logins are disabled because this device is banned from VOX.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = LiveCoral,
-                                    modifier = Modifier.testTag("trial_device_banned_notice")
+                                    modifier = Modifier.testTag("tester_device_banned_notice")
                                 )
                             }
                             !appConfig.trialLoginsEnabled -> {
                                 Text(
-                                    text = "Trial logins are currently disabled by the Administrator. Please sign in with your Google email above.",
+                                    text = "Tester account logins are currently turned off by the Administrator. Please sign in with your Google email above.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = LiveCoral,
-                                    modifier = Modifier.testTag("trial_disabled_notice")
-                                )
-                            }
-                            hasExpiredTrial -> {
-                                Text(
-                                    text = "Your 1-day trial period has ended. Sign in with your Google email above to continue using VOX.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LiveCoral,
-                                    modifier = Modifier.testTag("trial_expired_notice")
+                                    modifier = Modifier.testTag("tester_disabled_notice")
                                 )
                             }
                             else -> {
                                 Text(
-                                    text = "Explore public rooms and community posts with a trial name for 24 hours. Buying points and posting require Google Sign-In.",
+                                    text = "Enter a username to test VOX features and switch freely between Free, VOX Pro, and VIP Pro. Everything you do is deleted automatically when you log off.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedTextField(
-                                    value = trialNameInput,
+                                    value = testerUsernameInput,
                                     onValueChange = {
-                                        trialNameInput = it.take(30)
-                                        trialError = null
+                                        testerUsernameInput = it.take(20)
+                                        testerError = null
                                     },
-                                    label = { Text("Trial Display Name") },
-                                    placeholder = { Text("e.g., GuestAlex") },
+                                    label = { Text("Tester Username") },
+                                    placeholder = { Text("e.g., AlexTest") },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.PersonOutline,
@@ -554,36 +571,76 @@ fun AuthScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("trial_name_input")
+                                        .testTag("tester_username_input")
                                 )
-                                if (trialError != null) {
+                                Text(
+                                    text = "Start Testing As (switchable anytime inside):",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TesterTier.entries.forEach { tier ->
+                                        val isSelected = selectedStartTier == tier
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { selectedStartTier = tier },
+                                            label = {
+                                                Text(
+                                                    text = tier.shortLabel,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = if (tier == TesterTier.VIP_PRO) {
+                                                    ModAmber.copy(alpha = 0.22f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                },
+                                                selectedLabelColor = if (tier == TesterTier.VIP_PRO) {
+                                                    ModAmber
+                                                } else {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("tester_login_tier_${tier.id.lowercase()}")
+                                        )
+                                    }
+                                }
+                                if (testerError != null) {
                                     Text(
-                                        text = trialError!!,
+                                        text = testerError!!,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        trialError = null
-                                        TrialSessionManager.startOrResumeTrial(
+                                        testerError = null
+                                        TesterSessionManager.startTesterSession(
                                             context = context,
-                                            trialName = trialNameInput
+                                            rawUsername = testerUsernameInput,
+                                            initialTier = selectedStartTier
                                         ).onSuccess { session ->
-                                            onTrialLoginStarted(session)
+                                            testerUsernameInput = ""
+                                            onTesterLoginStarted(session)
                                         }.onFailure { err ->
-                                            trialError = err.message ?: "Could not start trial"
+                                            testerError = err.message ?: "Could not start tester account"
                                         }
                                     },
-                                    enabled = !isLoading && !isCheckingAutoSignIn,
+                                    enabled = hasAcceptedPolicies && !isLoading && !isCheckingAutoSignIn,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(50.dp)
-                                        .testTag("start_trial_button")
+                                        .testTag("start_tester_button")
                                 ) {
                                     Text(
-                                        text = "Start 1-Day Trial",
+                                        text = "Log In as Tester",
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -602,6 +659,14 @@ fun AuthScreen(
                 )
             }
         }
+    }
+
+    activeLegalPolicySheet?.let { policyType ->
+        LegalPolicyModalSheet(
+            policyType = policyType,
+            onSwitchPolicy = { activeLegalPolicySheet = it },
+            onDismiss = { activeLegalPolicySheet = null }
+        )
     }
 }
 

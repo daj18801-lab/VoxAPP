@@ -426,6 +426,7 @@ fun ProfileScreen(
     var activeSharePost by remember { mutableStateOf<ProfilePost?>(null) }
     var reactionUsersTarget by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var settingsSubTab by remember { mutableIntStateOf(0) } // 0=Profile, 1=VIP & Points, 2=PTT & Alerts, 3=Privacy & Team
+    var activeLegalPolicySheet by remember { mutableStateOf<com.example.ui.components.LegalPolicyType?>(null) }
     var vipSectionTab by remember { mutableIntStateOf(0) } // 0=Membership, 1=Wallet & Shop, 2=Rewards
     var walletShopSubTab by remember { mutableIntStateOf(0) } // 0=Buy Points, 1=Shop & Boost, 2=Gift Pro, 3=Activity
     var pttAlertsSectionTab by remember { mutableIntStateOf(0) } // 0=PTT Controls, 1=Alerts, 2=Themes & Sounds
@@ -2400,7 +2401,7 @@ fun ProfileScreen(
                                             text = if (canUseCustomThemes) {
                                                 "Pick a light or dark look for VOX — all custom themes unlocked"
                                             } else {
-                                                "VOX Classic & Midnight Blue are free · Upgrade to VOX Pro (\$7.99/mo) for custom app themes"
+                                                "VOX Classic, Midnight & White/Black Blue are free · Upgrade to VOX Pro (\$7.99/mo) for all custom themes"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2672,14 +2673,18 @@ fun ProfileScreen(
 
                                     ToggleSettingRow(
                                         title = "Night Blue Dark Mode",
-                                        subtitle = "Quick switch between VOX Classic Light and Midnight Blue Dark",
+                                        subtitle = "Quick switch between light and dark themes",
                                         checked = activeAppTheme.isDark,
                                         onCheckedChange = { wantDark ->
                                             nightModeEnabled = wantDark
-                                            AppThemePreferences.setTheme(
-                                                context,
+                                            val isBluePair = activeAppTheme == AppThemeOption.PURE_WHITE_BLUE ||
+                                                activeAppTheme == AppThemeOption.PITCH_BLACK_BLUE
+                                            val targetTheme = if (isBluePair) {
+                                                if (wantDark) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
+                                            } else {
                                                 if (wantDark) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
-                                            )
+                                            }
+                                            AppThemePreferences.setTheme(context, targetTheme)
                                         }
                                     )
 
@@ -2826,6 +2831,25 @@ fun ProfileScreen(
                                         onRequest = { camLauncher.launch(Manifest.permission.CAMERA) }
                                     )
                                 }
+                            }
+                        }
+
+                        // LEGAL & POLICIES CARD (Terms of Service, Privacy Policy, VOX Policy)
+                        item(key = "legal_policies_card") {
+                            VoxChatBlockRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_legal_policies_card")
+                            ) {
+                                com.example.ui.components.SettingsLegalPoliciesCard(
+                                    acceptedPolicyVersion = userProfile?.acceptedPolicyVersion.orEmpty(),
+                                    onOpenTerms = {
+                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.TERMS_OF_SERVICE
+                                    },
+                                    onOpenPrivacy = {
+                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.PRIVACY_POLICY
+                                    }
+                                )
                             }
                         }
 
@@ -4632,6 +4656,24 @@ fun ProfileScreen(
                                 onKickMember = onKickPaidDmMember
                             )
                         }
+
+                        item(key = "privacy_legal_policies_card") {
+                            VoxChatBlockRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_privacy_legal_policies_card")
+                            ) {
+                                com.example.ui.components.SettingsLegalPoliciesCard(
+                                    acceptedPolicyVersion = userProfile?.acceptedPolicyVersion.orEmpty(),
+                                    onOpenTerms = {
+                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.TERMS_OF_SERVICE
+                                    },
+                                    onOpenPrivacy = {
+                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.PRIVACY_POLICY
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -4647,6 +4689,14 @@ fun ProfileScreen(
             photoBase64 = currentPhotoBase64,
             contentDescription = "My profile picture",
             onDismiss = { showFullAvatar = false }
+        )
+    }
+
+    activeLegalPolicySheet?.let { policyType ->
+        com.example.ui.components.LegalPolicyModalSheet(
+            policyType = policyType,
+            onSwitchPolicy = { activeLegalPolicySheet = it },
+            onDismiss = { activeLegalPolicySheet = null }
         )
     }
 

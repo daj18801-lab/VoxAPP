@@ -2625,6 +2625,19 @@ class LockScreenPttActivity : ComponentActivity() {
         // directly to activeVolumeStream() so Loudspeaker volume turns up/down immediately.
         if (isVolumeUp || (isVolumeDown && (isVolumeAdjustMode || !volumeDownPttOn))) {
             if (event.action == KeyEvent.ACTION_DOWN) {
+                if (isVolumeUp && volumeDownPttOn && !isVolumeAdjustMode) {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (event.repeatCount == 0) {
+                        if (LivePttSessionManager.onVolumeUpHardwarePressCheckQuickVolume(this, nowMs)) {
+                            volumeDownVoiceNoteStoppedOnDown = false
+                            volumeDownDictationStoppedOnDown = false
+                            cancelLockScreenVoiceNoteRecording()
+                            cancelDictation()
+                        }
+                    } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                    }
+                }
                 val direction = if (isVolumeUp) {
                     AudioManager.ADJUST_RAISE
                 } else {
@@ -2635,6 +2648,34 @@ class LockScreenPttActivity : ComponentActivity() {
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && volumeDownPttOn) {
+            // Quick double-press Volume Down (or ongoing quick volume grace window) cancels any
+            // capture started by press #1 and steps phone volume down instead of sending/transmitting.
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (event.repeatCount == 0) {
+                        if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(this, nowMs)) {
+                            volumeDownVoiceNoteStoppedOnDown = false
+                            volumeDownDictationStoppedOnDown = false
+                            cancelLockScreenVoiceNoteRecording()
+                            cancelDictation()
+                            stepPhoneVolume(AudioManager.ADJUST_LOWER)
+                            return true
+                        }
+                    } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
+                        stepPhoneVolume(AudioManager.ADJUST_LOWER)
+                        return true
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    if (LivePttSessionManager.isQuickVolumeAdjustWindowActive()) {
+                        volumeDownVoiceNoteStoppedOnDown = false
+                        volumeDownDictationStoppedOnDown = false
+                        return true
+                    }
+                }
+            }
             val hasPinnedVoiceNote = !LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value.isNullOrBlank()
             val isGlobalVolVoiceNote = DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(this)
             val isAnyLiveSession = LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
@@ -2682,8 +2723,8 @@ class LockScreenPttActivity : ComponentActivity() {
                             } else {
                                 volumeDownDictationStoppedOnDown = false
                                 volumeDownDictationPressedAtMs = SystemClock.elapsedRealtime()
-                                LivePttSessionManager.triggerPttHaptic(this)
                                 startVoiceToTextDictation(activeDm)
+                                LivePttSessionManager.triggerPttHaptic(this)
                             }
                         }
                         return true
@@ -2693,7 +2734,7 @@ class LockScreenPttActivity : ComponentActivity() {
                             volumeDownDictationStoppedOnDown = false
                         } else {
                             val heldMs = SystemClock.elapsedRealtime() - volumeDownDictationPressedAtMs
-                            if (heldMs >= 400L) {
+                            if (heldMs >= 300L) {
                                 stopVoiceToTextDictation(keepListeningIfNotReady = true)
                             }
                         }
@@ -2904,7 +2945,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     }
                 }
                 dictationPipeWatchdogRunnable = watchdog
-                mainHandler.postDelayed(watchdog, 1_800L)
+                mainHandler.postDelayed(watchdog, 750L)
             }
         } catch (err: Exception) {
             Log.w(TAG, "Failed to start lock-screen SpeechRecognizer", err)
@@ -2929,8 +2970,9 @@ class LockScreenPttActivity : ComponentActivity() {
             0L
         }
         val pipeDetectedSpeech = dictationAudioPipe?.hadVoiceEnergy == true
+        val minReadyWindowMs = if (dictationAudioPipe != null) 180L else 280L
         if (keepListeningIfNotReady &&
-            (!isDictationReady || (!pipeDetectedSpeech && readyElapsedMs < 300L)) &&
+            (!isDictationReady || (!pipeDetectedSpeech && readyElapsedMs < minReadyWindowMs)) &&
             liveTranscript.isBlank()
         ) {
             // Mic was still starting up or had just opened — stay hands-free so we don't drop the user's words
@@ -2938,7 +2980,7 @@ class LockScreenPttActivity : ComponentActivity() {
         }
         cancelStopGrace()
         cancelDictationPipeWatchdog()
-        val graceDelayMs = if (keepListeningIfNotReady) 160L else 40L
+        val graceDelayMs = if (keepListeningIfNotReady) 95L else 20L
         val grace = Runnable {
             stopGraceRunnable = null
             if (!isDictating) return@Runnable
@@ -2960,7 +3002,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     dictationReadyAtMs = 0L
                     dictationTargetDm = null
                     destroySpeechRecognizer()
-                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 200L)
+                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 40L)
                     if (target != null && captured.isNotBlank()) {
                         sendVoiceToTextDmReply(target, captured)
                     } else {
@@ -2970,7 +3012,8 @@ class LockScreenPttActivity : ComponentActivity() {
                 }
             }
             fallbackCommitRunnable = runnable
-            mainHandler.postDelayed(runnable, 1_200L)
+            val fallbackMs = if (liveTranscript.isNotBlank()) 550L else 850L
+            mainHandler.postDelayed(runnable, fallbackMs)
         }
         stopGraceRunnable = grace
         mainHandler.postDelayed(grace, graceDelayMs)

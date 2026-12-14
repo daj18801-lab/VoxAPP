@@ -128,6 +128,12 @@ object AppConnectionShutdownManager {
         runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
         runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
         runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
+        runCatching {
+            if (com.example.notifications.DirectMessageNotificationPrefs.getVolVoiceNoteInitializedUid(appContext) != userId) {
+                LivePttSessionManager.resetVolumeDownVoiceNoteState(appContext)
+                com.example.notifications.DirectMessageNotificationPrefs.setVolVoiceNoteInitializedUid(appContext, userId)
+            }
+        }
         if (roomHandle != null) {
             runCatching { roomHandle.onImmediateLocalDisconnect() }
             runCatching { roomHandle.liveKitManager.disconnect() }
@@ -198,6 +204,7 @@ object AppConnectionShutdownManager {
         runCatching { GlobalFloatingVideoManager.clearAllForShutdown() }
         runCatching { PrivateVoiceCallSessionManager.endAnyActiveCallForAppClose(appContext) }
         runCatching { LivePttSessionManager.disconnectAllForAppClose(appContext) }
+        runCatching { LivePttSessionManager.resetVolumeDownVoiceNoteState(appContext, clearInitializedUid = true) }
         if (roomHandle != null) {
             runCatching { roomHandle.onImmediateLocalDisconnect() }
             runCatching { roomHandle.liveKitManager.disconnect() }

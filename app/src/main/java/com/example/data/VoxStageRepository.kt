@@ -971,7 +971,8 @@ class VoxStageRepository(
     suspend fun ensureUserProfile(
         displayName: String,
         emailPrefix: String,
-        staffTier: StaffTier = StaffTier.USER
+        staffTier: StaffTier = StaffTier.USER,
+        acceptedPolicyVersion: String = ""
     ): Result<Boolean> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -986,6 +987,7 @@ class VoxStageRepository(
             val resolvedColor: String
             val resolvedPhoto: String
             val resolvedDmPolicy: DmPolicy
+            val cleanPolicyVersion = acceptedPolicyVersion.trim().take(24)
             if (!snapshot.exists()) {
                 val safeName = UsernamePolicy.sanitizeForNewUser(displayName, fallback = "VoxUser")
                 val rawHandle = emailPrefix.lowercase()
@@ -993,7 +995,7 @@ class VoxStageRepository(
                     .ifBlank { "vox_${uid.take(6).lowercase()}" }
                     .take(24)
                 val safeHandle = if (rawHandle.length < 2) "vox_user" else rawHandle
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "displayName" to safeName,
                     "handle" to safeHandle,
@@ -1025,6 +1027,10 @@ class VoxStageRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanPolicyVersion.isNotBlank()) {
+                    payload["acceptedPolicyVersion"] = cleanPolicyVersion
+                    payload["acceptedPolicyAt"] = FieldValue.serverTimestamp()
+                }
                 docRef.set(payload).await()
                 resolvedName = safeName
                 resolvedHandle = safeHandle
@@ -1039,6 +1045,20 @@ class VoxStageRepository(
                 resolvedColor = snapshot.getString("avatarColorHex").orEmpty().ifBlank { "#0088FF" }
                 resolvedPhoto = snapshot.getString("photoBase64").orEmpty()
                 resolvedDmPolicy = DmPolicy.fromRaw(snapshot.getString("dmPolicy"))
+                val existingPolicyVersion = snapshot.getString("acceptedPolicyVersion").orEmpty()
+                if (cleanPolicyVersion.isNotBlank() && existingPolicyVersion != cleanPolicyVersion) {
+                    runCatching {
+                        docRef.update(
+                            mapOf(
+                                "acceptedPolicyVersion" to cleanPolicyVersion,
+                                "acceptedPolicyAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }.onFailure { err ->
+                        Log.w(TAG, "ensureUserProfile policy acceptance update failed safely", err)
+                    }
+                }
             }
             val resolvedSex = if (snapshot.exists()) {
                 UserSex.fromRaw(snapshot.getString("sex"))
@@ -1096,6 +1116,35 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptLegalPolicies(
+        policyVersion: String = com.example.ui.components.LegalPolicyConfig.CURRENT_POLICY_VERSION
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanVersion = policyVersion.trim().take(24)
+        if (cleanVersion.isBlank()) {
+            return Result.failure(IllegalArgumentException("Policy version cannot be blank"))
+        }
+        val path = "users/$uid"
+        return try {
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "acceptedPolicyVersion" to cleanVersion,
+                        "acceptedPolicyAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

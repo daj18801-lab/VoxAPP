@@ -99,7 +99,9 @@ private fun buildLightVoxExtendedColors(
     activePillStart: Color = VoxActivePillDarkStart,
     activePillEnd: Color = VoxActivePillDarkEnd,
     iconCircleBg: Color = VoxIconCircleLight,
-    searchBg: Color = Color(0xFFF6F5FB)
+    iconCircleContent: Color = scheme.onSurface.copy(alpha = 0.85f),
+    searchBg: Color = Color(0xFFF6F5FB),
+    navSelectedContent: Color = scheme.onSurface
 ): VoxExtendedColors = VoxExtendedColors(
     isDark = false,
     signatureGradientStart = sigStart,
@@ -112,7 +114,7 @@ private fun buildLightVoxExtendedColors(
     activePillEnd = activePillEnd,
     activePillContent = Color.White,
     iconCircleContainer = iconCircleBg,
-    iconCircleContent = scheme.onSurface.copy(alpha = 0.85f),
+    iconCircleContent = iconCircleContent,
     cardSurface = scheme.surface,
     cardBorder = scheme.outlineVariant,
     subtleCardSurface = scheme.surfaceContainer,
@@ -120,7 +122,7 @@ private fun buildLightVoxExtendedColors(
     searchFieldBorder = scheme.outline.copy(alpha = 0.72f),
     navBarSurface = scheme.surface,
     navBarBorder = scheme.outlineVariant,
-    navSelectedContent = scheme.onSurface,
+    navSelectedContent = navSelectedContent,
     navUnselectedContent = scheme.onSurfaceVariant,
     navIndicatorDot = scheme.primary,
     adminBadge = VoxBadgeTokens(
@@ -166,7 +168,11 @@ private fun buildDarkVoxExtendedColors(
     sigMid: Color,
     sigEnd: Color,
     btnStart: Color,
-    btnEnd: Color
+    btnEnd: Color,
+    iconCircleBg: Color = scheme.surfaceContainerHigh,
+    iconCircleContent: Color = scheme.onSurface.copy(alpha = 0.90f),
+    navBarSurface: Color = scheme.surface,
+    navSelectedContent: Color = scheme.onSurface
 ): VoxExtendedColors {
     val btnContent = btnStart.contrastingForeground()
     return VoxExtendedColors(
@@ -180,16 +186,16 @@ private fun buildDarkVoxExtendedColors(
         activePillStart = btnStart,
         activePillEnd = sigEnd,
         activePillContent = btnContent,
-        iconCircleContainer = scheme.surfaceContainerHigh,
-        iconCircleContent = scheme.onSurface.copy(alpha = 0.90f),
+        iconCircleContainer = iconCircleBg,
+        iconCircleContent = iconCircleContent,
         cardSurface = scheme.surface,
         cardBorder = scheme.outlineVariant,
         subtleCardSurface = scheme.surfaceContainer,
         searchFieldSurface = scheme.surfaceContainer,
         searchFieldBorder = scheme.outline.copy(alpha = 0.65f),
-        navBarSurface = scheme.surface,
+        navBarSurface = navBarSurface,
         navBarBorder = scheme.outlineVariant,
-        navSelectedContent = scheme.onSurface,
+        navSelectedContent = navSelectedContent,
         navUnselectedContent = scheme.onSurfaceVariant,
         navIndicatorDot = scheme.primary,
         adminBadge = VoxBadgeTokens(
@@ -292,6 +298,70 @@ private val VoxLightColorScheme = lightColorScheme(
     surfaceContainerHighest = BlueMist,
     outline = BlueOutline,
     outlineVariant = BlueOutlineSubtle
+)
+
+private val PureWhiteBlueColorScheme = lightColorScheme(
+    primary = Color(0xFF007AFF),
+    onPrimary = PureWhite,
+    primaryContainer = Color(0xFFE7F3FF),
+    onPrimaryContainer = Color(0xFF0052A3),
+    secondary = Color(0xFF0095F6),
+    onSecondary = PureWhite,
+    secondaryContainer = Color(0xFFDCEEFF),
+    onSecondaryContainer = Color(0xFF004C8C),
+    tertiary = Color(0xFF1D4ED8),
+    onTertiary = PureWhite,
+    tertiaryContainer = Color(0xFFDBEAFE),
+    onTertiaryContainer = Color(0xFF1E3A8A),
+    error = Color(0xFFE53935),
+    onError = PureWhite,
+    errorContainer = Color(0xFFFFEBEE),
+    onErrorContainer = Color(0xFF8E0000),
+    background = PureWhite,
+    onBackground = Color(0xFF050505),
+    surface = PureWhite,
+    onSurface = Color(0xFF050505),
+    surfaceVariant = Color(0xFFF0F2F5),
+    onSurfaceVariant = Color(0xFF65676B),
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = Color(0xFFF0F2F5),
+    surfaceContainer = Color(0xFFF0F2F5),
+    surfaceContainerHigh = Color(0xFFE4E6EB),
+    surfaceContainerHighest = Color(0xFFD8DADF),
+    outline = Color(0xFFBCC0C4),
+    outlineVariant = Color(0xFFE4E6EB)
+)
+
+private val PitchBlackBlueColorScheme = darkColorScheme(
+    primary = Color(0xFF008EFF),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF003B73),
+    onPrimaryContainer = Color(0xFFD6ECFF),
+    secondary = Color(0xFF0095F6),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF00355C),
+    onSecondaryContainer = Color(0xFFD4EEFF),
+    tertiary = Color(0xFF38BDF8),
+    onTertiary = Color(0xFF002033),
+    tertiaryContainer = Color(0xFF0A3A52),
+    onTertiaryContainer = Color(0xFFE0F2FE),
+    error = Color(0xFFFF453A),
+    onError = Color.White,
+    errorContainer = Color(0xFF5C0B0A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF0C0C0E),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF262628),
+    onSurfaceVariant = Color(0xFFA8A8AE),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF121214),
+    surfaceContainer = Color(0xFF262628),
+    surfaceContainerHigh = Color(0xFF2B2B2E),
+    surfaceContainerHighest = Color(0xFF36363A),
+    outline = Color(0xFF3D3D42),
+    outlineVariant = Color(0xFF222226)
 )
 
 private val OceanBreezeColorScheme = lightColorScheme(
@@ -604,6 +674,34 @@ private val VoxDarkExtendedColors = buildDarkVoxExtendedColors(
     btnEnd = Color(0xFF8B5CF6)
 )
 
+private val PureWhiteBlueExtendedColors = buildLightVoxExtendedColors(
+    scheme = PureWhiteBlueColorScheme,
+    sigStart = Color(0xFF007AFF),
+    sigMid = Color(0xFF0088FF),
+    sigEnd = Color(0xFF0095F6),
+    btnStart = Color(0xFF007AFF),
+    btnEnd = Color(0xFF0066E6),
+    activePillStart = Color(0xFF007AFF),
+    activePillEnd = Color(0xFF0066E6),
+    iconCircleBg = Color(0xFFF0F2F5),
+    iconCircleContent = Color(0xFF007AFF),
+    searchBg = Color(0xFFF0F2F5),
+    navSelectedContent = Color(0xFF007AFF)
+)
+
+private val PitchBlackBlueExtendedColors = buildDarkVoxExtendedColors(
+    scheme = PitchBlackBlueColorScheme,
+    sigStart = Color(0xFF008EFF),
+    sigMid = Color(0xFF0084FF),
+    sigEnd = Color(0xFF0095F6),
+    btnStart = Color(0xFF0088FF),
+    btnEnd = Color(0xFF0074F0),
+    iconCircleBg = Color(0xFF1A1A1D),
+    iconCircleContent = Color(0xFF008EFF),
+    navBarSurface = Color(0xFF000000),
+    navSelectedContent = Color(0xFF008EFF)
+)
+
 private val OceanBreezeExtendedColors = buildLightVoxExtendedColors(
     scheme = OceanBreezeColorScheme,
     sigStart = Color(0xFF0D9488),
@@ -762,6 +860,30 @@ enum class AppThemeOption(
         colorScheme = VoxDarkColorScheme,
         extendedColors = VoxDarkExtendedColors
     ),
+    PURE_WHITE_BLUE(
+        id = "pure_white_blue",
+        label = "White & Blue",
+        subtitle = "Crisp White & Blue",
+        isDark = false,
+        isProOnly = false,
+        previewBg = Color(0xFFFFFFFF),
+        previewSurface = Color(0xFFF0F2F5),
+        previewAccent = Color(0xFF007AFF),
+        colorScheme = PureWhiteBlueColorScheme,
+        extendedColors = PureWhiteBlueExtendedColors
+    ),
+    PITCH_BLACK_BLUE(
+        id = "pitch_black_blue",
+        label = "Black & Blue",
+        subtitle = "True Black & Blue",
+        isDark = true,
+        isProOnly = false,
+        previewBg = Color(0xFF000000),
+        previewSurface = Color(0xFF262628),
+        previewAccent = Color(0xFF008EFF),
+        colorScheme = PitchBlackBlueColorScheme,
+        extendedColors = PitchBlackBlueExtendedColors
+    ),
     OCEAN_BREEZE(
         id = "ocean_breeze",
         label = "Ocean Breeze",
@@ -879,6 +1001,8 @@ enum class AppThemeOption(
     fun lockScreenGradientColors(): Triple<Color, Color, Color> = when (this) {
         CLASSIC_LIGHT -> Triple(Color(0xFFF6F4FB), Color(0xFFF8F6FD), Color(0xFFFBF9FE))
         MIDNIGHT_DARK -> Triple(Color(0xFF0C0A16), Color(0xFF17122B), Color(0xFF090712))
+        PURE_WHITE_BLUE -> Triple(Color(0xFFFFFFFF), Color(0xFFF6FAFF), Color(0xFFEBF4FF))
+        PITCH_BLACK_BLUE -> Triple(Color(0xFF000000), Color(0xFF060B12), Color(0xFF000000))
         OCEAN_BREEZE -> Triple(Color(0xFFF2FBF9), Color(0xFFF6FCFB), Color(0xFFFAFDFD))
         SUNSET_CORAL -> Triple(Color(0xFFFFF6F8), Color(0xFFFFF9FA), Color(0xFFFFFCFD))
         EMERALD_DARK -> Triple(Color(0xFF061410), Color(0xFF0B2920), Color(0xFF04100C))

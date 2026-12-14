@@ -509,6 +509,7 @@ service cloud.firestore {
                'dmPolicy', 'storyFriendsOnly', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
                'totalTimeSpentSec', 'appearanceStatus', 'usageQuota',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
+               'acceptedPolicyVersion', 'acceptedPolicyAt',
                'blockedUserIds', 'createdAt', 'updatedAt'
              ]) &&
              isNm(d.displayName) &&
@@ -517,6 +518,8 @@ service cloud.firestore {
              isOptNonNeg(d, 'displayNameChangedAtMillis') &&
              isOptStr0(d, 'previousBio', 200) &&
              isOptNonNeg(d, 'bioChangedAtMillis') &&
+             isOptStr0(d, 'acceptedPolicyVersion', 24) &&
+             (!('acceptedPolicyAt' in d) || isTs(d.acceptedPolicyAt)) &&
              isValidHexColor(d.avatarColorHex) &&
              isOptStr0(d, 'photoBase64', 140000) &&
              d.pushToTalkPreferred is bool && d.darkThemePreferred is bool &&
@@ -1796,6 +1799,8 @@ service cloud.firestore {
              data.get('sex', 'UNSPECIFIED') in ['UNSPECIFIED', 'MALE', 'FEMALE'] &&
              data.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
              (!('age' in diffKeys) || (data.age is int && (data.age == 0 || (data.age >= 13 && data.age <= 120)))) &&
+             (!('acceptedPolicyVersion' in diffKeys) || isStr(data.acceptedPolicyVersion, 1, 24)) &&
+             (!('acceptedPolicyAt' in diffKeys) || isTs(data.acceptedPolicyAt)) &&
              isOptBool(data, 'storyFriendsOnly');
     }
 
@@ -1841,6 +1846,7 @@ service cloud.firestore {
                'blockedUserIds', 'pictureUploadTimestamps',
                'discoveryPhotoTimestamps', 'usageQuota', 'bonusPttSeconds', 'bonusVoiceSeconds',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
+               'acceptedPolicyVersion', 'acceptedPolicyAt',
                'updatedAt'
              ]) &&
              isValidUserBasicExtraDiff(n, dk) &&

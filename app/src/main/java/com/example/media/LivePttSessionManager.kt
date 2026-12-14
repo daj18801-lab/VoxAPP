@@ -946,6 +946,137 @@ object LivePttSessionManager {
     @Volatile
     var lastForegroundKeyVolumeDownMs: Long = 0L
 
+    /** Max gap between two quick presses of Volume Down or Volume Up to unlock quick volume adjustment. */
+    const val QUICK_VOLUME_DOUBLE_PRESS_WINDOW_MS: Long = 400L
+
+    /** Grace window after double-pressing a volume key during which Volume Down/Up freely adjust phone volume. */
+    const val QUICK_VOLUME_ADJUST_GRACE_MS: Long = 2_500L
+
+    @Volatile
+    private var lastQuickVolumeDownPressMs: Long = 0L
+
+    @Volatile
+    private var lastQuickVolumeUpPressMs: Long = 0L
+
+    @Volatile
+    private var quickVolumeAdjustUntilMs: Long = 0L
+
+    fun isQuickVolumeAdjustWindowActive(nowMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        nowMs < quickVolumeAdjustUntilMs
+
+    fun extendQuickVolumeAdjustWindow(nowMs: Long = SystemClock.elapsedRealtime()) {
+        quickVolumeAdjustUntilMs = nowMs + QUICK_VOLUME_ADJUST_GRACE_MS
+    }
+
+    /**
+     * Checks a fresh hardware Volume Down press (`repeatCount == 0` or non-held background press).
+     * Returns true when a quick double-press is detected OR the temporary volume-adjust grace window
+     * is currently active, cancelling any in-progress PTT / VTT / Voice Note started by press #1 so
+     * the caller can lower phone volume immediately.
+     */
+    fun onVolumeDownHardwarePressCheckQuickVolume(
+        context: Context,
+        nowMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        if (nowMs < quickVolumeAdjustUntilMs) {
+            extendQuickVolumeAdjustWindow(nowMs)
+            lastQuickVolumeDownPressMs = 0L
+            return true
+        }
+        val prevMs = lastQuickVolumeDownPressMs
+        if (prevMs > 0L && (nowMs - prevMs) in 1L..QUICK_VOLUME_DOUBLE_PRESS_WINDOW_MS) {
+            lastQuickVolumeDownPressMs = 0L
+            lastQuickVolumeUpPressMs = 0L
+            extendQuickVolumeAdjustWindow(nowMs)
+            cancelActiveHardwarePttForVolumeAdjust(context)
+            return true
+        }
+        lastQuickVolumeDownPressMs = nowMs
+        return false
+    }
+
+    /**
+     * Checks a fresh hardware Volume Up press (`repeatCount == 0` or background adjust).
+     * Returns true when a quick double-press is detected OR the temporary volume-adjust grace window
+     * is currently active, cancelling any active PTT / VTT / Voice Note and unlocking the shared
+     * volume-adjust grace window so both Volume Up and Volume Down adjust volume smoothly.
+     */
+    fun onVolumeUpHardwarePressCheckQuickVolume(
+        context: Context,
+        nowMs: Long = SystemClock.elapsedRealtime()
+    ): Boolean {
+        if (nowMs < quickVolumeAdjustUntilMs) {
+            extendQuickVolumeAdjustWindow(nowMs)
+            lastQuickVolumeUpPressMs = 0L
+            return true
+        }
+        val prevMs = lastQuickVolumeUpPressMs
+        if (prevMs > 0L && (nowMs - prevMs) in 1L..QUICK_VOLUME_DOUBLE_PRESS_WINDOW_MS) {
+            lastQuickVolumeUpPressMs = 0L
+            lastQuickVolumeDownPressMs = 0L
+            extendQuickVolumeAdjustWindow(nowMs)
+            cancelActiveHardwarePttForVolumeAdjust(context)
+            return true
+        }
+        lastQuickVolumeUpPressMs = nowMs
+        return false
+    }
+
+    /**
+     * Immediately aborts any PTT transmission, Voice-to-Text capture, or Voice Note recording
+     * without sending a message or audio clip so a quick double-press volume gesture stays clean.
+     */
+    fun cancelActiveHardwarePttForVolumeAdjust(context: Context) {
+        hardwarePttStoppedOnDown = false
+        activeHardwareTargetId = null
+        if (_isRecordingVolVoiceNote.value) {
+            cancelVolumeDownVoiceNote()
+        }
+        if (pttSpeechCapturing || _isVoiceToTextOnlyTransmitting.value) {
+            cancelPttSpeechCapture()
+        }
+        cancelPttClipCapture()
+        if (_isTransmitting.value) {
+            setTransmitting(
+                context = context,
+                transmitting = false,
+                keepListeningIfNotReady = false
+            )
+        }
+    }
+
+    /**
+     * Steps the active phone audio stream up or down with the native system volume slider UI.
+     */
+    fun adjustActiveStreamVolume(context: Context, direction: Int) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching {
+            val inVoiceCall = PrivateVoiceCallSessionManager.isVoiceCallActive.value
+            val inLivePtt = _isConnected.value || _isConnecting.value
+            val useVoiceStream = inVoiceCall ||
+                (inLivePtt && !isActiveSessionUsingMediaAudioType()) ||
+                am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                am.mode == AudioManager.MODE_IN_CALL
+            when {
+                useVoiceStream -> am.adjustStreamVolume(
+                    AudioManager.STREAM_VOICE_CALL,
+                    direction,
+                    AudioManager.FLAG_SHOW_UI
+                )
+                inLivePtt -> am.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    direction,
+                    AudioManager.FLAG_SHOW_UI
+                )
+                else -> am.adjustSuggestedStreamVolume(
+                    direction,
+                    AudioManager.USE_DEFAULT_STREAM_TYPE,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            }
+        }
+    }
+
     /** True while LockScreenPttActivity is actively displayed so background/floating overlays never draw on the lock screen. */
     private val _isLockScreenOpen = MutableStateFlow(com.example.notifications.VoxStageNotificationState.isLockScreenOpen)
     val isLockScreenOpen: StateFlow<Boolean> = _isLockScreenOpen.asStateFlow()
@@ -966,12 +1097,13 @@ object LivePttSessionManager {
         suppressInCommModeForBgVolumePtt &&
             _isAppInBackground.value &&
             _isVolumeDownPttEnabled.value &&
+            (_isConnected.value || _isConnecting.value) &&
+            !_isAllPttPausedForVoiceCall.value &&
+            !_isListenOnlyMode.value &&
             !_isSoloInActivePttSession.value &&
             !_isLockScreenVolumeAdjustActive.value &&
             !PrivateVoiceCallSessionManager.isVoiceCallActive.value &&
-            AudioOutputRouteManager.currentRoute.value == AudioOutputRoute.SPEAKER &&
-            !AudioOutputRouteManager.isBluetoothAvailable.value &&
-            isActiveSessionUsingMediaAudioType()
+            AudioOutputRouteManager.currentRoute.value == AudioOutputRoute.SPEAKER
 
     fun loadAlwaysPttThreadsForUser(context: Context, userId: String) {
         if (userId.isBlank()) {
@@ -1404,6 +1536,24 @@ object LivePttSessionManager {
         triggerPttHaptic(appContext)
     }
 
+    /**
+     * Resets "Vol- for Voice Note" back to OFF (and clears any pinned DM target / active capture)
+     * on fresh install, login, or sign-out so the toggle is never auto-selected without user action.
+     */
+    fun resetVolumeDownVoiceNoteState(
+        context: Context,
+        clearInitializedUid: Boolean = false
+    ) {
+        val appContext = context.applicationContext
+        _isVolumeDownVoiceNoteEnabled.value = false
+        DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, false)
+        if (clearInitializedUid) {
+            DirectMessageNotificationPrefs.setVolVoiceNoteInitializedUid(appContext, null)
+        }
+        clearVolumeDownVoiceNoteTarget()
+        cancelVolumeDownVoiceNote()
+    }
+
     fun rememberLastActiveDmForVoiceNote(
         context: Context,
         threadId: String,
@@ -1455,6 +1605,9 @@ object LivePttSessionManager {
         return isAnyPttOrVoiceCallLive() || hasRoomVideo || hasPrivateVideo
     }
 
+    @Volatile
+    private var cachedVolVttAppContext: Context? = null
+
     /**
      * Pins [threadId] so hardware Volume Key Down triggers Voice-to-Text replies directly into
      * this DM from anywhere in the app. Refused if a live PTT or Voice Call session is active.
@@ -1464,11 +1617,14 @@ object LivePttSessionManager {
         threadId: String,
         peerName: String,
         myUserId: String = cachedMyUserId,
-        myDisplayName: String = cachedMyDisplayName
+        myDisplayName: String = cachedMyDisplayName,
+        syncThreadVtt: Boolean = true
     ): Boolean {
         if (threadId.isBlank() || isAnyPttOrVoiceCallLive()) return false
+        val previousTarget = _volumeDownVttTargetThreadId.value
         clearVolumeDownVoiceNoteTarget()
         val appContext = context.applicationContext
+        cachedVolVttAppContext = appContext
         if (_isVolumeDownVoiceNoteEnabled.value || DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(appContext)) {
             _isVolumeDownVoiceNoteEnabled.value = false
             DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, false)
@@ -1485,6 +1641,14 @@ object LivePttSessionManager {
             _isVolumeDownPttEnabled.value = true
             DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, true)
         }
+        if (!previousTarget.isNullOrBlank() && previousTarget != threadId) {
+            setPttVoiceToTextForThread(appContext, previousTarget, enabled = false)
+            syncSelfThreadListFieldInFirestore(appContext, previousTarget, "pttVoiceToTextUserIds", false)
+        }
+        if (syncThreadVtt) {
+            setPttVoiceToTextForThread(appContext, threadId, enabled = true)
+            syncSelfThreadListFieldInFirestore(appContext, threadId, "pttVoiceToTextUserIds", true)
+        }
         ensureVolumeDownPttStandbyIfEnabled(appContext)
         val hasMic = ContextCompat.checkSelfPermission(
             appContext,
@@ -1500,7 +1664,10 @@ object LivePttSessionManager {
     /**
      * Clears the pinned Volume Key Down Voice-to-Text DM target.
      */
-    fun clearVolumeDownVttTarget(ifMatchesThreadId: String? = null) {
+    fun clearVolumeDownVttTarget(
+        ifMatchesThreadId: String? = null,
+        syncThreadVtt: Boolean = true
+    ) {
         val current = _volumeDownVttTargetThreadId.value
         if (ifMatchesThreadId != null && current != ifMatchesThreadId) return
         if (current != null &&
@@ -1512,6 +1679,13 @@ object LivePttSessionManager {
         _volumeDownVttTargetThreadId.value = null
         _volumeDownVttTargetPeerName.value = ""
         com.example.notifications.VolVttIncomingBannerOverlayManager.dismiss()
+        if (syncThreadVtt && !current.isNullOrBlank()) {
+            val appCtx = cachedVolVttAppContext
+            if (appCtx != null) {
+                setPttVoiceToTextForThread(appCtx, current, enabled = false)
+                syncSelfThreadListFieldInFirestore(appCtx, current, "pttVoiceToTextUserIds", false)
+            }
+        }
     }
 
     /**
@@ -2674,7 +2848,7 @@ object LivePttSessionManager {
         if (!enabled) {
             _isVolumeDownVoiceNoteEnabled.value = false
             DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, false)
-            clearVolumeDownVttTarget()
+            clearVolumeDownVttTarget(syncThreadVtt = false)
             clearVolumeDownVoiceNoteTarget()
             cancelVolumeDownVoiceNote()
             handleHardwarePttKey(appContext, pressed = false)
@@ -2717,7 +2891,9 @@ object LivePttSessionManager {
         DirectMessageNotificationPrefs.setFloatingPttEnabled(appContext, true)
         _isVolumeDownPttEnabled.value = false
         DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, false)
-        clearVolumeDownVttTarget()
+        _isVolumeDownVoiceNoteEnabled.value = false
+        DirectMessageNotificationPrefs.setVolumeDownVoiceNoteEnabled(appContext, false)
+        clearVolumeDownVttTarget(syncThreadVtt = false)
         clearVolumeDownVoiceNoteTarget()
         cancelVolumeDownVoiceNote()
         handleHardwarePttKey(appContext, pressed = false)
@@ -2862,10 +3038,34 @@ object LivePttSessionManager {
             if (pttSpeechCapturing || _isVttFinalizing.value) return@Runnable
             if (!FastSpeechCaptureHelper.isAnyInlineRecognitionAvailable(appCtx)) return@Runnable
             val preferOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(appCtx)
-            if (pttSpeechRecognizer != null &&
+            val existingRecognizer = pttSpeechRecognizer
+            if (existingRecognizer != null &&
                 pttSpeechLastEndedCleanly &&
                 pttSpeechUseOnDevice == preferOnDevice
             ) {
+                FastSpeechCaptureHelper.prebindAndVerifySupport(
+                    context = appCtx,
+                    recognizer = existingRecognizer,
+                    isOnDeviceRecognizer = preferOnDevice,
+                    onOnDeviceLocaleUnavailable = {
+                        if (!pttSpeechCapturing && !_isVttFinalizing.value &&
+                            FastSpeechCaptureHelper.isDefaultRecognitionAvailable(appCtx)
+                        ) {
+                            runCatching {
+                                val fallback = ensurePttSpeechRecognizerLocked(
+                                    appContext = appCtx,
+                                    useOnDevice = false,
+                                    forceRecreate = true
+                                )
+                                FastSpeechCaptureHelper.prebindAndVerifySupport(
+                                    context = appCtx,
+                                    recognizer = fallback,
+                                    isOnDeviceRecognizer = false
+                                )
+                            }
+                        }
+                    }
+                )
                 return@Runnable
             }
             runCatching {
@@ -3003,7 +3203,7 @@ object LivePttSessionManager {
             resumeLiveKitAudioIfPaused()
             finishVttOnlyCaptureStateIfActive()
             if (ctx != null && shouldKeepSpeechRecognizerWarm()) {
-                mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 200L)
+                mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 40L)
             }
             if (wasVttOnly) {
                 emitSpeechFallbackOrFeedback(
@@ -3013,7 +3213,7 @@ object LivePttSessionManager {
             }
         }
         pttSpeechReadyTimeoutRunnable = timeout
-        mainHandler.postDelayed(timeout, if (usingAudioPipe) 1_800L else 2_800L)
+        mainHandler.postDelayed(timeout, if (usingAudioPipe) 750L else 2_000L)
     }
 
     fun cancelPttSpeechCapture() {
@@ -3047,7 +3247,7 @@ object LivePttSessionManager {
             destroyPttSpeechRecognizerLocked()
             resumeLiveKitAudioIfPaused()
             if (ctxForWarmup != null && shouldKeepSpeechRecognizerWarm()) {
-                mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctxForWarmup) }, 200L)
+                mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctxForWarmup) }, 40L)
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -3254,10 +3454,11 @@ object LivePttSessionManager {
                 0L
             }
             val pipeDetectedSpeech = pttSpeechAudioPipe?.hadVoiceEnergy == true
+            val minReadyWindowMs = if (pttSpeechAudioPipe != null) 180L else 280L
             if (keepListeningIfNotReady &&
                 pttSpeechIsVttOnlySession &&
                 pttSpeechCapturing &&
-                (!pttSpeechReady || (!pipeDetectedSpeech && readyElapsedMs < 300L)) &&
+                (!pttSpeechReady || (!pipeDetectedSpeech && readyElapsedMs < minReadyWindowMs)) &&
                 _livePttTranscript.value.isBlank()
             ) {
                 _isVoiceToTextOnlyTransmitting.value = true
@@ -3305,8 +3506,8 @@ object LivePttSessionManager {
             _speechRmsLevel.value = 0f
 
             // Hold capture briefly after release so trailing syllables aren't clipped;
-            // explicit manual stop (second Vol- tap / Send tap) flushes much faster (40ms).
-            val graceDelayMs = if (keepListeningIfNotReady) 160L else 40L
+            // explicit manual stop (second Vol- tap / Send tap) flushes nearly instantly (20ms).
+            val graceDelayMs = if (keepListeningIfNotReady) 95L else 20L
             val graceRunnable = Runnable {
                 if (pttSpeechSessionToken != releaseToken || !pttSpeechCapturing) return@Runnable
                 pttSpeechStopGraceRunnable = null
@@ -3347,12 +3548,13 @@ object LivePttSessionManager {
                             }
                         }
                         if (shouldKeepSpeechRecognizerWarm()) {
-                            mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 200L)
+                            mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 40L)
                         }
                     }
                 }
                 pttSpeechFallbackRunnable = fallback
-                mainHandler.postDelayed(fallback, 1_200L)
+                val fallbackMs = if (_livePttTranscript.value.isNotBlank()) 550L else 850L
+                mainHandler.postDelayed(fallback, fallbackMs)
             }
             pttSpeechStopGraceRunnable = graceRunnable
             mainHandler.postDelayed(graceRunnable, graceDelayMs)
@@ -3599,7 +3801,7 @@ object LivePttSessionManager {
                 } else {
                     destroyPttSpeechRecognizerLocked()
                     if (shouldKeepSpeechRecognizerWarm()) {
-                        mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 200L)
+                        mainHandler.postDelayed({ warmUpPttSpeechRecognizer(ctx) }, 40L)
                     }
                 }
                 resumeLiveKitAudioIfPaused()
@@ -4898,15 +5100,16 @@ object LivePttSessionManager {
         if (!hasMic) return false
         customVttTargetKey = targetKey
         customVttDeliveryCallback = onTextCaptured
-        if (!_isTransmitting.value) {
-            triggerPttHaptic(appContext)
-        }
+        val shouldHaptic = !_isTransmitting.value
         _vttTargetThreadId.value = targetKey
         _isVttFinalizing.value = false
         _isVoiceToTextOnlyTransmitting.value = true
         _isTransmitting.value = true
         _transmittingElapsedSec.value = 0
         startPttSpeechCapture(context, targetKey, isVttOnly = true)
+        if (shouldHaptic) {
+            triggerPttHaptic(appContext)
+        }
         transmitLimitJob?.cancel()
         transmitLimitJob = scope.launch {
             for (elapsed in 1..30) {
@@ -5226,7 +5429,7 @@ object LivePttSessionManager {
             } else if (activeId == "pinned_dm_vtt") {
                 if (_isVoiceToTextOnlyTransmitting.value) {
                     val heldMs = SystemClock.elapsedRealtime() - hardwarePttPressedAtMs
-                    if (heldMs >= 400L) {
+                    if (heldMs >= 300L) {
                         setTransmitting(
                             context = context,
                             transmitting = false,
@@ -5240,8 +5443,8 @@ object LivePttSessionManager {
             } else if (activeId == "live_dm_ptt") {
                 if (_isVoiceToTextOnlyTransmitting.value) {
                     val heldMs = SystemClock.elapsedRealtime() - hardwarePttPressedAtMs
-                    // Quick tap (< 400ms) keeps listening hands-free; hold-and-release sends with ready-grace protection
-                    if (heldMs >= 400L) {
+                    // Quick tap (< 300ms) keeps listening hands-free; hold-and-release sends with ready-grace protection
+                    if (heldMs >= 300L) {
                         setTransmitting(
                             context = context,
                             transmitting = false,
@@ -6434,16 +6637,19 @@ object LivePttSessionManager {
                     _activeThreadId.value = targetThreadId
                     _activePeerName.value = targetPeer
                 }
-                if (!_isTransmitting.value) {
-                    triggerPttHaptic(appContext)
-                }
+                val shouldHaptic = !_isTransmitting.value
                 _vttTargetThreadId.value = targetThreadId
                 _isVttFinalizing.value = false
                 _isVoiceToTextOnlyTransmitting.value = true
                 _isTransmitting.value = true
                 _transmittingElapsedSec.value = 0
                 startPttSpeechCapture(context, targetThreadId, isVttOnly = true)
-                scope.launch { liveKitManager?.setMicEnabled(false) }
+                if (shouldHaptic) {
+                    triggerPttHaptic(appContext)
+                }
+                if (liveKitManager != null) {
+                    scope.launch { liveKitManager?.setMicEnabled(false) }
+                }
                 transmitLimitJob?.cancel()
                 val limitSec = if (isGroupAdminForTarget) 60 else maxOf(20, _maxPttSeconds.value.coerceIn(5, 60))
                 transmitLimitJob = scope.launch {

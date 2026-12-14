@@ -30,7 +30,6 @@ import com.example.media.AudioOutputRouteManager
 import com.example.media.LiveKitRoomManager
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
-import com.example.ui.theme.SnapBlue
 
 /**
  * 1-Tap Audio Output Switcher button for active DM top bars, voice/video calls, and live chat rooms.
@@ -65,10 +64,10 @@ fun AudioOutputSwitcherButton(
     }
 
     val containerColor = when {
-        onDarkSurface && currentRoute == AudioOutputRoute.BLUETOOTH -> SnapBlue
+        onDarkSurface && currentRoute == AudioOutputRoute.BLUETOOTH -> MaterialTheme.colorScheme.primary
         onDarkSurface && currentRoute == AudioOutputRoute.SPEAKER -> SafetyEmerald
         onDarkSurface && currentRoute == AudioOutputRoute.EARPIECE -> Color.White.copy(alpha = 0.22f)
-        currentRoute == AudioOutputRoute.BLUETOOTH -> SnapBlue
+        currentRoute == AudioOutputRoute.BLUETOOTH -> MaterialTheme.colorScheme.primary
         isAudioSessionActive && currentRoute == AudioOutputRoute.SPEAKER -> SafetyEmerald
         isAudioSessionActive && currentRoute == AudioOutputRoute.EARPIECE -> ModAmber.copy(alpha = 0.22f)
         currentRoute == AudioOutputRoute.EARPIECE -> MaterialTheme.colorScheme.secondaryContainer
@@ -76,8 +75,9 @@ fun AudioOutputSwitcherButton(
     }
 
     val contentColor = when {
+        onDarkSurface && currentRoute == AudioOutputRoute.BLUETOOTH -> MaterialTheme.colorScheme.onPrimary
         onDarkSurface -> Color.White
-        currentRoute == AudioOutputRoute.BLUETOOTH -> Color.White
+        currentRoute == AudioOutputRoute.BLUETOOTH -> MaterialTheme.colorScheme.onPrimary
         isAudioSessionActive && currentRoute == AudioOutputRoute.SPEAKER -> Color.White
         isAudioSessionActive && currentRoute == AudioOutputRoute.EARPIECE -> ModAmber
         currentRoute == AudioOutputRoute.EARPIECE -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -87,7 +87,7 @@ fun AudioOutputSwitcherButton(
     val borderColor = when {
         onDarkSurface && currentRoute == AudioOutputRoute.EARPIECE -> Color.White.copy(alpha = 0.45f)
         !onDarkSurface && isAudioSessionActive && currentRoute == AudioOutputRoute.EARPIECE -> ModAmber.copy(alpha = 0.65f)
-        !onDarkSurface && isBluetoothAvailable && currentRoute != AudioOutputRoute.BLUETOOTH -> SnapBlue.copy(alpha = 0.55f)
+        !onDarkSurface && isBluetoothAvailable && currentRoute != AudioOutputRoute.BLUETOOTH -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         else -> null
     }
 
@@ -133,7 +133,7 @@ fun AudioOutputSwitcherButton(
                         .align(Alignment.TopEnd)
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(SnapBlue)
+                        .background(MaterialTheme.colorScheme.primary)
                 )
             }
         }

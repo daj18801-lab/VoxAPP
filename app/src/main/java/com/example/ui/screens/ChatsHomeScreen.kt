@@ -44,6 +44,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,6 +118,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -3050,6 +3052,7 @@ fun ChatsHomeScreen(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
                     .widthIn(max = 540.dp)
+                    .heightIn(max = 640.dp)
                     .testTag("chats_add_friends_dialog")
             ) {
                 com.example.ui.components.VoxLayoutAccentFrame {
@@ -5165,8 +5168,11 @@ private fun AddFriendsQuickWindowContent(
     onStartChat: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit,
     onOpenUserProfile: (String) -> Unit
 ) {
+    val pageSize = 20
     var query by remember { mutableStateOf("") }
+    var visibleUserLimit by remember { mutableIntStateOf(pageSize) }
     val cleanQuery = query.trim().removePrefix("@")
+    val listState = rememberLazyListState()
 
     val incomingRequests = remember(friendships, currentUserId) {
         friendships.filter { it.isIncomingFor(currentUserId) }
@@ -5197,6 +5203,27 @@ private fun AddFriendsQuickWindowContent(
                     entry.effectiveDisplayName().ifBlank { entry.displayName }.lowercase()
                 }
             )
+    }
+    val visibleUsers = remember(filteredUsers, visibleUserLimit) {
+        filteredUsers.take(visibleUserLimit)
+    }
+    val hasMoreUsers = filteredUsers.size > visibleUsers.size
+
+    LaunchedEffect(query) {
+        visibleUserLimit = pageSize
+        listState.scrollToItem(0)
+    }
+
+    LaunchedEffect(listState, filteredUsers.size) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, totalItems) ->
+            if (totalItems > 0 && lastVisible >= totalItems - 3 && visibleUserLimit < filteredUsers.size) {
+                visibleUserLimit = (visibleUserLimit + pageSize).coerceAtMost(filteredUsers.size)
+            }
+        }
     }
 
     Column(
@@ -5294,20 +5321,28 @@ private fun AddFriendsQuickWindowContent(
             }
         }
 
-        Column(
+        LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .weight(1f, fill = false)
+                .heightIn(max = 420.dp)
+                .testTag("chats_add_friends_user_list"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 6.dp)
         ) {
             if (incomingRequests.isNotEmpty() && cleanQuery.isEmpty()) {
-                Text(
-                    text = "Friend Requests (${incomingRequests.size})",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                incomingRequests.forEach { req ->
+                item(key = "incoming_requests_header") {
+                    Text(
+                        text = "Friend Requests (${incomingRequests.size})",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                items(
+                    items = incomingRequests,
+                    key = { req -> "req_${req.id.ifBlank { req.otherUserId(currentUserId) }}" }
+                ) { req ->
                     val otherUid = req.otherUserId(currentUserId)
                     val tier = req.otherTier(currentUserId)
                     val handle = req.otherHandle(currentUserId)
@@ -5385,21 +5420,45 @@ private fun AddFriendsQuickWindowContent(
                 }
             }
 
-            Text(
-                text = "Usernames (${filteredUsers.size})",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            item(key = "usernames_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (hasMoreUsers) {
+                            "Usernames (${visibleUsers.size} of ${filteredUsers.size})"
+                        } else {
+                            "Usernames (${filteredUsers.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasMoreUsers) {
+                        Text(
+                            text = "Scroll for more",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
 
             if (filteredUsers.isEmpty()) {
-                Text(
-                    text = "No matching usernames found yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
+                item(key = "empty_users") {
+                    Text(
+                        text = "No matching usernames found yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
             } else {
-                filteredUsers.forEach { person ->
+                items(
+                    items = visibleUsers,
+                    key = { person -> person.userId }
+                ) { person ->
                     val tier = person.tierEnum()
                     val resolvedName = person.effectiveDisplayName()
                         .ifBlank { person.displayName }
@@ -5520,6 +5579,29 @@ private fun AddFriendsQuickWindowContent(
                                         Text("Sent", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (hasMoreUsers) {
+                    item(key = "load_more_users") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    visibleUserLimit = (visibleUserLimit + pageSize).coerceAtMost(filteredUsers.size)
+                                },
+                                modifier = Modifier.testTag("chats_add_friends_load_more_button")
+                            ) {
+                                Text(
+                                    text = "Load more (${(filteredUsers.size - visibleUsers.size).coerceAtMost(pageSize)} more)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
                             }
                         }
                     }
