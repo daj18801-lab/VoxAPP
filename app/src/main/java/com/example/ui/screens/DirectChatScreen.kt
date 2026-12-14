@@ -57,7 +57,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -65,8 +65,10 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -2346,15 +2348,14 @@ fun DirectChatScreen(
                 )
             },
             containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column {
+                    Column(modifier = Modifier.statusBarsPadding()) {
                         DmChatTopHeaderBar(
                             thread = thread,
                             currentUserId = viewModel.currentUserId,
@@ -7488,12 +7489,13 @@ private fun DmChatBottomBar(
     Surface(
         color = vox.cardSurface,
         shadowElevation = if (vox.isDark) 0.dp else 4.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+        ) {
             AnimatedVisibility(
                 visible = !typingIndicatorLabel.isNullOrBlank(),
                 enter = expandVertically() + fadeIn(),
@@ -8418,7 +8420,7 @@ private fun DmChatBottomBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -8906,7 +8908,7 @@ private fun DmBottomPttControlsSection(
                     (isThisThreadTransmitting || isThisThreadVttFinalizing) &&
                     (livePttTranscript.isNotBlank() || isVttOnlyPttMode || isVoiceToTextOnlyTransmitting || isThisThreadVttFinalizing)
                 val showBottomPttSection =
-                    blockedByGroupAdminTalking || showBottomBigPttButton || showLiveVttTranscript || isMyPttVttOn
+                    blockedByGroupAdminTalking || showBottomBigPttButton || showLiveVttTranscript
                 if (showBottomPttSection) {
                     val latestOtherName by rememberUpdatedState(otherName)
                     val latestMyEffectiveName by rememberUpdatedState(myEffectiveName)
@@ -9279,46 +9281,6 @@ private fun DmBottomPttControlsSection(
                                             )
                                         }
                                     }
-                                }
-                            }
-                        } else if (isMyPttVttOn) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("dm_ptt_vtt_only_status_banner")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Subtitles,
-                                        contentDescription = "Voice-to-Text mode",
-                                        tint = SnapBlue,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (isMyPttVttOn) {
-                                            if (isVolumeDownPttEnabled) {
-                                                "Voice-to-Text ON · Use Volume Down to send text to DM (no live audio)"
-                                            } else {
-                                                "Voice-to-Text ON · PTT sends text to DM (no live audio broadcast)"
-                                            }
-                                        } else {
-                                            "$otherName has PTT OFF · PTT will send as Voice-to-Text until they enable PTT or Live Audio"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
                             }
                         }

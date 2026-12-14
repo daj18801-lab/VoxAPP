@@ -3,6 +3,7 @@ package com.example
 import android.util.Log
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -13,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -354,8 +356,14 @@ internal fun AuthenticatedVoxStageApp(
                 fun isNavDestSelected(dest: TopDestination): Boolean = state.currentRoute == dest.route ||
                     (!state.isSubAccount && !state.isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && state.currentRoute == ROUTE_FRIENDS)
 
+                val isFullBleedDmRoute = state.currentRoute == ROUTE_DM
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = if (isFullBleedDmRoute) {
+                        WindowInsets(0, 0, 0, 0)
+                    } else {
+                        ScaffoldDefaults.contentWindowInsets
+                    },
                     topBar = {
                         if (useTopTabs) {
                             VoxAppTopSwitcherBar(

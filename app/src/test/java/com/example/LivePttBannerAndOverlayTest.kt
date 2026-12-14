@@ -104,4 +104,96 @@ class LivePttBannerAndOverlayTest {
             )
         )
     }
+
+    @Test
+    fun backgroundLivePtt_autoOpensFloatingButtonEvenWhenVolumeDownEnabledOrFloatingPrefOff() {
+        assertTrue(
+            PttOverlayPolicy.shouldShowFloatingCircleButton(
+                threadId = "dm_123",
+                isVolumeDownPttEnabled = true,
+                isListenOnlyMode = false,
+                isFloatingPttEnabled = false,
+                floatingButtonDockedThreadId = "dm_123",
+                isLockScreenOpen = false,
+                isAppInBackground = true,
+                isKeyguardOrScreenLocked = false
+            )
+        )
+    }
+
+    @Test
+    fun backgroundLivePtt_hidesFloatingButtonOnLockscreenOrListenOnly() {
+        assertFalse(
+            PttOverlayPolicy.shouldShowFloatingCircleButton(
+                threadId = "dm_123",
+                isVolumeDownPttEnabled = true,
+                isListenOnlyMode = false,
+                isFloatingPttEnabled = true,
+                floatingButtonDockedThreadId = null,
+                isLockScreenOpen = false,
+                isAppInBackground = true,
+                isKeyguardOrScreenLocked = true
+            )
+        )
+        assertFalse(
+            PttOverlayPolicy.shouldShowFloatingCircleButton(
+                threadId = "dm_123",
+                isVolumeDownPttEnabled = true,
+                isListenOnlyMode = true,
+                isFloatingPttEnabled = true,
+                floatingButtonDockedThreadId = null,
+                isLockScreenOpen = false,
+                isAppInBackground = true,
+                isKeyguardOrScreenLocked = false
+            )
+        )
+    }
+
+    @Test
+    fun backgroundUnlocked_disablesBackgroundVolumeDownCaptureSoVolumeKeysControlVolume() {
+        assertFalse(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = true,
+                isPttSessionLive = true,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false,
+                isSystemKeyboardOpen = false
+            )
+        )
+    }
+
+    @Test
+    fun lockScreenOrScreenOff_allowsVolumeDownCaptureUnlessLockScreenActivityHandlesItDirectly() {
+        assertTrue(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = true,
+                isPttSessionLive = true,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = true,
+                isSystemKeyboardOpen = false
+            )
+        )
+        // When LockScreenPttActivity is actively open, its dispatchKeyEvent handles Volume Down directly.
+        assertFalse(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = true,
+                isPttSessionLive = true,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = true,
+                isLockScreenOpen = true,
+                isKeyguardOrScreenLocked = true,
+                isSystemKeyboardOpen = false
+            )
+        )
+    }
 }

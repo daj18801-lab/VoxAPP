@@ -1095,7 +1095,7 @@ object LivePttSessionManager {
 
     fun shouldUseNormalModeForBackgroundVolumePtt(): Boolean =
         suppressInCommModeForBgVolumePtt &&
-            _isAppInBackground.value &&
+            !_isLockScreenOpen.value &&
             _isVolumeDownPttEnabled.value &&
             (_isConnected.value || _isConnecting.value) &&
             !_isAllPttPausedForVoiceCall.value &&
@@ -3979,7 +3979,9 @@ object LivePttSessionManager {
             isListenOnlyMode = _isListenOnlyMode.value,
             isFloatingPttEnabled = _isFloatingPttEnabled.value,
             floatingButtonDockedThreadId = _floatingButtonDockedThreadId.value,
-            isLockScreenOpen = _isLockScreenOpen.value
+            isLockScreenOpen = _isLockScreenOpen.value,
+            isAppInBackground = _isAppInBackground.value,
+            isKeyguardOrScreenLocked = false
         )
     }
 
@@ -3989,14 +3991,18 @@ object LivePttSessionManager {
         isListenOnlyMode: Boolean,
         isFloatingPttEnabled: Boolean,
         floatingButtonDockedThreadId: String?,
-        isLockScreenOpen: Boolean
+        isLockScreenOpen: Boolean,
+        isAppInBackground: Boolean = false,
+        isKeyguardOrScreenLocked: Boolean = false
     ): Boolean = PttOverlayPolicy.shouldShowFloatingCircleButton(
         threadId = threadId,
         isVolumeDownPttEnabled = isVolumeDownPttEnabled,
         isListenOnlyMode = isListenOnlyMode,
         isFloatingPttEnabled = isFloatingPttEnabled,
         floatingButtonDockedThreadId = floatingButtonDockedThreadId,
-        isLockScreenOpen = isLockScreenOpen
+        isLockScreenOpen = isLockScreenOpen,
+        isAppInBackground = isAppInBackground,
+        isKeyguardOrScreenLocked = isKeyguardOrScreenLocked
     )
 
     internal fun shouldShowBackgroundLivePttBanner(
