@@ -1034,6 +1034,9 @@ object AppThemePreferences {
     private val _selectedTheme = MutableStateFlow<AppThemeOption?>(null)
     val selectedTheme: StateFlow<AppThemeOption?> = _selectedTheme.asStateFlow()
 
+    private val _resolvedTheme = MutableStateFlow<AppThemeOption?>(null)
+    val resolvedTheme: StateFlow<AppThemeOption?> = _resolvedTheme.asStateFlow()
+
     @Volatile
     private var loaded = false
 
@@ -1041,16 +1044,19 @@ object AppThemePreferences {
         if (loaded) return
         loaded = true
         runCatching {
-            val savedId = context.applicationContext
+            val prefs = context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_THEME_ID, null)
+            val savedId = prefs.getString(KEY_THEME_ID, null)
+            val cachedResolvedId = prefs.getString(KEY_LAST_RESOLVED_THEME_ID, null)
             _selectedTheme.value = AppThemeOption.fromId(savedId)
+            _resolvedTheme.value = AppThemeOption.fromId(cachedResolvedId) ?: _selectedTheme.value
         }
     }
 
     fun setTheme(context: Context, option: AppThemeOption) {
         loaded = true
         _selectedTheme.value = option
+        _resolvedTheme.value = option
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1062,6 +1068,7 @@ object AppThemePreferences {
     }
 
     fun setResolvedThemeCache(context: Context, option: AppThemeOption) {
+        _resolvedTheme.value = option
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1078,9 +1085,14 @@ object AppThemePreferences {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_LAST_RESOLVED_THEME_ID, null)
         }.getOrNull()
-        return AppThemeOption.fromId(cachedId)
+        val resolved = AppThemeOption.fromId(cachedId)
+            ?: _resolvedTheme.value
             ?: _selectedTheme.value
             ?: AppThemeOption.CLASSIC_LIGHT
+        if (_resolvedTheme.value != resolved) {
+            _resolvedTheme.value = resolved
+        }
+        return resolved
     }
 
     fun resolveTheme(

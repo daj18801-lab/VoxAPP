@@ -256,6 +256,9 @@ object AppLayoutPreferences {
     private val _selectedLayout = MutableStateFlow(AppLayoutOption.FLOATING_PILL)
     val selectedLayout: StateFlow<AppLayoutOption> = _selectedLayout.asStateFlow()
 
+    private val _resolvedLayout = MutableStateFlow<AppLayoutOption?>(null)
+    val resolvedLayout: StateFlow<AppLayoutOption?> = _resolvedLayout.asStateFlow()
+
     @Volatile
     private var loaded = false
 
@@ -263,16 +266,19 @@ object AppLayoutPreferences {
         if (loaded) return
         loaded = true
         runCatching {
-            val savedId = context.applicationContext
+            val prefs = context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_LAYOUT_ID, null)
+            val savedId = prefs.getString(KEY_LAYOUT_ID, null)
+            val cachedResolvedId = prefs.getString(KEY_LAST_RESOLVED_LAYOUT_ID, null)
             _selectedLayout.value = AppLayoutOption.fromId(savedId) ?: AppLayoutOption.FLOATING_PILL
+            _resolvedLayout.value = AppLayoutOption.fromId(cachedResolvedId) ?: _selectedLayout.value
         }
     }
 
     fun setLayout(context: Context, option: AppLayoutOption) {
         loaded = true
         _selectedLayout.value = option
+        _resolvedLayout.value = option
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -284,6 +290,7 @@ object AppLayoutPreferences {
     }
 
     fun setResolvedLayoutCache(context: Context, option: AppLayoutOption) {
+        _resolvedLayout.value = option
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -300,8 +307,13 @@ object AppLayoutPreferences {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_LAST_RESOLVED_LAYOUT_ID, null)
         }.getOrNull()
-        return AppLayoutOption.fromId(cachedId)
+        val resolved = AppLayoutOption.fromId(cachedId)
+            ?: _resolvedLayout.value
             ?: _selectedLayout.value
+        if (_resolvedLayout.value != resolved) {
+            _resolvedLayout.value = resolved
+        }
+        return resolved
     }
 
     fun resolveLayout(

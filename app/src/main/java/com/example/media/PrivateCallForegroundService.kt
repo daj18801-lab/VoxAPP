@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -47,13 +48,17 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -64,6 +69,12 @@ import com.example.R
 import com.example.notifications.DirectMessageNotificationHelper
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.VoxStageNotificationState
+import com.example.ui.theme.AppLayoutOption
+import com.example.ui.theme.AppLayoutPreferences
+import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.AppThemePreferences
+import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.VoiceCyan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,15 +115,27 @@ class PrivateCallForegroundService : Service() {
     private var unlockOverlaySyncJob: Job? = null
     private var bannerRootView: View? = null
     private var bannerLayoutParams: WindowManager.LayoutParams? = null
+    private var bannerCardFrame: FrameLayout? = null
+    private var bannerRowView: LinearLayout? = null
+    private var bannerTopAccentBar: View? = null
+    private var bannerLeftAccentRail: View? = null
+    private var bannerRightAccentRail: View? = null
+    private var bannerCardBorderBg: GradientDrawable? = null
+    private var bannerCurrentCornerPx: Float = 0f
     private var bannerLeadIcon: ImageView? = null
     private var bannerLeadBadgeBg: GradientDrawable? = null
+    private var bannerLeadStatusDotBg: GradientDrawable? = null
     private var bannerTitleView: TextView? = null
     private var bannerLiveBadge: TextView? = null
+    private var bannerMultiPttBadge: TextView? = null
     private var bannerSubtitleView: TextView? = null
     private var bannerOpenPttBtn: TextView? = null
     private var bannerAddUserBtn: ImageView? = null
     private var bannerVolumeBtn: TextView? = null
     private var bannerVolumePanel: LinearLayout? = null
+    private var bannerVolumePanelBg: GradientDrawable? = null
+    private var bannerVolumeTitleView: TextView? = null
+    private var bannerVolumeCloseBtn: TextView? = null
     private var isBannerVolumePanelOpen: Boolean = false
     private var bannerSpeakerBtn: ImageView? = null
     private var bannerMuteBtn: ImageView? = null
@@ -124,8 +147,16 @@ class PrivateCallForegroundService : Service() {
     private var isBannerHoldingTx: Boolean = false
     private var voiceBannerRootView: View? = null
     private var voiceBannerLayoutParams: WindowManager.LayoutParams? = null
+    private var voiceBannerCardFrame: FrameLayout? = null
+    private var voiceBannerRowView: LinearLayout? = null
+    private var voiceBannerTopAccentBar: View? = null
+    private var voiceBannerLeftAccentRail: View? = null
+    private var voiceBannerRightAccentRail: View? = null
+    private var voiceBannerCardBorderBg: GradientDrawable? = null
+    private var voiceBannerCurrentCornerPx: Float = 0f
     private var voiceBannerLeadIcon: ImageView? = null
     private var voiceBannerLeadBadgeBg: GradientDrawable? = null
+    private var voiceBannerLeadStatusDotBg: GradientDrawable? = null
     private var voiceBannerTitleView: TextView? = null
     private var voiceBannerTimerView: TextView? = null
     private var voiceBannerSubtitleView: TextView? = null
@@ -2108,16 +2139,33 @@ class PrivateCallForegroundService : Service() {
 
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
+        fun dpF(value: Float): Float = value * density
+        val initialTheme = AppThemePreferences.getLastResolvedTheme(this)
+        val initialLayout = AppLayoutPreferences.getLastResolvedLayout(this)
+        val initialVox = initialTheme.extendedColors
+        val initialPopup = initialLayout.popupStyle()
+        val initialSurfaceAlpha = if (initialPopup.useGlassSurface) 0.90f else 0.96f
+        val initialCornerPx = dpF(initialPopup.bannerCorner.value)
+        bannerCurrentCornerPx = initialCornerPx
+
         val screenWidthPx = resources.displayMetrics.widthPixels
-        val bannerWidthPx = (screenWidthPx - dp(20)).coerceAtMost(dp(480)).coerceAtLeast(dp(260))
+        val horizPadPx = dpF(initialPopup.bannerHorizontalPadding.value).toInt()
+        val bannerWidthPx = (screenWidthPx - horizPadPx * 2).coerceAtMost(dp(520)).coerceAtLeast(dp(260))
 
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999).toFloat()
-            setColor(0xF20E1624.toInt())
-            setStroke((1.5f * density).toInt().coerceAtLeast(2), 0xB810B981.toInt())
+            cornerRadius = initialCornerPx
+            setColor(initialVox.activePillStart.copy(alpha = initialSurfaceAlpha).toArgb())
         }
         bannerCardBg = cardBg
+
+        val cardBorderBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = initialCornerPx
+            setColor(Color.TRANSPARENT)
+            setStroke((1.5f * density).toInt().coerceAtLeast(2), SafetyEmerald.copy(alpha = 0.72f).toArgb())
+        }
+        bannerCardBorderBg = cardBorderBg
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2128,15 +2176,115 @@ class PrivateCallForegroundService : Service() {
             isFocusableInTouchMode = false
         }
 
+        val cardFrame = FrameLayout(this).apply {
+            background = cardBg
+            elevation = dpF(initialPopup.shadowElevation.value)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, bannerCurrentCornerPx)
+                }
+            }
+            clipToOutline = true
+        }
+        bannerCardFrame = cardFrame
+
+        val cardColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val topAccentBar = View(this).apply {
+            visibility = if (initialPopup.useTopAccentBar) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        bannerTopAccentBar = topAccentBar
+        cardColumn.addView(
+            topAccentBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3).coerceAtLeast(2)
+            )
+        )
+
+        val railWidthPx = dpF(3.5f).toInt().coerceAtLeast(3)
         val bannerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(6), dp(6))
-            elevation = dp(12).toFloat()
-            background = cardBg
+            setPadding(
+                dp(8) + if (initialPopup.useLeftAccentRail) railWidthPx else 0,
+                dp(4),
+                dp(4) + if (initialPopup.useRightAccentRail) railWidthPx else 0,
+                dp(4)
+            )
         }
-        root.addView(
+        bannerRowView = bannerRow
+        cardColumn.addView(
             bannerRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        cardFrame.addView(
+            cardColumn,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val leftAccentRail = View(this).apply {
+            visibility = if (initialPopup.useLeftAccentRail) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        bannerLeftAccentRail = leftAccentRail
+        cardFrame.addView(
+            leftAccentRail,
+            FrameLayout.LayoutParams(
+                railWidthPx,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START
+            )
+        )
+
+        val rightAccentRail = View(this).apply {
+            visibility = if (initialPopup.useRightAccentRail) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        bannerRightAccentRail = rightAccentRail
+        cardFrame.addView(
+            rightAccentRail,
+            FrameLayout.LayoutParams(
+                railWidthPx,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.END
+            )
+        )
+
+        val borderOverlay = View(this).apply {
+            background = cardBorderBg
+            isClickable = false
+            isFocusable = false
+        }
+        cardFrame.addView(
+            borderOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        root.addView(
+            cardFrame,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2147,24 +2295,45 @@ class PrivateCallForegroundService : Service() {
         val bodyContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(2), dp(6), dp(2))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
         val leadBadgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0x3810B981)
+            setColor(SafetyEmerald.copy(alpha = 0.22f).toArgb())
         }
         bannerLeadBadgeBg = leadBadgeBg
         val leadIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_ptt_radio)
-            setColorFilter(COLOR_STANDBY_EMERALD)
+            setColorFilter(SafetyEmerald.toArgb())
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = leadBadgeBg
             contentDescription = "Live push to talk banner"
         }
         bannerLeadIcon = leadIcon
-        bodyContainer.addView(leadIcon, LinearLayout.LayoutParams(dp(34), dp(34)))
+        val leadStatusDotBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(SafetyEmerald.toArgb())
+        }
+        bannerLeadStatusDotBg = leadStatusDotBg
+        val leadStatusDot = View(this).apply {
+            background = leadStatusDotBg
+        }
+        val leadFrame = FrameLayout(this).apply {
+            addView(
+                leadIcon,
+                FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+            )
+            addView(
+                leadStatusDot,
+                FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(2)
+                    marginEnd = dp(2)
+                }
+            )
+        }
+        bodyContainer.addView(leadFrame, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         val textColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2197,6 +2366,22 @@ class PrivateCallForegroundService : Service() {
             visibility = View.GONE
         }
         bannerLiveBadge = liveBadge
+        val multiPttBadge = TextView(this).apply {
+            text = ""
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+            maxLines = 1
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(VoiceCyan.copy(alpha = 0.24f).toArgb())
+                setStroke(dp(1), VoiceCyan.copy(alpha = 0.65f).toArgb())
+            }
+            visibility = View.GONE
+        }
+        bannerMultiPttBadge = multiPttBadge
         titleRow.addView(
             titleView,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -2208,10 +2393,17 @@ class PrivateCallForegroundService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { marginStart = dp(5) }
         )
+        titleRow.addView(
+            multiPttBadge,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(5) }
+        )
 
         val subtitleView = TextView(this).apply {
             text = "PTT Live · Tap to open"
-            setTextColor(0xC8FFFFFF.toInt())
+            setTextColor(0xC7FFFFFF.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -2407,16 +2599,18 @@ class PrivateCallForegroundService : Service() {
         }.getOrDefault(0)
         fun streamMax(stream: Int): Int = (audioManager?.getStreamMaxVolume(stream) ?: 15).coerceAtLeast(1)
 
+        val initialVolumePanelBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(initialPopup.menuCorner.value)
+            setColor(initialPopup.surfaceColor(initialVox).toArgb())
+            setStroke(dp(1), VoiceCyan.copy(alpha = if (initialPopup.useGlassSurface) 0.48f else 0.38f).toArgb())
+        }
+        bannerVolumePanelBg = initialVolumePanelBg
         val volumePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            elevation = dp(12).toFloat()
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(16).toFloat()
-                setColor(0xF50E1624.toInt())
-                setStroke(dp(1), 0x8000D2FF.toInt())
-            }
+            elevation = dpF(initialPopup.shadowElevation.value)
+            background = initialVolumePanelBg
             visibility = View.GONE
         }
 
@@ -2424,24 +2618,28 @@ class PrivateCallForegroundService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val initialOnSurfaceColor = initialTheme.colorScheme.onSurface.toArgb()
+        val initialOnSurfaceVariantColor = initialTheme.colorScheme.onSurfaceVariant.toArgb()
         val volTitleView = TextView(this).apply {
             text = "Call & PTT Volume"
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
         }
+        bannerVolumeTitleView = volTitleView
         val volCloseBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceVariantColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             contentDescription = "Close volume controls"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0x28FFFFFF)
+                setColor(initialVox.iconCircleContainer.toArgb())
             }
         }
+        bannerVolumeCloseBtn = volCloseBtn
         volHeaderRow.addView(
             volTitleView,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -2459,11 +2657,15 @@ class PrivateCallForegroundService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        fun makeChipBg(selected: Boolean): GradientDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999).toFloat()
-            setColor(if (selected) 0xFF00D2FF.toInt() else 0x22FFFFFF)
-            setStroke(dp(1), if (selected) 0xCCFFFFFF.toInt() else 0x44FFFFFF)
+        fun makeChipBg(selected: Boolean): GradientDrawable {
+            val activeTheme = AppThemePreferences.getLastResolvedTheme(this@PrivateCallForegroundService)
+            val activeVox = activeTheme.extendedColors
+            return GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(if (selected) VoiceCyan.toArgb() else activeVox.iconCircleContainer.toArgb())
+                setStroke(dp(1), if (selected) VoiceCyan.toArgb() else activeVox.cardBorder.toArgb())
+            }
         }
         val callChip = TextView(this).apply {
             text = "Call / PTT"
@@ -2476,7 +2678,7 @@ class PrivateCallForegroundService : Service() {
         }
         val mediaChip = TextView(this).apply {
             text = "Media"
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -2485,7 +2687,7 @@ class PrivateCallForegroundService : Service() {
         }
         val systemSlidersBtn = TextView(this).apply {
             text = "Phone Sliders"
-            setTextColor(0xFF00D2FF.toInt())
+            setTextColor(VoiceCyan.toArgb())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -2493,8 +2695,8 @@ class PrivateCallForegroundService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999).toFloat()
-                setColor(0x2200D2FF)
-                setStroke(dp(1), 0x8000D2FF.toInt())
+                setColor(VoiceCyan.copy(alpha = 0.16f).toArgb())
+                setStroke(dp(1), VoiceCyan.copy(alpha = 0.55f).toArgb())
             }
             contentDescription = "Open Android phone volume sliders"
         }
@@ -2523,33 +2725,33 @@ class PrivateCallForegroundService : Service() {
         }
         val minusBtn = TextView(this).apply {
             text = "−"
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             contentDescription = "Volume down"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0x26FFFFFF)
+                setColor(initialVox.iconCircleContainer.toArgb())
             }
         }
         val seekBar = SeekBar(this).apply {
             max = 15
             progress = 8
-            thumbTintList = android.content.res.ColorStateList.valueOf(0xFF00D2FF.toInt())
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF00D2FF.toInt())
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x44FFFFFF)
+            thumbTintList = android.content.res.ColorStateList.valueOf(VoiceCyan.toArgb())
+            progressTintList = android.content.res.ColorStateList.valueOf(VoiceCyan.toArgb())
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(initialVox.cardBorder.toArgb())
         }
         val plusBtn = TextView(this).apply {
             text = "+"
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             contentDescription = "Volume up"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0x26FFFFFF)
+                setColor(initialVox.iconCircleContainer.toArgb())
             }
         }
         sliderRow.addView(minusBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
@@ -2575,7 +2777,7 @@ class PrivateCallForegroundService : Service() {
         }
         fun makePresetButton(label: String): TextView = TextView(this).apply {
             text = label
-            setTextColor(Color.WHITE)
+            setTextColor(initialOnSurfaceColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -2583,8 +2785,8 @@ class PrivateCallForegroundService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(10).toFloat()
-                setColor(0x22FFFFFF)
-                setStroke(dp(1), 0x44FFFFFF)
+                setColor(initialVox.iconCircleContainer.toArgb())
+                setStroke(dp(1), initialVox.cardBorder.toArgb())
             }
         }
         val lowPresetBtn = makePresetButton("Low")
@@ -2615,8 +2817,12 @@ class PrivateCallForegroundService : Service() {
             val span = (maxV - minV).coerceAtLeast(1)
             val pct = (((curV - minV) * 100f) / span.toFloat()).toInt().coerceIn(0, 100)
             volTitleView.text = if (useCallStream) "Call & PTT Volume ($pct%)" else "Media Volume ($pct%)"
+            val onSurf = AppThemePreferences.getLastResolvedTheme(this@PrivateCallForegroundService)
+                .colorScheme.onSurface.toArgb()
             callChip.background = makeChipBg(useCallStream)
+            callChip.setTextColor(if (useCallStream) Color.WHITE else onSurf)
             mediaChip.background = makeChipBg(!useCallStream)
+            mediaChip.setTextColor(if (!useCallStream) Color.WHITE else onSurf)
             updatingSeekBarFromCode = true
             seekBar.max = span
             seekBar.progress = (curV - minV).coerceIn(0, span)
@@ -3012,11 +3218,25 @@ class PrivateCallForegroundService : Service() {
             val extraFlagsFlow = combine(
                 soloAlwaysPttFlow,
                 isSystemKeyboardOpenFlow,
-                LivePttSessionManager.isReconnectingAudio
-            ) { isSoloAlwaysPtt, keyboardOpen, reconnectingAudio ->
-                Triple(isSoloAlwaysPtt, keyboardOpen, reconnectingAudio)
+                LivePttSessionManager.isReconnectingAudio,
+                LivePttSessionManager.activePttSessions
+            ) { isSoloAlwaysPtt, keyboardOpen, reconnectingAudio, sessions ->
+                val secondarySpeaker = sessions.firstOrNull {
+                    !it.isPrimary && !it.remoteSpeakerName.isNullOrBlank()
+                }
+                val secondaryLabel = secondarySpeaker?.let {
+                    "${it.remoteSpeakerName} talking (${it.peerName})"
+                }
+                arrayOf<Any?>(isSoloAlwaysPtt, keyboardOpen, reconnectingAudio, sessions.size, secondaryLabel)
             }
-            combine(streamA, streamB, extraFlagsFlow) { a, b, (isSoloAlwaysPtt, keyboardOpen, reconnectingAudio) ->
+            val appearanceFlow = combine(
+                AppThemePreferences.resolvedTheme,
+                AppLayoutPreferences.resolvedLayout
+            ) { themeOpt, layoutOpt ->
+                (themeOpt ?: AppThemePreferences.getLastResolvedTheme(this@PrivateCallForegroundService)) to
+                    (layoutOpt ?: AppLayoutPreferences.getLastResolvedLayout(this@PrivateCallForegroundService))
+            }
+            combine(streamA, streamB, extraFlagsFlow, appearanceFlow) { a, b, extra, (appTheme, appLayout) ->
                 BannerVisualState(
                     transmitting = a[0] as Boolean,
                     remoteSpeaker = a[1] as String?,
@@ -3026,28 +3246,136 @@ class PrivateCallForegroundService : Service() {
                     peerName = b[1] as String,
                     audioRoute = b[2] as AudioOutputRoute,
                     pttTheme = b[3] as com.example.data.PttThemeStyle,
-                    isSoloAlwaysPtt = isSoloAlwaysPtt,
-                    isKeyboardOpen = keyboardOpen,
-                    isReconnectingAudio = reconnectingAudio
+                    isSoloAlwaysPtt = extra[0] as Boolean,
+                    isKeyboardOpen = extra[1] as Boolean,
+                    isReconnectingAudio = extra[2] as Boolean,
+                    appTheme = appTheme,
+                    appLayout = appLayout,
+                    multiPttCount = extra[3] as Int,
+                    secondarySpeakerLabel = extra[4] as String?
                 )
             }.collect { state ->
                 val density = resources.displayMetrics.density
+                fun dpF(v: Float): Float = v * density
+                val vox = state.appTheme.extendedColors
+                val scheme = state.appTheme.colorScheme
+                val popup = state.appLayout.popupStyle()
+
+                val isSpeakingOrLive = state.transmitting ||
+                    !state.remoteSpeaker.isNullOrBlank() ||
+                    !state.secondarySpeakerLabel.isNullOrBlank()
+
+                // Exact 1:1 visual parity with in-app PersistentActiveSessionPill
+                val accentCompose = if (isSpeakingOrLive) vox.signatureGradientEnd else SafetyEmerald
+                val accentColor = accentCompose.toArgb()
+                val sigEndColor = vox.signatureGradientEnd.toArgb()
+                val surfaceAlpha = if (popup.useGlassSurface) 0.90f else 0.96f
+                val containerCompose = if (state.transmitting) {
+                    ComposeColor(0xFF281236)
+                } else {
+                    vox.activePillStart
+                }
+                val containerColor = containerCompose.copy(alpha = surfaceAlpha).toArgb()
+                val borderAlpha = if (isSpeakingOrLive) 1f else 0.72f
+                val borderColor = accentCompose.copy(alpha = borderAlpha).toArgb()
                 val strokePx = ((if (state.transmitting) 2f else 1.5f) * density).toInt().coerceAtLeast(2)
-                val accentColor = when {
-                    state.transmitting -> COLOR_LIVE_CORAL
-                    !state.remoteSpeaker.isNullOrBlank() -> COLOR_INCOMING_BLUE
-                    state.silent -> 0xFFF59E0B.toInt()
-                    else -> runCatching { Color.parseColor(state.pttTheme.standbyColorHex) }
-                        .getOrDefault(COLOR_STANDBY_EMERALD)
+                val cornerPx = dpF(popup.bannerCorner.value)
+
+                if (bannerCurrentCornerPx != cornerPx) {
+                    bannerCurrentCornerPx = cornerPx
+                    bannerCardFrame?.invalidateOutline()
                 }
+                bannerCardFrame?.elevation = dpF(popup.shadowElevation.value)
                 bannerCardBg?.apply {
-                    setColor(if (state.transmitting) 0xF52B0D16.toInt() else 0xF20E1624.toInt())
-                    setStroke(strokePx, accentColor)
+                    cornerRadius = cornerPx
+                    setColor(containerColor)
                 }
-                bannerLeadBadgeBg?.setColor((accentColor and 0x00FFFFFF) or 0x38000000)
-                bannerLeadIcon?.setColorFilter(accentColor)
+                bannerCardBorderBg?.apply {
+                    cornerRadius = cornerPx
+                    setColor(Color.TRANSPARENT)
+                    setStroke(strokePx, borderColor)
+                }
+
+                // Layout accent chrome matching VoxLayoutAccentFrame
+                val railWidthPx = dpF(3.5f).toInt().coerceAtLeast(3)
+                bannerTopAccentBar?.apply {
+                    visibility = if (popup.useTopAccentBar) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                bannerLeftAccentRail?.apply {
+                    visibility = if (popup.useLeftAccentRail) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                bannerRightAccentRail?.apply {
+                    visibility = if (popup.useRightAccentRail) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                bannerRowView?.setPadding(
+                    dpF(8f).toInt() + if (popup.useLeftAccentRail) railWidthPx else 0,
+                    dpF(4f).toInt(),
+                    dpF(4f).toInt() + if (popup.useRightAccentRail) railWidthPx else 0,
+                    dpF(4f).toInt()
+                )
+
+                // Keep expandable volume panel aligned with the active theme/layout
+                bannerVolumePanelBg?.apply {
+                    cornerRadius = dpF(popup.menuCorner.value)
+                    setColor(popup.surfaceColor(vox).toArgb())
+                    setStroke(
+                        dpF(1f).toInt().coerceAtLeast(1),
+                        VoiceCyan.copy(alpha = if (popup.useGlassSurface) 0.48f else 0.38f).toArgb()
+                    )
+                }
+                bannerVolumePanel?.elevation = dpF(popup.shadowElevation.value)
+                bannerVolumeTitleView?.setTextColor(scheme.onSurface.toArgb())
+                bannerVolumeCloseBtn?.apply {
+                    setTextColor(scheme.onSurfaceVariant.toArgb())
+                    (background as? GradientDrawable)?.setColor(vox.iconCircleContainer.toArgb())
+                }
+
+                // Update banner width if layout horizontal padding changed
+                val screenWidthPx = resources.displayMetrics.widthPixels
+                val horizPadPx = dpF(popup.bannerHorizontalPadding.value).toInt()
+                val desiredWidthPx = (screenWidthPx - horizPadPx * 2)
+                    .coerceAtMost(dpF(520f).toInt())
+                    .coerceAtLeast(dpF(260f).toInt())
+                val lp = bannerLayoutParams
+                val rootV = bannerRootView
+                if (lp != null && rootV != null && rootV.isAttachedToWindow && lp.width != desiredWidthPx) {
+                    lp.width = desiredWidthPx
+                    lp.x = lp.x.coerceIn(0, (screenWidthPx - desiredWidthPx).coerceAtLeast(0))
+                    runCatching { windowManager?.updateViewLayout(rootV, lp) }
+                }
+
+                bannerLeadBadgeBg?.setColor(
+                    accentCompose.copy(alpha = if (state.transmitting) 0.34f else 0.22f).toArgb()
+                )
+                bannerLeadStatusDotBg?.setColor(accentColor)
+                bannerLeadIcon?.apply {
+                    setImageResource(
+                        if (state.transmitting) R.drawable.ic_overlay_mic else R.drawable.ic_overlay_ptt_radio
+                    )
+                    setColorFilter(accentColor)
+                }
                 bannerTitleView?.text = state.peerName.ifBlank { currentPeerName }.ifBlank { "PTT Live" }
                 bannerLiveBadge?.visibility = if (state.transmitting) View.VISIBLE else View.GONE
+                bannerMultiPttBadge?.apply {
+                    if (state.multiPttCount > 1) {
+                        text = "${state.multiPttCount} PTT ⇄"
+                        visibility = View.VISIBLE
+                    } else {
+                        visibility = View.GONE
+                    }
+                }
 
                 bannerOpenPttBtn?.apply {
                     visibility = if (state.listenOnly) View.GONE else View.VISIBLE
@@ -3066,30 +3394,48 @@ class PrivateCallForegroundService : Service() {
                     text = when {
                         state.isReconnectingAudio -> "Reconnecting audio…"
                         state.transmitting -> "LIVE TRANSMITTING · Release to stop"
-                        !state.remoteSpeaker.isNullOrBlank() -> "${state.remoteSpeaker} talking · ${if (!state.listenOnly) "Hold to talk" else "Tap to open"}"
-                        state.isSoloAlwaysPtt -> "Always PTT · Standby (alone)"
-                        state.silent -> "Muted · Voice-to-Text only · ${if (!state.listenOnly) "Hold to talk" else "Tap to open"}"
+                        !state.remoteSpeaker.isNullOrBlank() ->
+                            "${state.remoteSpeaker} talking · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
+                        !state.secondarySpeakerLabel.isNullOrBlank() -> state.secondarySpeakerLabel
+                        state.isSoloAlwaysPtt -> "Always PTT · Standby (alone) · Vol- released"
+                        state.silent ->
+                            "Muted · Voice-to-Text only · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
                         state.listenOnly -> "Listening live · Tap to open"
-                        else -> "PTT Live · Hold to talk · Tap to open"
+                        state.multiPttCount > 1 -> "Multi-PTT (${state.multiPttCount} live) · Tap to open"
+                        !state.volumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
+                        else -> "PTT Live · Vol Down · Tap to open"
                     }
-                    setTextColor(if (state.transmitting) 0xFFFFB3C1.toInt() else 0xC8FFFFFF.toInt())
+                    setTextColor(if (state.transmitting) 0xFFFFB3C1.toInt() else 0xC7FFFFFF.toInt())
                 }
 
                 bannerSpeakerBtn?.apply {
+                    val stroke1Px = (1f * density).toInt().coerceAtLeast(1)
                     when (state.audioRoute) {
                         AudioOutputRoute.SPEAKER -> {
                             setImageResource(R.drawable.ic_overlay_speaker_on)
-                            (background as? GradientDrawable)?.setColor(COLOR_STANDBY_EMERALD)
+                            setColorFilter(Color.WHITE)
+                            (background as? GradientDrawable)?.apply {
+                                setColor(COLOR_STANDBY_EMERALD)
+                                setStroke(0, Color.TRANSPARENT)
+                            }
                             contentDescription = "Audio output: Loudspeaker. Tap to switch"
                         }
                         AudioOutputRoute.EARPIECE -> {
                             setImageResource(R.drawable.ic_overlay_earpiece)
-                            (background as? GradientDrawable)?.setColor(0x38FFFFFF)
+                            setColorFilter(Color.WHITE)
+                            (background as? GradientDrawable)?.apply {
+                                setColor(0x38FFFFFF)
+                                setStroke(stroke1Px, 0x73FFFFFF)
+                            }
                             contentDescription = "Audio output: Earpiece. Tap to switch"
                         }
                         AudioOutputRoute.BLUETOOTH -> {
                             setImageResource(R.drawable.ic_overlay_bluetooth)
-                            (background as? GradientDrawable)?.setColor(COLOR_INCOMING_BLUE)
+                            setColorFilter(scheme.onPrimary.toArgb())
+                            (background as? GradientDrawable)?.apply {
+                                setColor(scheme.primary.toArgb())
+                                setStroke(0, Color.TRANSPARENT)
+                            }
                             contentDescription = "Audio output: Bluetooth. Tap to switch"
                         }
                     }
@@ -3123,7 +3469,11 @@ class PrivateCallForegroundService : Service() {
         val pttTheme: com.example.data.PttThemeStyle,
         val isSoloAlwaysPtt: Boolean = false,
         val isKeyboardOpen: Boolean = false,
-        val isReconnectingAudio: Boolean = false
+        val isReconnectingAudio: Boolean = false,
+        val appTheme: AppThemeOption = AppThemeOption.CLASSIC_LIGHT,
+        val appLayout: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
+        val multiPttCount: Int = 1,
+        val secondarySpeakerLabel: String? = null
     )
 
     private fun removeFloatingBannerOverlay() {
@@ -3142,15 +3492,26 @@ class PrivateCallForegroundService : Service() {
         val root = bannerRootView
         bannerRootView = null
         bannerLayoutParams = null
+        bannerCardFrame = null
+        bannerRowView = null
+        bannerTopAccentBar = null
+        bannerLeftAccentRail = null
+        bannerRightAccentRail = null
+        bannerCardBorderBg = null
         bannerLeadIcon = null
         bannerLeadBadgeBg = null
+        bannerLeadStatusDotBg = null
         bannerTitleView = null
         bannerLiveBadge = null
+        bannerMultiPttBadge = null
         bannerSubtitleView = null
         bannerOpenPttBtn = null
         bannerAddUserBtn = null
         bannerVolumeBtn = null
         bannerVolumePanel = null
+        bannerVolumePanelBg = null
+        bannerVolumeTitleView = null
+        bannerVolumeCloseBtn = null
         bannerSpeakerBtn = null
         bannerMuteBtn = null
         bannerCardBg = null
@@ -3176,48 +3537,169 @@ class PrivateCallForegroundService : Service() {
 
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
+        fun dpF(value: Float): Float = value * density
+        val initialTheme = AppThemePreferences.getLastResolvedTheme(this)
+        val initialLayout = AppLayoutPreferences.getLastResolvedLayout(this)
+        val initialVox = initialTheme.extendedColors
+        val initialPopup = initialLayout.popupStyle()
+        val initialSurfaceAlpha = if (initialPopup.useGlassSurface) 0.90f else 0.96f
+        val initialCornerPx = dpF(initialPopup.bannerCorner.value)
+        voiceBannerCurrentCornerPx = initialCornerPx
+
         val screenWidthPx = resources.displayMetrics.widthPixels
-        val bannerWidthPx = (screenWidthPx - dp(20)).coerceAtMost(dp(460)).coerceAtLeast(dp(260))
+        val horizPadPx = dpF(initialPopup.bannerHorizontalPadding.value).toInt()
+        val bannerWidthPx = (screenWidthPx - horizPadPx * 2).coerceAtMost(dp(520)).coerceAtLeast(dp(260))
 
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(999).toFloat()
-            setColor(0xF20E1624.toInt())
-            setStroke((1.5f * density).toInt().coerceAtLeast(2), COLOR_STANDBY_EMERALD)
+            cornerRadius = initialCornerPx
+            setColor(initialVox.activePillStart.copy(alpha = initialSurfaceAlpha).toArgb())
         }
         voiceBannerCardBg = cardBg
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(8), dp(6))
-            elevation = dp(12).toFloat()
+        val cardBorderBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = initialCornerPx
+            setColor(Color.TRANSPARENT)
+            setStroke((1.5f * density).toInt().coerceAtLeast(2), SafetyEmerald.copy(alpha = 0.72f).toArgb())
+        }
+        voiceBannerCardBorderBg = cardBorderBg
+
+        val root = FrameLayout(this).apply {
             background = cardBg
+            elevation = dpF(initialPopup.shadowElevation.value)
             isFocusable = false
             isFocusableInTouchMode = false
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, voiceBannerCurrentCornerPx)
+                }
+            }
+            clipToOutline = true
         }
+        voiceBannerCardFrame = root
+
+        val cardColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val topAccentBar = View(this).apply {
+            visibility = if (initialPopup.useTopAccentBar) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        voiceBannerTopAccentBar = topAccentBar
+        cardColumn.addView(
+            topAccentBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(3).coerceAtLeast(2)
+            )
+        )
+
+        val railWidthPx = dpF(3.5f).toInt().coerceAtLeast(3)
+        val rowView = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                dp(8) + if (initialPopup.useLeftAccentRail) railWidthPx else 0,
+                dp(4),
+                dp(4) + if (initialPopup.useRightAccentRail) railWidthPx else 0,
+                dp(4)
+            )
+        }
+        voiceBannerRowView = rowView
+        cardColumn.addView(
+            rowView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        root.addView(
+            cardColumn,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val leftAccentRail = View(this).apply {
+            visibility = if (initialPopup.useLeftAccentRail) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        voiceBannerLeftAccentRail = leftAccentRail
+        root.addView(
+            leftAccentRail,
+            FrameLayout.LayoutParams(railWidthPx, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START)
+        )
+
+        val rightAccentRail = View(this).apply {
+            visibility = if (initialPopup.useRightAccentRail) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(SafetyEmerald.toArgb(), initialVox.signatureGradientEnd.toArgb())
+            )
+        }
+        voiceBannerRightAccentRail = rightAccentRail
+        root.addView(
+            rightAccentRail,
+            FrameLayout.LayoutParams(railWidthPx, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END)
+        )
+
+        root.addView(
+            View(this).apply {
+                background = cardBorderBg
+                isClickable = false
+                isFocusable = false
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         val bodyContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(2), dp(6), dp(2))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
         }
 
         val leadBadgeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0x3810B981)
+            setColor(SafetyEmerald.copy(alpha = 0.22f).toArgb())
         }
         voiceBannerLeadBadgeBg = leadBadgeBg
         val leadIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_phone_call)
-            setColorFilter(COLOR_STANDBY_EMERALD)
+            setColorFilter(SafetyEmerald.toArgb())
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = leadBadgeBg
             contentDescription = "Active voice call banner"
         }
         voiceBannerLeadIcon = leadIcon
-        bodyContainer.addView(leadIcon, LinearLayout.LayoutParams(dp(34), dp(34)))
+        val leadStatusDotBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(SafetyEmerald.toArgb())
+        }
+        voiceBannerLeadStatusDotBg = leadStatusDotBg
+        val leadFrame = FrameLayout(this).apply {
+            addView(leadIcon, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            addView(
+                View(this@PrivateCallForegroundService).apply { background = leadStatusDotBg },
+                FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(2)
+                    marginEnd = dp(2)
+                }
+            )
+        }
+        bodyContainer.addView(leadFrame, LinearLayout.LayoutParams(dp(34), dp(34)))
 
         val textColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3260,7 +3742,7 @@ class PrivateCallForegroundService : Service() {
 
         val subtitleView = TextView(this).apply {
             text = "Voice call · Tap to return"
-            setTextColor(0xC8FFFFFF.toInt())
+            setTextColor(0xC7FFFFFF.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -3275,7 +3757,7 @@ class PrivateCallForegroundService : Service() {
                 marginStart = dp(8)
             }
         )
-        root.addView(
+        rowView.addView(
             bodyContainer,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
@@ -3306,7 +3788,7 @@ class PrivateCallForegroundService : Service() {
                 runCatching { startActivity(addIntent) }
             }
         }
-        root.addView(
+        rowView.addView(
             addUserBtn,
             LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
@@ -3333,7 +3815,7 @@ class PrivateCallForegroundService : Service() {
             }
         }
         voiceBannerSpeakerMuteBtn = speakerMuteBtn
-        root.addView(
+        rowView.addView(
             speakerMuteBtn,
             LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
@@ -3360,7 +3842,7 @@ class PrivateCallForegroundService : Service() {
                 removeFloatingVoiceCallBannerOverlay()
             }
         }
-        root.addView(
+        rowView.addView(
             hangUpBtn,
             LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4) }
         )
@@ -3482,29 +3964,91 @@ class PrivateCallForegroundService : Service() {
             }
             val streamB = combine(
                 PrivateVoiceCallSessionManager.remoteMutedParticipantNames,
-                AudioOutputRouteManager.currentRoute
-            ) { remoteMuted, route ->
-                remoteMuted to route
+                AudioOutputRouteManager.currentRoute,
+                AppThemePreferences.resolvedTheme,
+                AppLayoutPreferences.resolvedLayout
+            ) { remoteMuted, route, themeOpt, layoutOpt ->
+                arrayOf<Any?>(
+                    remoteMuted,
+                    route,
+                    themeOpt ?: AppThemePreferences.getLastResolvedTheme(this@PrivateCallForegroundService),
+                    layoutOpt ?: AppLayoutPreferences.getLastResolvedLayout(this@PrivateCallForegroundService)
+                )
             }
             combine(streamA, streamB) { a, b -> a to b }.collect { (a, b) ->
                 val peer = a[0] as String
                 val speakerMuted = a[1] as Boolean
                 val micOn = a[2] as Boolean
                 val remoteSpeaker = a[3] as String?
-                val remoteMutedNames = b.first
-                val audioRoute = b.second
+                @Suppress("UNCHECKED_CAST")
+                val remoteMutedNames = b[0] as Set<String>
+                val audioRoute = b[1] as AudioOutputRoute
+                val appTheme = b[2] as AppThemeOption
+                val appLayout = b[3] as AppLayoutOption
 
+                val vox = appTheme.extendedColors
+                val scheme = appTheme.colorScheme
+                val popup = appLayout.popupStyle()
                 val isLocallyMuted = speakerMuted || !micOn
                 val accentColor = when {
                     isLocallyMuted -> 0xFFF59E0B.toInt()
                     remoteMutedNames.isNotEmpty() -> 0xFFF59E0B.toInt()
                     else -> COLOR_STANDBY_EMERALD
                 }
+                val sigEndColor = vox.signatureGradientEnd.toArgb()
                 val density = resources.displayMetrics.density
+                fun dpF(v: Float): Float = v * density
                 val strokePx = (1.5f * density).toInt().coerceAtLeast(2)
+                val cornerPx = dpF(popup.bannerCorner.value)
+                val surfaceAlpha = if (popup.useGlassSurface) 0.90f else 0.96f
+                val borderColor = (accentColor and 0x00FFFFFF) or (if (!remoteSpeaker.isNullOrBlank()) 0xFF000000.toInt() else 0xB8000000.toInt())
 
-                voiceBannerCardBg?.setStroke(strokePx, accentColor)
+                if (voiceBannerCurrentCornerPx != cornerPx) {
+                    voiceBannerCurrentCornerPx = cornerPx
+                    voiceBannerCardFrame?.invalidateOutline()
+                }
+                voiceBannerCardFrame?.elevation = dpF(popup.shadowElevation.value)
+                voiceBannerCardBg?.apply {
+                    cornerRadius = cornerPx
+                    setColor(vox.activePillStart.copy(alpha = surfaceAlpha).toArgb())
+                }
+                voiceBannerCardBorderBg?.apply {
+                    cornerRadius = cornerPx
+                    setColor(Color.TRANSPARENT)
+                    setStroke(strokePx, borderColor)
+                }
+
+                val railWidthPx = dpF(3.5f).toInt().coerceAtLeast(3)
+                voiceBannerTopAccentBar?.apply {
+                    visibility = if (popup.useTopAccentBar) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                voiceBannerLeftAccentRail?.apply {
+                    visibility = if (popup.useLeftAccentRail) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                voiceBannerRightAccentRail?.apply {
+                    visibility = if (popup.useRightAccentRail) View.VISIBLE else View.GONE
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(accentColor, sigEndColor)
+                    )
+                }
+                voiceBannerRowView?.setPadding(
+                    dpF(8f).toInt() + if (popup.useLeftAccentRail) railWidthPx else 0,
+                    dpF(4f).toInt(),
+                    dpF(4f).toInt() + if (popup.useRightAccentRail) railWidthPx else 0,
+                    dpF(4f).toInt()
+                )
+
                 voiceBannerLeadBadgeBg?.setColor((accentColor and 0x00FFFFFF) or 0x38000000)
+                voiceBannerLeadStatusDotBg?.setColor(accentColor)
                 voiceBannerLeadIcon?.setColorFilter(accentColor)
                 voiceBannerTimerView?.setTextColor(accentColor)
                 voiceBannerTitleView?.text = peer.ifBlank { currentPeerName }.ifBlank { "Voice Call" }
@@ -3519,32 +4063,47 @@ class PrivateCallForegroundService : Service() {
                     }
                     setTextColor(
                         if (isLocallyMuted || remoteMutedNames.isNotEmpty()) 0xFFFCD34D.toInt()
-                        else 0xC8FFFFFF.toInt()
+                        else 0xC7FFFFFF.toInt()
                     )
                 }
 
                 voiceBannerSpeakerMuteBtn?.apply {
+                    val stroke1Px = (1f * density).toInt().coerceAtLeast(1)
                     if (speakerMuted) {
                         setImageResource(R.drawable.ic_overlay_volume_off)
                         setColorFilter(0xFFF59E0B.toInt())
-                        (background as? GradientDrawable)?.setColor(0x47F59E0B)
+                        (background as? GradientDrawable)?.apply {
+                            setColor(0x47F59E0B)
+                            setStroke(0, Color.TRANSPARENT)
+                        }
                         contentDescription = "Unmute voice call"
                     } else {
-                        setColorFilter(Color.WHITE)
                         when (audioRoute) {
                             AudioOutputRoute.SPEAKER -> {
                                 setImageResource(R.drawable.ic_overlay_speaker_on)
-                                (background as? GradientDrawable)?.setColor(COLOR_STANDBY_EMERALD)
+                                setColorFilter(Color.WHITE)
+                                (background as? GradientDrawable)?.apply {
+                                    setColor(COLOR_STANDBY_EMERALD)
+                                    setStroke(0, Color.TRANSPARENT)
+                                }
                                 contentDescription = "Mute voice call (long-press to switch audio output)"
                             }
                             AudioOutputRoute.EARPIECE -> {
                                 setImageResource(R.drawable.ic_overlay_earpiece)
-                                (background as? GradientDrawable)?.setColor(0x38FFFFFF)
+                                setColorFilter(Color.WHITE)
+                                (background as? GradientDrawable)?.apply {
+                                    setColor(0x38FFFFFF)
+                                    setStroke(stroke1Px, 0x73FFFFFF)
+                                }
                                 contentDescription = "Mute voice call (long-press to switch audio output)"
                             }
                             AudioOutputRoute.BLUETOOTH -> {
                                 setImageResource(R.drawable.ic_overlay_bluetooth)
-                                (background as? GradientDrawable)?.setColor(COLOR_INCOMING_BLUE)
+                                setColorFilter(scheme.onPrimary.toArgb())
+                                (background as? GradientDrawable)?.apply {
+                                    setColor(scheme.primary.toArgb())
+                                    setStroke(0, Color.TRANSPARENT)
+                                }
                                 contentDescription = "Mute voice call (long-press to switch audio output)"
                             }
                         }
@@ -3562,8 +4121,15 @@ class PrivateCallForegroundService : Service() {
         val root = voiceBannerRootView
         voiceBannerRootView = null
         voiceBannerLayoutParams = null
+        voiceBannerCardFrame = null
+        voiceBannerRowView = null
+        voiceBannerTopAccentBar = null
+        voiceBannerLeftAccentRail = null
+        voiceBannerRightAccentRail = null
+        voiceBannerCardBorderBg = null
         voiceBannerLeadIcon = null
         voiceBannerLeadBadgeBg = null
+        voiceBannerLeadStatusDotBg = null
         voiceBannerTitleView = null
         voiceBannerTimerView = null
         voiceBannerSubtitleView = null

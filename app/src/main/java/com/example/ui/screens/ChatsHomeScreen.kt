@@ -781,6 +781,8 @@ fun ChatsHomeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val isNarrowPane = maxWidth < 355.dp
+        val isCompactTopBar = maxWidth < 395.dp
+        val enabledAutoPlayDmCount = autoPlayEnabledThreadIds.size
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -797,20 +799,20 @@ fun ChatsHomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (isNarrowPane) 10.dp else 14.dp,
-                                vertical = if (isNarrowPane) 8.dp else 10.dp
+                                horizontal = if (isCompactTopBar) 10.dp else 14.dp,
+                                vertical = if (isCompactTopBar) 8.dp else 10.dp
                             ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 8.dp else 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactTopBar) 6.dp else 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(if (isNarrowPane) 44.dp else 48.dp)
+                                    .size(if (isCompactTopBar) 44.dp else 48.dp)
                                     .clip(CircleShape)
                                     .clickable(
                                         onClickLabel = "Open my mini profile",
@@ -827,7 +829,7 @@ fun ChatsHomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(if (isNarrowPane) 42.dp else 46.dp)
+                                        .size(if (isCompactTopBar) 42.dp else 46.dp)
                                         .border(2.dp, vox.signatureBrush, CircleShape)
                                         .padding(2.5.dp),
                                     contentAlignment = Alignment.Center
@@ -837,7 +839,7 @@ fun ChatsHomeScreen(
                                         colorHex = userProfile?.avatarColorHex ?: "#6D4AFF",
                                         speakingLevel = 0f,
                                         micActive = false,
-                                        size = if (isNarrowPane) 37.dp else 40.dp,
+                                        size = if (isCompactTopBar) 37.dp else 40.dp,
                                         photoBase64 = userProfile?.photoBase64.orEmpty(),
                                         userId = currentUserId
                                     )
@@ -867,21 +869,64 @@ fun ChatsHomeScreen(
                                 } else {
                                     "VOX"
                                 },
-                                style = (if (isNarrowPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
+                                style = (if (isCompactTopBar) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall)
                                     .copy(
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = if (isSubAccount) 0.sp else 0.5.sp
                                     ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+
+                            ChatsTopBarIconButton(
+                                icon = Icons.Rounded.PlayArrow,
+                                contentDescription = if (isAutoPlayMasterEnabled) {
+                                    "Auto-Play Voice Notes On. Tap to turn off"
+                                } else {
+                                    "Auto-Play Voice Notes Off. Tap to turn on"
+                                },
+                                badgeCount = 0,
+                                containerColor = if (isAutoPlayMasterEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    vox.iconCircleContainer
+                                },
+                                iconTint = if (isAutoPlayMasterEnabled) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    vox.iconCircleContent
+                                },
+                                tag = "chats_autoplay_voice_notes_toggle",
+                                compact = isCompactTopBar,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextOn = com.example.media.VoiceNoteAutoPlayManager.toggleMasterEnabled(
+                                        context = context,
+                                        userId = currentUserId
+                                    )
+                                    val msg = when {
+                                        nextOn && enabledAutoPlayDmCount == 0 ->
+                                            "Auto-Play ON · Enable Auto-Play Voice Notes in any DM menu to pick chats"
+                                        nextOn ->
+                                            "Auto-Play Voice Notes ON ($enabledAutoPlayDmCount ${if (enabledAutoPlayDmCount == 1) "chat" else "chats"})"
+                                        else ->
+                                            "Auto-Play Voice Notes OFF"
+                                    }
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        msg,
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             )
                         }
 
                         if (isSubAccount) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactTopBar) 2.dp else 6.dp)
                             ) {
                                 ChatsTopBarIconButton(
                                     icon = if (isIncomingPttMutedToVtt) {
@@ -906,7 +951,7 @@ fun ChatsHomeScreen(
                                         vox.iconCircleContent
                                     },
                                     tag = "chats_mute_incoming_ptt_vtt_button",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onClick = {
                                         val nextMuted = !isIncomingPttMutedToVtt
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -937,7 +982,7 @@ fun ChatsHomeScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                                     },
                                     tag = "chats_open_lock_screen_button",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onLongClick = {
                                         val nextEnabled = !isLockScreenPttEnabled
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1000,7 +1045,7 @@ fun ChatsHomeScreen(
                         } else {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 0.dp else 2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactTopBar) 0.dp else 2.dp)
                             ) {
                                 ChatsTopBarIconButton(
                                     icon = if (isIncomingPttMutedToVtt) {
@@ -1025,7 +1070,7 @@ fun ChatsHomeScreen(
                                         vox.iconCircleContent
                                     },
                                     tag = "chats_mute_incoming_ptt_vtt_button",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onClick = {
                                         val nextMuted = !isIncomingPttMutedToVtt
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1056,7 +1101,7 @@ fun ChatsHomeScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                                     },
                                     tag = "chats_open_lock_screen_button",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onLongClick = {
                                         val nextEnabled = !isLockScreenPttEnabled
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1091,7 +1136,7 @@ fun ChatsHomeScreen(
                                     containerColor = vox.iconCircleContainer,
                                     iconTint = vox.iconCircleContent,
                                     tag = "chats_open_guide_button",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onClick = { modalState.showWelcomeGuide = true }
                                 )
                                 ChatsTopBarIconButton(
@@ -1101,7 +1146,7 @@ fun ChatsHomeScreen(
                                     containerColor = vox.iconCircleContainer,
                                     iconTint = vox.iconCircleContent,
                                     tag = "chats_post_activity_notif_toggle",
-                                    compact = isNarrowPane,
+                                    compact = isCompactTopBar,
                                     onClick = {
                                         modalState.bellSheetNewlyOpenedIds = emptySet()
                                         modalState.showPostActivityNotifSheet = true
@@ -1110,9 +1155,9 @@ fun ChatsHomeScreen(
                                 TopBarSafetyShieldButton(
                                     badgeCount = safetyBadgeCount,
                                     onClick = onOpenSafety,
-                                    circleSize = if (isNarrowPane) 32.dp else 36.dp,
+                                    circleSize = if (isCompactTopBar) 32.dp else 36.dp,
                                     iconSize = 18.dp,
-                                    touchWidth = if (isNarrowPane) 36.dp else 40.dp
+                                    touchWidth = if (isCompactTopBar) 36.dp else 40.dp
                                 )
                             }
                         }
@@ -1233,171 +1278,64 @@ fun ChatsHomeScreen(
                         }
                     }
 
-                    // Compact quick-controls strip: synced Master Auto-Play Voice Notes toggle
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = if (isNarrowPane) 10.dp else 14.dp,
-                                end = if (isNarrowPane) 10.dp else 14.dp,
-                                bottom = 8.dp
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(
+                        visible = !autoPlayingSenderName.isNullOrBlank(),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
-                        val enabledAutoPlayDmCount = autoPlayEnabledThreadIds.size
-                        val autoPlayPillShape = RoundedCornerShape(999.dp)
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(autoPlayPillShape)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val nextOn = com.example.media.VoiceNoteAutoPlayManager.toggleMasterEnabled(
-                                        context = context,
-                                        userId = currentUserId
-                                    )
-                                    val msg = when {
-                                        nextOn && enabledAutoPlayDmCount == 0 ->
-                                            "Auto-Play ON · Enable Auto-Play Voice Notes in any DM menu to pick chats"
-                                        nextOn ->
-                                            "Auto-Play Voice Notes ON ($enabledAutoPlayDmCount ${if (enabledAutoPlayDmCount == 1) "chat" else "chats"})"
-                                        else ->
-                                            "Auto-Play Voice Notes OFF"
-                                    }
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        msg,
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                .testTag("chats_autoplay_voice_notes_toggle"),
-                            contentAlignment = Alignment.CenterStart
+                                .fillMaxWidth()
+                                .background(vox.proBadge.container)
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(autoPlayPillShape)
-                                    .then(
-                                        if (isAutoPlayMasterEnabled) {
-                                            Modifier.background(vox.primaryButtonBrush, autoPlayPillShape)
-                                        } else {
-                                            Modifier
-                                                .background(vox.searchFieldSurface, autoPlayPillShape)
-                                                .border(1.dp, vox.cardBorder, autoPlayPillShape)
-                                        }
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayCircle,
-                                        contentDescription = if (isAutoPlayMasterEnabled) {
-                                            "Auto-Play Voice Notes On"
-                                        } else {
-                                            "Auto-Play Voice Notes Off"
-                                        },
-                                        tint = if (isAutoPlayMasterEnabled) {
-                                            vox.primaryButtonContent
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (isAutoPlayMasterEnabled) "Auto-Play · ON" else "Auto-Play",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        ),
-                                        color = if (isAutoPlayMasterEnabled) {
-                                            vox.primaryButtonContent
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    if (enabledAutoPlayDmCount > 0) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isAutoPlayMasterEnabled) {
-                                                Color.White.copy(alpha = 0.22f)
-                                            } else {
-                                                vox.proBadge.container
-                                            }
-                                        ) {
-                                            Text(
-                                                text = enabledAutoPlayDmCount.toString(),
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 10.sp
-                                                ),
-                                                color = if (isAutoPlayMasterEnabled) {
-                                                    vox.primaryButtonContent
-                                                } else {
-                                                    vox.proBadge.content
-                                                },
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
-                                        }
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Auto-playing voice note",
+                                tint = vox.proBadge.content,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Playing · ")
+                                    append(autoPlayingSenderName.orEmpty())
+                                    if (autoPlayQueuedCount > 0) {
+                                        append(" (+")
+                                        append(autoPlayQueuedCount)
+                                        append(")")
                                     }
-                                }
-                            }
-                        }
-
-                        if (!autoPlayingSenderName.isNullOrBlank()) {
-                            Surface(
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = vox.proBadge.content,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = true)
                                 },
-                                shape = RoundedCornerShape(999.dp),
-                                color = vox.proBadge.container,
-                                border = BorderStroke(1.dp, vox.proBadge.border),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("chats_autoplay_now_playing_stop_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Stop,
-                                        contentDescription = "Stop auto-playing voice note",
-                                        tint = vox.proBadge.content,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append("Playing · ")
-                                            append(autoPlayingSenderName)
-                                            if (autoPlayQueuedCount > 0) {
-                                                append(" (+")
-                                                append(autoPlayQueuedCount)
-                                                append(")")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = vox.proBadge.content,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "Stop auto-playing voice note",
+                                    tint = vox.proBadge.content,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Stop",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = vox.proBadge.content
+                                )
                             }
-                        } else if (isAutoPlayMasterEnabled && enabledAutoPlayDmCount == 0) {
-                            Text(
-                                text = "Enable inside any DM",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
 
