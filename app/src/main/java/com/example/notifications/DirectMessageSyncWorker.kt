@@ -114,6 +114,16 @@ class DirectMessageSyncWorker(
                             currentUserId = currentUid
                         )
                     }
+                    if (thread.hasActiveBanner() &&
+                        thread.bannerAuthorId != currentUid &&
+                        (nowMs - thread.bannerEffectiveCreatedAtMillis()) <= ALERT_FRESH_WINDOW_MS
+                    ) {
+                        DirectMessageNotificationHelper.notifyUrgentBannerBroadcastIfNew(
+                            context = applicationContext,
+                            thread = thread,
+                            currentUserId = currentUid
+                        )
+                    }
                     if (!thread.isGroup &&
                         thread.hasActivePriorityChirpFor(currentUid) &&
                         (nowMs - thread.lastPriorityChirpAtMillis) <= ALERT_FRESH_WINDOW_MS
@@ -140,6 +150,17 @@ class DirectMessageSyncWorker(
                             threadId = thread.id,
                             alertMillis = thread.lastGroupAlertAtMillis
                         )
+                    }
+                    if (thread.hasActiveBanner() && thread.bannerAuthorId != currentUid) {
+                        val bannerTs = thread.bannerEffectiveCreatedAtMillis()
+                        if (bannerTs > 0L) {
+                            DirectMessageNotificationPrefs.setLastBannerBroadcastMillis(
+                                context = applicationContext,
+                                uid = currentUid,
+                                threadId = thread.id,
+                                broadcastMillis = bannerTs
+                            )
+                        }
                     }
                     if (!thread.isGroup && thread.lastPriorityChirpAtMillis > 0L) {
                         DirectMessageNotificationPrefs.setLastPriorityChirpMillis(

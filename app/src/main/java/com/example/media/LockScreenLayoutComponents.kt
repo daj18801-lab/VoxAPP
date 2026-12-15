@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -70,7 +71,9 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -266,6 +269,9 @@ internal data class LockScreenStageUiState(
     val remainingBeeps: Int,
     val beepCooldownSec: Int,
     val remoteSpeakingName: String?,
+    val remoteSpeakingUserId: String? = null,
+    val remoteSpeakingTier: StaffTier = StaffTier.USER,
+    val isActiveThreadGroup: Boolean = false,
     val effectivePttThreadId: String?,
     val effectivePeerName: String,
     val currentUserId: String = "",
@@ -292,7 +298,12 @@ internal data class LockScreenStageUiState(
     val isSendingVoiceNote: Boolean = false,
     val voiceNoteElapsedSec: Int = 0,
     val isVolumeDownVoiceNoteEnabled: Boolean = false,
-    val voiceNoteTargetName: String = ""
+    val voiceNoteTargetName: String = "",
+    val isAutoPlayVoiceNotesEnabled: Boolean = false,
+    val autoPlayEnabledDmCount: Int = 0,
+    val autoPlayingVoiceNoteSender: String? = null,
+    val canSendPingKnock: Boolean = false,
+    val pingTargetName: String = ""
 )
 
 internal data class LockScreenStageActions(
@@ -315,7 +326,9 @@ internal data class LockScreenStageActions(
     val onSelectAudioOutputRoute: (AudioOutputRoute) -> Unit = {},
     val onCycleAudioOutputRoute: () -> Unit = {},
     val onShowReadOnlyNotice: () -> Unit,
-    val onSetControlsExpanded: (Boolean) -> Unit = {}
+    val onSetControlsExpanded: (Boolean) -> Unit = {},
+    val onToggleAutoPlayVoiceNotes: () -> Unit = {},
+    val onSendPingKnock: () -> Unit = {}
 )
 
 /**
@@ -1494,11 +1507,22 @@ internal fun CleanStudioGlassLockScreenStage(
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+                            val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
+                                (!state.voiceReplyModeActive && state.isActiveThreadGroup)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                                activeHeaderIsGroup
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                             ) {
+                                if (activeHeaderIsGroup) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Groups,
+                                        contentDescription = "Group DM",
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
                                     text = if (state.voiceReplyModeActive && state.recentDm != null) {
                                         "Reply to ${state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }}"
@@ -1521,11 +1545,15 @@ internal fun CleanStudioGlassLockScreenStage(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                LockScreenUserBadges(
-                                    tier = activeHeaderTier,
-                                    userId = activeHeaderUid,
-                                    isSpecialThread = activeHeaderSpecial
-                                )
+                                if (activeHeaderIsGroup) {
+                                    LockScreenGroupBadge()
+                                } else {
+                                    LockScreenUserBadges(
+                                        tier = activeHeaderTier,
+                                        userId = activeHeaderUid,
+                                        isSpecialThread = activeHeaderSpecial
+                                    )
+                                }
                             }
 
                             LockScreenStatusPill(state = state, glassStyle = true)
@@ -1716,11 +1744,22 @@ internal fun ExecutiveCompactLockScreenStage(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+                            val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
+                                (!state.voiceReplyModeActive && state.isActiveThreadGroup)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                                activeHeaderIsGroup
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (activeHeaderIsGroup) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Groups,
+                                        contentDescription = "Group DM",
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 Text(
                                     text = if (state.voiceReplyModeActive && state.recentDm != null) {
                                         "Reply · ${state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }}"
@@ -1743,11 +1782,15 @@ internal fun ExecutiveCompactLockScreenStage(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                LockScreenUserBadges(
-                                    tier = activeHeaderTier,
-                                    userId = activeHeaderUid,
-                                    isSpecialThread = activeHeaderSpecial
-                                )
+                                if (activeHeaderIsGroup) {
+                                    LockScreenGroupBadge()
+                                } else {
+                                    LockScreenUserBadges(
+                                        tier = activeHeaderTier,
+                                        userId = activeHeaderUid,
+                                        isSpecialThread = activeHeaderSpecial
+                                    )
+                                }
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1765,8 +1808,16 @@ internal fun ExecutiveCompactLockScreenStage(
                                     fontWeight = FontWeight.Medium,
                                     color = palette.secondaryText,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (!state.remoteSpeakingName.isNullOrBlank()) {
+                                    LockScreenUserBadges(
+                                        tier = state.remoteSpeakingTier,
+                                        userId = state.remoteSpeakingUserId,
+                                        isSpecialThread = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -2048,7 +2099,65 @@ internal fun LockScreenStatusPill(
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (!state.remoteSpeakingName.isNullOrBlank()) {
+                LockScreenUserBadges(
+                    tier = state.remoteSpeakingTier,
+                    userId = state.remoteSpeakingUserId,
+                    isSpecialThread = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LockScreenGroupBadge(
+    modifier: Modifier = Modifier,
+    onDarkSurface: Boolean = false
+) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
+    val container = if (onDarkSurface || palette.isDarkCanvas) {
+        palette.accentSoftBg
+    } else {
+        vox.proBadge.container
+    }
+    val border = if (onDarkSurface || palette.isDarkCanvas) {
+        palette.accentBorder
+    } else {
+        vox.proBadge.border
+    }
+    val content = if (onDarkSurface || palette.isDarkCanvas) {
+        Color.White
+    } else {
+        vox.proBadge.content
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+        border = BorderStroke(1.dp, border),
+        modifier = modifier.testTag("lock_screen_group_badge")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Groups,
+                contentDescription = "Group DM",
+                tint = content,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(
+                text = "Group",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontWeight = FontWeight.Bold,
+                color = content,
+                maxLines = 1
             )
         }
     }
@@ -2294,6 +2403,7 @@ private fun buildFriendlyControlsSummary(state: LockScreenStageUiState): String 
         if (state.isPttSilentMode) add("Quiet Mode")
         if (state.isPttVoiceToTextEnabled) add("Voice to Text")
         if (state.isVolumeDownVoiceNoteEnabled) add("Vol− Voice Note")
+        if (state.isAutoPlayVoiceNotesEnabled) add("Auto-Play")
         if (state.isDndEffectivelyOn) add("Do Not Disturb")
         if (state.isBeepSilenced) add("Beeps Muted")
         if (state.isVolumeAdjustMode) add("Volume ${state.phoneVolumePercent}%")
@@ -2316,6 +2426,7 @@ internal fun LockScreenControlsDrawer(
         state.isPttSilentMode,
         state.isPttVoiceToTextEnabled,
         state.isVolumeDownVoiceNoteEnabled,
+        state.isAutoPlayVoiceNotesEnabled,
         state.isDndEffectivelyOn,
         state.isBeepSilenced,
         state.isVolumeAdjustMode,
@@ -2328,6 +2439,11 @@ internal fun LockScreenControlsDrawer(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = when {
@@ -2347,7 +2463,7 @@ internal fun LockScreenControlsDrawer(
             ),
             shadowElevation = if (palette.isDarkCanvas) 0.dp else 2.dp,
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .heightIn(min = 50.dp)
                 .alpha(if (state.isControlsLocked) 0.48f else 1f)
                 .clickable(enabled = !state.isControlsLocked) {
@@ -2428,6 +2544,124 @@ internal fun LockScreenControlsDrawer(
                     modifier = Modifier.size(if (state.isControlsLocked) 17.dp else 22.dp)
                 )
             }
+        }
+
+        val autoPlayPillShape = RoundedCornerShape(999.dp)
+        val autoPlayActive = state.isAutoPlayVoiceNotesEnabled
+        Box(
+            modifier = Modifier
+                .heightIn(min = 50.dp)
+                .alpha(if (state.isControlsLocked) 0.48f else 1f)
+                .clip(autoPlayPillShape)
+                .then(
+                    if (autoPlayActive && !state.isControlsLocked) {
+                        Modifier.background(vox.primaryButtonBrush, autoPlayPillShape)
+                    } else {
+                        Modifier
+                            .background(
+                                color = when {
+                                    state.isControlsLocked -> palette.subtleSurface
+                                    glassStyle -> palette.glassCardSurface
+                                    else -> palette.cardSurface
+                                },
+                                shape = autoPlayPillShape
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (glassStyle) palette.glassCardBorder else palette.cardBorder,
+                                shape = autoPlayPillShape
+                            )
+                    }
+                )
+                .clickable(enabled = !state.isControlsLocked) {
+                    actions.onToggleAutoPlayVoiceNotes()
+                }
+                .padding(horizontal = 13.dp, vertical = 10.dp)
+                .testTag("lockscreen_autoplay_voice_notes_toggle"),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayCircle,
+                    contentDescription = if (autoPlayActive) {
+                        "Auto-Play Voice Notes On"
+                    } else {
+                        "Auto-Play Voice Notes Off"
+                    },
+                    tint = if (autoPlayActive && !state.isControlsLocked) {
+                        vox.primaryButtonContent
+                    } else {
+                        palette.accent
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Auto-Play",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (autoPlayActive && !state.isControlsLocked) {
+                        vox.primaryButtonContent
+                    } else {
+                        palette.primaryText
+                    },
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        val pingPillShape = RoundedCornerShape(999.dp)
+        val pingEnabled = !state.isControlsLocked && state.canSendPingKnock
+        Box(
+            modifier = Modifier
+                .heightIn(min = 50.dp)
+                .alpha(if (pingEnabled) 1f else 0.45f)
+                .clip(pingPillShape)
+                .background(
+                    color = when {
+                        !pingEnabled -> palette.subtleSurface
+                        glassStyle -> palette.glassCardSurface
+                        else -> palette.cardSurface
+                    },
+                    shape = pingPillShape
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (pingEnabled) palette.accentBorder else palette.cardBorder,
+                    shape = pingPillShape
+                )
+                .clickable(enabled = pingEnabled) {
+                    actions.onSendPingKnock()
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("lockscreen_ping_knock_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Sensors,
+                    contentDescription = if (state.pingTargetName.isNotBlank()) {
+                        "Ping ${state.pingTargetName}"
+                    } else {
+                        "Ping friend"
+                    },
+                    tint = palette.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Ping",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = palette.primaryText,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
         }
 
         if (!state.isControlsLocked && state.isVolumeDownPttEnabled && state.isVolumeAdjustMode && !controlsExpanded) {
@@ -2786,6 +3020,49 @@ internal fun LockScreenControlsOverlaySheet(
                                     .testTag("lock_screen_vol_voice_note_toggle_button"),
                                 onClick = { LivePttSessionManager.toggleVolumeDownVoiceNote(context) }
                             )
+
+                            LockScreenQuickControlButton(
+                                title = if (state.isAutoPlayVoiceNotesEnabled) {
+                                    "Auto-Play Voice Notes On"
+                                } else {
+                                    "Auto-Play Voice Notes"
+                                },
+                                subtitle = when {
+                                    !state.autoPlayingVoiceNoteSender.isNullOrBlank() ->
+                                        "Playing from ${state.autoPlayingVoiceNoteSender}"
+                                    state.isAutoPlayVoiceNotesEnabled && state.autoPlayEnabledDmCount > 0 ->
+                                        "Active for ${state.autoPlayEnabledDmCount} selected ${if (state.autoPlayEnabledDmCount == 1) "DM" else "DMs"}"
+                                    state.isAutoPlayVoiceNotesEnabled ->
+                                        "On · Select DMs in chat settings to auto-play"
+                                    else ->
+                                        "Auto-play new voice notes from selected DMs"
+                                },
+                                icon = Icons.Rounded.PlayCircle,
+                                isActive = state.isAutoPlayVoiceNotesEnabled,
+                                accentColor = vox.primaryButtonStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lock_screen_drawer_autoplay_voice_notes_toggle"),
+                                onClick = { actions.onToggleAutoPlayVoiceNotes() }
+                            )
+
+                            if (state.canSendPingKnock) {
+                                LockScreenQuickControlButton(
+                                    title = if (state.pingTargetName.isNotBlank()) {
+                                        "Ping ${state.pingTargetName}"
+                                    } else {
+                                        "Ping / Knock"
+                                    },
+                                    subtitle = "Send a gentle radio knock to check if they're free",
+                                    icon = Icons.Rounded.Sensors,
+                                    isActive = false,
+                                    accentColor = palette.accent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("lock_screen_drawer_ping_knock_button"),
+                                    onClick = { actions.onSendPingKnock() }
+                                )
+                            }
 
                             if (state.isVolumeDownPttEnabled) {
                                 Row(

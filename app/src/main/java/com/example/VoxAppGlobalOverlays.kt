@@ -633,6 +633,31 @@ private fun VoxAppAlertAndBroadcastDialogs(state: VoxAppState) {
         )
     }
 
+    state.incomingUrgentBannerAlert?.let { urgentBanner ->
+        val dismissUrgentBanner: () -> Unit = {
+            DirectMessageNotificationHelper.cancelThreadNotification(context, urgentBanner.threadId)
+            state.incomingUrgentBannerAlert = null
+        }
+        ThemedInAppNotificationDialog(
+            title = "🚨 Urgent Banner · ${urgentBanner.threadTitle.ifBlank { if (urgentBanner.isGroup) "Group DM" else "Direct Message" }}",
+            subtitle = urgentBanner.dateTimeLine(),
+            message = urgentBanner.authorMessageLine(),
+            icon = Icons.Rounded.Campaign,
+            primaryButtonLabel = "Open Chat",
+            primaryButtonTestTag = "urgent_banner_popup_open_chat_button",
+            onPrimaryClick = {
+                val tid = urgentBanner.threadId
+                DirectMessageNotificationHelper.cancelThreadNotification(context, tid)
+                state.incomingUrgentBannerAlert = null
+                if (tid.isNotBlank()) state.navigateForward("dm/$tid")
+            },
+            secondaryButtonLabel = "Dismiss",
+            secondaryButtonTestTag = "urgent_banner_popup_dismiss_button",
+            onSecondaryClick = dismissUrgentBanner,
+            onDismiss = dismissUrgentBanner
+        )
+    }
+
     state.incomingInvitePopup?.let { invite ->
         val dismissInvite: () -> Unit = {
             DirectMessageNotificationHelper.cancelInviteNotification(context, invite.id)

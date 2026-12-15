@@ -366,6 +366,9 @@ private fun ChatsRouteContent(state: VoxAppState) {
 private fun ReelsRouteContent(state: VoxAppState) {
     val mainViewModel = state.mainViewModel
     val reelsState by mainViewModel.reelsState.collectAsStateWithLifecycle()
+    val followingUserIds = remember(state.myFollowing) {
+        state.myFollowing.map { it.followingId }.toSet()
+    }
 
     ReelsScreen(
         reelsState = reelsState,
@@ -376,6 +379,11 @@ private fun ReelsRouteContent(state: VoxAppState) {
         initialReelId = state.pendingOpenReelId,
         onConsumedInitialReelId = { state.pendingOpenReelId = null },
         blockedUserIds = state.userProfile?.blockedUserIds.orEmpty().toSet(),
+        followingUserIds = followingUserIds,
+        onToggleFollowUser = { targetUid, currentlyFollowing, targetName ->
+            mainViewModel.toggleFollowUser(targetUid, currentlyFollowing, targetName)
+        },
+        onNavigateBack = { state.stepBackTopTab() },
         onOpenCreateReel = { state.openGlobalCreateHub(QuickCreateMode.REEL) },
         onLoadReelChunks = mainViewModel::loadReelChunks,
         onToggleLikeReel = mainViewModel::toggleLikeReel,
@@ -790,6 +798,29 @@ private fun ProfileRouteContent(state: VoxAppState) {
         onRequestAgeVerification = { state.showAgeVerificationDialog = true },
         onSetDmPolicy = mainViewModel::setDmPolicy,
         onSetStoryFriendsOnly = mainViewModel::setStoryFriendsOnly,
+        onSetHiddenFromDiscovery = mainViewModel::setHiddenFromDiscovery,
+        vipHiddenNavTabs = state.userHiddenNavTabs,
+        appConfigHiddenTabs = state.appConfig.hiddenTabs.toSet(),
+        onToggleVipProHiddenTab = { tabKey: String, hidden: Boolean ->
+            val updatedTabs = com.example.ui.theme.AppLayoutPreferences.setTabHidden(
+                context = context,
+                userId = state.currentUserId,
+                tabKey = tabKey,
+                hidden = hidden
+            )
+            mainViewModel.setVipProHiddenNavTabs(updatedTabs)
+            val tabLabel = when (tabKey) {
+                com.example.data.AppConfig.TAB_REELS -> "Reels"
+                com.example.data.AppConfig.TAB_DISCOVER -> "Discovery"
+                com.example.data.AppConfig.TAB_ROOMS -> "Rooms"
+                else -> "Tab"
+            }
+            android.widget.Toast.makeText(
+                context,
+                if (hidden) "$tabLabel tab hidden" else "$tabLabel tab shown",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        },
         onKickPaidDmMember = mainViewModel::kickPaidDmMember,
         onSaveProfile = mainViewModel::updateProfile,
         onSelectVipProNameColor = mainViewModel::setVipProNameColor,

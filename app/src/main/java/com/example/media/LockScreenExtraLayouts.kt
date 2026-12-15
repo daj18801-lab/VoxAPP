@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -327,16 +328,28 @@ internal fun MinimalDriveLockScreenStage(
                 Spacer(Modifier.height(14.dp))
                 val driveHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
                 val driveHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                val driveHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+                val driveHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
+                    (!state.voiceReplyModeActive && state.isActiveThreadGroup)
+                val driveHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                    driveHeaderIsGroup
                 CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                     ) {
+                        if (driveHeaderIsGroup) {
+                            Icon(
+                                imageVector = Icons.Filled.Groups,
+                                contentDescription = "Group DM",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
-                            text = state.effectivePeerName.ifBlank {
-                                state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
-                            },
+                            text = state.activeHeaderDm?.threadTitle?.ifBlank { null }
+                                ?: state.effectivePeerName.ifBlank {
+                                    state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                                },
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = resolveLockScreenUsernameColor(
                                 tier = driveHeaderTier,
@@ -349,29 +362,47 @@ internal fun MinimalDriveLockScreenStage(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        LockScreenUserBadges(
-                            tier = driveHeaderTier,
-                            userId = driveHeaderUid,
-                            isSpecialThread = driveHeaderSpecial
-                        )
+                        if (driveHeaderIsGroup) {
+                            LockScreenGroupBadge(onDarkSurface = true)
+                        } else {
+                            LockScreenUserBadges(
+                                tier = driveHeaderTier,
+                                userId = driveHeaderUid,
+                                isSpecialThread = driveHeaderSpecial
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = when {
-                        state.isTransmitting -> "Talking · ${state.elapsedSec}s / ${state.maxSec}s"
-                        !state.remoteSpeakingName.isNullOrBlank() -> "${state.remoteSpeakingName} is speaking"
-                        state.voiceReplyModeActive && state.isDictating -> "Listening… release to send"
-                        state.hasLivePttConnection -> "Press & hold anywhere to talk"
-                        else -> state.statusText
-                    },
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = if (isActiveAction) Color.White else Color(0xFFBAE6FD),
-                    maxLines = 2,
-                    textAlign = TextAlign.Center
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = when {
+                            state.isTransmitting -> "Talking · ${state.elapsedSec}s / ${state.maxSec}s"
+                            !state.remoteSpeakingName.isNullOrBlank() -> "🎙️ ${state.remoteSpeakingName} is talking…"
+                            state.voiceReplyModeActive && state.isDictating -> "Listening… release to send"
+                            state.hasLivePttConnection -> "Press & hold anywhere to talk"
+                            else -> state.statusText
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (isActiveAction) Color.White else Color(0xFFBAE6FD),
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
+                    if (!state.remoteSpeakingName.isNullOrBlank() && !state.isTransmitting) {
+                        CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                            LockScreenUserBadges(
+                                tier = state.remoteSpeakingTier,
+                                userId = state.remoteSpeakingUserId,
+                                isSpecialThread = false
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -529,7 +560,10 @@ internal fun BroadcastProLockScreenStage(
                         Spacer(Modifier.height(10.dp))
                         val proHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
                         val proHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                        val proHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+                        val proHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
+                            (!state.voiceReplyModeActive && state.isActiveThreadGroup)
+                        val proHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                            proHeaderIsGroup
                         val proTargetLabel = if (state.voiceReplyModeActive && state.recentDm != null) {
                             state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }
                         } else if (!state.hasLivePttConnection) {
@@ -544,6 +578,14 @@ internal fun BroadcastProLockScreenStage(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                if (proHeaderIsGroup) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Groups,
+                                        contentDescription = "Group DM",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                                 Text(
                                     text = proTargetLabel,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
@@ -558,11 +600,15 @@ internal fun BroadcastProLockScreenStage(
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                LockScreenUserBadges(
-                                    tier = proHeaderTier,
-                                    userId = proHeaderUid,
-                                    isSpecialThread = proHeaderSpecial
-                                )
+                                if (proHeaderIsGroup) {
+                                    LockScreenGroupBadge(onDarkSurface = true)
+                                } else {
+                                    LockScreenUserBadges(
+                                        tier = proHeaderTier,
+                                        userId = proHeaderUid,
+                                        isSpecialThread = proHeaderSpecial
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -615,7 +661,10 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
     val palette = LocalLockScreenPalette.current
     val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
     val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-    val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true)
+    val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
+        (!state.voiceReplyModeActive && state.isActiveThreadGroup)
+    val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+        activeHeaderIsGroup
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -626,10 +675,19 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (activeHeaderIsGroup) {
+                    Icon(
+                        imageVector = Icons.Filled.Groups,
+                        contentDescription = "Group DM",
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Text(
-                    text = state.effectivePeerName.ifBlank {
-                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
-                    },
+                    text = state.activeHeaderDm?.threadTitle?.ifBlank { null }
+                        ?: state.effectivePeerName.ifBlank {
+                            state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                        },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = resolveLockScreenUsernameColor(
                         tier = activeHeaderTier,
@@ -641,23 +699,41 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                LockScreenUserBadges(
-                    tier = activeHeaderTier,
-                    userId = activeHeaderUid,
-                    isSpecialThread = activeHeaderSpecial
-                )
-            }
-            Text(
-                text = if (!state.remoteSpeakingName.isNullOrBlank()) {
-                    "${state.remoteSpeakingName} is speaking"
+                if (activeHeaderIsGroup) {
+                    LockScreenGroupBadge()
                 } else {
-                    state.statusText
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.secondaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                    LockScreenUserBadges(
+                        tier = activeHeaderTier,
+                        userId = activeHeaderUid,
+                        isSpecialThread = activeHeaderSpecial
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = if (!state.remoteSpeakingName.isNullOrBlank()) {
+                        "🎙️ ${state.remoteSpeakingName} is talking…"
+                    } else {
+                        state.statusText
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!state.remoteSpeakingName.isNullOrBlank()) palette.accent else palette.secondaryText,
+                    fontWeight = if (!state.remoteSpeakingName.isNullOrBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!state.remoteSpeakingName.isNullOrBlank()) {
+                    LockScreenUserBadges(
+                        tier = state.remoteSpeakingTier,
+                        userId = state.remoteSpeakingUserId,
+                        isSpecialThread = false
+                    )
+                }
+            }
         }
     }
 }

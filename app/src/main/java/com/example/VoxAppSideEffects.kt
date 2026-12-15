@@ -90,6 +90,15 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
                 Log.e("VoxAppSideEffects", "clearAllOnLoginIfNeeded failed", err)
             }
         }
+        if (currentUserId.isNotBlank()) {
+            com.example.media.VoiceNoteAutoPlayManager.loadForUser(context, currentUserId)
+        } else {
+            com.example.media.VoiceNoteAutoPlayManager.clearSession()
+        }
+    }
+
+    LaunchedEffect(state.isDndActive) {
+        com.example.media.VoiceNoteAutoPlayManager.setUserDndEnabled(state.isDndActive)
     }
 
     DisposableEffect(state.playBillingManager) {
@@ -110,6 +119,12 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
     LaunchedEffect(Unit) {
         AppThemePreferences.ensureLoaded(context)
         AppLayoutPreferences.ensureLoaded(context)
+    }
+
+    val profileHiddenNavTabs = state.userProfile?.hiddenNavTabs.orEmpty()
+    LaunchedEffect(state.currentUserId, profileHiddenNavTabs) {
+        AppLayoutPreferences.ensureHiddenTabsLoaded(context, state.currentUserId)
+        AppLayoutPreferences.syncHiddenTabsFromProfile(context, state.currentUserId, profileHiddenNavTabs)
     }
 
     val appConfig = state.appConfig
@@ -550,6 +565,11 @@ private fun VoxAppAlertsAndDirectoryEffects(state: VoxAppState) {
         }
     }
     LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.urgentBannerAlertEvents.collect { alert ->
+            state.incomingUrgentBannerAlert = alert
+        }
+    }
+    LaunchedEffect(Unit) {
         DirectMessageNotificationHelper.friendOnlineEvents.collect { (_, friendName) ->
             if (!latestIsDndActive) {
                 state.snackbarHostState.showTopMessage("$friendName is now online")
@@ -842,6 +862,39 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
             ActiveRoomSessionManager.clearAllForShutdown()
         } else if (state.isSubPttBlocked) {
             LivePttSessionManager.disconnect(context)
+        }
+    }
+
+    val seenDirectThreadIds = remember(currentUserId) { mutableSetOf<String>() }
+    LaunchedEffect(
+        state.directThreadsState,
+        currentUserId,
+        state.isClearingOnLogin,
+        state.realStaffCapabilities.isStaff
+    ) {
+        if (state.isClearingOnLogin || currentUserId.isBlank()) return@LaunchedEffect
+        val threads = (state.directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val activeMemberThreadIds = threads
+            .filter { it.participantIds.contains(currentUserId) }
+            .mapTo(HashSet()) { it.id }
+        val disappearedIds = seenDirectThreadIds - activeMemberThreadIds
+        seenDirectThreadIds.clear()
+        seenDirectThreadIds.addAll(activeMemberThreadIds)
+        if (disappearedIds.isEmpty() || state.realStaffCapabilities.isStaff) return@LaunchedEffect
+
+        disappearedIds.forEach { removedId ->
+            if (LivePttSessionManager.isThreadActiveOrConnected(removedId)) {
+                runCatching { LivePttSessionManager.disconnectThread(context, removedId) }
+            }
+            if (PrivateVoiceCallSessionManager.activeThreadId.value == removedId) {
+                runCatching { PrivateVoiceCallSessionManager.endCallForThread(context, removedId) }
+            }
+            runCatching { com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(removedId) }
+            runCatching { com.example.data.DirectChatFastCache.removeThread(currentUserId, removedId) }
+            runCatching { com.example.notifications.DirectMessageNotificationHelper.cancelThreadNotification(context, removedId) }
+            if (com.example.notifications.DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == removedId) {
+                runCatching { com.example.notifications.DirectMessageNotificationHelper.clearRecentDm(context) }
+            }
         }
     }
 

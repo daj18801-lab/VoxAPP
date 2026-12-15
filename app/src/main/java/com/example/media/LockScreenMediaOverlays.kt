@@ -90,6 +90,7 @@ internal fun LockScreenInlineMediaRow(
     onOpenViewOnceSnap: (LockScreenDmMessageItem) -> Unit,
     onOpenVideo: (LockScreenDmMessageItem) -> Unit,
     enabled: Boolean = true,
+    groupVoiceNoteSenderLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalLockScreenPalette.current
@@ -164,13 +165,27 @@ internal fun LockScreenInlineMediaRow(
                                     tint = if (isPlayingVoice) SafetyEmerald else activeAccent,
                                     modifier = Modifier.size(13.dp)
                                 )
+                                val cleanGroupSender = groupVoiceNoteSenderLabel?.trim().orEmpty()
+                                val voiceLabel = when {
+                                    isPlayingVoice && cleanGroupSender.isNotBlank() ->
+                                        if (cleanGroupSender.equals("You", ignoreCase = true)) {
+                                            "Playing your voice note"
+                                        } else {
+                                            "Playing $cleanGroupSender's voice note"
+                                        }
+                                    isPlayingVoice -> "Playing voice note"
+                                    cleanGroupSender.isNotBlank() ->
+                                        "🎤 $cleanGroupSender sent a voice note"
+                                    else -> "Voice note · Tap to listen"
+                                }
                                 Text(
-                                    text = if (isPlayingVoice) "Playing voice note" else "Voice note · Tap to listen",
+                                    text = voiceLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.Bold,
                                     color = palette.primaryText,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                             Text(

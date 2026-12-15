@@ -10923,6 +10923,148 @@ test("Users can save acceptedPolicyVersion and acceptedPolicyAt on signup and se
   );
 });
 
+test("User Notification Bell subcollection (/users/{uid}/notifications): owner CRUD, 10-by-10 cursor pagination, unseen-only query, and cross-user isolation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  const makeNotif = (uid, index, seen = false) => {
+    const ts = pastDate(5000 + index * 1000);
+    return {
+      userId: uid,
+      postId: `post_${index}`,
+      actorId: BOB_UID,
+      actorName: "Bob",
+      title: `Bob liked your post #${index}`,
+      body: "Nice photo!",
+      badgeEmoji: "❤️",
+      picture: true,
+      story: false,
+      comment: false,
+      follower: false,
+      targetThreadId: "",
+      targetRoomId: "",
+      timestampMillis: ts.getTime(),
+      timestamp: ts,
+      seen,
+      updatedAt: pastDate(1000),
+    };
+  };
+
+  // Unauthenticated user cannot read or create notifications
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("notifications").doc("n_unauth").set(makeNotif(ALICE_UID, 0))
+  );
+
+  // Owner creates 12 notifications (mix of seen & unseen) matching exact Kotlin payload
+  for (let i = 1; i <= 12; i++) {
+    await assertSucceeds(
+      aliceDb
+        .collection("users")
+        .doc(ALICE_UID)
+        .collection("notifications")
+        .doc(`notif_${String(i).padStart(2, "0")}`)
+        .set(makeNotif(ALICE_UID, i, i > 3))
+    );
+  }
+
+  // Reject unexpected extra field (e.g. `id`) or future timestamp
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("bad_extra").set({
+      ...makeNotif(ALICE_UID, 99),
+      id: "bad_extra",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("bad_future").set({
+      ...makeNotif(ALICE_UID, 100),
+      timestamp: futureDate(60000),
+    })
+  );
+
+  // Bell list query: ALL notifications newest-first, 10-by-10 cursor pagination
+  const page1 = await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("notifications")
+      .orderBy("timestamp", "desc")
+      .limit(10)
+      .get()
+  );
+  if (page1.size !== 10) {
+    throw new Error(`Expected page1 size 10, got ${page1.size}`);
+  }
+  const lastDoc = page1.docs[page1.docs.length - 1];
+  const page2 = await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("notifications")
+      .orderBy("timestamp", "desc")
+      .startAfter(lastDoc)
+      .limit(10)
+      .get()
+  );
+  if (page2.size !== 2) {
+    throw new Error(`Expected page2 size 2, got ${page2.size}`);
+  }
+
+  // Bell badge query: strictly unseen notifications (seen == false)
+  const unseenSnap = await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("notifications")
+      .where("seen", "==", false)
+      .get()
+  );
+  if (unseenSnap.size !== 3) {
+    throw new Error(`Expected 3 unseen notifications, got ${unseenSnap.size}`);
+  }
+
+  // Owner marks an unseen notification seen = true (without deleting it)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").update({
+      seen: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject mutating immutable userId or timestamp on update
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").update({
+      userId: BOB_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").update({
+      timestamp: pastDate(200),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Cross-user isolation: Bob cannot read, write, update, or delete Alice's notifications
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_bob").set(makeNotif(ALICE_UID, 50))
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").update({
+      seen: false,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_01").delete()
+  );
+});
+
 
 
 

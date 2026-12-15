@@ -1166,6 +1166,78 @@ class DirectChatViewModel(
         }
     }
 
+    /**
+     * Sends a lightweight "Ping / Knock" radio nudge in a 1-on-1 DM with a 30-second per-DM cooldown,
+     * playing a soft local confirmation chirp and writing the ping message + thread preview.
+     */
+    fun sendPingKnock(
+        context: android.content.Context,
+        senderName: String,
+        senderTier: StaffTier,
+        displayedSenderTier: StaffTier = senderTier
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (thread.isGroup || thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) {
+            return
+        }
+        val remainingSec = com.example.media.PingKnockManager.tryAcquireSendCooldown(thread.id)
+        if (remainingSec > 0) {
+            _snackbarEvents.tryEmit(com.example.media.PingKnockManager.formatCooldownNotice(remainingSec))
+            return
+        }
+        com.example.media.PingKnockManager.playSenderConfirmationChirp(context)
+        val peerLabel = thread.otherName(currentUserId).ifBlank { "Friend" }
+        viewModelScope.launch {
+            _isSending.value = true
+            repository.sendDirectMessage(
+                thread = thread,
+                senderName = senderName,
+                senderTier = senderTier,
+                text = com.example.media.PingKnockManager.PING_MESSAGE_TEXT,
+                displayedSenderTier = displayedSenderTier
+            ).onSuccess {
+                _snackbarEvents.tryEmit("📡 Ping sent to $peerLabel")
+            }.onFailure { err ->
+                com.example.media.PingKnockManager.releaseCooldownOnFailure(thread.id)
+                _snackbarEvents.tryEmit(err.message ?: "Could not send ping")
+            }
+            _isSending.value = false
+        }
+    }
+
+    /**
+     * Sends a one-tap response ("✅ 10-4, go ahead" or "Busy — talk later") to an incoming Ping/Knock.
+     */
+    fun sendPingQuickReply(
+        context: android.content.Context,
+        senderName: String,
+        senderTier: StaffTier,
+        isGoAhead: Boolean,
+        displayedSenderTier: StaffTier = senderTier
+    ) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return
+        val replyText = if (isGoAhead) {
+            com.example.media.PingKnockManager.playReplyConfirmationChirp(context)
+            com.example.media.PingKnockManager.PING_ACCEPTED_REPLY_TEXT
+        } else {
+            com.example.media.PingKnockManager.PING_BUSY_REPLY_TEXT
+        }
+        viewModelScope.launch {
+            _isSending.value = true
+            repository.sendDirectMessage(
+                thread = thread,
+                senderName = senderName,
+                senderTier = senderTier,
+                text = replyText,
+                displayedSenderTier = displayedSenderTier
+            ).onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not send reply")
+            }
+            _isSending.value = false
+        }
+    }
+
     fun sendViewOnceSnap(
         senderName: String,
         senderTier: StaffTier,
@@ -1813,6 +1885,9 @@ class DirectChatViewModel(
         myDisplayName: String = ""
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (enabled) {
+            LivePttSessionManager.setVolumeDownVoiceNoteEnabled(appContext, false)
+        }
         LivePttSessionManager.setPttVoiceToTextForThread(
             context = appContext,
             threadId = threadId,
@@ -2787,12 +2862,12 @@ class DirectChatViewModel(
                 staffTier = staffTier
             ).onSuccess {
                 _snackbarEvents.tryEmit(
-                    if (staffTier.isStaff()) "24-Hour Scrolling Banner is LIVE in this DM! (Free Staff Perk)"
-                    else "24-Hour Scrolling Banner is LIVE in this DM! (-1 pt)"
+                    if (staffTier.isStaff()) "Urgent Banner broadcast is LIVE — recipients alerted! (Free Staff Perk)"
+                    else "Urgent Banner broadcast is LIVE — recipients alerted! (-1 pt)"
                 )
                 onSuccess()
             }.onFailure { err ->
-                val msg = err.message ?: "Could not set scrolling banner"
+                val msg = err.message ?: "Could not broadcast urgent banner"
                 _snackbarEvents.tryEmit(msg)
                 if (msg.contains("need", ignoreCase = true) && msg.contains("point", ignoreCase = true)) {
                     onInsufficientPoints()
@@ -2816,10 +2891,10 @@ class DirectChatViewModel(
                 bannerText = bannerText,
                 colorHex = colorHex
             ).onSuccess {
-                _snackbarEvents.tryEmit("Scrolling banner updated.")
+                _snackbarEvents.tryEmit("Urgent banner updated & re-alerted.")
                 onSuccess()
             }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not update scrolling banner")
+                _snackbarEvents.tryEmit(err.message ?: "Could not update urgent banner")
             }
             _isSending.value = false
         }
@@ -2832,11 +2907,11 @@ class DirectChatViewModel(
             _isSending.value = true
             repository.deleteDirectThreadBanner(thread)
                 .onSuccess {
-                    _snackbarEvents.tryEmit("Scrolling banner deleted.")
+                    _snackbarEvents.tryEmit("Urgent banner deleted.")
                     onSuccess()
                 }
                 .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not delete scrolling banner")
+                    _snackbarEvents.tryEmit(err.message ?: "Could not delete urgent banner")
                 }
             _isSending.value = false
         }

@@ -966,6 +966,15 @@ class LiveKitRoomManager(
                                 runCatching { remoteAudio.rtcTrack.setVolume(0.0) }
                             }
                             syncRemoteAudioTrackPresence()
+                            val remoteId = event.participant.identity?.value.orEmpty()
+                            if (remoteId.isNotBlank() &&
+                                !event.publication.muted &&
+                                _remoteActiveSpeakerId.value.isNullOrBlank()
+                            ) {
+                                _remoteActiveSpeakerId.value = remoteId
+                                _remoteActiveSpeakerName.value =
+                                    event.participant.name?.takeIf { it.isNotBlank() } ?: remoteId
+                            }
                             if (audioRoutingEnabled) {
                                 applyCurrentAudioOutputRoute()
                             }
@@ -978,6 +987,17 @@ class LiveKitRoomManager(
                     }
                     is RoomEvent.TrackUnsubscribed -> {
                         if (event.track is RemoteAudioTrack) {
+                            val unsubId = event.participant.identity?.value.orEmpty()
+                            if (unsubId.isNotBlank() && _remoteActiveSpeakerId.value == unsubId) {
+                                val nextSpeaker = room.activeSpeakers.firstOrNull { sp ->
+                                    val id = sp.identity?.value
+                                    id != null && id != room.localParticipant.identity?.value && id != unsubId
+                                }
+                                _remoteActiveSpeakerId.value = nextSpeaker?.identity?.value
+                                _remoteActiveSpeakerName.value = nextSpeaker?.let { sp ->
+                                    sp.name?.takeIf { it.isNotBlank() } ?: sp.identity?.value
+                                }
+                            }
                             syncRemoteAudioTrackPresence()
                         }
                         if (event.track is RemoteVideoTrack) {
@@ -1012,6 +1032,19 @@ class LiveKitRoomManager(
                                 }
                                 if (wasMuted != isMutedNow) {
                                     _remoteMuteChangeEvents.tryEmit(remoteName to isMutedNow)
+                                }
+                                if (!isMutedNow && _remoteActiveSpeakerId.value.isNullOrBlank()) {
+                                    _remoteActiveSpeakerId.value = remoteId
+                                    _remoteActiveSpeakerName.value = remoteName
+                                } else if (isMutedNow && _remoteActiveSpeakerId.value == remoteId) {
+                                    val nextSpeaker = room.activeSpeakers.firstOrNull { sp ->
+                                        val id = sp.identity?.value
+                                        id != null && id != room.localParticipant.identity?.value && id != remoteId
+                                    }
+                                    _remoteActiveSpeakerId.value = nextSpeaker?.identity?.value
+                                    _remoteActiveSpeakerName.value = nextSpeaker?.let { sp ->
+                                        sp.name?.takeIf { it.isNotBlank() } ?: sp.identity?.value
+                                    }
                                 }
                             }
                         }
@@ -1056,6 +1089,16 @@ class LiveKitRoomManager(
                         val leftId = event.participant.identity?.value.orEmpty()
                         if (leftId.isNotBlank()) {
                             _remoteMutedParticipants.update { it - leftId }
+                            if (_remoteActiveSpeakerId.value == leftId) {
+                                val nextSpeaker = room.activeSpeakers.firstOrNull { sp ->
+                                    val id = sp.identity?.value
+                                    id != null && id != room.localParticipant.identity?.value && id != leftId
+                                }
+                                _remoteActiveSpeakerId.value = nextSpeaker?.identity?.value
+                                _remoteActiveSpeakerName.value = nextSpeaker?.let { sp ->
+                                    sp.name?.takeIf { it.isNotBlank() } ?: sp.identity?.value
+                                }
+                            }
                         }
                         syncRemoteParticipantCount()
                         syncRemoteVideoTracksFromRoom()

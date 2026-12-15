@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,12 +14,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,19 +58,27 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +86,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.data.DirectoryEntry
 import com.example.data.PresenceStatus
 import com.example.data.StaffTier
@@ -650,7 +668,11 @@ internal fun SupportTicketCard(
                 )
             }
 
-            if (ticket.staffResponse.isNotBlank()) {
+            val effectiveReplies = ticket.effectiveReplies()
+            val latestReply = effectiveReplies.lastOrNull()
+            var cardFullScreenPhotoUrl by remember(ticket.id) { mutableStateOf<String?>(null) }
+            if (latestReply != null) {
+                val latestPhotoUrl = latestReply.imageUrl?.takeIf { it.isNotBlank() }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = SafetyEmerald.copy(alpha = 0.10f),
@@ -659,7 +681,7 @@ internal fun SupportTicketCard(
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -672,22 +694,50 @@ internal fun SupportTicketCard(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (ticket.assignedStaffName.isNotBlank()) {
-                                    "Staff Reply · ${ticket.assignedStaffName}"
-                                } else {
-                                    "Staff Reply"
+                                text = buildString {
+                                    val role = latestReply.senderRole.ifBlank { "Staff" }
+                                    append("$role Reply")
+                                    if (latestReply.senderName.isNotBlank()) {
+                                        append(" · ${latestReply.senderName}")
+                                    } else if (ticket.assignedStaffName.isNotBlank()) {
+                                        append(" · ${ticket.assignedStaffName}")
+                                    }
+                                    if (effectiveReplies.size > 1) {
+                                        append(" (${effectiveReplies.size})")
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = SafetyEmerald
                             )
                         }
-                        Text(
-                            text = ticket.staffResponse,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        if (latestReply.replyText.isNotBlank()) {
+                            Text(
+                                text = latestReply.replyText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (latestPhotoUrl != null) {
+                            AsyncImage(
+                                model = latestPhotoUrl,
+                                contentDescription = "Staff reply attached photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { cardFullScreenPhotoUrl = latestPhotoUrl }
+                                    .testTag("support_ticket_card_photo_${ticket.id}")
+                            )
+                        }
                     }
                 }
+            }
+            cardFullScreenPhotoUrl?.let { photoUrl: String ->
+                SupportTicketFullScreenPhotoDialog(
+                    imageUrl = photoUrl,
+                    onDismiss = { cardFullScreenPhotoUrl = null }
+                )
             }
 
             val canCloseMine = ticket.requesterId == currentUserId && status != SupportTicketStatus.RESOLVED
@@ -1140,34 +1190,19 @@ internal fun ViewSupportTicketDialog(
                     )
                 }
 
-                if (ticket.staffResponse.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = SafetyEmerald.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.30f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (ticket.assignedStaffName.isNotBlank()) {
-                                    "Staff Reply · ${ticket.assignedStaffName}"
-                                } else {
-                                    "Staff Reply"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = SafetyEmerald
-                            )
-                            Text(
-                                text = ticket.staffResponse,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                val threadReplies = ticket.effectiveReplies()
+                var fullScreenPhotoUrl by remember(ticket.id) { mutableStateOf<String?>(null) }
+                if (threadReplies.isNotEmpty()) {
+                    SupportTicketReplyThreadSection(
+                        replies = threadReplies,
+                        onOpenFullScreenPhoto = { url: String -> fullScreenPhotoUrl = url }
+                    )
+                }
+                fullScreenPhotoUrl?.let { photoUrl: String ->
+                    SupportTicketFullScreenPhotoDialog(
+                        imageUrl = photoUrl,
+                        onDismiss = { fullScreenPhotoUrl = null }
+                    )
                 }
 
                 Row(
@@ -1240,6 +1275,114 @@ internal fun ViewSupportTicketDialog(
     )
 }
 
+@Composable
+private fun StableSupportFormDialog(
+    title: String,
+    icon: ImageVector,
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val scrollState = rememberScrollState()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close $title",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        content()
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        actions()
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditSupportTicketDialog(
@@ -1254,67 +1397,15 @@ internal fun EditSupportTicketDialog(
 
     val isFormValid = subject.trim().length >= 2 && details.trim().length >= 4
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text("Edit Support Ticket")
+    StableSupportFormDialog(
+        title = "Edit Support Ticket",
+        icon = Icons.Rounded.Edit,
+        onDismiss = onDismiss,
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Category",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SupportTicketCategory.entries.forEach { cat ->
-                        DiscoverChatStylePill(
-                            label = cat.label,
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            modifier = Modifier.testTag("edit_support_category_${cat.name}")
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { subject = it.take(100) },
-                    label = { Text("Subject") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_support_ticket_subject_input")
-                )
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { details = it.take(600) },
-                    label = { Text("Details") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_support_ticket_details_input")
-                )
-            }
-        },
-        confirmButton = {
+            Spacer(modifier = Modifier.width(8.dp))
             Button(
                 onClick = {
                     if (!isSaving && isFormValid) {
@@ -1328,13 +1419,44 @@ internal fun EditSupportTicketDialog(
             ) {
                 Text(if (isSaving) "Saving…" else "Save Changes")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+        }
+    ) {
+        Text(
+            text = "Category",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SupportTicketCategory.entries.forEach { cat ->
+                DiscoverChatStylePill(
+                    label = cat.label,
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    modifier = Modifier.testTag("edit_support_category_${cat.name}")
+                )
             }
         }
-    )
+        OutlinedTextField(
+            value = subject,
+            onValueChange = { subject = it.take(100) },
+            label = { Text("Subject") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit_support_ticket_subject_input")
+        )
+        OutlinedTextField(
+            value = details,
+            onValueChange = { details = it.take(600) },
+            label = { Text("Details") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(132.dp)
+                .testTag("edit_support_ticket_details_input")
+        )
+    }
 }
 
 @Composable
@@ -1423,105 +1545,15 @@ internal fun CreateSupportTicketDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ConfirmationNumber,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text("Create Support Ticket")
+    StableSupportFormDialog(
+        title = "Create Support Ticket",
+        icon = Icons.Rounded.ConfirmationNumber,
+        onDismiss = onDismiss,
+        actions = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (initialStaffMember != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SupportAgent,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Directed to: $staffDisplayName",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Category",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SupportTicketCategory.entries.forEach { cat ->
-                        DiscoverChatStylePill(
-                            label = cat.label,
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            modifier = Modifier.testTag("support_category_${cat.name}")
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = subject,
-                    onValueChange = { subject = it.take(120) },
-                    label = { Text("Subject") },
-                    placeholder = { Text("Brief summary of your question or issue") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("support_ticket_subject_input")
-                )
-
-                OutlinedTextField(
-                    value = details,
-                    onValueChange = { details = it.take(1500) },
-                    label = { Text("Details") },
-                    placeholder = { Text("Describe what happened and how we can help…") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("support_ticket_details_input")
-                )
-
-                if (!isFormValid && (subject.isNotEmpty() || details.isNotEmpty())) {
-                    Text(
-                        text = "Enter at least 3 characters for the subject and 5 characters for details.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        confirmButton = {
+            Spacer(modifier = Modifier.width(8.dp))
             Button(
                 onClick = {
                     if (!isSubmitting && isFormValid) {
@@ -1536,17 +1568,95 @@ internal fun CreateSupportTicketDialog(
                     }
                 },
                 enabled = isFormValid && !isSubmitting,
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.testTag("support_ticket_submit_button")
             ) {
                 Text(if (isSubmitting) "Sending…" else "Submit Ticket")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+        }
+    ) {
+        if (initialStaffMember != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SupportAgent,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Directed to: $staffDisplayName",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
-    )
+
+        Text(
+            text = "Category",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SupportTicketCategory.entries.forEach { cat ->
+                DiscoverChatStylePill(
+                    label = cat.label,
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    modifier = Modifier.testTag("support_category_${cat.name}")
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = subject,
+            onValueChange = { subject = it.take(120) },
+            label = { Text("Subject") },
+            placeholder = { Text("Brief summary of your question or issue") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("support_ticket_subject_input")
+        )
+
+        OutlinedTextField(
+            value = details,
+            onValueChange = { details = it.take(1500) },
+            label = { Text("Details") },
+            placeholder = { Text("Describe what happened and how we can help…") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(132.dp)
+                .testTag("support_ticket_details_input")
+        )
+
+        Text(
+            text = if (isFormValid) {
+                "Ready to submit your ticket."
+            } else {
+                "Enter at least 3 characters for subject and 5 for details."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isFormValid) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1554,8 +1664,15 @@ internal fun CreateSupportTicketDialog(
 internal fun RespondSupportTicketDialog(
     ticket: SupportTicket,
     onDismiss: () -> Unit,
-    onSubmit: (status: SupportTicketStatus, response: String) -> Unit
+    onSubmit: (
+        status: SupportTicketStatus,
+        response: String,
+        photoBytes: ByteArray?,
+        onCompleted: (Boolean) -> Unit
+    ) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var selectedStatus by remember(ticket.id) {
         mutableStateOf(
             if (ticket.statusEnum() == SupportTicketStatus.OPEN) {
@@ -1565,73 +1682,205 @@ internal fun RespondSupportTicketDialog(
             }
         )
     }
-    var responseText by remember(ticket.id) { mutableStateOf(ticket.staffResponse) }
+    var responseText by remember(ticket.id) { mutableStateOf("") }
+    var selectedPhotoUri by remember(ticket.id) { mutableStateOf<Uri?>(null) }
+    var isSubmitting by remember(ticket.id) { mutableStateOf(false) }
+    var fullScreenPhotoUrl by remember(ticket.id) { mutableStateOf<String?>(null) }
+    var photoErrorMessage by remember(ticket.id) { mutableStateOf<String?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Respond to Ticket") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri: Uri? ->
+        if (pickedUri != null) {
+            selectedPhotoUri = pickedUri
+            photoErrorMessage = null
+        }
+    }
+
+    val existingReplies = ticket.effectiveReplies()
+    val canSend = !isSubmitting && (
+        responseText.trim().isNotEmpty() ||
+            selectedPhotoUri != null ||
+            selectedStatus != ticket.statusEnum()
+        )
+
+    StableSupportFormDialog(
+        title = "Respond to Ticket",
+        icon = Icons.Rounded.Reply,
+        onDismiss = { if (!isSubmitting) onDismiss() },
+        actions = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting
             ) {
-                Text(
-                    text = ticket.subject.ifBlank { "Support Request" },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                )
-                Text(
-                    text = "From ${ticket.requesterName.ifBlank { "Member" }}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Ticket Status",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SupportTicketStatus.entries.forEach { st ->
-                        DiscoverChatStylePill(
-                            label = st.label,
-                            selected = selectedStatus == st,
-                            onClick = { selectedStatus = st },
-                            modifier = Modifier.testTag("support_reply_status_${st.name}")
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = responseText,
-                    onValueChange = { responseText = it.take(1500) },
-                    label = { Text("Staff Response") },
-                    placeholder = { Text("Write your reply to the member…") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("support_ticket_reply_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmit(selectedStatus, responseText.trim()) },
-                enabled = responseText.trim().isNotEmpty() || selectedStatus != ticket.statusEnum(),
-                modifier = Modifier.testTag("support_ticket_reply_save_button")
-            ) {
-                Text("Save Update")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    if (isSubmitting) return@Button
+                    isSubmitting = true
+                    photoErrorMessage = null
+                    val trimmedText = responseText.trim()
+                    val pendingUri = selectedPhotoUri
+                    if (pendingUri != null) {
+                        coroutineScope.launch {
+                            val jpegBytes = compressSupportPhotoUriToJpeg(context, pendingUri)
+                            if (jpegBytes == null || jpegBytes.isEmpty()) {
+                                isSubmitting = false
+                                photoErrorMessage = "Could not process selected photo. Try another image."
+                                return@launch
+                            }
+                            onSubmit(selectedStatus, trimmedText, jpegBytes) { _: Boolean ->
+                                isSubmitting = false
+                            }
+                        }
+                    } else {
+                        onSubmit(selectedStatus, trimmedText, null) { _: Boolean ->
+                            isSubmitting = false
+                        }
+                    }
+                },
+                enabled = canSend,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.testTag("support_ticket_reply_save_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sending…")
+                } else {
+                    Text(if (trimmedHasReply(responseText, selectedPhotoUri)) "Send Reply" else "Save Status")
+                }
+            }
         }
-    )
+    ) {
+        Text(
+            text = ticket.subject.ifBlank { "Support Request" },
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+        )
+        Text(
+            text = "From ${ticket.requesterName.ifBlank { "Member" }}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (existingReplies.isNotEmpty()) {
+            SupportTicketReplyThreadSection(
+                replies = existingReplies,
+                onOpenFullScreenPhoto = { url: String -> fullScreenPhotoUrl = url }
+            )
+        }
+        Text(
+            text = "Ticket Status",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SupportTicketStatus.entries.forEach { st: SupportTicketStatus ->
+                DiscoverChatStylePill(
+                    label = st.label,
+                    selected = selectedStatus == st,
+                    onClick = { if (!isSubmitting) selectedStatus = st },
+                    modifier = Modifier.testTag("support_reply_status_${st.name}")
+                )
+            }
+        }
+
+        SupportQuickReplyChipsRow(
+            enabled = !isSubmitting,
+            onChipSelected = { chipText: String ->
+                val currentTrimmed = responseText.trim()
+                responseText = if (currentTrimmed.isEmpty()) {
+                    chipText.take(1500)
+                } else {
+                    "$currentTrimmed\n$chipText".take(1500)
+                }
+            }
+        )
+
+        selectedPhotoUri?.let { uri: Uri ->
+            SupportReplyPhotoPreviewThumbnail(
+                photoUri = uri,
+                enabled = !isSubmitting,
+                onRemove = {
+                    selectedPhotoUri = null
+                    photoErrorMessage = null
+                }
+            )
+        }
+
+        if (!photoErrorMessage.isNullOrBlank()) {
+            Text(
+                text = photoErrorMessage.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Staff Reply",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
+            OutlinedButton(
+                onClick = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !isSubmitting,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("support_ticket_add_photo_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AddPhotoAlternate,
+                    contentDescription = "Add photo attachment",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (selectedPhotoUri != null) "Change Photo" else "Add Photo",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = responseText,
+            onValueChange = { next: String -> responseText = next.take(1500) },
+            enabled = !isSubmitting,
+            label = { Text("Staff Response") },
+            placeholder = { Text("Write your reply or tap a quick reply above…") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(128.dp)
+                .testTag("support_ticket_reply_input")
+        )
+    }
+
+    fullScreenPhotoUrl?.let { photoUrl: String ->
+        SupportTicketFullScreenPhotoDialog(
+            imageUrl = photoUrl,
+            onDismiss = { fullScreenPhotoUrl = null }
+        )
+    }
 }
+
+private fun trimmedHasReply(responseText: String, selectedPhotoUri: Uri?): Boolean =
+    responseText.trim().isNotEmpty() || selectedPhotoUri != null
 
 private fun formatSupportTicketTime(ts: Timestamp?): String {
     if (ts == null) return ""

@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -63,8 +62,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DirectMessage
@@ -83,7 +85,10 @@ private fun parseAccentHex(hex: String, fallback: Color = SnapBlue): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
 
 /**
- * 24-Hour Scrolling Banner displayed near the top of a DM when active.
+ * Static 24-Hour Urgent Broadcast Banner displayed near the top of a DM when active.
+ * Formatted as:
+ * Date: <date>  <time>
+ * <Username>: <message>
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -99,6 +104,9 @@ fun DmScrollingBannerBar(
     }
     val remaining = thread.bannerRemainingLabel()
     val author = thread.bannerAuthorName.ifBlank { "Member" }
+    val dateTimeLine = remember(thread.bannerCreatedAtMillis, thread.bannerExpiresAtMillis) {
+        thread.bannerDateTimeLine()
+    }
 
     val vox = VoxTheme.colors
     val popup = VoxTheme.popupStyle
@@ -120,54 +128,86 @@ fun DmScrollingBannerBar(
             .testTag("dm_scrolling_banner_bar")
     ) {
         VoxLayoutAccentFrame(accentColor = accent) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = accent,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Campaign,
-                        contentDescription = "Scrolling DM banner",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = "★ ${thread.bannerText}   •   by $author ($remaining)   ★   ${thread.bannerText}   ",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .basicMarquee(
-                        iterations = Int.MAX_VALUE,
-                        velocity = 44.dp
-                    )
-                    .testTag("dm_scrolling_banner_text")
-            )
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = accent.copy(alpha = 0.25f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent,
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = "Urgent DM broadcast banner",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = dateTimeLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dm_banner_datetime_text")
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.25f)
+                    ) {
+                        Text(
+                            text = remaining,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
                 Text(
-                    text = remaining,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = accent,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent
+                            )
+                        ) {
+                            append("$author: ")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            append(thread.bannerText)
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_scrolling_banner_text")
                 )
             }
-        }
         }
     }
 }
@@ -309,12 +349,12 @@ fun PurchaseDmBannerDialog(
     ) {
         VoxCompactDialogHeader(
             title = when {
-                isEditMode -> "Edit Scrolling Banner"
-                isGroup -> "24h Group DM Banner"
-                else -> "24h Scrolling Banner"
+                isEditMode -> "Edit Urgent Banner"
+                isGroup -> "24h Urgent Group Banner"
+                else -> "24h Urgent Banner"
             },
             subtitle = when {
-                isEditMode -> "Free edit · keeps remaining time"
+                isEditMode -> "Free edit · re-alerts chat members"
                 isStaffFreePerks -> "FREE Staff Perk · 0 pts"
                 else -> "1 point · Balance: $pointsBalance pts"
             },
@@ -333,8 +373,8 @@ fun PurchaseDmBannerDialog(
         ) {
             Text(
                 text = when {
-                    isEditMode -> "Update your active scrolling banner text or color in $chatTargetLabel."
-                    else -> "Pin a scrolling marquee banner at the top of $chatTargetLabel for 24 hours."
+                    isEditMode -> "Update your urgent broadcast banner in $chatTargetLabel and re-alert recipients."
+                    else -> "Pin a static urgent banner at the top of $chatTargetLabel for 24 hours and send a phone, lockscreen, and popup alert to everyone in $chatTargetLabel."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -423,9 +463,9 @@ fun PurchaseDmBannerDialog(
             dismissLabel = "Cancel",
             onDismiss = onDismiss,
             confirmLabel = when {
-                isEditMode -> "Save"
-                isStaffFreePerks -> "Launch (FREE)"
-                else -> "Launch (1 pt)"
+                isEditMode -> "Save & Alert"
+                isStaffFreePerks -> "Broadcast (FREE)"
+                else -> "Broadcast (1 pt)"
             },
             confirmEnabled = hasEnoughPoints && bannerDraft.trim().isNotEmpty() && !isSending,
             confirmContainerColor = bannerAccent,

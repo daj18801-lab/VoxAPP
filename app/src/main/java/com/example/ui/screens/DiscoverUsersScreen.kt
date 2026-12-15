@@ -276,8 +276,11 @@ private fun rememberDiscoverUsersDerived(
             forPublicDiscovery = true,
             blockedUserIds = data.blockedUserIds
         )
+        val visibleGroups = baseGroups.filter { group ->
+            group.authorId == data.currentUserId || directoryByUid[group.authorId]?.hiddenFromDiscovery != true
+        }
         val q = searchQuery.trim()
-        if (q.isEmpty()) baseGroups else baseGroups.filter { g ->
+        if (q.isEmpty()) visibleGroups else visibleGroups.filter { g ->
             g.authorName.contains(q, ignoreCase = true) ||
                 g.authorHandle.contains(q, ignoreCase = true) ||
                 g.stories.any { it.storyDisplayText().contains(q, ignoreCase = true) }
@@ -290,9 +293,12 @@ private fun rememberDiscoverUsersDerived(
     val allDiscoverReels = remember(data.reelsState) {
         (data.reelsState as? UiState.Success)?.data.orEmpty()
     }
-    val top10DiscoverReels = remember(allDiscoverReels, data.currentUserId, data.blockedUserIds, nowMillis, searchQuery) {
+    val top10DiscoverReels = remember(allDiscoverReels, directoryByUid, data.currentUserId, data.blockedUserIds, nowMillis, searchQuery) {
+        val visibleReels = allDiscoverReels.filter { reel ->
+            reel.authorId == data.currentUserId || directoryByUid[reel.authorId]?.hiddenFromDiscovery != true
+        }
         computeTop10Reels(
-            allReels = allDiscoverReels,
+            allReels = visibleReels,
             currentUserId = data.currentUserId,
             blockedUserIds = data.blockedUserIds,
             nowMs = nowMillis,
@@ -314,7 +320,7 @@ private fun rememberDiscoverUsersDerived(
     ) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { it.userId != data.currentUserId }
+            .filter { it.userId != data.currentUserId && !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -377,6 +383,7 @@ private fun rememberDiscoverUsersDerived(
         candidateToMutuals.entries
             .mapNotNull { (candidateUid, mutualNames) ->
                 val entry = directoryByUid[candidateUid] ?: return@mapNotNull null
+                if (entry.hiddenFromDiscovery) return@mapNotNull null
                 SuggestedFriend(entry = entry, mutualNames = mutualNames.toList())
             }
             .filter { suggestion ->
@@ -396,7 +403,7 @@ private fun rememberDiscoverUsersDerived(
     val staffMembers = remember(normalizedDirectoryEntries, searchQuery, nowMillis) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT }
+            .filter { (it.tierEnum() == StaffTier.ADMIN || it.tierEnum() == StaffTier.SUPPORT) && !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
@@ -431,10 +438,14 @@ private fun rememberDiscoverUsersDerived(
         uiState.postsFriendsOnly,
         uiState.postsSexFilter,
         acceptedFriendUidSet,
-        directoryByUid
+        directoryByUid,
+        data.currentUserId
     ) {
         val q = searchQuery.trim()
         allRecentPosts
+            .filter { post ->
+                post.authorId == data.currentUserId || directoryByUid[post.authorId]?.hiddenFromDiscovery != true
+            }
             .filter { post ->
                 q.isEmpty() ||
                     post.authorName.contains(q, ignoreCase = true) ||
@@ -455,10 +466,14 @@ private fun rememberDiscoverUsersDerived(
         searchQuery,
         uiState.photosSexFilter,
         uiState.photosAgeFilter,
-        directoryByUid
+        directoryByUid,
+        data.currentUserId
     ) {
         val q = searchQuery.trim()
         allRecentPhotoPosts
+            .filter { post ->
+                post.authorId == data.currentUserId || directoryByUid[post.authorId]?.hiddenFromDiscovery != true
+            }
             .filter { post ->
                 q.isEmpty() ||
                     post.authorName.contains(q, ignoreCase = true) ||
@@ -475,6 +490,7 @@ private fun rememberDiscoverUsersDerived(
     val top10FollowedUsers = remember(normalizedDirectoryEntries, data.followerCountsByUserId, searchQuery) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
+            .filter { !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -492,6 +508,7 @@ private fun rememberDiscoverUsersDerived(
     val top10PttMinutesUsers = remember(normalizedDirectoryEntries, data.pttUsedSecondsByUserId, searchQuery) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
+            .filter { !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
@@ -511,6 +528,7 @@ private fun rememberDiscoverUsersDerived(
     val top10NewestUsers = remember(normalizedDirectoryEntries, data.joinedAtMillisByUserId, searchQuery) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
+            .filter { !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||

@@ -1709,11 +1709,6 @@ internal fun LazyListScope.discoverTop10TabItems(
         2 -> derived.top10NewestUsers
         else -> derived.top10FollowedUsers
     }
-    val top10Accent = when (uiState.selectedTop10Mode) {
-        1 -> VoiceCyan
-        2 -> SafetyEmerald
-        else -> ModAmber
-    }
     val top10BannerIcon = when (uiState.selectedTop10Mode) {
         1 -> Icons.Rounded.Mic
         2 -> Icons.Rounded.PersonAdd
@@ -1742,7 +1737,6 @@ internal fun LazyListScope.discoverTop10TabItems(
                     label = "Followed",
                     selected = uiState.selectedTop10Mode == 0,
                     icon = Icons.Rounded.Group,
-                    selectedColor = ModAmber,
                     compact = true,
                     onClick = { uiState.selectedTop10Mode = 0 },
                     modifier = Modifier
@@ -1753,7 +1747,6 @@ internal fun LazyListScope.discoverTop10TabItems(
                     label = "PTT Time",
                     selected = uiState.selectedTop10Mode == 1,
                     icon = Icons.Rounded.Mic,
-                    selectedColor = VoiceCyan,
                     compact = true,
                     onClick = { uiState.selectedTop10Mode = 1 },
                     modifier = Modifier
@@ -1764,7 +1757,6 @@ internal fun LazyListScope.discoverTop10TabItems(
                     label = "Newest",
                     selected = uiState.selectedTop10Mode == 2,
                     icon = Icons.Rounded.PersonAdd,
-                    selectedColor = SafetyEmerald,
                     compact = true,
                     onClick = { uiState.selectedTop10Mode = 2 },
                     modifier = Modifier
@@ -1777,9 +1769,10 @@ internal fun LazyListScope.discoverTop10TabItems(
 
     item(key = "discover_top10_header") {
         val vox = VoxTheme.colors
+        val themePrimary = MaterialTheme.colorScheme.primary
         VoxChatBlockRow(
-            backgroundColor = top10Accent.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
-            dividerColor = top10Accent.copy(alpha = 0.35f),
+            backgroundColor = vox.cardSurface,
+            dividerColor = vox.cardBorder,
             modifier = Modifier.testTag("discover_top10_banner")
         ) {
             Row(
@@ -1789,14 +1782,14 @@ internal fun LazyListScope.discoverTop10TabItems(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = top10Accent,
+                    color = themePrimary,
                     modifier = Modifier.size(42.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = top10BannerIcon,
                             contentDescription = top10BannerTitle,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1894,24 +1887,14 @@ private fun DiscoverTop10MemberCard(
         viewerIsStaff = data.staffCapabilities.isStaff,
         nowMillis = nowMillis
     )
-    val rankBadgeColor = when (rank) {
-        1 -> Color(0xFFD97706)
-        2 -> Color(0xFF64748B)
-        3 -> Color(0xFFB45309)
-        else -> MaterialTheme.colorScheme.primary
-    }
+    val rankBadgeColor = MaterialTheme.colorScheme.primary
     val giftController = LocalMinutePackGiftController.current
     val vox = VoxTheme.colors
-    val rowBg = if (rank <= 3) {
-        rankBadgeColor.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
-    } else {
-        vox.cardSurface
-    }
 
     VoxChatBlockRow(
-        backgroundColor = rowBg,
-        dividerColor = if (rank <= 3) rankBadgeColor.copy(alpha = 0.36f) else vox.cardBorder,
-        dividerThickness = if (rank <= 3) 1.25.dp else 1.dp,
+        backgroundColor = vox.cardSurface,
+        dividerColor = vox.cardBorder,
+        dividerThickness = 1.dp,
         modifier = Modifier
             .combinedClickable(
                 onClick = { uiState.profilePeekUserId = entry.userId },
@@ -1968,7 +1951,7 @@ private fun DiscoverTop10MemberCard(
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             maxLines = 1,
                             softWrap = false
                         )

@@ -1372,6 +1372,43 @@ class MainViewModel(
         }
     }
 
+    fun setHiddenFromDiscovery(enabled: Boolean) {
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.updateHiddenFromDiscovery(
+                    enabled = enabled,
+                    currentProfile = effectiveMyProfile(),
+                    currentStaffTier = staffCapabilities.value.tier
+                ).onSuccess {
+                    _snackbarEvents.tryEmit(
+                        if (enabled) "You are now hidden from Discovery."
+                        else "You are visible in Discovery again."
+                    )
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update Discovery visibility")
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun setVipProHiddenNavTabs(hiddenTabs: Set<String>) {
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.updateVipProHiddenNavTabs(
+                    hiddenTabs = hiddenTabs.toList(),
+                    currentProfile = effectiveMyProfile(),
+                    currentStaffTier = staffCapabilities.value.tier
+                ).onFailure { err ->
+                    Log.w(TAG, "Could not sync hidden nav tabs to Firestore", err)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
     fun kickPaidDmMember(senderId: String, senderName: String) {
         viewModelScope.launch(vmExceptionHandler) {
             runCatching {
@@ -3779,30 +3816,36 @@ class MainViewModel(
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
-        onUpdated: () -> Unit = {}
+        photoBytes: ByteArray? = null,
+        onCompleted: (Boolean) -> Unit = {}
     ) {
         if (!staffCapabilities.value.isStaff) {
             _snackbarEvents.tryEmit("Only Admin or Support staff can respond to tickets.")
+            onCompleted(false)
             return
         }
+        val senderRole = if (staffCapabilities.value.isAdmin) "Admin" else "Support"
         viewModelScope.launch(vmExceptionHandler) {
+            var succeeded = false
             runCatching {
-
-            repository.respondToSupportTicket(
-                ticketId = ticketId,
-                status = status,
-                staffResponse = staffResponse,
-                staffName = currentActorName()
-            ).onSuccess {
-                _snackbarEvents.tryEmit("Ticket updated (${status.label})")
-                onUpdated()
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not update support ticket")
-            }
-        
+                repository.respondToSupportTicket(
+                    ticketId = ticketId,
+                    status = status,
+                    staffResponse = staffResponse,
+                    staffName = currentActorName(),
+                    senderRole = senderRole,
+                    photoBytes = photoBytes
+                ).onSuccess {
+                    succeeded = true
+                    _snackbarEvents.tryEmit("Ticket updated (${status.label})")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update support ticket")
+                }
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
+                _snackbarEvents.tryEmit(err.message ?: "Could not update support ticket")
             }
+            onCompleted(succeeded)
         }
     }
 
@@ -6832,6 +6875,39 @@ class MainViewModel(
         
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun toggleFollowUser(
+        targetUserId: String,
+        currentlyFollowing: Boolean,
+        displayName: String = ""
+    ) {
+        val cleanTarget = targetUserId.trim()
+        if (cleanTarget.isBlank() || cleanTarget == currentUserId) return
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                val label = displayName.trim().ifBlank { "user" }
+                if (currentlyFollowing) {
+                    repository.unfollowUser(cleanTarget)
+                        .onSuccess {
+                            _snackbarEvents.tryEmit("Unfollowed $label")
+                        }
+                        .onFailure { err ->
+                            _snackbarEvents.tryEmit(err.message ?: "Could not unfollow user right now.")
+                        }
+                } else {
+                    repository.followUser(cleanTarget)
+                        .onSuccess {
+                            _snackbarEvents.tryEmit("Following $label!")
+                        }
+                        .onFailure { err ->
+                            _snackbarEvents.tryEmit(err.message ?: "Could not follow user right now.")
+                        }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel toggleFollowUser failed safely", err)
             }
         }
     }

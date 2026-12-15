@@ -45,6 +45,7 @@ workRuntimeKtx = "2.10.0"
 billingKtx = "7.1.1"
 playServicesAuth = "21.3.0"
 playAgeSignals = "0.0.4"
+androidxMedia = "1.7.0"
 
 
 [libraries]
@@ -97,6 +98,7 @@ firebase-appcheck-recaptcha = { group = "com.google.firebase", name = "firebase-
 firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+firebase-storage = { group = "com.google.firebase", name = "firebase-storage" }
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
 androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
@@ -104,6 +106,7 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 play-billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billingKtx" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 play-age-signals = { group = "com.google.android.play", name = "age-signals", version.ref = "playAgeSignals" }
+androidx-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
 
 
 [plugins]

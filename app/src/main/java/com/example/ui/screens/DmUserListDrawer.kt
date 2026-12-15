@@ -26,11 +26,14 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,7 +94,8 @@ data class DmUserListMember(
     val isPttEnabled: Boolean,
     val isBroadcastingVideo: Boolean = false,
     val isVideoViewing: Boolean = false,
-    val isVisibleHelpStaff: Boolean = false
+    val isVisibleHelpStaff: Boolean = false,
+    val canRemove: Boolean = false
 )
 
 internal fun computeDmUserListMemberIds(
@@ -138,12 +143,15 @@ fun DmUserListDrawerContent(
     onToggleViewVideo: (DmUserListMember) -> Unit = {},
     onLongPressUser: (DmUserListMember) -> Unit = {},
     onOpenGroupControls: () -> Unit,
+    onRemoveMember: ((uid: String, displayName: String) -> Unit)? = null,
     onReportUser: ((uid: String, displayName: String) -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val viewerIsStaff = myStaffTier.isStaff()
     val isMassVoxStaffList = thread.voxOfficial && viewerIsStaff
+    val isGroupThread = thread.isGroupConversation()
     var searchQuery by remember(thread.id) { mutableStateOf("") }
+    var pendingRemoveMember by remember(thread.id) { mutableStateOf<DmUserListMember?>(null) }
     val members = remember(
         thread,
         messages,
@@ -223,8 +231,8 @@ fun DmUserListDrawerContent(
                     ?: PresenceStatus.OFFLINE
             }
             val isGroupAdmin = thread.isGroupAdmin(uid)
-            val isSupervisor = thread.isGroup && thread.isGroupSupervisor(uid)
-            val isSupport = thread.isGroup && thread.isGroupSupport(uid)
+            val isSupervisor = isGroupThread && thread.isGroupSupervisor(uid)
+            val isSupport = isGroupThread && thread.isGroupSupport(uid)
             val isMuted = thread.isMutedInGroup(uid)
             val matchesRemoteSpeaker = !isSelf && remoteSpeakerLower.isNotBlank() &&
                 name.trim().lowercase() == remoteSpeakerLower
@@ -237,6 +245,15 @@ fun DmUserListDrawerContent(
             val isPttEnabled = thread.isPttEnabledFor(uid)
             val isBroadcastingVideo = activeVideoBroadcasterIds.contains(uid)
             val isVideoViewing = isBroadcastingVideo && uid in viewingVideoUserIds
+            val canRemove = !isMassVoxStaffList &&
+                !isVisibleHelpStaff &&
+                (thread.companyOwnerId.isBlank() || uid != thread.companyOwnerId) &&
+                thread.canRemoveMember(
+                    actorUid = currentUserId,
+                    targetUid = uid,
+                    actorTier = myStaffTier,
+                    targetTier = tier
+                )
             DmUserListMember(
                 uid = uid,
                 displayName = name,
@@ -253,7 +270,8 @@ fun DmUserListDrawerContent(
                 isPttEnabled = isPttEnabled,
                 isBroadcastingVideo = isBroadcastingVideo,
                 isVideoViewing = isVideoViewing,
-                isVisibleHelpStaff = isVisibleHelpStaff
+                isVisibleHelpStaff = isVisibleHelpStaff,
+                canRemove = canRemove
             )
         }.sortedWith(
             if (isMassVoxStaffList) {
@@ -293,17 +311,17 @@ fun DmUserListDrawerContent(
     val visibleHelpStaffMembers = remember(filteredMembers, isMassVoxStaffList) {
         if (isMassVoxStaffList) emptyList() else filteredMembers.filter { it.isVisibleHelpStaff }
     }
-    val leaders = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
+    val leaders = remember(filteredMembers, isGroupThread, isMassVoxStaffList) {
         when {
             isMassVoxStaffList -> filteredMembers.filter { it.staffTier.isStaff() }
-            thread.isGroup -> filteredMembers.filter { !it.isVisibleHelpStaff && (it.isGroupAdmin || it.isSupervisor || it.isSupport) }
+            isGroupThread -> filteredMembers.filter { !it.isVisibleHelpStaff && (it.isGroupAdmin || it.isSupervisor || it.isSupport) }
             else -> emptyList()
         }
     }
-    val regularMembers = remember(filteredMembers, thread.isGroup, isMassVoxStaffList) {
+    val regularMembers = remember(filteredMembers, isGroupThread, isMassVoxStaffList) {
         when {
             isMassVoxStaffList -> filteredMembers.filter { !it.staffTier.isStaff() }
-            thread.isGroup -> filteredMembers.filter { !it.isVisibleHelpStaff && !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
+            isGroupThread -> filteredMembers.filter { !it.isVisibleHelpStaff && !it.isGroupAdmin && !it.isSupervisor && !it.isSupport }
             else -> filteredMembers.filter { !it.isVisibleHelpStaff }
         }
     }
@@ -325,7 +343,7 @@ fun DmUserListDrawerContent(
                 Text(
                     text = when {
                         isMassVoxStaffList -> "Mass DM Users (${members.size})"
-                        thread.isGroup -> "Users (${members.size})"
+                        isGroupThread -> "Users (${members.size})"
                         else -> "Chat (${members.size})"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -430,7 +448,7 @@ fun DmUserListDrawerContent(
             }
         }
 
-        if (canManageGroup && thread.isGroup) {
+        if (canManageGroup && isGroupThread) {
             OutlinedButton(
                 onClick = {
                     onClose()
@@ -535,7 +553,9 @@ fun DmUserListDrawerContent(
                 DmUserListRow(
                     member = member,
                     isCompanyThread = thread.isCompanyThread(),
-                    showReportAction = thread.isGroup && !member.isSelf && onReportUser != null,
+                    showRemoveAction = member.canRemove && onRemoveMember != null,
+                    onRemove = { pendingRemoveMember = member },
+                    showReportAction = isGroupThread && !member.isSelf && onReportUser != null,
                     onReport = {
                         onClose()
                         onReportUser?.invoke(member.uid, member.displayName)
@@ -564,7 +584,7 @@ fun DmUserListDrawerContent(
             Text(
                 text = when {
                     isMassVoxStaffList -> "Users (${regularMembers.size})"
-                    thread.isGroup -> "Members (${regularMembers.size})"
+                    isGroupThread -> "Members (${regularMembers.size})"
                     else -> "Participants (${regularMembers.size})"
                 },
                 style = MaterialTheme.typography.labelLarge,
@@ -574,7 +594,9 @@ fun DmUserListDrawerContent(
                 DmUserListRow(
                     member = member,
                     isCompanyThread = thread.isCompanyThread(),
-                    showReportAction = thread.isGroup && !member.isSelf && onReportUser != null,
+                    showRemoveAction = member.canRemove && onRemoveMember != null,
+                    onRemove = { pendingRemoveMember = member },
+                    showReportAction = isGroupThread && !member.isSelf && onReportUser != null,
                     onReport = {
                         onClose()
                         onReportUser?.invoke(member.uid, member.displayName)
@@ -599,6 +621,56 @@ fun DmUserListDrawerContent(
             }
         }
     }
+
+    val confirmRemoveTarget = pendingRemoveMember
+    if (confirmRemoveTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRemoveMember = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PersonRemove,
+                    contentDescription = "Remove user from DM",
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Remove ${confirmRemoveTarget.displayName} from this DM?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "${confirmRemoveTarget.displayName} will be removed from this DM and immediately disconnected from any active Live PTT or voice session."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = confirmRemoveTarget
+                        pendingRemoveMember = null
+                        onRemoveMember?.invoke(target.uid, target.displayName)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("dm_drawer_confirm_remove_button")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveMember = null },
+                    modifier = Modifier.testTag("dm_drawer_cancel_remove_button")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("dm_drawer_remove_confirm_dialog")
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -606,6 +678,8 @@ fun DmUserListDrawerContent(
 private fun DmUserListRow(
     member: DmUserListMember,
     isCompanyThread: Boolean = false,
+    showRemoveAction: Boolean = false,
+    onRemove: () -> Unit = {},
     showReportAction: Boolean = false,
     onReport: () -> Unit = {},
     onToggleVideo: () -> Unit = {},
@@ -632,6 +706,7 @@ private fun DmUserListRow(
             )
             .testTag("dm_user_list_row_${member.uid}")
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -827,6 +902,32 @@ private fun DmUserListRow(
                         contentDescription = "Report ${member.displayName}",
                         tint = LiveCoral,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+            if (showRemoveAction) {
+                OutlinedButton(
+                    onClick = onRemove,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
+                        .testTag("dm_roster_remove_user_${member.uid}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonRemove,
+                        contentDescription = "Remove ${member.displayName} from DM",
+                        tint = LiveCoral,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Remove",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
             }

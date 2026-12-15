@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -288,7 +289,7 @@ internal fun AuthenticatedVoxStageApp(
             darkTheme = state.effectiveDarkTheme,
             themeOption = state.activeAppTheme,
             appLayoutOption = state.activeAppLayout,
-            forceDarkStatusBarBackground = false
+            forceDarkStatusBarBackground = state.currentRoute == ROUTE_REELS
         ) {
             state.pttSpamAlertDialogEvent?.let { spamEvent ->
                 AlertDialog(
@@ -314,13 +315,19 @@ internal fun AuthenticatedVoxStageApp(
             }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isFullBleedReelsRoute = state.currentRoute == ROUTE_REELS
                 val isWideViewport = maxWidth >= 600.dp
                 val useSideRail = state.showTopNav && (isWideViewport || state.activeAppLayout == AppLayoutOption.SIDE_RAIL)
                 val useRightSideRail = state.showTopNav && !isWideViewport && state.activeAppLayout == AppLayoutOption.RIGHT_RAIL
-                val useTopTabs = state.showTopNav && !isWideViewport && state.activeAppLayout == AppLayoutOption.TOP_SWITCHER
-                val useBottomNav = state.showTopNav && !useSideRail && !useRightSideRail && !useTopTabs
+                val useTopTabs = state.showTopNav && !isWideViewport && state.activeAppLayout == AppLayoutOption.TOP_SWITCHER && !isFullBleedReelsRoute
+                val useBottomNav = state.showTopNav && !isFullBleedReelsRoute && !useSideRail && !useRightSideRail && !useTopTabs
 
-                val activeNavDestinations = remember(state.appConfig) {
+                val activeNavDestinations = remember(
+                    state.appConfig,
+                    state.userHiddenNavTabs,
+                    state.allowVipProTabHiding
+                ) {
+                    val personalHidden = if (state.allowVipProTabHiding) state.userHiddenNavTabs else emptySet()
                     val filtered = topDestinations.filter { dest ->
                         val tabKey = when (dest.route) {
                             ROUTE_CHATS -> AppConfig.TAB_CHATS
@@ -330,7 +337,10 @@ internal fun AuthenticatedVoxStageApp(
                             ROUTE_PROFILE -> AppConfig.TAB_PROFILE
                             else -> ""
                         }
-                        tabKey.isEmpty() || !state.appConfig.isTabHidden(tabKey)
+                        val hiddenByApp = tabKey.isNotEmpty() && state.appConfig.isTabHidden(tabKey)
+                        val hiddenByVipUser = tabKey in com.example.ui.theme.AppLayoutPreferences.HIDEABLE_VIP_TABS &&
+                            tabKey in personalHidden
+                        !hiddenByApp && !hiddenByVipUser
                     }
                     filtered.ifEmpty { listOf(topDestinations.first()) }
                 }
@@ -357,9 +367,10 @@ internal fun AuthenticatedVoxStageApp(
                     (!state.isSubAccount && !state.isBusinessAccount && dest.route == ROUTE_DISCOVER_USERS && state.currentRoute == ROUTE_FRIENDS)
 
                 val isFullBleedDmRoute = state.currentRoute == ROUTE_DM
+                val isFullBleedRoute = isFullBleedDmRoute || isFullBleedReelsRoute
                 Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = if (isFullBleedDmRoute) {
+                    containerColor = if (isFullBleedReelsRoute) Color.Black else MaterialTheme.colorScheme.background,
+                    contentWindowInsets = if (isFullBleedRoute) {
                         WindowInsets(0, 0, 0, 0)
                     } else {
                         ScaffoldDefaults.contentWindowInsets

@@ -63,6 +63,7 @@ import com.example.data.SafetyReport
 import com.example.data.StaffCapabilities
 import com.example.data.StaffRole
 import com.example.data.SupportTicket
+import com.example.data.UrgentDmBannerAlert
 import com.example.data.SuspensionRequest
 import com.example.data.SuspensionRequestStatus
 import com.example.data.UiState
@@ -214,6 +215,7 @@ internal class VoxAppState(
     private val _isLockScreenDndOn: State<Boolean>,
     private val _selectedAppTheme: State<AppThemeOption?>,
     private val _selectedAppLayout: State<AppLayoutOption>,
+    private val _userHiddenNavTabs: State<Set<String>>,
     private val _nowClockMs: State<Long>
 ) {
     val activeSessionRepo: VoxStageRepository by lazy {
@@ -297,6 +299,7 @@ internal class VoxAppState(
     var showAge13PurchaseGate by mutableStateOf(false)
     var incomingFriendAlertThread by mutableStateOf<DirectThread?>(null)
     var incomingGroupUrgentAlertThread by mutableStateOf<DirectThread?>(null)
+    var incomingUrgentBannerAlert by mutableStateOf<UrgentDmBannerAlert?>(null)
     var incomingInvitePopup by mutableStateOf<IncomingInvitePopupEvent?>(null)
     var canDrawSystemOverlay by mutableStateOf(
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
@@ -364,6 +367,13 @@ internal class VoxAppState(
         val _global = isGlobalVipProEventActive
         userProfile?.canCustomizeAppLayout(staffCapabilities.tier) ?: staffCapabilities.isStaff
     }
+
+    val allowVipProTabHiding: Boolean by derivedStateOf {
+        val _global = isGlobalVipProEventActive
+        userProfile?.canHideTabsAndDiscovery(staffCapabilities.tier) ?: staffCapabilities.isStaff
+    }
+
+    val userHiddenNavTabs: Set<String> get() = _userHiddenNavTabs.value
 
     val activeAppTheme: AppThemeOption by derivedStateOf {
         val nightMode = userProfile?.nightModeEnabled ?: false
@@ -892,6 +902,7 @@ internal fun rememberVoxAppState(
     val isLockScreenDndOnState = LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val selectedAppThemeState = AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
     val selectedAppLayoutState = AppLayoutPreferences.selectedLayout.collectAsStateWithLifecycle()
+    val userHiddenNavTabsState = AppLayoutPreferences.hiddenNavTabs.collectAsStateWithLifecycle()
     val nowClockMs = rememberPresenceClockMillis()
     val nowClockMsState = androidx.compose.runtime.rememberUpdatedState(nowClockMs)
 
@@ -962,6 +973,7 @@ internal fun rememberVoxAppState(
             _isLockScreenDndOn = isLockScreenDndOnState,
             _selectedAppTheme = selectedAppThemeState,
             _selectedAppLayout = selectedAppLayoutState,
+            _userHiddenNavTabs = userHiddenNavTabsState,
             _nowClockMs = nowClockMsState
         )
     }

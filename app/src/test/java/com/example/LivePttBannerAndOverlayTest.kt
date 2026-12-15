@@ -150,10 +150,37 @@ class LivePttBannerAndOverlayTest {
     }
 
     @Test
-    fun backgroundUnlocked_disablesBackgroundVolumeDownCaptureSoVolumeKeysControlVolume() {
+    fun backgroundUnlocked_allowsBackgroundVolumeDownCaptureWhenLivePttAndEnabled() {
+        assertTrue(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = true,
+                isPttSessionLive = true,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false,
+                isSystemKeyboardOpen = false
+            )
+        )
+        // Must immediately release capture once PTT disconnects or Volume Down PTT is disabled.
         assertFalse(
             PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
                 isVolumeDownPttEnabled = true,
+                isPttSessionLive = false,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false,
+                isSystemKeyboardOpen = false
+            )
+        )
+        assertFalse(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = false,
                 isPttSessionLive = true,
                 isBlockedByMode = false,
                 isVolumeAdjustActive = false,

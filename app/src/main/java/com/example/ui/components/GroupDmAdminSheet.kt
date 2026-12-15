@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
+import com.example.data.StaffTier
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -90,14 +92,20 @@ fun GroupDmAdminControlsSheet(
 ) {
     val nowMs = rememberPresenceClockMillis()
     val adminUid = thread.effectiveGroupAdminId()
+    val actorTier = when {
+        isAppAdmin -> StaffTier.ADMIN
+        isAppStaff -> StaffTier.SUPPORT
+        else -> StaffTier.USER
+    }
     val requiresPttSelection = thread.requiresAdminPttSelection()
     val canFullModerate = isGroupAdminOrAppAdmin || isAppStaff
+    var pendingRemoveTarget by remember(thread.id) { mutableStateOf<Pair<String, String>?>(null) }
     var groupNameDraft by remember(thread.id, thread.groupName) { mutableStateOf(thread.groupName) }
     var disableReasonDraft by remember(thread.id, thread.groupDisabledReason) {
         mutableStateOf(thread.groupDisabledReason)
     }
     val manageableMembers = thread.participantIds.filter { memberUid ->
-        val memberTier = com.example.data.StaffTier.fromRaw(directoryByUid[memberUid]?.staffTier)
+        val memberTier = StaffTier.fromRaw(directoryByUid[memberUid]?.staffTier)
         if (memberUid == currentUserId) {
             false
         } else if (memberTier == com.example.data.StaffTier.ADMIN) {
@@ -157,7 +165,7 @@ fun GroupDmAdminControlsSheet(
                     Text(
                         text = when {
                             isAppStaff -> "Edit name, mute, remove, ban, or disable this Group DM."
-                            isGroupAdminOrAppAdmin -> "Mute, bounce (24h), ban, appoint Support, or manage PTT speakers."
+                            isGroupAdminOrAppAdmin -> "Mute, remove, bounce (24h), ban, appoint Support, or manage PTT speakers."
                             else -> "Support Staff can mute or bounce (24h) regular members."
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -565,9 +573,16 @@ fun GroupDmAdminControlsSheet(
                                 }
                             }
 
-                            if (isAppStaff && (thread.companyOwnerId.isBlank() || memberUid != thread.companyOwnerId)) {
+                            val canRemoveThisMember = (thread.companyOwnerId.isBlank() || memberUid != thread.companyOwnerId) &&
+                                thread.canRemoveMember(
+                                    actorUid = currentUserId,
+                                    targetUid = memberUid,
+                                    actorTier = actorTier,
+                                    targetTier = memberStaffTier
+                                )
+                            if (canRemoveThisMember) {
                                 OutlinedButton(
-                                    onClick = { onRemoveMember(memberUid, name) },
+                                    onClick = { pendingRemoveTarget = memberUid to name },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.6f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = LiveCoral),
@@ -578,12 +593,12 @@ fun GroupDmAdminControlsSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PersonRemove,
-                                        contentDescription = "Remove $name from Group DM",
+                                        contentDescription = "Remove $name from DM",
                                         tint = LiveCoral,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Remove Member from Group DM", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Remove from DM", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 
@@ -807,6 +822,56 @@ fun GroupDmAdminControlsSheet(
 
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    val confirmRemove = pendingRemoveTarget
+    if (confirmRemove != null) {
+        val (targetUid, targetName) = confirmRemove
+        AlertDialog(
+            onDismissRequest = { pendingRemoveTarget = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PersonRemove,
+                    contentDescription = "Remove user from DM",
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Remove $targetName from this DM?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "$targetName will be removed from this DM and immediately disconnected from any active Live PTT or voice session."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRemoveTarget = null
+                        onRemoveMember(targetUid, targetName)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("group_dm_sheet_confirm_remove_button")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveTarget = null },
+                    modifier = Modifier.testTag("group_dm_sheet_cancel_remove_button")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("group_dm_sheet_remove_confirm_dialog")
+        )
     }
 }
 

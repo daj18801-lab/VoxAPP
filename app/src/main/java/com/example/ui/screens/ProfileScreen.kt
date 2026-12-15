@@ -212,6 +212,7 @@ import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.UserConnectionItem
 import com.example.ui.components.UserConnectionRowCard
 import com.example.ui.components.UserConnectionsListDialog
+import com.example.ui.components.VipProTabsAndDiscoveryCard
 import com.example.ui.components.VipProUsernameColorCard
 import com.example.ui.components.VipProfileBadge
 import com.example.ui.components.VoxProfileCoverBanner
@@ -304,6 +305,10 @@ fun ProfileScreen(
     playBillingManager: com.example.billing.PlayBillingManager? = null,
     onSetDmPolicy: (DmPolicy) -> Unit,
     onSetStoryFriendsOnly: (Boolean) -> Unit = {},
+    onSetHiddenFromDiscovery: (Boolean) -> Unit = {},
+    vipHiddenNavTabs: Set<String> = emptySet(),
+    appConfigHiddenTabs: Set<String> = emptySet(),
+    onToggleVipProHiddenTab: (String, Boolean) -> Unit = { _, _ -> },
     onKickPaidDmMember: (senderId: String, senderName: String) -> Unit,
     onRequestAgeVerification: () -> Unit,
     onSaveProfile: (
@@ -3044,6 +3049,18 @@ fun ProfileScreen(
                                         onUpgradeToVipPro = onUpgradeToVipProPlay
                                     )
                                 }
+                                item(key = "vip_pro_tabs_and_discovery_card") {
+                                    VipProTabsAndDiscoveryCard(
+                                        userProfile = userProfile,
+                                        staffTier = staffCapabilities.tier,
+                                        hiddenNavTabs = vipHiddenNavTabs,
+                                        appConfigHiddenTabs = appConfigHiddenTabs,
+                                        onToggleHideTab = onToggleVipProHiddenTab,
+                                        onSetHiddenFromDiscovery = onSetHiddenFromDiscovery,
+                                        onUpgradeToVipPro = onUpgradeToVipProPlay,
+                                        cardTestTag = "vip_pro_tabs_and_discovery_card"
+                                    )
+                                }
                             }
                             1 -> {
                                 item(key = "wallet_shop_summary_header") {
@@ -4590,7 +4607,20 @@ fun ProfileScreen(
                     }
 
                     else -> {
-                        // SUB-TAB 3: STORY & PRIVATE MESSAGE PRIVACY
+                        // SUB-TAB 3: VIP PRO DISCOVERY & TAB PRIVACY + STORY & PRIVATE MESSAGE PRIVACY
+                        item(key = "privacy_vip_pro_tabs_and_discovery_card") {
+                            VipProTabsAndDiscoveryCard(
+                                userProfile = userProfile,
+                                staffTier = staffCapabilities.tier,
+                                hiddenNavTabs = vipHiddenNavTabs,
+                                appConfigHiddenTabs = appConfigHiddenTabs,
+                                onToggleHideTab = onToggleVipProHiddenTab,
+                                onSetHiddenFromDiscovery = onSetHiddenFromDiscovery,
+                                onUpgradeToVipPro = onUpgradeToVipProPlay,
+                                cardTestTag = "privacy_vip_pro_tabs_and_discovery_card"
+                            )
+                        }
+
                         item(key = "story_privacy_settings_card") {
                             VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
@@ -5858,6 +5888,7 @@ private fun ProMembershipCard(
                             "• Unlimited PTT Live & Phone Voice Calls\n" +
                             "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
                             "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + VIP Badge & 12 name colors\n" +
+                            "• Hide Reels, Discovery & Rooms tabs + Hide Me from Discovery\n" +
                             "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

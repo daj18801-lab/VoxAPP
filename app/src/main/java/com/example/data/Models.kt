@@ -673,6 +673,8 @@ data class UserProfile(
     val selectedPttChirp: String = PttChirpStyle.STANDARD.id,
     val dmPolicy: String = DmPolicy.OPEN.name,
     val storyFriendsOnly: Boolean = false,
+    val hiddenFromDiscovery: Boolean = false,
+    val hiddenNavTabs: List<String> = emptyList(),
     val age13Verified: Boolean = false,
     val adultVerified: Boolean = false,
     val birthYear: Long = 0L,
@@ -985,6 +987,14 @@ data class UserProfile(
     }
 
     fun canCustomizeAppLayout(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val eff = effectiveProTier(tier, nowMs)
+        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
+    }
+
+    fun canHideTabsAndDiscovery(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
@@ -1680,6 +1690,7 @@ data class DirectoryEntry(
     val profileViewCount: Long = 0L,
     val dmPolicy: String = DmPolicy.OPEN.name,
     val storyFriendsOnly: Boolean = false,
+    val hiddenFromDiscovery: Boolean = false,
     val sex: String = UserSex.UNSPECIFIED.name,
     val age: Long = 0L,
     val online: Boolean = false,
@@ -1997,6 +2008,8 @@ data class DirectThread(
     val participantIds: List<String> = emptyList(),
     val isGroup: Boolean = false,
     val groupName: String = "",
+    val creatorId: String = "",
+    val hostId: String = "",
     val groupAdminId: String = "",
     val groupAdminTalking: Boolean = false,
     val groupSupportIds: List<String> = emptyList(),
@@ -2034,6 +2047,8 @@ data class DirectThread(
     val userBTier: String = StaffTier.USER.name,
     val lastMessageText: String = "",
     val lastMessageSenderId: String = "",
+    val lastSenderId: String = "",
+    val lastSenderName: String = "",
     val unreadByUserIds: List<String> = emptyList(),
     val pttEnabledUserIds: List<String> = emptyList(),
     val pttVoiceToTextUserIds: List<String> = emptyList(),
@@ -2068,6 +2083,7 @@ data class DirectThread(
     val bannerAuthorId: String = "",
     val bannerAuthorName: String = "",
     val bannerColorHex: String = "",
+    val bannerCreatedAtMillis: Long = 0L,
     val bannerExpiresAtMillis: Long = 0L,
     val voxOfficial: Boolean = false,
     val lastBeepAtMillis: Long = 0L,
@@ -2208,9 +2224,24 @@ data class DirectThread(
     }
     fun isVoiceCallActiveSignal(): Boolean =
         voiceCallState == VOICE_CALL_ACTIVE && voiceCallId.isNotBlank()
+    fun effectiveCreatorId(): String =
+        creatorId.ifBlank { hostId.ifBlank { groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
+
+    fun effectiveHostId(): String =
+        hostId.ifBlank { creatorId.ifBlank { groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
+
     fun effectiveGroupAdminId(): String =
-        groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } }
-    fun isGroupAdmin(uid: String): Boolean = isGroup && uid.isNotBlank() && effectiveGroupAdminId() == uid
+        groupAdminId.ifBlank { hostId.ifBlank { creatorId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
+
+    fun isCreatorOrHost(uid: String): Boolean =
+        uid.isNotBlank() && (
+            (creatorId.isNotBlank() && creatorId == uid) ||
+                (hostId.isNotBlank() && hostId == uid) ||
+                effectiveGroupAdminId() == uid
+            )
+
+    fun isGroupAdmin(uid: String): Boolean =
+        isGroupConversation() && uid.isNotBlank() && isCreatorOrHost(uid)
     fun isGroupSupport(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupportIds.contains(uid)
     fun isGroupSupervisor(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupervisorIds.contains(uid)
     fun isCompanyThread(): Boolean = isGroup && companyOwnerId.isNotBlank()
@@ -2229,15 +2260,21 @@ data class DirectThread(
         actorTier: StaffTier,
         targetTier: StaffTier
     ): Boolean {
-        if (!isGroup || actorUid.isBlank() || targetUid.isBlank() || targetUid == actorUid) return false
+        val isMultiOrInvited = isGroupConversation() || invitedByUserId.containsKey(targetUid)
+        if (!isMultiOrInvited || actorUid.isBlank() || targetUid.isBlank() || targetUid == actorUid) return false
         if (!participantIds.contains(targetUid)) return false
         if (companyOwnerId.isNotBlank() && targetUid == companyOwnerId) return false
         if (participantIds.size <= 1) return false
-        if (actorTier == StaffTier.SUPPORT && targetTier == StaffTier.ADMIN) return false
+        // Protect VOX Admin & Support staff from being removed by regular DM hosts/members,
+        // and protect VOX Admins from being removed by Support staff.
+        if (targetTier == StaffTier.ADMIN && actorTier != StaffTier.ADMIN) return false
+        if (targetTier == StaffTier.SUPPORT && !actorTier.isStaff()) return false
+        // Regular members cannot remove the DM creator/host.
+        if (!actorTier.isStaff() && isCreatorOrHost(targetUid)) return false
         return when {
             actorTier == StaffTier.ADMIN -> true
             actorTier == StaffTier.SUPPORT -> true
-            isGroupAdmin(actorUid) -> true
+            isCreatorOrHost(actorUid) -> true
             wasInvitedBy(targetUid, actorUid) -> true
             else -> false
         }
@@ -2381,15 +2418,77 @@ data class DirectThread(
     }
     fun hasActiveBanner(nowMs: Long = System.currentTimeMillis()): Boolean =
         bannerText.isNotBlank() && bannerExpiresAtMillis > nowMs
+    fun bannerEffectiveCreatedAtMillis(): Long =
+        when {
+            bannerCreatedAtMillis > 0L -> bannerCreatedAtMillis
+            bannerExpiresAtMillis > 0L -> (bannerExpiresAtMillis - 86_400_000L).coerceAtLeast(0L)
+            else -> 0L
+        }
+    fun bannerDateTimeLine(): String =
+        formatUrgentBannerDateTimeLine(bannerEffectiveCreatedAtMillis())
     fun bannerRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
         formatRemainingHoursLabel(bannerExpiresAtMillis, nowMs)
     fun isGiftReceivedThread(): Boolean =
         voxOfficial && isGiftReceivedThreadId(id)
 
+    fun isGroupConversation(): Boolean = isGroup || participantIds.size > 2
+
+    fun effectiveLastSenderId(): String = lastSenderId.ifBlank { lastMessageSenderId }
+
+    fun resolveParticipantName(uid: String): String {
+        if (uid.isBlank()) return ""
+        return LiveDisplayNameRegistry.resolveOrNull(uid)?.takeIf { it.isNotBlank() }
+            ?: participantNamesById[uid]?.trim()?.takeIf { it.isNotBlank() }
+            ?: when (uid) {
+                userAId -> userAName.trim().takeIf { it.isNotBlank() }
+                userBId -> userBName.trim().takeIf { it.isNotBlank() }
+                else -> null
+            }
+            ?: ""
+    }
+
+    fun resolveLastSenderName(myUid: String): String {
+        if (isGiftReceivedThread()) return GIFT_RECEIVED_TITLE
+        if (voxOfficial) return "VOX"
+        val senderUid = effectiveLastSenderId()
+        if (senderUid.isNotBlank() && senderUid == myUid) return "You"
+        if (senderUid.isNotBlank()) {
+            LiveDisplayNameRegistry.resolveOrNull(senderUid)?.takeIf { it.isNotBlank() }?.let { return it }
+            lastSenderName.trim().takeIf { it.isNotBlank() }?.let { return it }
+            resolveParticipantName(senderUid).takeIf { it.isNotBlank() }?.let { return it }
+        }
+        lastSenderName.trim().takeIf { it.isNotBlank() }?.let { return it }
+        return if (isGroupConversation()) "Member" else otherName(myUid).ifBlank { "Private Message" }
+    }
+
+    fun lockScreenGroupTitle(myUid: String): String {
+        if (isGiftReceivedThread()) return GIFT_RECEIVED_TITLE
+        if (voxOfficial) return "VOX"
+        if (!isGroupConversation()) return otherName(myUid).ifBlank { "Private Message" }
+        if (groupName.isNotBlank()) return groupName.trim()
+        val candidateIds = if (participantIds.isNotEmpty()) {
+            participantIds.filter { it.isNotBlank() && it != myUid }
+        } else {
+            participantNamesById.keys.filter { it.isNotBlank() && it != myUid }
+        }
+        val otherNames = candidateIds
+            .map { resolveParticipantName(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        return when {
+            otherNames.size >= 2 -> "${otherNames.first()} +${otherNames.size - 1}"
+            otherNames.size == 1 -> {
+                val extraCount = (candidateIds.size - 1).coerceAtLeast(0)
+                if (extraCount > 0) "${otherNames.first()} +$extraCount" else "${otherNames.first()} (Group)"
+            }
+            else -> "Group DM (${participantIds.size.coerceAtLeast(3)})"
+        }
+    }
+
     fun displayTitle(myUid: String): String {
         if (isGiftReceivedThread()) return GIFT_RECEIVED_TITLE
         if (voxOfficial) return "VOX"
-        if (!isGroup) return otherName(myUid)
+        if (!isGroupConversation()) return otherName(myUid)
         if (groupName.isNotBlank()) return groupName
         val candidateIds = if (participantIds.isNotEmpty()) {
             participantIds.filter { it != myUid }
@@ -2397,8 +2496,7 @@ data class DirectThread(
             participantNamesById.keys.filter { it != myUid }
         }
         val otherNames = candidateIds.mapNotNull { uid ->
-            LiveDisplayNameRegistry.resolveOrNull(uid)
-                ?: participantNamesById[uid]?.trim()?.takeIf { it.isNotBlank() }
+            resolveParticipantName(uid).takeIf { it.isNotBlank() }
         }
         return if (otherNames.isNotEmpty()) {
             otherNames.take(3).joinToString(", ")
@@ -2616,9 +2714,14 @@ data class DirectMessage(
     fun isSupportHandoffNotice(): Boolean = messageType == TYPE_SUPPORT_HANDOFF
     fun isPriorityChirp(): Boolean = messageType == TYPE_PRIORITY_CHIRP
     fun isGroupUrgentAlert(): Boolean = messageType == TYPE_GROUP_URGENT_ALERT
+    fun isPingKnock(): Boolean =
+        messageType.equals(TYPE_PING, ignoreCase = true) ||
+            com.example.media.PingKnockManager.isPingKnockMessage(text, messageType)
+    fun isPingAcceptedReply(): Boolean =
+        com.example.media.PingKnockManager.isPingAcceptedReply(text)
     fun isSystemNotice(): Boolean = isScreenshotNotice() || isSupportHandoffNotice()
     fun isStandaloneThumbsUp(): Boolean =
-        !isSystemNotice() && !isPriorityChirp() && !isGroupUrgentAlert() && imageBase64.isBlank() && audioBase64.isBlank() && text.trim() in ALLOWED_REACTIONS
+        !isSystemNotice() && !isPriorityChirp() && !isGroupUrgentAlert() && !isPingKnock() && imageBase64.isBlank() && audioBase64.isBlank() && text.trim() in ALLOWED_REACTIONS
     fun myReaction(myUid: String): String? = reactionsByUserId[myUid]?.takeIf { it.isNotBlank() }
     fun groupedReactions(): List<Pair<String, Int>> =
         reactionsByUserId.values
@@ -2744,6 +2847,7 @@ data class DirectMessage(
         const val TYPE_SUPPORT_HANDOFF = "SUPPORT_HANDOFF"
         const val TYPE_PRIORITY_CHIRP = "PRIORITY_CHIRP"
         const val TYPE_GROUP_URGENT_ALERT = "GROUP_URGENT_ALERT"
+        const val TYPE_PING = "ping"
         const val VIEW_ONCE_SNAP_MARKER = "[[VOX_VIEW_ONCE_SNAP]]"
         const val QUICK_VIDEO_MARKER = "[[VOX_DM_VIDEO]]"
         val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
@@ -3444,6 +3548,17 @@ enum class SupportTicketStatus(val label: String) {
 
 @Keep
 @IgnoreExtraProperties
+data class SupportTicketReply(
+    val replyText: String = "",
+    val imageUrl: String? = null,
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "Support",
+    val timestamp: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
 data class SupportTicket(
     @DocumentId val id: String = "",
     val requesterId: String = "",
@@ -3457,6 +3572,8 @@ data class SupportTicket(
     val assignedStaffId: String = "",
     val assignedStaffName: String = "",
     val staffResponse: String = "",
+    val staffResponseImageUrl: String? = null,
+    val replies: List<SupportTicketReply> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -3465,6 +3582,25 @@ data class SupportTicket(
     fun effectiveMessage(): String = message.ifBlank { details }
     fun isSuspensionAppeal(): Boolean =
         id.startsWith("susp_appeal_") || subject.startsWith("Suspension Review", ignoreCase = true)
+
+    fun effectiveReplies(): List<SupportTicketReply> {
+        if (replies.isNotEmpty()) {
+            return replies.sortedBy { it.timestamp }
+        }
+        if (staffResponse.isNotBlank() || !staffResponseImageUrl.isNullOrBlank()) {
+            return listOf(
+                SupportTicketReply(
+                    replyText = staffResponse,
+                    imageUrl = staffResponseImageUrl?.takeIf { it.isNotBlank() },
+                    senderId = assignedStaffId,
+                    senderName = assignedStaffName.ifBlank { "Support" },
+                    senderRole = "Support",
+                    timestamp = updatedAt?.toDate()?.time ?: createdAt?.toDate()?.time ?: 0L
+                )
+            )
+        }
+        return emptyList()
+    }
 }
 
 @Keep
@@ -4597,6 +4733,39 @@ fun formatCompactViewCount(count: Long): String {
         }
         else -> safe.toString()
     }
+}
+
+/**
+ * Payload representing an urgent DM banner broadcast sent by another participant in a 1-on-1 or Group DM.
+ */
+data class UrgentDmBannerAlert(
+    val threadId: String,
+    val threadTitle: String,
+    val isGroup: Boolean,
+    val authorId: String,
+    val authorName: String,
+    val message: String,
+    val colorHex: String = "#00E5FF",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val expiresAtMillis: Long = 0L
+) {
+    fun dateTimeLine(): String = formatUrgentBannerDateTimeLine(createdAtMillis)
+    fun authorMessageLine(): String = "${authorName.ifBlank { "Member" }}: $message"
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMillis > 0L && nowMs >= expiresAtMillis
+}
+
+/**
+ * Formats the urgent DM banner header timestamp in the requested layout:
+ * `Date: MMM d, yyyy  h:mm a`
+ */
+fun formatUrgentBannerDateTimeLine(timestampMillis: Long): String {
+    val safeMs = if (timestampMillis > 0L) timestampMillis else System.currentTimeMillis()
+    val date = java.util.Date(safeMs)
+    val locale = java.util.Locale.getDefault()
+    val dateStr = java.text.SimpleDateFormat("MMM d, yyyy", locale).format(date)
+    val timeStr = java.text.SimpleDateFormat("h:mm a", locale).format(date)
+    return "Date: $dateStr  $timeStr"
 }
 
 

@@ -73,8 +73,9 @@ class DiscoverUsersMediaActions(
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
-        onUpdated: () -> Unit
-    ) -> Unit = { _, _, _, _ -> },
+        photoBytes: ByteArray?,
+        onCompleted: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
     val onEditSupportTicket: (
         ticketId: String,
         category: SupportTicketCategory,

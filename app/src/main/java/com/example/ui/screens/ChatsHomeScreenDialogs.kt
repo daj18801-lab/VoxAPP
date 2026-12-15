@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,13 +40,16 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +58,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.notifications.BELL_FIRESTORE_PAGE_SIZE
+import com.example.notifications.BellNotificationFeedItem
+import com.example.notifications.BellNotificationFirestoreStore
+import com.example.notifications.BellNotificationSync
+import com.example.notifications.DirectMessageNotificationHelper
+import com.example.notifications.mergePaginatedBellFeedItems
+import com.example.notifications.shouldTriggerBellLoadMore
+import com.google.firebase.firestore.DocumentSnapshot
+import kotlinx.coroutines.launch
 import com.example.data.AlertSeverity
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
@@ -1056,18 +1070,189 @@ internal fun ChatsHomeBellAndSupportDialogs(
     staffCapabilities: StaffCapabilities,
     directoryByUid: Map<String, DirectoryEntry>,
     recentPostActivities: List<PostActivityNotificationEvent>,
+    isSyncingBellNotifications: Boolean = false,
     followingUserIds: Set<String>,
     onOpenPostActivityNotification: (PostActivityNotificationEvent) -> Unit,
     onFollowBackUser: (String, String) -> Unit,
     onStartChatWithUser: (String, String, String, StaffTier) -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onCreateSupportTicket: (SupportTicketCategory, String, String, String, String, () -> Unit) -> Unit,
-    onRespondToSupportTicket: (String, SupportTicketStatus, String, () -> Unit) -> Unit,
+    onRespondToSupportTicket: (String, SupportTicketStatus, String, ByteArray?, (Boolean) -> Unit) -> Unit,
     onEditSupportTicket: (String, SupportTicketCategory, String, String, () -> Unit) -> Unit,
     onDeleteSupportTicket: (SupportTicket, () -> Unit) -> Unit
 ) {
     if (modalState.showPostActivityNotifSheet) {
-        var localFollowedBackIds by remember(modalState.showPostActivityNotifSheet) { mutableStateOf<Set<String>>(emptySet()) }
+        val dialogContext = LocalContext.current
+        val coroutineScope = rememberCoroutineScope()
+        var localFollowedBackIds by remember(modalState.showPostActivityNotifSheet) {
+            mutableStateOf<Set<String>>(emptySet())
+        }
+        var pagedItems by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf<List<BellNotificationFeedItem>>(emptyList())
+        }
+        var lastVisibleDoc by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf<DocumentSnapshot?>(null)
+        }
+        var hasMore by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf(false)
+        }
+        var isInitialLoading by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf(true)
+        }
+        var isLoadingMore by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf(false)
+        }
+        var loadErrorMessage by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf<String?>(null)
+        }
+        var loadMoreErrorMessage by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf<String?>(null)
+        }
+        var retryAttempt by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableIntStateOf(0)
+        }
+        var newlyViewedUnseenIds by remember(currentUserId, modalState.showPostActivityNotifSheet) {
+            mutableStateOf<Set<String>>(emptySet())
+        }
+        val listState = rememberLazyListState()
+
+        suspend fun markUnseenBatchSeen(batchItems: List<BellNotificationFeedItem>) {
+            val unseenIds = batchItems
+                .filter { item: BellNotificationFeedItem -> !item.seen && item.event.id.isNotBlank() }
+                .map { item: BellNotificationFeedItem -> item.event.id }
+                .toSet()
+            if (unseenIds.isNotEmpty()) {
+                val updatedHighlightIds = newlyViewedUnseenIds + unseenIds
+                newlyViewedUnseenIds = updatedHighlightIds
+                modalState.bellSheetNewlyOpenedIds = updatedHighlightIds
+                DirectMessageNotificationHelper.markBellNotificationsSeen(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    ids = unseenIds
+                )
+                BellNotificationFirestoreStore.markNotificationsSeen(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    notificationIds = unseenIds
+                )
+            }
+        }
+
+        suspend fun loadNextNotificationsPage() {
+            val cursor = lastVisibleDoc ?: return
+            if (isLoadingMore || !hasMore || isInitialLoading) return
+            isLoadingMore = true
+            loadMoreErrorMessage = null
+            val nextResult = BellNotificationFirestoreStore.fetchNextPage(
+                context = dialogContext,
+                userId = currentUserId,
+                lastVisibleDoc = cursor,
+                pageSize = BELL_FIRESTORE_PAGE_SIZE
+            )
+            nextResult.fold(
+                onSuccess = { nextPage ->
+                    pagedItems = mergePaginatedBellFeedItems(
+                        existing = pagedItems,
+                        incoming = nextPage.items
+                    )
+                    lastVisibleDoc = nextPage.lastVisibleDoc
+                    hasMore = nextPage.hasMore
+                    markUnseenBatchSeen(nextPage.items)
+                },
+                onFailure = { err: Throwable ->
+                    loadMoreErrorMessage = err.localizedMessage
+                        ?.takeIf { msg: String -> msg.isNotBlank() }
+                        ?: "Couldn't load older notifications. Tap to retry."
+                }
+            )
+            isLoadingMore = false
+        }
+
+        LaunchedEffect(modalState.showPostActivityNotifSheet, currentUserId, retryAttempt) {
+            isInitialLoading = true
+            loadErrorMessage = null
+            loadMoreErrorMessage = null
+            val directoryNames = directoryByUid.mapValues { entry: Map.Entry<String, DirectoryEntry> ->
+                entry.value.effectiveDisplayName()
+            }
+            var initialResult = BellNotificationFirestoreStore.fetchInitialPage(
+                context = dialogContext,
+                userId = currentUserId,
+                pageSize = BELL_FIRESTORE_PAGE_SIZE
+            )
+            // If users/{uid}/notifications has no synced docs yet, run backfill once and re-query
+            val firstSuccess = initialResult.getOrNull()
+            if (firstSuccess != null && firstSuccess.items.isEmpty()) {
+                BellNotificationSync.syncForUserNow(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    directoryNamesByUid = directoryNames,
+                    forceRefresh = true
+                )
+                initialResult = BellNotificationFirestoreStore.fetchInitialPage(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    pageSize = BELL_FIRESTORE_PAGE_SIZE
+                )
+            } else if (firstSuccess != null) {
+                BellNotificationSync.syncForUserAsync(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    directoryNamesByUid = directoryNames,
+                    forceRefresh = true
+                )
+            }
+
+            initialResult.fold(
+                onSuccess = { page ->
+                    pagedItems = page.items
+                    lastVisibleDoc = page.lastVisibleDoc
+                    hasMore = page.hasMore
+                    markUnseenBatchSeen(page.items)
+                },
+                onFailure = { err: Throwable ->
+                    loadErrorMessage = err.localizedMessage
+                        ?.takeIf { msg: String -> msg.isNotBlank() }
+                        ?: "Couldn't load notifications right now."
+                    // Graceful fallback to locally cached history so a query failure never silently shows empty
+                    if (recentPostActivities.isNotEmpty()) {
+                        val seenLocal = DirectMessageNotificationHelper.seenBellNotificationIds.value
+                        pagedItems = recentPostActivities
+                            .take(BELL_FIRESTORE_PAGE_SIZE)
+                            .map { event: PostActivityNotificationEvent ->
+                                BellNotificationFeedItem(
+                                    event = event,
+                                    seen = event.id in seenLocal
+                                )
+                            }
+                        hasMore = false
+                        lastVisibleDoc = null
+                    }
+                }
+            )
+            isInitialLoading = false
+        }
+
+        val shouldLoadMore: Boolean by remember(listState) {
+            derivedStateOf {
+                val layoutInfo = listState.layoutInfo
+                val totalItemsCount = layoutInfo.totalItemsCount
+                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                shouldTriggerBellLoadMore(
+                    lastVisibleIndex = lastVisibleIndex,
+                    totalItemsCount = totalItemsCount,
+                    isLoadingMore = isLoadingMore,
+                    hasMore = hasMore
+                )
+            }
+        }
+
+        LaunchedEffect(shouldLoadMore, isLoadingMore, hasMore, lastVisibleDoc, isInitialLoading, loadMoreErrorMessage) {
+            if (shouldLoadMore && !isInitialLoading && loadMoreErrorMessage == null && lastVisibleDoc != null) {
+                loadNextNotificationsPage()
+            }
+        }
+
         Dialog(
             onDismissRequest = { modalState.closeBellSheet() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1107,13 +1292,13 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    if (modalState.bellSheetNewlyOpenedIds.isNotEmpty()) {
+                                    if (newlyViewedUnseenIds.isNotEmpty()) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
                                             color = MaterialTheme.colorScheme.primaryContainer
                                         ) {
                                             Text(
-                                                text = "${modalState.bellSheetNewlyOpenedIds.size} New",
+                                                text = "${newlyViewedUnseenIds.size} New",
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp
@@ -1123,13 +1308,13 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                             )
                                         }
                                     }
-                                    if (recentPostActivities.isNotEmpty()) {
+                                    if (pagedItems.isNotEmpty()) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
                                             color = MaterialTheme.colorScheme.surfaceVariant
                                         ) {
                                             Text(
-                                                text = "${recentPostActivities.size} All",
+                                                text = if (hasMore) "${pagedItems.size}+" else "${pagedItems.size} All",
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp
@@ -1138,6 +1323,13 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                             )
                                         }
+                                    }
+                                    if ((isSyncingBellNotifications || isInitialLoading) && pagedItems.isNotEmpty()) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.6.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
                                     }
                                 }
                                 Text(
@@ -1150,7 +1342,9 @@ internal fun ChatsHomeBellAndSupportDialogs(
                             }
                             IconButton(
                                 onClick = { modalState.closeBellSheet() },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("chats_notifications_close_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -1163,15 +1357,73 @@ internal fun ChatsHomeBellAndSupportDialogs(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-                        if (recentPostActivities.isEmpty()) {
+                        if (loadErrorMessage != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chats_post_activity_error_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = loadErrorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { retryAttempt += 1 },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("chats_post_activity_retry_button")
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (pagedItems.isEmpty() && (isInitialLoading || isSyncingBellNotifications)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp)
+                                    .testTag("chats_post_activity_loading"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Loading your notifications...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else if (pagedItems.isEmpty() && loadErrorMessage == null) {
                             Text(
                                 text = "No notifications yet. Likes, comments, stories, followers, invites & alerts will always stay saved here so you can scroll through them anytime.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 12.dp)
                             )
-                        } else {
+                        } else if (pagedItems.isNotEmpty()) {
                             LazyColumn(
+                                state = listState,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 160.dp, max = 560.dp)
@@ -1179,9 +1431,16 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                                 contentPadding = PaddingValues(bottom = 6.dp)
                             ) {
-                                items(recentPostActivities.size, key = { idx -> "bell_${idx}_${recentPostActivities[idx].id.ifBlank { "item" }}" }) { idx ->
-                                    val item = recentPostActivities[idx]
-                                    val isNew = item.id in modalState.bellSheetNewlyOpenedIds
+                                items(
+                                    count = pagedItems.size,
+                                    key = { idx: Int ->
+                                        val id = pagedItems[idx].event.id.ifBlank { "item_$idx" }
+                                        "bell_$id"
+                                    }
+                                ) { idx: Int ->
+                                    val feedItem = pagedItems[idx]
+                                    val item = feedItem.event
+                                    val isNew = !feedItem.seen || item.id in newlyViewedUnseenIds
                                     val isFollowerNotif = (item.isFollower || item.id.startsWith("new_follower_")) &&
                                         item.actorId.isNotBlank() &&
                                         item.actorId != currentUserId
@@ -1209,6 +1468,7 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                                 modalState.closeBellSheet()
                                                 onOpenPostActivityNotification(item)
                                             }
+                                            .testTag("chats_bell_item_${item.id}")
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -1241,8 +1501,11 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                 ) {
+                                                    val cleanTitle = remember(item.title) {
+                                                        stripVoxPostStyleTag(item.title).ifBlank { "Notification" }
+                                                    }
                                                     Text(
-                                                        text = item.title,
+                                                        text = cleanTitle,
                                                         style = MaterialTheme.typography.labelMedium.copy(
                                                             fontWeight = if (isNew) FontWeight.ExtraBold else FontWeight.SemiBold
                                                         ),
@@ -1356,6 +1619,105 @@ internal fun ChatsHomeBellAndSupportDialogs(
                                         }
                                     }
                                 }
+                                if (isLoadingMore) {
+                                    item(key = "bell_loading_more_footer") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp)
+                                                .testTag("chats_post_activity_loading_more"),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Loading older notifications...",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                } else if (loadMoreErrorMessage != null) {
+                                    item(key = "bell_load_more_error_footer") {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    coroutineScope.launch { loadNextNotificationsPage() }
+                                                }
+                                                .testTag("chats_post_activity_load_more_retry")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = loadMoreErrorMessage.orEmpty(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (hasMore && lastVisibleDoc != null) {
+                                    item(key = "bell_load_more_footer") {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    coroutineScope.launch { loadNextNotificationsPage() }
+                                                }
+                                                .testTag("chats_post_activity_load_more")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Scroll down or tap to load 10 more",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (pagedItems.size > BELL_FIRESTORE_PAGE_SIZE) {
+                                    item(key = "bell_all_loaded_footer") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "All ${pagedItems.size} notifications loaded",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1390,9 +1752,12 @@ internal fun ChatsHomeBellAndSupportDialogs(
         RespondSupportTicketDialog(
             ticket = ticket,
             onDismiss = { modalState.ticketBeingReplied = null },
-            onSubmit = { status, response ->
-                onRespondToSupportTicket(ticket.id, status, response) {
-                    modalState.ticketBeingReplied = null
+            onSubmit = { status: SupportTicketStatus, response: String, photoBytes: ByteArray?, onCompleted: (Boolean) -> Unit ->
+                onRespondToSupportTicket(ticket.id, status, response, photoBytes) { success: Boolean ->
+                    onCompleted(success)
+                    if (success) {
+                        modalState.ticketBeingReplied = null
+                    }
                 }
             }
         )
@@ -1416,8 +1781,8 @@ internal fun ChatsHomeBellAndSupportDialogs(
                 onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
             },
             onDeleteTicket = { modalState.deletingTicket = ticket },
-            onQuickUpdateStatus = { newStatus ->
-                onRespondToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            onQuickUpdateStatus = { newStatus: SupportTicketStatus ->
+                onRespondToSupportTicket(ticket.id, newStatus, "", null) { _: Boolean -> }
             },
             onDismiss = { modalState.longPressedTicket = null }
         )

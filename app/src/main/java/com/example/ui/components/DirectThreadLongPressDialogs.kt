@@ -1046,6 +1046,8 @@ fun RemoveUserFromDirectThreadDialog(
     val removableMembers = remember(
         thread.participantIds,
         thread.companyOwnerId,
+        thread.creatorId,
+        thread.hostId,
         thread.groupAdminId,
         thread.invitedByUserId,
         currentUserId,
@@ -1061,6 +1063,46 @@ fun RemoveUserFromDirectThreadDialog(
                 targetTier = memberTier
             )
         }
+    }
+    var pendingConfirmTarget by remember(thread.id) { mutableStateOf<Pair<String, String>?>(null) }
+
+    val confirmTarget = pendingConfirmTarget
+    if (confirmTarget != null) {
+        val (targetUid, targetName) = confirmTarget
+        VoxCompactDialog(
+            onDismissRequest = { pendingConfirmTarget = null },
+            maxWidth = 340.dp,
+            accentBorderColor = LiveCoral,
+            modifier = Modifier.testTag("dm_longpress_remove_user_confirm_dialog")
+        ) {
+            VoxCompactDialogHeader(
+                title = "Remove $targetName from this DM?",
+                subtitle = thread.displayTitle(currentUserId),
+                icon = Icons.Rounded.PersonRemove,
+                accentColor = LiveCoral,
+                onDismiss = { pendingConfirmTarget = null }
+            )
+            Text(
+                text = "$targetName will be removed from this DM and immediately disconnected from any active Live PTT or voice session.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+            VoxCompactDialogFooter(
+                dismissLabel = "Cancel",
+                dismissTestTag = "dm_longpress_remove_user_confirm_cancel",
+                onDismiss = { pendingConfirmTarget = null },
+                confirmLabel = "Remove",
+                confirmContainerColor = LiveCoral,
+                confirmContentColor = Color.White,
+                confirmTestTag = "dm_longpress_remove_user_confirm_button",
+                onConfirm = {
+                    pendingConfirmTarget = null
+                    onConfirmRemoveUser(targetUid, targetName)
+                }
+            )
+        }
+        return
     }
 
     VoxCompactDialog(
@@ -1107,9 +1149,9 @@ fun RemoveUserFromDirectThreadDialog(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .clickable { onConfirmRemoveUser(memberUid, memberName) }
+                                .clickable { pendingConfirmTarget = memberUid to memberName }
                                 .testTag("dm_longpress_remove_member_$memberUid")
                         ) {
                             Row(

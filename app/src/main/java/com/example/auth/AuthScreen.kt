@@ -74,6 +74,8 @@ import com.example.ui.components.PolicyAgreementCheckboxRow
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 
+private const val SHOW_TESTER_LOGIN_ON_AUTH_SCREEN = false
+
 @Composable
 fun AuthScreen(
     appConfig: AppConfig = AppConfig(),
@@ -482,167 +484,169 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (SHOW_TESTER_LOGIN_ON_AUTH_SCREEN) {
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = "OR TESTER ACCOUNT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Admin-controlled Tester Account Card
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tester_account_login_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (!appConfig.trialLoginsEnabled) Icons.Rounded.Lock else Icons.Rounded.Science,
-                                contentDescription = "Tester Account Login",
-                                tint = if (!appConfig.trialLoginsEnabled || isLocallyDeviceBanned) LiveCoral else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Tester Account",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "OR TESTER ACCOUNT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
 
-                        when {
-                            isLocallyDeviceBanned -> {
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Admin-controlled Tester Account Card
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tester_account_login_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (!appConfig.trialLoginsEnabled) Icons.Rounded.Lock else Icons.Rounded.Science,
+                                    contentDescription = "Tester Account Login",
+                                    tint = if (!appConfig.trialLoginsEnabled || isLocallyDeviceBanned) LiveCoral else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Text(
-                                    text = "Tester account logins are disabled because this device is banned from VOX.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LiveCoral,
-                                    modifier = Modifier.testTag("tester_device_banned_notice")
+                                    text = "Tester Account",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            !appConfig.trialLoginsEnabled -> {
-                                Text(
-                                    text = "Tester account logins are currently turned off by the Administrator. Please sign in with your Google email above.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LiveCoral,
-                                    modifier = Modifier.testTag("tester_disabled_notice")
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    text = "Enter a username to test VOX features and switch freely between Free, VOX Pro, and VIP Pro. Everything you do is deleted automatically when you log off.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                OutlinedTextField(
-                                    value = testerUsernameInput,
-                                    onValueChange = {
-                                        testerUsernameInput = it.take(20)
-                                        testerError = null
-                                    },
-                                    label = { Text("Tester Username") },
-                                    placeholder = { Text("e.g., AlexTest") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonOutline,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("tester_username_input")
-                                )
-                                Text(
-                                    text = "Start Testing As (switchable anytime inside):",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TesterTier.entries.forEach { tier ->
-                                        val isSelected = selectedStartTier == tier
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = { selectedStartTier = tier },
-                                            label = {
-                                                Text(
-                                                    text = tier.shortLabel,
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                                )
-                                            },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = if (tier == TesterTier.VIP_PRO) {
-                                                    ModAmber.copy(alpha = 0.22f)
-                                                } else {
-                                                    MaterialTheme.colorScheme.primaryContainer
+
+                            when {
+                                isLocallyDeviceBanned -> {
+                                    Text(
+                                        text = "Tester account logins are disabled because this device is banned from VOX.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LiveCoral,
+                                        modifier = Modifier.testTag("tester_device_banned_notice")
+                                    )
+                                }
+                                !appConfig.trialLoginsEnabled -> {
+                                    Text(
+                                        text = "Tester account logins are currently turned off by the Administrator. Please sign in with your Google email above.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = LiveCoral,
+                                        modifier = Modifier.testTag("tester_disabled_notice")
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = "Enter a username to test VOX features and switch freely between Free, VOX Pro, and VIP Pro. Everything you do is deleted automatically when you log off.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = testerUsernameInput,
+                                        onValueChange = {
+                                            testerUsernameInput = it.take(20)
+                                            testerError = null
+                                        },
+                                        label = { Text("Tester Username") },
+                                        placeholder = { Text("e.g., AlexTest") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonOutline,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("tester_username_input")
+                                    )
+                                    Text(
+                                        text = "Start Testing As (switchable anytime inside):",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        TesterTier.entries.forEach { tier ->
+                                            val isSelected = selectedStartTier == tier
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = { selectedStartTier = tier },
+                                                label = {
+                                                    Text(
+                                                        text = tier.shortLabel,
+                                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                                    )
                                                 },
-                                                selectedLabelColor = if (tier == TesterTier.VIP_PRO) {
-                                                    ModAmber
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                }
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("tester_login_tier_${tier.id.lowercase()}")
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = if (tier == TesterTier.VIP_PRO) {
+                                                        ModAmber.copy(alpha = 0.22f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    },
+                                                    selectedLabelColor = if (tier == TesterTier.VIP_PRO) {
+                                                        ModAmber
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    }
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("tester_login_tier_${tier.id.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    if (testerError != null) {
+                                        Text(
+                                            text = testerError!!,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
-                                }
-                                if (testerError != null) {
-                                    Text(
-                                        text = testerError!!,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        testerError = null
-                                        TesterSessionManager.startTesterSession(
-                                            context = context,
-                                            rawUsername = testerUsernameInput,
-                                            initialTier = selectedStartTier
-                                        ).onSuccess { session ->
-                                            testerUsernameInput = ""
-                                            onTesterLoginStarted(session)
-                                        }.onFailure { err ->
-                                            testerError = err.message ?: "Could not start tester account"
-                                        }
-                                    },
-                                    enabled = hasAcceptedPolicies && !isLoading && !isCheckingAutoSignIn,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .testTag("start_tester_button")
-                                ) {
-                                    Text(
-                                        text = "Log In as Tester",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            testerError = null
+                                            TesterSessionManager.startTesterSession(
+                                                context = context,
+                                                rawUsername = testerUsernameInput,
+                                                initialTier = selectedStartTier
+                                            ).onSuccess { session ->
+                                                testerUsernameInput = ""
+                                                onTesterLoginStarted(session)
+                                            }.onFailure { err ->
+                                                testerError = err.message ?: "Could not start tester account"
+                                            }
+                                        },
+                                        enabled = hasAcceptedPolicies && !isLoading && !isCheckingAutoSignIn,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("start_tester_button")
+                                    ) {
+                                        Text(
+                                            text = "Log In as Tester",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
                             }
                         }

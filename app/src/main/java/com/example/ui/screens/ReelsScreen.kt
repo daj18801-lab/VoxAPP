@@ -9,23 +9,24 @@ import android.os.Build
 import android.util.Base64
 import android.view.Surface
 import android.view.TextureView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,30 +35,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.OutlinedFlag
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -86,17 +86,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -109,23 +117,21 @@ import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.formatCompactViewCount
 import com.example.media.ReelVideoHelper
 import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.LocalProUserIds
-import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.ReelCreativeOverlays
 import com.example.ui.components.ReelFilterAndBrightnessOverlay
 import com.example.ui.components.ReelStudioEditorDialog
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
-import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.reelFilterColorMatrix
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
-import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
@@ -133,12 +139,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.io.File
 
-private enum class ReelsFeedFilter(val label: String) {
-    FOR_YOU("For You"),
-    TOP_10("Top 10"),
-    SAVED("Saved"),
-    MINE("My Reels")
-}
+private val ReelTextShadow = Shadow(
+    color = Color.Black.copy(alpha = 0.65f),
+    offset = Offset(0f, 1.5f),
+    blurRadius = 6f
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,6 +156,9 @@ fun ReelsScreen(
     initialReelId: String? = null,
     onConsumedInitialReelId: () -> Unit = {},
     blockedUserIds: Set<String> = emptySet(),
+    followingUserIds: Set<String> = emptySet(),
+    onToggleFollowUser: (userId: String, currentlyFollowing: Boolean, displayName: String) -> Unit = { _, _, _ -> },
+    onNavigateBack: (() -> Unit)? = null,
     onOpenCreateReel: () -> Unit,
     onLoadReelChunks: suspend (String) -> Result<List<ReelChunk>>,
     onToggleLikeReel: (Reel) -> Unit,
@@ -173,6 +181,11 @@ fun ReelsScreen(
     val scope = rememberCoroutineScope()
 
     var activeFilter by remember { mutableStateOf(ReelsFeedFilter.FOR_YOU) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showSearchSheet by remember { mutableStateOf(false) }
+    var showGlobalMenuSheet by remember { mutableStateOf(false) }
+    var optionsReel by remember { mutableStateOf<Reel?>(null) }
+    var pendingJumpReelId by remember { mutableStateOf<String?>(null) }
     var commentsReel by remember { mutableStateOf<Reel?>(null) }
     var editingReel by remember { mutableStateOf<Reel?>(null) }
     var editingReelPhotoFrames by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -181,13 +194,19 @@ fun ReelsScreen(
     var confirmDeleteReel by remember { mutableStateOf<Reel?>(null) }
     var reportingReel by remember { mutableStateOf<Reel?>(null) }
     var isMuted by remember { mutableStateOf(false) }
+    var dockedCommentDraft by remember { mutableStateOf("") }
 
     val dailyLimit = myProfile.dailyReelPostLimit(staffCapabilities.tier)
     val tierLabel = myProfile.reelTierLabel(staffCapabilities.tier)
 
+    BackHandler(enabled = onNavigateBack != null) {
+        onNavigateBack?.invoke()
+    }
+
     LaunchedEffect(initialReelId) {
         if (!initialReelId.isNullOrBlank()) {
             activeFilter = ReelsFeedFilter.FOR_YOU
+            searchQuery = ""
         }
     }
 
@@ -202,275 +221,467 @@ fun ReelsScreen(
         }
     }
 
-    Box(
+    val nowMs = System.currentTimeMillis()
+    val visibleAllReels = remember(reelsState, blockedUserIds, currentUserId) {
+        val all = (reelsState as? UiState.Success)?.data.orEmpty()
+        all.filter { reel ->
+            reel.authorId == currentUserId || reel.authorId !in blockedUserIds
+        }
+    }
+    val filteredReels = remember(visibleAllReels, activeFilter, searchQuery, currentUserId, nowMs) {
+        val byFilter = when (activeFilter) {
+            ReelsFeedFilter.FOR_YOU -> visibleAllReels.sortedWith(
+                compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
+                    .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
+            ReelsFeedFilter.TOP_10 -> visibleAllReels.sortedWith(
+                compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
+                    .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
+                    .thenByDescending { it.topReelScore() }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            ).take(10)
+            ReelsFeedFilter.SAVED -> visibleAllReels.filter { it.isSavedBy(currentUserId) }
+            ReelsFeedFilter.MINE -> visibleAllReels.filter { it.authorId == currentUserId }
+        }
+        val cleanQuery = searchQuery.trim().lowercase()
+        if (cleanQuery.isBlank()) {
+            byFilter
+        } else {
+            byFilter.filter { reel ->
+                reel.caption.lowercase().contains(cleanQuery) ||
+                    reel.authorName.lowercase().contains(cleanQuery) ||
+                    reel.authorHandle.lowercase().contains(cleanQuery) ||
+                    reel.overlayText.lowercase().contains(cleanQuery)
+            }
+        }
+    }
+
+    val pagerState = rememberPagerState(pageCount = { filteredReels.size })
+    val activeReel = if (reelsState is UiState.Success && filteredReels.isNotEmpty()) {
+        filteredReels.getOrNull(pagerState.currentPage.coerceIn(0, filteredReels.lastIndex))
+    } else {
+        null
+    }
+
+    LaunchedEffect(activeReel?.id) {
+        dockedCommentDraft = ""
+    }
+
+    LaunchedEffect(initialReelId, filteredReels) {
+        val targetId = initialReelId
+        if (!targetId.isNullOrBlank()) {
+            val idx = filteredReels.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                pagerState.scrollToPage(idx)
+                onConsumedInitialReelId()
+            }
+        }
+    }
+
+    LaunchedEffect(pendingJumpReelId, filteredReels) {
+        val targetId = pendingJumpReelId
+        if (!targetId.isNullOrBlank()) {
+            val idx = filteredReels.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                pagerState.scrollToPage(idx)
+            }
+            pendingJumpReelId = null
+        }
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .imePadding()
     ) {
-        when (reelsState) {
-            is UiState.Loading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = SnapBlue)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Loading Reels...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-            }
-
-            is UiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = reelsState.message,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            is UiState.Success -> {
-                val nowMs = System.currentTimeMillis()
-                val visibleAllReels = remember(reelsState.data, blockedUserIds, currentUserId) {
-                    reelsState.data.filter { reel ->
-                        reel.authorId == currentUserId || reel.authorId !in blockedUserIds
-                    }
-                }
-                val filteredReels = remember(visibleAllReels, activeFilter, currentUserId, nowMs) {
-                    when (activeFilter) {
-                        ReelsFeedFilter.FOR_YOU -> visibleAllReels.sortedWith(
-                            compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
-                                .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                        )
-                        ReelsFeedFilter.TOP_10 -> visibleAllReels.sortedWith(
-                            compareByDescending<Reel> { it.isCurrentlyBoosted(nowMs) }
-                                .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                                .thenByDescending { it.topReelScore() }
-                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                        ).take(10)
-                        ReelsFeedFilter.SAVED -> visibleAllReels.filter { it.isSavedBy(currentUserId) }
-                        ReelsFeedFilter.MINE -> visibleAllReels.filter { it.authorId == currentUserId }
-                    }
-                }
-
-                if (filteredReels.isEmpty()) {
-                    EmptyReelsPlaceholder(
-                        activeFilter = activeFilter,
-                        tierLabel = tierLabel,
-                        dailyLimit = dailyLimit,
-                        onCreateClick = onOpenCreateReel,
-                        onShowAllClick = { activeFilter = ReelsFeedFilter.FOR_YOU }
-                    )
-                } else {
-                    val pagerState = rememberPagerState(pageCount = { filteredReels.size })
-
-                    LaunchedEffect(initialReelId, filteredReels) {
-                        val targetId = initialReelId
-                        if (!targetId.isNullOrBlank()) {
-                            val idx = filteredReels.indexOfFirst { it.id == targetId }
-                            if (idx >= 0) {
-                                pagerState.scrollToPage(idx)
-                                onConsumedInitialReelId()
-                            }
+        // Full-bleed vertical video/photo stage
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black)
+        ) {
+            when (reelsState) {
+                is UiState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Color.White)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Loading Reels...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
                         }
                     }
+                }
 
-                    VerticalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
+                is UiState.Error -> {
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("reels_vertical_pager"),
-                        key = { index -> filteredReels.getOrNull(index)?.id ?: index }
-                    ) { page ->
-                        val reel = filteredReels[page]
-                        val isCurrentPage = pagerState.currentPage == page
-                        val topRank = if (activeFilter == ReelsFeedFilter.TOP_10) page + 1 else null
-                        ReelMediaPage(
-                            reel = reel,
-                            topRank = topRank,
-                            isCurrentPage = isCurrentPage,
-                            isMuted = isMuted,
-                            currentUserId = currentUserId,
-                            staffCapabilities = staffCapabilities,
-                            onToggleMute = { isMuted = !isMuted },
-                            onLoadReelChunks = onLoadReelChunks,
-                            onLikeClick = { onToggleLikeReel(reel) },
-                            onCommentClick = { commentsReel = reel },
-                            onSaveClick = { onToggleSaveReel(reel) },
-                            onShareClick = {
-                                onIncrementReelShareCount(reel.id)
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "Watch ${reel.authorName}'s Reel on VOX: ${reel.caption.ifBlank { "Check out this ${reel.formattedDuration()} Reel!" }}"
-                                    )
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Reel"))
-                                }
-                            },
-                            onEditClick = { editingReel = reel },
-                            onBoostClick = { confirmBoostReel = reel },
-                            onDeleteClick = { confirmDeleteReel = reel },
-                            onReportClick = if (reel.authorId != currentUserId && onReportReel != null) {
-                                { reportingReel = reel }
-                            } else {
-                                null
-                            },
-                            onAuthorClick = { onOpenUserProfile(reel.authorId) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Floating Top Bar overlay with Feed Filter Chips
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.78f),
-                            Color.Black.copy(alpha = 0.36f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .statusBarsPadding()
-                .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.VideoLibrary,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "Reels",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Swipe up/down · Max 30s · $tierLabel ($dailyLimit/day)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val vox = VoxTheme.colors
-                    if (isUploadingReel) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = vox.signatureGradientStart.copy(alpha = 0.92f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Posting…",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                    TopBarSafetyShieldButton(
-                        badgeCount = safetyBadgeCount,
-                        onDarkBackground = true,
-                        onClick = onOpenSafety
-                    )
-                }
-            }
-
-            val voxFilter = VoxTheme.colors
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReelsFeedFilter.entries.forEach { filter ->
-                    val selected = activeFilter == filter
-                    Surface(
-                        onClick = { activeFilter = filter },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) {
-                            when (filter) {
-                                ReelsFeedFilter.TOP_10 -> ModAmber
-                                ReelsFeedFilter.SAVED -> SafetyEmerald
-                                else -> voxFilter.signatureGradientStart
-                            }
-                        } else {
-                            Color.Black.copy(alpha = 0.48f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (selected) Color.Transparent else Color.White.copy(alpha = 0.25f)
-                        ),
-                        modifier = Modifier.testTag("reels_filter_${filter.name.lowercase()}")
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (filter == ReelsFeedFilter.TOP_10) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    tint = if (selected) Color.Black else ModAmber,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                        Text(
+                            text = reelsState.message,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                is UiState.Success -> {
+                    if (filteredReels.isEmpty()) {
+                        EmptyReelsPlaceholder(
+                            activeFilter = activeFilter,
+                            searchQuery = searchQuery,
+                            tierLabel = tierLabel,
+                            dailyLimit = dailyLimit,
+                            onCreateClick = onOpenCreateReel,
+                            onShowAllClick = {
+                                activeFilter = ReelsFeedFilter.FOR_YOU
+                                searchQuery = ""
                             }
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (selected && filter == ReelsFeedFilter.TOP_10) Color.Black else Color.White
+                        )
+                    } else {
+                        VerticalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("reels_vertical_pager"),
+                            key = { index -> filteredReels.getOrNull(index)?.id ?: index }
+                        ) { page ->
+                            val reel = filteredReels[page]
+                            val isCurrentPage = pagerState.currentPage == page
+                            val topRank = if (activeFilter == ReelsFeedFilter.TOP_10) page + 1 else null
+                            val isFollowingCreator = reel.authorId in followingUserIds
+                            ReelMediaPage(
+                                reel = reel,
+                                topRank = topRank,
+                                isCurrentPage = isCurrentPage,
+                                isMuted = isMuted,
+                                currentUserId = currentUserId,
+                                isFollowingCreator = isFollowingCreator,
+                                onToggleFollow = {
+                                    onToggleFollowUser(
+                                        reel.authorId,
+                                        isFollowingCreator,
+                                        reel.authorName
+                                    )
+                                },
+                                onToggleMute = { isMuted = !isMuted },
+                                onLoadReelChunks = onLoadReelChunks,
+                                onLikeClick = { onToggleLikeReel(reel) },
+                                onCommentClick = { commentsReel = reel },
+                                onSaveClick = { onToggleSaveReel(reel) },
+                                onShareClick = {
+                                    onIncrementReelShareCount(reel.id)
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Watch ${reel.authorName}'s Reel on VOX: ${reel.caption.ifBlank { "Check out this ${reel.formattedDuration()} Reel!" }}"
+                                        )
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Reel"))
+                                    }
+                                },
+                                onMoreOptionsClick = { optionsReel = reel },
+                                onAuthorClick = { onOpenUserProfile(reel.authorId) }
                             )
                         }
                     }
                 }
             }
+
+            // Clean, minimalist top overlay bar (Back chevron on left; Search & (...) on right)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.48f),
+                                Color.Black.copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (onNavigateBack != null) {
+                            IconButton(
+                                onClick = onNavigateBack,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("reels_back_button")
+                            ) {
+                                ShadowedReelIcon(
+                                    imageVector = Icons.Rounded.ChevronLeft,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    size = 34.dp
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+
+                        // Subtle clearable filter pill only when user switched off default For You or applied search
+                        if (activeFilter != ReelsFeedFilter.FOR_YOU || searchQuery.isNotBlank()) {
+                            val badgeLabel = buildString {
+                                if (activeFilter != ReelsFeedFilter.FOR_YOU) {
+                                    append(activeFilter.label)
+                                }
+                                if (searchQuery.isNotBlank()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("\"${searchQuery.trim().take(16)}\"")
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    activeFilter = ReelsFeedFilter.FOR_YOU
+                                    searchQuery = ""
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.52f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier.testTag("reels_active_filter_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear filter",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (isUploadingReel) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.62f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Posting…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showSearchSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("reels_search_button")
+                        ) {
+                            ShadowedReelIcon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search Reels",
+                                tint = Color.White,
+                                size = 28.dp
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { showGlobalMenuSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("reels_top_more_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.8.dp, Color.White),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreHoriz,
+                                            contentDescription = "Reels options and filters",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                if (safetyBadgeCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 2.dp, y = (-2).dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(LiveCoral)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pure-black docked "Add a comment" bar anchored directly beneath the video stage
+        if (activeReel != null) {
+            ReelDockedCommentBar(
+                activeReel = activeReel,
+                draftText = dockedCommentDraft,
+                onDraftChange = { dockedCommentDraft = it },
+                onSubmitComment = {
+                    val trimmed = dockedCommentDraft.trim()
+                    if (trimmed.isNotBlank()) {
+                        onAddReelComment(activeReel.id, trimmed) {
+                            dockedCommentDraft = ""
+                        }
+                    }
+                },
+                onOpenCommentsSheet = { commentsReel = activeReel }
+            )
+        } else {
+            Spacer(modifier = Modifier.navigationBarsPadding())
+        }
+    }
+
+    // Search & Filter Bottom Sheet
+    if (showSearchSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
+        ModalBottomSheet(
+            onDismissRequest = { showSearchSheet = false },
+            sheetState = sheetState,
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
+        ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
+            ReelsSearchSheetContent(
+                searchQuery = searchQuery,
+                activeFilter = activeFilter,
+                matchingReels = filteredReels,
+                onSearchQueryChange = { searchQuery = it },
+                onSelectFilter = { activeFilter = it },
+                onSelectReel = { selected ->
+                    pendingJumpReelId = selected.id
+                    showSearchSheet = false
+                },
+                onClose = { showSearchSheet = false }
+            )
+        }
+    }
+
+    // Global Reels Menu Bottom Sheet (Filters, Create Reel, Mute, Safety)
+    if (showGlobalMenuSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
+        ModalBottomSheet(
+            onDismissRequest = { showGlobalMenuSheet = false },
+            sheetState = sheetState,
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
+        ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
+            ReelsGlobalMenuSheetContent(
+                activeFilter = activeFilter,
+                tierLabel = tierLabel,
+                dailyLimit = dailyLimit,
+                isMuted = isMuted,
+                safetyBadgeCount = safetyBadgeCount,
+                onSelectFilter = { activeFilter = it },
+                onCreateReel = onOpenCreateReel,
+                onToggleMute = { isMuted = !isMuted },
+                onOpenSafety = onOpenSafety,
+                onClose = { showGlobalMenuSheet = false }
+            )
+        }
+    }
+
+    // Per-Reel Options Sheet (Views, Mute, Edit, Promote, Delete, Report)
+    val activeOptionsReel = optionsReel
+    if (activeOptionsReel != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
+        val isMine = activeOptionsReel.authorId == currentUserId
+        val canDelete = isMine || staffCapabilities.isStaff
+        ModalBottomSheet(
+            onDismissRequest = { optionsReel = null },
+            sheetState = sheetState,
+            shape = popup.sheetShape,
+            containerColor = popup.surfaceColor(vox)
+        ) {
+            com.example.ui.components.VoxLayoutTopAccentStrip()
+            ReelItemOptionsSheetContent(
+                reel = activeOptionsReel,
+                isMine = isMine,
+                canDelete = canDelete,
+                isBoosted = activeOptionsReel.isCurrentlyBoosted(),
+                isMuted = isMuted,
+                onToggleMute = { isMuted = !isMuted },
+                onOpenAuthor = { onOpenUserProfile(activeOptionsReel.authorId) },
+                onEditClick = { editingReel = activeOptionsReel },
+                onBoostClick = { confirmBoostReel = activeOptionsReel },
+                onDeleteClick = { confirmDeleteReel = activeOptionsReel },
+                onReportClick = if (!isMine && onReportReel != null) {
+                    { reportingReel = activeOptionsReel }
+                } else {
+                    null
+                },
+                onClose = { optionsReel = null }
+            )
         }
     }
 
@@ -605,8 +816,8 @@ fun ReelsScreen(
     val activeCommentsReel = commentsReel
     if (activeCommentsReel != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val vox = com.example.ui.theme.VoxTheme.colors
-        val popup = com.example.ui.theme.VoxTheme.popupStyle
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         ModalBottomSheet(
             onDismissRequest = { commentsReel = null },
             sheetState = sheetState,
@@ -636,22 +847,26 @@ fun ReelsScreen(
 @Composable
 private fun EmptyReelsPlaceholder(
     activeFilter: ReelsFeedFilter,
+    searchQuery: String,
     tierLabel: String,
     dailyLimit: Int,
     onCreateClick: () -> Unit,
     onShowAllClick: () -> Unit
 ) {
-    val title = when (activeFilter) {
-        ReelsFeedFilter.SAVED -> "No Saved Reels Yet"
-        ReelsFeedFilter.MINE -> "You Haven't Posted a Reel Yet"
-        ReelsFeedFilter.TOP_10 -> "No Top Reels Yet"
-        ReelsFeedFilter.FOR_YOU -> "No Reels Yet"
+    val hasSearch = searchQuery.isNotBlank()
+    val title = when {
+        hasSearch -> "No Matching Reels"
+        activeFilter == ReelsFeedFilter.SAVED -> "No Saved Reels Yet"
+        activeFilter == ReelsFeedFilter.MINE -> "You Haven't Posted a Reel Yet"
+        activeFilter == ReelsFeedFilter.TOP_10 -> "No Top Reels Yet"
+        else -> "No Reels Yet"
     }
-    val subtitle = when (activeFilter) {
-        ReelsFeedFilter.SAVED -> "Tap the Bookmark button on any Reel to save it here for quick viewing."
-        ReelsFeedFilter.MINE -> "Tap the + button below to record a 30s video, upload a clip, or create a Picture Reel with text & filters. ($tierLabel: $dailyLimit/day)"
-        ReelsFeedFilter.TOP_10 -> "Post a Reel or promote your Reel to appear in the Top 10 Reels!"
-        ReelsFeedFilter.FOR_YOU -> "Be the first to share a 30-second vertical Reel or Picture Reel! Add text, pictures & filters, or promote to Top 10 Reels."
+    val subtitle = when {
+        hasSearch -> "Try a different keyword or clear your search filter to browse all Reels."
+        activeFilter == ReelsFeedFilter.SAVED -> "Tap the Bookmark button on any Reel to save it here for quick viewing."
+        activeFilter == ReelsFeedFilter.MINE -> "Record a 30s video, upload a clip, or create a Picture Reel with text & filters. ($tierLabel: $dailyLimit/day)"
+        activeFilter == ReelsFeedFilter.TOP_10 -> "Post a Reel or promote your Reel to appear in the Top 10 Reels!"
+        else -> "Be the first to share a 30-second vertical Reel or Picture Reel with text, pictures & filters."
     }
     Box(
         modifier = Modifier
@@ -675,13 +890,14 @@ private fun EmptyReelsPlaceholder(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = when (activeFilter) {
-                            ReelsFeedFilter.SAVED -> Icons.Rounded.Bookmark
-                            ReelsFeedFilter.TOP_10 -> Icons.Rounded.LocalFireDepartment
+                        imageVector = when {
+                            hasSearch -> Icons.Rounded.Search
+                            activeFilter == ReelsFeedFilter.SAVED -> Icons.Rounded.Bookmark
+                            activeFilter == ReelsFeedFilter.TOP_10 -> Icons.Rounded.LocalFireDepartment
                             else -> Icons.Rounded.VideoLibrary
                         },
                         contentDescription = null,
-                        tint = if (activeFilter == ReelsFeedFilter.TOP_10) ModAmber else SnapBlue,
+                        tint = if (activeFilter == ReelsFeedFilter.TOP_10 && !hasSearch) ModAmber else SnapBlue,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -700,7 +916,7 @@ private fun EmptyReelsPlaceholder(
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
-            if (activeFilter == ReelsFeedFilter.SAVED) {
+            if (hasSearch || activeFilter == ReelsFeedFilter.SAVED) {
                 Button(
                     onClick = onShowAllClick,
                     shape = RoundedCornerShape(999.dp),
@@ -734,17 +950,15 @@ private fun ReelMediaPage(
     isCurrentPage: Boolean,
     isMuted: Boolean,
     currentUserId: String,
-    staffCapabilities: StaffCapabilities,
+    isFollowingCreator: Boolean,
+    onToggleFollow: () -> Unit,
     onToggleMute: () -> Unit,
     onLoadReelChunks: suspend (String) -> Result<List<ReelChunk>>,
     onLikeClick: () -> Unit,
     onCommentClick: () -> Unit,
     onSaveClick: () -> Unit,
     onShareClick: () -> Unit,
-    onEditClick: () -> Unit,
-    onBoostClick: () -> Unit,
-    onDeleteClick: () -> Unit,
-    onReportClick: (() -> Unit)? = null,
+    onMoreOptionsClick: () -> Unit,
     onAuthorClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -755,6 +969,7 @@ private fun ReelMediaPage(
     var loadError by remember(reel.id) { mutableStateOf<String?>(null) }
     var isLoadingMedia by remember(reel.id) { mutableStateOf(true) }
     var userPaused by remember(reel.id) { mutableStateOf(false) }
+    var captionExpanded by remember(reel.id) { mutableStateOf(false) }
 
     val thumbnailBitmap = remember(reel.thumbnailBase64) {
         if (reel.thumbnailBase64.isBlank()) null
@@ -830,10 +1045,10 @@ private fun ReelMediaPage(
     val likedByMe = reel.isLikedBy(currentUserId)
     val savedByMe = reel.isSavedBy(currentUserId)
     val isMine = reel.authorId == currentUserId
-    val canDelete = isMine || staffCapabilities.isStaff
     val isBoosted = reel.isCurrentlyBoosted()
     val proIds = LocalProUserIds.current
     val authorIsPro = reel.authorId in proIds
+    val formattedCaption = remember(reel.caption) { buildHashtagCaption(reel.caption) }
 
     Box(
         modifier = Modifier
@@ -918,14 +1133,14 @@ private fun ReelMediaPage(
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 104.dp, start = 16.dp, end = 16.dp),
+                    .padding(top = 58.dp, start = 14.dp, end = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 photoSlideBitmaps.indices.forEach { idx ->
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(3.dp)
+                            .height(2.5.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
                                 if (idx == currentSlideIndex) Color.White
@@ -983,338 +1198,130 @@ private fun ReelMediaPage(
             }
         }
 
-        // Bottom scrim gradient for crisp contrast
+        // Bottom scrim gradient for crisp text & borderless icon contrast
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp)
+                .height(250.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.35f),
+                            Color.Black.copy(alpha = 0.82f)
+                        )
                     )
                 )
         )
 
-        // Right-side vertical interaction rail (Views, Like, Comment, Save, Share, Sound, Report, Staff Delete)
+        // Right-side borderless floating interaction rail (Like, Comment, Share, Save, More)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 22.dp),
+                .padding(end = 6.dp, bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.testTag("reel_views_count_${reel.id}")
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "${com.example.data.formatCompactViewCount(reel.viewCount)} views",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = com.example.data.formatCompactViewCount(reel.viewCount),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-            }
-
-            ReelActionCircleButton(
-                icon = if (likedByMe) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                label = reel.likedByUserIds.size.toString(),
-                tint = if (likedByMe) LiveCoral else Color.White,
+            ReelBorderlessActionButton(
+                icon = if (likedByMe) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                label = formatCompactViewCount(reel.likedByUserIds.size.toLong()),
+                tint = if (likedByMe) SnapBlue else Color.White,
                 contentDescription = if (likedByMe) "Unlike Reel" else "Like Reel",
                 testTag = "reel_like_button_${reel.id}",
                 onClick = onLikeClick
             )
 
-            ReelActionCircleButton(
+            ReelBorderlessActionButton(
                 icon = Icons.Outlined.ChatBubbleOutline,
-                label = reel.commentCount.toString(),
+                label = formatCompactViewCount(reel.commentCount.toLong()),
                 tint = Color.White,
                 contentDescription = "Comment on Reel",
                 testTag = "reel_comment_button_${reel.id}",
                 onClick = onCommentClick
             )
 
-            ReelActionCircleButton(
+            ReelBorderlessActionButton(
+                icon = Icons.AutoMirrored.Rounded.Reply,
+                label = formatCompactViewCount(reel.shareCount.toLong()),
+                tint = Color.White,
+                contentDescription = "Share Reel",
+                testTag = "reel_share_button_${reel.id}",
+                mirrorHorizontally = true,
+                onClick = onShareClick
+            )
+
+            ReelBorderlessActionButton(
                 icon = if (savedByMe) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                label = if (savedByMe) "Saved" else reel.savedByUserIds.size.toString(),
+                label = formatCompactViewCount(reel.savedByUserIds.size.toLong()),
                 tint = if (savedByMe) ModAmber else Color.White,
                 contentDescription = if (savedByMe) "Unsave Reel" else "Save Reel",
                 testTag = "reel_save_button_${reel.id}",
                 onClick = onSaveClick
             )
 
-            ReelActionCircleButton(
-                icon = Icons.Rounded.Share,
-                label = reel.shareCount.toString(),
-                tint = Color.White,
-                contentDescription = "Share Reel",
-                testTag = "reel_share_button_${reel.id}",
-                onClick = onShareClick
-            )
-
-            if (!isPhotoReel) {
-                ReelActionCircleButton(
-                    icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                    label = if (isMuted) "Muted" else "Sound",
+            IconButton(
+                onClick = onMoreOptionsClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("reel_more_options_button_${reel.id}")
+            ) {
+                ShadowedReelIcon(
+                    imageVector = Icons.Rounded.MoreHoriz,
+                    contentDescription = "More options for this Reel",
                     tint = Color.White,
-                    contentDescription = if (isMuted) "Unmute Reel" else "Mute Reel",
-                    testTag = "reel_mute_button_${reel.id}",
-                    onClick = onToggleMute
-                )
-            }
-
-            if (onReportClick != null && !isMine) {
-                ReelActionCircleButton(
-                    icon = Icons.Rounded.OutlinedFlag,
-                    label = "Report",
-                    tint = LiveCoral,
-                    contentDescription = "Report Reel",
-                    testTag = "reel_report_button_${reel.id}",
-                    onClick = onReportClick
-                )
-            }
-
-            if (canDelete && !isMine) {
-                ReelActionCircleButton(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = "Delete",
-                    tint = LiveCoral,
-                    contentDescription = "Delete Reel",
-                    testTag = "reel_delete_button_${reel.id}",
-                    onClick = onDeleteClick
+                    size = 26.dp
                 )
             }
         }
 
-        // Bottom-left author, owner controls & caption overlay
+        // Bottom-left creator attribution, inline Follow pill, audio row & hashtag caption
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, end = 84.dp, bottom = 22.dp),
+                .padding(start = 14.dp, end = 72.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (topRank != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SnapBlue
-                    ) {
-                        Text(
-                            text = "#$topRank TOP REEL",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                if (isBoosted) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.94f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "TOP 10 PROMOTED · ${reel.boostRemainingLabel()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.Black
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Easy 1-tap owner controls bar (Edit, Promote, Delete)
-            if (isMine) {
+            if (topRank != null || isBoosted) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        onClick = onEditClick,
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                        modifier = Modifier.testTag("reel_edit_button_${reel.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit Reel",
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Edit",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = onBoostClick,
-                        shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.24f),
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.8f)),
-                        modifier = Modifier.testTag("reel_boost_button_${reel.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = "Promote Reel to Top 10",
-                                tint = ModAmber,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isBoosted) "Promoted" else "Promote",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = ModAmber
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = onDeleteClick,
-                        shape = RoundedCornerShape(999.dp),
-                        color = LiveCoral.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.7f)),
-                        modifier = Modifier.testTag("reel_delete_button_${reel.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete Reel",
-                                tint = LiveCoral,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Delete",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clickable(onClick = onAuthorClick)
-                    .padding(vertical = 2.dp)
-            ) {
-                SpeakingAvatarCircle(
-                    displayName = reel.authorName,
-                    colorHex = reel.authorColorHex,
-                    speakingLevel = 0f,
-                    micActive = false,
-                    photoBase64 = reel.authorPhotoBase64,
-                    size = 40.dp
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val tier = reel.authorTierEnum()
-                            Text(
-                                text = reel.authorName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = usernameColor(
-                                    tier = tier,
-                                    isPro = authorIsPro,
-                                    userId = reel.authorId
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            StaffTierBadge(
-                                tier = tier,
-                                userId = reel.authorId,
-                                isProFallback = authorIsPro
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (!reel.authorTierEnum().isAdmin()) {
-                            Text(
-                                text = "@${reel.authorHandle}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
-                        }
+                    if (topRank != null) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = Color.White.copy(alpha = 0.18f)
+                            shape = RoundedCornerShape(999.dp),
+                            color = SnapBlue.copy(alpha = 0.88f)
+                        ) {
+                            Text(
+                                text = "#$topRank TOP REEL",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (isBoosted) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.92f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (isPhotoReel) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhotoLibrary,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(10.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    text = reel.formattedDuration(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = Color.White
+                                    text = "PROMOTED · ${reel.boostRemainingLabel()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.Black
                                 )
                             }
                         }
@@ -1322,26 +1329,223 @@ private fun ReelMediaPage(
                 }
             }
 
+            // Creator Avatar + Handle/Name + Globe/Badge + Inline Outlined Follow Pill + Audio Line
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onAuthorClick)
+                ) {
+                    SpeakingAvatarCircle(
+                        displayName = reel.authorName,
+                        colorHex = reel.authorColorHex,
+                        speakingLevel = 0f,
+                        micActive = false,
+                        photoBase64 = reel.authorPhotoBase64,
+                        size = 40.dp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clickable(onClick = onAuthorClick)
+                        ) {
+                            val tier = reel.authorTierEnum()
+                            val displayLabel = reel.authorHandle.trim()
+                                .takeIf { it.isNotBlank() && !tier.isAdmin() }
+                                ?: reel.authorName.ifBlank { "Creator" }
+                            Text(
+                                text = displayLabel,
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    shadow = ReelTextShadow
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
+                                if (tier.isStaff() || authorIsPro) {
+                                    StaffTierBadge(
+                                        tier = tier,
+                                        userId = reel.authorId,
+                                        isProFallback = authorIsPro
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = "Public Reel",
+                                        tint = Color.White.copy(alpha = 0.92f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isMine) {
+                            Surface(
+                                onClick = onToggleFollow,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isFollowingCreator) {
+                                    Color.White.copy(alpha = 0.22f)
+                                } else {
+                                    Color.Black.copy(alpha = 0.24f)
+                                },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isFollowingCreator) {
+                                        Color.White.copy(alpha = 0.52f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.78f)
+                                    }
+                                ),
+                                modifier = Modifier.testTag("reel_follow_button_${reel.id}")
+                            ) {
+                                Text(
+                                    text = if (isFollowingCreator) "Following" else "Follow",
+                                    style = TextStyle(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        shadow = ReelTextShadow
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Audio / Media Subtitle Line (tap to mute/unmute on video reels)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isPhotoReel, onClick = onToggleMute)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isPhotoReel -> Icons.Rounded.PhotoLibrary
+                                isMuted -> Icons.AutoMirrored.Rounded.VolumeOff
+                                else -> Icons.Rounded.MusicNote
+                            },
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        val audioLine = when {
+                            isPhotoReel -> "Photo Reel  ·  ${reel.authorName}  ·  ${reel.formattedDuration()}"
+                            isMuted -> "Muted  ·  Original audio  ·  ${reel.authorName}"
+                            else -> "Original audio  ·  ${reel.authorName}"
+                        }
+                        Text(
+                            text = audioLine,
+                            style = TextStyle(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = Color.White.copy(alpha = 0.9f),
+                                shadow = ReelTextShadow
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Caption with bold hashtags (tap to expand/collapse)
             if (reel.caption.isNotBlank()) {
                 Text(
-                    text = reel.caption,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    text = formattedCaption,
+                    style = TextStyle(
+                        fontSize = 14.5.sp,
+                        lineHeight = 19.sp,
+                        color = Color.White,
+                        shadow = ReelTextShadow
+                    ),
+                    maxLines = if (captionExpanded) 8 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { captionExpanded = !captionExpanded }
                 )
             }
         }
     }
 }
 
+private fun buildHashtagCaption(caption: String) = buildAnnotatedString {
+    val words = caption.split(" ")
+    words.forEachIndexed { index, word ->
+        if (index > 0) append(" ")
+        if (word.startsWith("#") && word.length > 1) {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                append(word)
+            }
+        } else {
+            append(word)
+        }
+    }
+}
+
 @Composable
-private fun ReelActionCircleButton(
+private fun ShadowedReelIcon(
+    imageVector: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    size: Dp,
+    mirrorHorizontally: Boolean = false
+) {
+    val mirrorModifier = if (mirrorHorizontally) {
+        Modifier.graphicsLayer { scaleX = -1f }
+    } else {
+        Modifier
+    }
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = null,
+            tint = Color.Black.copy(alpha = 0.45f),
+            modifier = Modifier
+                .offset(x = 0.dp, y = 1.5.dp)
+                .size(size)
+                .then(mirrorModifier)
+        )
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier
+                .size(size)
+                .then(mirrorModifier)
+        )
+    }
+}
+
+@Composable
+private fun ReelBorderlessActionButton(
     icon: ImageVector,
     label: String,
     tint: Color,
     contentDescription: String,
     testTag: String,
+    mirrorHorizontally: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -1349,30 +1553,26 @@ private fun ReelActionCircleButton(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(testTag)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-            modifier = Modifier.size(48.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = tint,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
+        ShadowedReelIcon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            size = 30.dp,
+            mirrorHorizontally = mirrorHorizontally
+        )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White
+            style = TextStyle(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                shadow = ReelTextShadow
+            ),
+            maxLines = 1
         )
     }
 }

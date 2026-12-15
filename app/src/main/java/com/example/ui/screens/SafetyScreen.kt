@@ -449,8 +449,9 @@ fun SafetyScreen(
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
-        onUpdated: () -> Unit
-    ) -> Unit = { _, _, _, _ -> },
+        photoBytes: ByteArray?,
+        onCompleted: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
     onEditSupportTicket: (
         ticketId: String,
         category: SupportTicketCategory,
@@ -4148,7 +4149,11 @@ fun SafetyScreen(
                             supportTickets = supportTickets,
                             isAdmin = false,
                             nowMillis = nowMillis,
-                            onReplyToAppeal = onReplyToSupportTicket,
+                            onReplyToAppeal = { ticketId: String, status: SupportTicketStatus, replyText: String, onUpdated: () -> Unit ->
+                                onReplyToSupportTicket(ticketId, status, replyText, null) { success: Boolean ->
+                                    if (success) onUpdated()
+                                }
+                            },
                             onAdminRemoveSuspension = onAdminRemoveUserSuspension
                         )
                     }
@@ -4570,7 +4575,11 @@ fun SafetyScreen(
                             supportTickets = supportTickets,
                             isAdmin = true,
                             nowMillis = nowMillis,
-                            onReplyToAppeal = onReplyToSupportTicket,
+                            onReplyToAppeal = { ticketId: String, status: SupportTicketStatus, replyText: String, onUpdated: () -> Unit ->
+                                onReplyToSupportTicket(ticketId, status, replyText, null) { success: Boolean ->
+                                    if (success) onUpdated()
+                                }
+                            },
                             onAdminRemoveSuspension = onAdminRemoveUserSuspension
                         )
                     }
@@ -5988,9 +5997,12 @@ fun SafetyScreen(
         RespondSupportTicketDialog(
             ticket = ticket,
             onDismiss = { adminTicketBeingReplied = null },
-            onSubmit = { status, response ->
-                onReplyToSupportTicket(ticket.id, status, response) {
-                    adminTicketBeingReplied = null
+            onSubmit = { status: SupportTicketStatus, response: String, photoBytes: ByteArray?, onCompleted: (Boolean) -> Unit ->
+                onReplyToSupportTicket(ticket.id, status, response, photoBytes) { success: Boolean ->
+                    onCompleted(success)
+                    if (success) {
+                        adminTicketBeingReplied = null
+                    }
                 }
             }
         )
@@ -6015,8 +6027,8 @@ fun SafetyScreen(
                 onStartChatWithUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
             },
             onDeleteTicket = { adminDeletingTicket = ticket },
-            onQuickUpdateStatus = { newStatus ->
-                onReplyToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            onQuickUpdateStatus = { newStatus: SupportTicketStatus ->
+                onReplyToSupportTicket(ticket.id, newStatus, "", null) { _: Boolean -> }
             },
             onDismiss = { adminLongPressedTicket = null }
         )

@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.Reel
 import com.example.data.StaffTier
+import com.example.data.SupportTicketStatus
 import com.example.ui.components.DiscoveryPhotoPostDialog
 import com.example.ui.components.DiscoveryPhotoPreviewDialog
 import com.example.ui.components.EditProfilePostDialog
@@ -300,9 +301,12 @@ private fun DiscoverSupportDialogs(
         RespondSupportTicketDialog(
             ticket = ticket,
             onDismiss = { uiState.ticketBeingReplied = null },
-            onSubmit = { status, response ->
-                actions.media.onRespondToSupportTicket(ticket.id, status, response) {
-                    uiState.ticketBeingReplied = null
+            onSubmit = { status: SupportTicketStatus, response: String, photoBytes: ByteArray?, onCompleted: (Boolean) -> Unit ->
+                actions.media.onRespondToSupportTicket(ticket.id, status, response, photoBytes) { success: Boolean ->
+                    onCompleted(success)
+                    if (success) {
+                        uiState.ticketBeingReplied = null
+                    }
                 }
             }
         )
@@ -326,8 +330,8 @@ private fun DiscoverSupportDialogs(
                 actions.onMessageUser(ticket.requesterId, requesterName, requesterColor, requesterTier)
             },
             onDeleteTicket = { uiState.deletingTicket = ticket },
-            onQuickUpdateStatus = { newStatus ->
-                actions.media.onRespondToSupportTicket(ticket.id, newStatus, ticket.staffResponse) {}
+            onQuickUpdateStatus = { newStatus: SupportTicketStatus ->
+                actions.media.onRespondToSupportTicket(ticket.id, newStatus, "", null) { _: Boolean -> }
             },
             onDismiss = { uiState.longPressedTicket = null }
         )

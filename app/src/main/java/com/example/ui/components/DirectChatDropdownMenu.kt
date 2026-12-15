@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -84,6 +85,8 @@ fun DirectChatExpandableMenuCard(
     isLockScreenPttEnabled: Boolean,
     isVolumeDownPttEnabled: Boolean,
     isVolumeDownVoiceNoteEnabled: Boolean = false,
+    isAutoPlayVoiceNotesEnabled: Boolean = false,
+    isMasterAutoPlayVoiceNotesEnabled: Boolean = false,
     isMyPttVttOn: Boolean,
     isMyLiveAudioListenOn: Boolean,
     isMyGroupDndOn: Boolean,
@@ -110,6 +113,7 @@ fun DirectChatExpandableMenuCard(
     onOpenLockScreenPtt: () -> Unit,
     onToggleVolumeDownPtt: (Boolean) -> Unit,
     onToggleVolumeDownVoiceNote: (Boolean) -> Unit = {},
+    onToggleAutoPlayVoiceNotes: (Boolean) -> Unit = {},
     onTogglePttVtt: (Boolean) -> Unit,
     onToggleLiveAudio: (Boolean) -> Unit,
     onToggleGroupDnd: (Boolean) -> Unit,
@@ -296,7 +300,11 @@ fun DirectChatExpandableMenuCard(
 
                             DmDropdownToggleRow(
                                 icon = Icons.Rounded.KeyboardVoice,
-                                iconTint = if (isVolumeDownVoiceNoteEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconTint = if (isVolumeDownVoiceNoteEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 title = "Voice Notes",
                                 subtitle = if (isVolumeDownVoiceNoteEnabled) {
                                     "All Volume Down presses record voice notes"
@@ -311,8 +319,35 @@ fun DirectChatExpandableMenuCard(
                             DmRowDivider()
 
                             DmDropdownToggleRow(
+                                icon = Icons.Rounded.PlayCircle,
+                                iconTint = if (isAutoPlayVoiceNotesEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                title = "Auto-Play Voice Notes",
+                                subtitle = when {
+                                    isAutoPlayVoiceNotesEnabled && isMasterAutoPlayVoiceNotesEnabled ->
+                                        "New incoming voice notes play automatically"
+                                    isAutoPlayVoiceNotesEnabled ->
+                                        "Selected · Turn on Master Auto-Play to activate"
+                                    else ->
+                                        "Auto-play new voice notes in this chat"
+                                },
+                                checked = isAutoPlayVoiceNotesEnabled,
+                                onCheckedChange = onToggleAutoPlayVoiceNotes,
+                                testTag = "dm_autoplay_voice_notes_toggle"
+                            )
+
+                            DmRowDivider()
+
+                            DmDropdownToggleRow(
                                 icon = Icons.Rounded.Subtitles,
-                                iconTint = if (isMyPttVttOn) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconTint = if (isMyPttVttOn) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 title = "PTT Voice-to-Text",
                                 subtitle = "Transcribe PTT speech into chat",
                                 checked = isMyPttVttOn,
@@ -379,8 +414,8 @@ fun DirectChatExpandableMenuCard(
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.Campaign,
                                     iconTint = ModAmber,
-                                    title = if (hasActiveBanner) "Edit Scrolling Banner (1 pt)" else "Scrolling Banner (1 pt)",
-                                    subtitle = "Pin a live scrolling banner above chat",
+                                    title = if (hasActiveBanner) "Edit Urgent Banner (1 pt)" else "Urgent Broadcast Banner (1 pt)",
+                                    subtitle = "Pin urgent banner & alert phones + lockscreen",
                                     badgeText = "1 pt",
                                     badgeColor = ModAmber,
                                     testTag = "dm_open_banner_dialog_button",

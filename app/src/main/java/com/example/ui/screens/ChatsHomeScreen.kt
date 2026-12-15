@@ -80,10 +80,12 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
@@ -383,8 +385,9 @@ fun ChatsHomeScreen(
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
-        onUpdated: () -> Unit
-    ) -> Unit = { _, _, _, _ -> },
+        photoBytes: ByteArray?,
+        onCompleted: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
     onEditSupportTicket: (
         ticketId: String,
         category: SupportTicketCategory,
@@ -455,6 +458,10 @@ fun ChatsHomeScreen(
     val volumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
     val isVolVoiceNoteBannerHidden by LivePttSessionManager.isVolVoiceNoteBannerHidden.collectAsStateWithLifecycle()
     val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+    val isAutoPlayMasterEnabled by com.example.media.VoiceNoteAutoPlayManager.isMasterEnabled.collectAsStateWithLifecycle()
+    val autoPlayEnabledThreadIds by com.example.media.VoiceNoteAutoPlayManager.enabledThreadIds.collectAsStateWithLifecycle()
+    val autoPlayingSenderName by com.example.media.VoiceNoteAutoPlayManager.playingSenderName.collectAsStateWithLifecycle()
+    val autoPlayQueuedCount by com.example.media.VoiceNoteAutoPlayManager.queuedCount.collectAsStateWithLifecycle()
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val effectiveLivePttThreadId = if (isPttLiveConnected || isPttLiveConnecting) activePttThreadId else null
     val pttRemoteSpeaker by LivePttSessionManager.remoteSpeakingName.collectAsStateWithLifecycle()
@@ -503,9 +510,14 @@ fun ChatsHomeScreen(
     }
     val recentPostActivities by com.example.notifications.DirectMessageNotificationHelper.recentPostActivities
         .collectAsStateWithLifecycle()
-    val seenBellNotificationIds by com.example.notifications.DirectMessageNotificationHelper.seenBellNotificationIds
-        .collectAsStateWithLifecycle()
     val unreadPostActivityCount by com.example.notifications.DirectMessageNotificationHelper.unreadPostActivityCount
+        .collectAsStateWithLifecycle()
+    val firestoreUnseenBellCount by com.example.notifications.BellNotificationFirestoreStore.firestoreUnseenCount
+        .collectAsStateWithLifecycle()
+    val hasLiveFirestoreUnseenBell by com.example.notifications.BellNotificationFirestoreStore.hasLiveUnseenSnapshot
+        .collectAsStateWithLifecycle()
+    val bellBadgeCount = if (hasLiveFirestoreUnseenBell) firestoreUnseenBellCount else unreadPostActivityCount
+    val isSyncingBellNotifications by com.example.notifications.BellNotificationSync.isSyncing
         .collectAsStateWithLifecycle()
     val clearedChirpsByThreadId by com.example.notifications.DirectMessageNotificationHelper.clearedChirpsByThreadId
         .collectAsStateWithLifecycle()
@@ -515,6 +527,14 @@ fun ChatsHomeScreen(
     LaunchedEffect(currentUserId) {
         runCatching {
             com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(context, currentUserId)
+            com.example.notifications.BellNotificationFirestoreStore.startUnseenListener(context, currentUserId)
+            com.example.notifications.BellNotificationSync.syncForUserAsync(
+                context = context,
+                userId = currentUserId,
+                directoryNamesByUid = directoryEntries.associate { entry: DirectoryEntry ->
+                    entry.userId to entry.effectiveDisplayName()
+                }
+            )
         }
         runCatching {
             com.example.notifications.DirectMessageNotificationHelper.loadClearedChirpsForUser(context, currentUserId)
@@ -522,21 +542,8 @@ fun ChatsHomeScreen(
         runCatching {
             LivePttSessionManager.loadAlwaysPttThreadsForUser(context, currentUserId)
         }
-    }
-    LaunchedEffect(modalState.showPostActivityNotifSheet, recentPostActivities, seenBellNotificationIds) {
-        if (modalState.showPostActivityNotifSheet && recentPostActivities.isNotEmpty()) {
-            val liveUnseenIds = recentPostActivities
-                .map { it.id }
-                .filter { it.isNotBlank() && it !in seenBellNotificationIds }
-                .toSet()
-            if (liveUnseenIds.isNotEmpty()) {
-                modalState.bellSheetNewlyOpenedIds = modalState.bellSheetNewlyOpenedIds + liveUnseenIds
-                com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
-                    context = context,
-                    userId = currentUserId,
-                    ids = liveUnseenIds
-                )
-            }
+        runCatching {
+            com.example.media.VoiceNoteAutoPlayManager.loadForUser(context, currentUserId)
         }
     }
     var swipedOpenThreadId by remember { mutableStateOf<String?>(null) }
@@ -1090,30 +1097,13 @@ fun ChatsHomeScreen(
                                 ChatsTopBarIconButton(
                                     icon = Icons.Rounded.Notifications,
                                     contentDescription = "Notifications",
-                                    badgeCount = unreadPostActivityCount,
+                                    badgeCount = bellBadgeCount,
                                     containerColor = vox.iconCircleContainer,
                                     iconTint = vox.iconCircleContent,
                                     tag = "chats_post_activity_notif_toggle",
                                     compact = isNarrowPane,
                                     onClick = {
-                                        com.example.notifications.DirectMessageNotificationHelper.loadBellNotificationsForUser(
-                                            context = context,
-                                            userId = currentUserId
-                                        )
-                                        val currentItems = com.example.notifications.DirectMessageNotificationHelper.recentPostActivities.value
-                                        val seenSet = com.example.notifications.DirectMessageNotificationHelper.seenBellNotificationIds.value
-                                        val unseenIds = currentItems
-                                            .map { it.id }
-                                            .filter { it.isNotBlank() && it !in seenSet }
-                                            .toSet()
-                                        modalState.bellSheetNewlyOpenedIds = unseenIds
-                                        if (unseenIds.isNotEmpty()) {
-                                            com.example.notifications.DirectMessageNotificationHelper.markBellNotificationsSeen(
-                                                context = context,
-                                                userId = currentUserId,
-                                                ids = unseenIds
-                                            )
-                                        }
+                                        modalState.bellSheetNewlyOpenedIds = emptySet()
                                         modalState.showPostActivityNotifSheet = true
                                     }
                                 )
@@ -1240,6 +1230,174 @@ fun ChatsHomeScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Compact quick-controls strip: synced Master Auto-Play Voice Notes toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (isNarrowPane) 10.dp else 14.dp,
+                                end = if (isNarrowPane) 10.dp else 14.dp,
+                                bottom = 8.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val enabledAutoPlayDmCount = autoPlayEnabledThreadIds.size
+                        val autoPlayPillShape = RoundedCornerShape(999.dp)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(autoPlayPillShape)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextOn = com.example.media.VoiceNoteAutoPlayManager.toggleMasterEnabled(
+                                        context = context,
+                                        userId = currentUserId
+                                    )
+                                    val msg = when {
+                                        nextOn && enabledAutoPlayDmCount == 0 ->
+                                            "Auto-Play ON · Enable Auto-Play Voice Notes in any DM menu to pick chats"
+                                        nextOn ->
+                                            "Auto-Play Voice Notes ON ($enabledAutoPlayDmCount ${if (enabledAutoPlayDmCount == 1) "chat" else "chats"})"
+                                        else ->
+                                            "Auto-Play Voice Notes OFF"
+                                    }
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        msg,
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .testTag("chats_autoplay_voice_notes_toggle"),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(autoPlayPillShape)
+                                    .then(
+                                        if (isAutoPlayMasterEnabled) {
+                                            Modifier.background(vox.primaryButtonBrush, autoPlayPillShape)
+                                        } else {
+                                            Modifier
+                                                .background(vox.searchFieldSurface, autoPlayPillShape)
+                                                .border(1.dp, vox.cardBorder, autoPlayPillShape)
+                                        }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayCircle,
+                                        contentDescription = if (isAutoPlayMasterEnabled) {
+                                            "Auto-Play Voice Notes On"
+                                        } else {
+                                            "Auto-Play Voice Notes Off"
+                                        },
+                                        tint = if (isAutoPlayMasterEnabled) {
+                                            vox.primaryButtonContent
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isAutoPlayMasterEnabled) "Auto-Play · ON" else "Auto-Play",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        ),
+                                        color = if (isAutoPlayMasterEnabled) {
+                                            vox.primaryButtonContent
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    if (enabledAutoPlayDmCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isAutoPlayMasterEnabled) {
+                                                Color.White.copy(alpha = 0.22f)
+                                            } else {
+                                                vox.proBadge.container
+                                            }
+                                        ) {
+                                            Text(
+                                                text = enabledAutoPlayDmCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = if (isAutoPlayMasterEnabled) {
+                                                    vox.primaryButtonContent
+                                                } else {
+                                                    vox.proBadge.content
+                                                },
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!autoPlayingSenderName.isNullOrBlank()) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = true)
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = vox.proBadge.container,
+                                border = BorderStroke(1.dp, vox.proBadge.border),
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .heightIn(min = 34.dp)
+                                    .testTag("chats_autoplay_now_playing_stop_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = "Stop auto-playing voice note",
+                                        tint = vox.proBadge.content,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("Playing · ")
+                                            append(autoPlayingSenderName)
+                                            if (autoPlayQueuedCount > 0) {
+                                                append(" (+")
+                                                append(autoPlayQueuedCount)
+                                                append(")")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = vox.proBadge.content,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else if (isAutoPlayMasterEnabled && enabledAutoPlayDmCount == 0) {
+                            Text(
+                                text = "Enable inside any DM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -2745,6 +2903,8 @@ fun ChatsHomeScreen(
                                         hasFreshChirp = hasFreshChirpHere,
                                         isPinned = isPinnedHere,
                                         isAlwaysPttSelected = thread.id in alwaysPttThreadIds,
+                                        isAutoPlayVoiceNotesSelected = thread.id in autoPlayEnabledThreadIds,
+                                        isMasterAutoPlayEnabled = isAutoPlayMasterEnabled,
                                         isVolumeDownVttTarget = !isAnyPttOrVoiceCallLive &&
                                             volumeDownVttTargetThreadId == thread.id,
                                         isVolumeDownVoiceNoteTarget = !isAnyPttOrVoiceCallLive &&
@@ -3001,6 +3161,7 @@ fun ChatsHomeScreen(
             staffCapabilities = staffCapabilities,
             directoryByUid = directoryByUid,
             recentPostActivities = recentPostActivities,
+            isSyncingBellNotifications = isSyncingBellNotifications,
             followingUserIds = followingUserIds,
             onOpenPostActivityNotification = onOpenPostActivityNotification,
             onFollowBackUser = onFollowBackUser,
@@ -3229,6 +3390,8 @@ private fun SnapChatFeedRow(
     hasFreshChirp: Boolean = false,
     isPinned: Boolean = false,
     isAlwaysPttSelected: Boolean = false,
+    isAutoPlayVoiceNotesSelected: Boolean = false,
+    isMasterAutoPlayEnabled: Boolean = false,
     isVolumeDownVttTarget: Boolean = false,
     isVolumeDownVoiceNoteTarget: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
@@ -3305,6 +3468,7 @@ private fun SnapChatFeedRow(
         hasProBadge ||
         talkStreak >= 3 ||
         (isAlwaysPttSelected && !isVoxOfficial) ||
+        (isAutoPlayVoiceNotesSelected && !isVoxOfficial) ||
         isVolumeDownVttTarget ||
         isVolumeDownVoiceNoteTarget ||
         (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp)
@@ -3570,6 +3734,45 @@ private fun SnapChatFeedRow(
                                     color = vox.supportBadge.content,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
+                            }
+                        }
+                        if (isAutoPlayVoiceNotesSelected && !isVoxOfficial) {
+                            val activeBadge = isMasterAutoPlayEnabled
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (activeBadge) vox.proBadge.container else vox.neutralBadge.container,
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (activeBadge) vox.proBadge.border else vox.neutralBadge.border
+                                ),
+                                modifier = Modifier.testTag("chat_autoplay_badge_${thread.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayCircle,
+                                        contentDescription = if (activeBadge) {
+                                            "Auto-Play Voice Notes active"
+                                        } else {
+                                            "Auto-Play Voice Notes selected (Master off)"
+                                        },
+                                        tint = if (activeBadge) vox.proBadge.content else vox.neutralBadge.content,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "AUTO-PLAY",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = if (activeBadge) vox.proBadge.content else vox.neutralBadge.content,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                         if (isVolumeDownVttTarget && !isVoxOfficial) {
@@ -4786,8 +4989,15 @@ private fun ChatsTopFilterPillButton(
     }
 }
 
-private val VOX_POST_STYLE_TAG_REGEX = Regex("""\[\[VOX_POST_STYLE:[^\]]*]]\s*""")
+private val VOX_POST_STYLE_TAG_REGEX = Regex("""\[\[VOX_POST_STYLE:[^\]]*\]\]\s*""")
+private val VOX_STORY_TAG_REGEX = Regex("""\[\[VOX_STORY:[^\]]*\]\]\s*""")
 
 internal fun stripVoxPostStyleTag(raw: String): String {
-    return VOX_POST_STYLE_TAG_REGEX.replace(raw, "").trim()
+    if (raw.isBlank()) return ""
+    return runCatching {
+        VOX_STORY_TAG_REGEX.replace(
+            VOX_POST_STYLE_TAG_REGEX.replace(raw, ""),
+            ""
+        ).trim()
+    }.getOrElse { raw.trim() }
 }

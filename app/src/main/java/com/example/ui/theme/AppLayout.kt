@@ -315,4 +315,86 @@ object AppLayoutPreferences {
             candidate
         }
     }
+
+    private const val KEY_HIDDEN_NAV_TABS_PREFIX = "vip_hidden_nav_tabs_"
+    private const val KEY_HIDDEN_NAV_TABS_TOUCHED_PREFIX = "vip_hidden_nav_tabs_touched_"
+
+    val HIDEABLE_VIP_TABS: Set<String> = setOf(
+        com.example.data.AppConfig.TAB_REELS,
+        com.example.data.AppConfig.TAB_DISCOVER,
+        com.example.data.AppConfig.TAB_ROOMS
+    )
+
+    private val _hiddenNavTabs = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenNavTabs: StateFlow<Set<String>> = _hiddenNavTabs.asStateFlow()
+
+    @Volatile
+    private var loadedHiddenTabsUid: String? = null
+
+    fun ensureHiddenTabsLoaded(context: Context, userId: String) {
+        if (userId.isBlank()) {
+            loadedHiddenTabsUid = null
+            _hiddenNavTabs.value = emptySet()
+            return
+        }
+        if (loadedHiddenTabsUid == userId) return
+        loadedHiddenTabsUid = userId
+        runCatching {
+            val saved = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getStringSet(KEY_HIDDEN_NAV_TABS_PREFIX + userId, emptySet())
+                .orEmpty()
+                .filter { it in HIDEABLE_VIP_TABS }
+                .toSet()
+            _hiddenNavTabs.value = saved
+        }
+    }
+
+    fun setTabHidden(
+        context: Context,
+        userId: String,
+        tabKey: String,
+        hidden: Boolean
+    ): Set<String> {
+        if (tabKey !in HIDEABLE_VIP_TABS) return _hiddenNavTabs.value
+        ensureHiddenTabsLoaded(context, userId)
+        val next = if (hidden) {
+            _hiddenNavTabs.value + tabKey
+        } else {
+            _hiddenNavTabs.value - tabKey
+        }
+        _hiddenNavTabs.value = next
+        if (userId.isNotBlank()) {
+            loadedHiddenTabsUid = userId
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet(KEY_HIDDEN_NAV_TABS_PREFIX + userId, next)
+                    .putBoolean(KEY_HIDDEN_NAV_TABS_TOUCHED_PREFIX + userId, true)
+                    .apply()
+            }
+        }
+        return next
+    }
+
+    fun syncHiddenTabsFromProfile(
+        context: Context,
+        userId: String,
+        profileTabs: List<String>
+    ) {
+        if (userId.isBlank()) return
+        ensureHiddenTabsLoaded(context, userId)
+        val sanitized = profileTabs.filter { it in HIDEABLE_VIP_TABS }.toSet()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val locallyTouched = prefs.getBoolean(KEY_HIDDEN_NAV_TABS_TOUCHED_PREFIX + userId, false)
+        if (!locallyTouched && sanitized.isNotEmpty() && _hiddenNavTabs.value != sanitized) {
+            _hiddenNavTabs.value = sanitized
+            runCatching {
+                prefs.edit()
+                    .putStringSet(KEY_HIDDEN_NAV_TABS_PREFIX + userId, sanitized)
+                    .apply()
+            }
+        }
+    }
 }

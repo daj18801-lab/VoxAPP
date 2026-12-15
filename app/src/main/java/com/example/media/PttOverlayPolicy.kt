@@ -34,12 +34,11 @@ object PttOverlayPolicy {
 
     /**
      * Controls whether the foreground service's background Volume Down hardware interceptor
-     * (MediaSession VolumeProvider, VOLUME_CHANGED_ACTION, standby stream monitor) may arm.
+     * (MediaSessionCompat VolumeProviderCompat + stream guard) may arm.
      *
-     * When the app is in the background on an unlocked screen, background Volume Down PTT is
-     * disabled so hardware Volume Up/Down adjust device volume normally while the floating PTT
-     * button handles Push-to-Talk. On the lockscreen / screen-off (when LockScreenPttActivity
-     * itself is not actively handling dispatchKeyEvent), Volume Down PTT remains enabled.
+     * Arms whenever a live PTT session is active with Volume Down PTT enabled and VOX is either
+     * in the background or the screen is off / keyguard-locked (unless LockScreenPttActivity is
+     * actively open and handling dispatchKeyEvent directly, or a volume-adjust panel is open).
      */
     fun shouldAllowBackgroundVolumeDownCapture(
         isVolumeDownPttEnabled: Boolean,
@@ -57,7 +56,7 @@ object PttOverlayPolicy {
         }
         if (isSystemKeyboardOpen) return false
         if (isLockScreenOpen) return false
-        return isKeyguardOrScreenLocked
+        return isAppInBackground || isKeyguardOrScreenLocked
     }
 
     fun shouldShowBackgroundLivePttBanner(

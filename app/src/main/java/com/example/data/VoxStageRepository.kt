@@ -18,6 +18,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -1171,7 +1173,8 @@ class VoxStageRepository(
         spotlightFrameUntilMillis: Long? = null,
         spotlightFrameColorHex: String? = null,
         referralCode: String? = null,
-        storyFriendsOnly: Boolean? = null
+        storyFriendsOnly: Boolean? = null,
+        hiddenFromDiscovery: Boolean? = null
     ) {
         val safeName = displayName.trim().ifBlank { "Member" }.take(40)
         val safeHandle = handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
@@ -1318,6 +1321,7 @@ class VoxStageRepository(
                 "profileViewCount" to existingProfileViewCount,
                 "dmPolicy" to effectivePolicy.name,
                 "storyFriendsOnly" to (storyFriendsOnly ?: (existing.getBoolean("storyFriendsOnly") == true)),
+                "hiddenFromDiscovery" to (hiddenFromDiscovery ?: (existing.getBoolean("hiddenFromDiscovery") == true)),
                 "sex" to effectiveSex.name,
                 "age" to effectiveAge,
                 "online" to effectiveOnline,
@@ -6616,10 +6620,12 @@ class VoxStageRepository(
 
             val meFirst = uid <= otherUserId
             if (snap == null || !snap.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "participantIds" to if (meFirst) listOf(uid, otherUserId) else listOf(otherUserId, uid),
                     "isGroup" to false,
                     "groupName" to "",
+                    "creatorId" to uid,
+                    "hostId" to uid,
                     "participantNamesById" to mapOf(uid to myName, otherUserId to cleanOtherName),
                     "kickedUserIds" to emptyList<String>(),
                     "blockedByUserIds" to emptyList<String>(),
@@ -6640,7 +6646,19 @@ class VoxStageRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                ref.set(payload).await()
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        val legacyPayload = payload.toMutableMap().apply {
+                            remove("creatorId")
+                            remove("hostId")
+                        }
+                        ref.set(legacyPayload).await()
+                    } else {
+                        throw e
+                    }
+                }
             } else {
                 val patch = if (meFirst) {
                     mapOf(
@@ -6825,6 +6843,11 @@ class VoxStageRepository(
                 put(addedUser.userId, uid)
             }
             val threadRef = db.collection("directThreads").document(currentThread.id)
+            val resolvedOwnerUid = currentThread.creatorId.ifBlank {
+                currentThread.hostId.ifBlank {
+                    currentThread.groupAdminId.ifBlank { uid }
+                }
+            }
             val updatePayload = mutableMapOf<String, Any>(
                 "participantIds" to updatedIds,
                 "participantNamesById" to updatedNames,
@@ -6835,6 +6858,12 @@ class VoxStageRepository(
                 "unreadByUserIds" to updatedIds.filter { it != uid },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (currentThread.creatorId.isBlank()) {
+                updatePayload["creatorId"] = resolvedOwnerUid
+            }
+            if (currentThread.hostId.isBlank()) {
+                updatePayload["hostId"] = resolvedOwnerUid
+            }
             if (!currentThread.isGroup) {
                 val otherName = currentThread.otherName(uid).trim().ifBlank { "Member" }.take(40)
                 val title = currentThread.groupName.ifBlank {
@@ -6842,9 +6871,24 @@ class VoxStageRepository(
                 }
                 updatePayload["isGroup"] = true
                 updatePayload["groupName"] = title
-                updatePayload["groupAdminId"] = uid
+                updatePayload["groupAdminId"] = resolvedOwnerUid
             }
-            threadRef.update(updatePayload).await()
+            try {
+                threadRef.update(updatePayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    val legacyPayload = updatePayload.toMutableMap().apply {
+                        remove("creatorId")
+                        remove("hostId")
+                        if (!currentThread.isGroup) {
+                            put("groupAdminId", uid)
+                        }
+                    }
+                    threadRef.update(legacyPayload).await()
+                } else {
+                    throw e
+                }
+            }
 
             runCatching {
                 threadRef.collection("messages").document().set(
@@ -7315,9 +7359,12 @@ class VoxStageRepository(
             val previewText = (if (effectiveHideName) "Hidden Member: $rawPreview" else rawPreview).take(300)
 
             val unreadRecipients = thread.participantIds.filter { it != uid }
+            val senderLabelForThread = if (effectiveHideName) "Hidden Member" else safeName.take(40)
             val threadUpdate = mutableMapOf<String, Any>(
                 "lastMessageText" to previewText,
                 "lastMessageSenderId" to uid,
+                "lastSenderId" to uid,
+                "lastSenderName" to senderLabelForThread,
                 "unreadByUserIds" to unreadRecipients,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -7333,22 +7380,67 @@ class VoxStageRepository(
             if (!isVisibleCompanyOwner && isParticipant && thread.typingByUserId.containsKey(uid)) {
                 threadUpdate["typingByUserId.$uid"] = FieldValue.delete()
             }
-            val batch = db.batch()
-            batch.set(msgRef, payload)
-            batch.update(
-                db.collection("directThreads").document(thread.id),
-                threadUpdate
-            )
-            if (updatedPicTimestamps != null) {
-                batch.update(
-                    db.collection("users").document(uid),
-                    mapOf(
-                        "pictureUploadTimestamps" to updatedPicTimestamps,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val commitSendBatch: suspend (Map<String, Any>) -> Unit = { updateMap ->
+                var attempt = 0
+                while (true) {
+                    try {
+                        val batch = db.batch()
+                        batch.set(msgRef, payload)
+                        batch.update(
+                            db.collection("directThreads").document(thread.id),
+                            updateMap
+                        )
+                        if (updatedPicTimestamps != null) {
+                            batch.update(
+                                db.collection("users").document(uid),
+                                mapOf(
+                                    "pictureUploadTimestamps" to updatedPicTimestamps,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                        batch.commit().await()
+                        break
+                    } catch (err: com.google.firebase.firestore.FirebaseFirestoreException) {
+                        val transient = err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE ||
+                            err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.ABORTED ||
+                            err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+                            err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNKNOWN
+                        if (transient && attempt < 2) {
+                            attempt++
+                            kotlinx.coroutines.delay(350L * attempt)
+                        } else {
+                            throw err
+                        }
+                    }
+                }
+            }
+            try {
+                commitSendBatch(threadUpdate)
+            } catch (err: com.google.firebase.firestore.FirebaseFirestoreException) {
+                if (err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    val legacyUpdate = threadUpdate.toMutableMap().apply {
+                        remove("lastSenderId")
+                        remove("lastSenderName")
+                    }
+                    commitSendBatch(legacyUpdate)
+                } else {
+                    throw err
+                }
+            }
+            runCatching {
+                DirectChatFastCache.putThread(
+                    uid = uid,
+                    thread = thread.copy(
+                        lastMessageText = previewText,
+                        lastMessageSenderId = uid,
+                        lastSenderId = uid,
+                        lastSenderName = senderLabelForThread,
+                        unreadByUserIds = unreadRecipients,
+                        updatedAt = Timestamp.now()
                     )
                 )
             }
-            batch.commit().await()
             onMessageIdCreated(msgRef.id)
             // Award 7-day DM Talk Streak bonus ONLY for the user's single designated reward DM
             if (!thread.isGroup &&
@@ -8021,6 +8113,89 @@ class VoxStageRepository(
                 staffTier = currentStaffTier,
                 storyFriendsOnly = enabled
             )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * VIP Pro Discovery Privacy: lets VIP Pro (and Business / Staff) members opt out of
+     * appearing in Discovery (People, Suggested Friends, Top Lists, and public Discovery feeds)
+     * by persisting [hiddenFromDiscovery] on both users/{uid} and userDirectory/{uid}.
+     */
+    suspend fun updateHiddenFromDiscovery(
+        enabled: Boolean,
+        currentProfile: UserProfile,
+        currentStaffTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            if (enabled) {
+                require(currentProfile.canHideTabsAndDiscovery(currentStaffTier)) {
+                    "Upgrade to VIP Pro to hide your profile from Discovery."
+                }
+            }
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "hiddenFromDiscovery" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            syncUserDirectoryEntry(
+                userId = uid,
+                displayName = currentProfile.displayName,
+                handle = currentProfile.handle,
+                bio = currentProfile.bio,
+                avatarColorHex = currentProfile.avatarColorHex,
+                photoBase64 = currentProfile.photoBase64,
+                staffTier = currentStaffTier,
+                hiddenFromDiscovery = enabled
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * VIP Pro Tab Customization: persists the user's hidden navigation tabs
+     * (Reels, Discovery, Rooms) on users/{uid} so the preference follows their account.
+     */
+    suspend fun updateVipProHiddenNavTabs(
+        hiddenTabs: List<String>,
+        currentProfile: UserProfile,
+        currentStaffTier: StaffTier
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val allowed = setOf(AppConfig.TAB_REELS, AppConfig.TAB_DISCOVER, AppConfig.TAB_ROOMS)
+            val sanitized = hiddenTabs.map { it.trim().lowercase() }.filter { it in allowed }.distinct()
+            if (sanitized.isNotEmpty()) {
+                require(currentProfile.canHideTabsAndDiscovery(currentStaffTier)) {
+                    "Upgrade to VIP Pro to hide navigation tabs."
+                }
+            }
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "hiddenNavTabs" to sanitized,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -10786,21 +10961,55 @@ class VoxStageRepository(
         ticketId: String,
         status: SupportTicketStatus,
         staffResponse: String,
-        staffName: String
+        staffName: String,
+        senderRole: String = "Support",
+        photoBytes: ByteArray? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "supportTickets/$ticketId"
         return try {
-            db.collection("supportTickets").document(ticketId).update(
-                mapOf(
-                    "status" to status.name,
-                    "staffResponse" to staffResponse.trim().take(500),
-                    "assignedStaffId" to uid,
-                    "assignedStaffName" to staffName.trim().ifBlank { "Support" }.take(40),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val nowMs = System.currentTimeMillis()
+            val cleanText = staffResponse.trim().take(1500)
+            val cleanStaffName = staffName.trim().ifBlank { "Support" }.take(40)
+            val safeRole = if (senderRole.equals("Admin", ignoreCase = true)) "Admin" else "Support"
+
+            var uploadedImageUrl: String? = null
+            if (photoBytes != null && photoBytes.isNotEmpty()) {
+                val storageRef = FirebaseStorage.getInstance().reference
+                    .child("support_tickets/$ticketId/replies/$nowMs.jpg")
+                val metadata = StorageMetadata.Builder()
+                    .setContentType("image/jpeg")
+                    .build()
+                storageRef.putBytes(photoBytes, metadata).await()
+                uploadedImageUrl = storageRef.downloadUrl.await().toString()
+            }
+
+            val updates = mutableMapOf<String, Any>(
+                "status" to status.name,
+                "assignedStaffId" to uid,
+                "assignedStaffName" to cleanStaffName,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (cleanText.isNotBlank() || !uploadedImageUrl.isNullOrBlank()) {
+                val summaryResponse = cleanText.ifBlank { "[Photo attachment]" }.take(500)
+                updates["staffResponse"] = summaryResponse
+                if (!uploadedImageUrl.isNullOrBlank()) {
+                    updates["staffResponseImageUrl"] = uploadedImageUrl
+                }
+                val replyEntry = hashMapOf<String, Any?>(
+                    "replyText" to cleanText,
+                    "imageUrl" to uploadedImageUrl,
+                    "senderId" to uid,
+                    "senderName" to cleanStaffName,
+                    "senderRole" to safeRole,
+                    "timestamp" to nowMs
                 )
-            ).await()
+                updates["replies"] = FieldValue.arrayUnion(replyEntry)
+            }
+
+            db.collection("supportTickets").document(ticketId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -15398,6 +15607,7 @@ class VoxStageRepository(
                     "bannerAuthorId" to uid,
                     "bannerAuthorName" to safeBuyer,
                     "bannerColorHex" to safeColor,
+                    "bannerCreatedAtMillis" to now,
                     "bannerExpiresAtMillis" to expiresAt,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -15466,6 +15676,7 @@ class VoxStageRepository(
                     mapOf(
                         "bannerText" to cleanBanner,
                         "bannerColorHex" to safeColor,
+                        "bannerCreatedAtMillis" to System.currentTimeMillis(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -15497,6 +15708,7 @@ class VoxStageRepository(
                         "bannerAuthorId" to "",
                         "bannerAuthorName" to "",
                         "bannerColorHex" to "",
+                        "bannerCreatedAtMillis" to 0L,
                         "bannerExpiresAtMillis" to 0L,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -16673,19 +16885,25 @@ class VoxStageRepository(
         }
     }
 
-    private suspend fun postGroupDmModNotice(thread: DirectThread, text: String) {
+    private suspend fun postGroupDmModNotice(
+        thread: DirectThread,
+        text: String,
+        participantIdsOverride: List<String>? = null
+    ) {
         val uid = auth.currentUser?.uid ?: return
         val cleanText = text.trim().take(500)
-        if (thread.id.isBlank() || cleanText.isBlank() || !thread.isGroup) return
+        if (thread.id.isBlank() || cleanText.isBlank() || !thread.isGroupConversation()) return
         runCatching {
             val actorName = thread.participantNamesById[uid]?.trim()?.takeIf { it.isNotBlank() }
                 ?: auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
                 ?: "Moderator"
             val threadRef = db.collection("directThreads").document(thread.id)
             val msgRef = threadRef.collection("messages").document()
+            val targetParticipants = (participantIdsOverride ?: thread.participantIds).filter { it.isNotBlank() }.distinct()
+            if (targetParticipants.isEmpty()) return@runCatching
             val payload = mutableMapOf<String, Any>(
                 "threadId" to thread.id,
-                "participantIds" to thread.participantIds,
+                "participantIds" to targetParticipants,
                 "senderId" to uid,
                 "senderName" to actorName.take(40),
                 "senderTier" to StaffTier.USER.name,
@@ -16939,56 +17157,21 @@ class VoxStageRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "directThreads/${thread.id}"
-        return try {
-            require(thread.isGroup) { "Only Group DM members can be removed." }
-            require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another member to remove." }
-            val actorRealTier = resolveRealStaffTier(uid)
-            val targetRealTier = resolveRealStaffTier(targetUserId)
-            guardAppOwnerProtection(
-                targetUserId = targetUserId,
-                attemptedAction = "remove the App Owner from a Group DM",
-                actorName = actorName,
-                actorTier = actorRealTier
-            )?.let { return it }
-            if (actorRealTier == StaffTier.SUPPORT && targetRealTier.isAdmin()) {
-                return Result.failure(IllegalStateException("Staff cannot remove Administrators."))
-            }
-            if (thread.companyOwnerId.isNotBlank() && targetUserId == thread.companyOwnerId) {
-                return Result.failure(IllegalStateException("Cannot remove the Business Account owner directly."))
-            }
-            val nextParticipants = thread.participantIds.filter { it != targetUserId }
-            require(nextParticipants.isNotEmpty()) { "Cannot remove the last remaining member." }
-            val nextNames = thread.participantNamesById.toMutableMap().apply { remove(targetUserId) }
-            val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
-            val safeActor = actorName.trim().ifBlank { "VOX Staff" }.take(40)
-            val updates = mutableMapOf<String, Any>(
-                "participantIds" to nextParticipants,
-                "participantNamesById" to nextNames,
-                "lastRemovedUserId" to targetUserId,
-                "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
-                "lastMessageSenderId" to uid,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (thread.invitedByUserId.containsKey(targetUserId)) {
-                updates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
-                    remove(targetUserId)
-                }
-            }
-            db.collection("directThreads").document(thread.id).update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
+        val actorRealTier = resolveRealStaffTier(uid)
+        return removeUserFromDirectThread(
+            thread = thread,
+            targetUserId = targetUserId,
+            targetName = targetName,
+            actorName = actorName,
+            isAppAdmin = actorRealTier == StaffTier.ADMIN,
+            actorTier = actorRealTier
+        )
     }
 
     /**
-     * Removes a user from a Group DM (for App Admins, Support Staff on non-Admins, Group DM Admins,
-     * or the user who invited that member into the DM) or kicks/removes the other participant from
-     * a 1-on-1 DM thread.
+     * Removes a user from a Group/Invited DM (for DM Creator/Host, App Admins, Support Staff on
+     * non-Admins, or the user who invited that member into the DM) or kicks/removes the other
+     * participant from a 1-on-1 DM thread.
      */
     suspend fun removeUserFromDirectThread(
         thread: DirectThread,
@@ -16996,7 +17179,8 @@ class VoxStageRepository(
         targetName: String,
         actorName: String,
         isAppAdmin: Boolean = false,
-        actorTier: StaffTier? = null
+        actorTier: StaffTier? = null,
+        postSystemNotice: Boolean = true
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -17019,15 +17203,22 @@ class VoxStageRepository(
             if (resolvedActorTier == StaffTier.SUPPORT && targetRealTier.isAdmin()) {
                 return Result.failure(IllegalStateException("Staff cannot remove Administrators."))
             }
+            if (!resolvedActorTier.isStaff() && targetRealTier.isStaff()) {
+                return Result.failure(IllegalStateException("VOX Admin and Support accounts cannot be removed by DM hosts."))
+            }
             val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
             val safeActor = actorName.trim().ifBlank { "Member" }.take(40)
-            if (thread.isGroup) {
+            val isMultiOrInvited = thread.isGroupConversation() || thread.invitedByUserId.containsKey(targetUserId)
+            if (isMultiOrInvited) {
+                if (!resolvedActorTier.isStaff() && thread.isCreatorOrHost(targetUserId)) {
+                    return Result.failure(IllegalStateException("Cannot remove the DM host."))
+                }
                 val canRemove = resolvedActorTier.isAdmin() ||
                     (resolvedActorTier == StaffTier.SUPPORT && !targetRealTier.isAdmin()) ||
-                    thread.isGroupAdmin(uid) ||
+                    thread.isCreatorOrHost(uid) ||
                     thread.wasInvitedBy(targetUserId, uid)
                 require(canRemove) {
-                    "You do not have permission to remove this user from the group."
+                    "Only the DM host or VOX Staff can remove members from this DM."
                 }
                 if (thread.companyOwnerId.isNotBlank() && targetUserId == thread.companyOwnerId) {
                     return Result.failure(IllegalStateException("Cannot remove the Business Account owner."))
@@ -17035,12 +17226,16 @@ class VoxStageRepository(
                 val nextParticipants = thread.participantIds.filter { it != targetUserId }
                 require(nextParticipants.isNotEmpty()) { "Cannot remove the last remaining member." }
                 val nextNames = thread.participantNamesById.toMutableMap().apply { remove(targetUserId) }
+                val noticeText = "$safeTarget was removed from the DM"
                 val updates = mutableMapOf<String, Any>(
                     "participantIds" to nextParticipants,
                     "participantNamesById" to nextNames,
                     "lastRemovedUserId" to targetUserId,
-                    "lastMessageText" to "$safeTarget was removed from the group by $safeActor",
+                    "lastMessageText" to noticeText,
                     "lastMessageSenderId" to uid,
+                    "lastSenderId" to uid,
+                    "lastSenderName" to safeActor,
+                    "unreadByUserIds" to thread.unreadByUserIds.filter { it != targetUserId },
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (thread.invitedByUserId.containsKey(targetUserId)) {
@@ -17048,7 +17243,61 @@ class VoxStageRepository(
                         remove(targetUserId)
                     }
                 }
-                db.collection("directThreads").document(thread.id).update(updates).await()
+                if (thread.pttEnabledUserIds.contains(targetUserId)) {
+                    updates["pttEnabledUserIds"] = thread.pttEnabledUserIds.filter { it != targetUserId }
+                }
+                if (thread.pttListenOnlyUserIds.contains(targetUserId)) {
+                    updates["pttListenOnlyUserIds"] = thread.pttListenOnlyUserIds.filter { it != targetUserId }
+                }
+                if (thread.pttVoiceToTextUserIds.contains(targetUserId)) {
+                    updates["pttVoiceToTextUserIds"] = thread.pttVoiceToTextUserIds.filter { it != targetUserId }
+                }
+                if (thread.pttDndUserIds.contains(targetUserId)) {
+                    updates["pttDndUserIds"] = thread.pttDndUserIds.filter { it != targetUserId }
+                }
+                if (thread.videoBroadcasterIds.contains(targetUserId)) {
+                    updates["videoBroadcasterIds"] = thread.videoBroadcasterIds.filter { it != targetUserId }
+                }
+                if (thread.groupSupportIds.contains(targetUserId)) {
+                    updates["groupSupportIds"] = thread.groupSupportIds.filter { it != targetUserId }
+                }
+                if (thread.groupSupervisorIds.contains(targetUserId)) {
+                    updates["groupSupervisorIds"] = thread.groupSupervisorIds.filter { it != targetUserId }
+                }
+                if (thread.pttAllowedUserIds.contains(targetUserId)) {
+                    updates["pttAllowedUserIds"] = thread.pttAllowedUserIds.filter { it != targetUserId }
+                }
+                val threadRef = db.collection("directThreads").document(thread.id)
+                try {
+                    threadRef.update(updates).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        val legacyUpdates = mutableMapOf<String, Any>(
+                            "participantIds" to nextParticipants,
+                            "participantNamesById" to nextNames,
+                            "lastRemovedUserId" to targetUserId,
+                            "lastMessageText" to noticeText,
+                            "lastMessageSenderId" to uid,
+                            "unreadByUserIds" to thread.unreadByUserIds.filter { it != targetUserId },
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (thread.invitedByUserId.containsKey(targetUserId)) {
+                            legacyUpdates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
+                                remove(targetUserId)
+                            }
+                        }
+                        threadRef.update(legacyUpdates).await()
+                    } else {
+                        throw e
+                    }
+                }
+                if (postSystemNotice) {
+                    postGroupDmModNotice(
+                        thread = thread,
+                        text = noticeText,
+                        participantIdsOverride = nextParticipants
+                    )
+                }
             } else {
                 val updatedKicked = (thread.kickedUserIds + targetUserId).distinct()
                 db.collection("directThreads").document(thread.id).update(

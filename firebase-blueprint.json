@@ -1115,12 +1115,45 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["blockerId", "blockedId", "userIds", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Persistent per-user Notification Bell item stored under users/{userId}/notifications/{notifId}, supporting reverse-chronological 10-by-10 cursor pagination and seen/unseen badge separation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID matching parent users/{userId} document." },
+        "postId": { "type": "string", "description": "Optional related profile post, story, or reel ID (0-200 chars)." },
+        "actorId": { "type": "string", "description": "UID of the user who triggered the notification (0-128 chars)." },
+        "actorName": { "type": "string", "description": "Resolved display name of the actor (0-120 chars)." },
+        "title": { "type": "string", "description": "Notification title (1-200 chars)." },
+        "body": { "type": "string", "description": "Optional notification body snippet (0-600 chars)." },
+        "badgeEmoji": { "type": "string", "description": "Short emoji icon for the notification row (0-16 chars)." },
+        "picture": { "type": "boolean", "description": "Whether the referenced post is a picture/video." },
+        "story": { "type": "boolean", "description": "Whether the referenced post is a story." },
+        "comment": { "type": "boolean", "description": "Whether the notification is for a comment." },
+        "follower": { "type": "boolean", "description": "Whether the notification is a new follower alert supporting Follow Back." },
+        "targetThreadId": { "type": "string", "description": "Optional direct/group chat thread ID to open on tap." },
+        "targetRoomId": { "type": "string", "description": "Optional chat room ID to open on tap." },
+        "timestampMillis": { "type": "integer", "description": "Epoch milliseconds of the notification event." },
+        "timestamp": { "type": "string", "format": "date-time", "description": "Firestore Timestamp used for reverse-chronological ordering and cursor pagination." },
+        "seen": { "type": "boolean", "description": "False for unseen notifications driving the bell badge; set to true when viewed in the bell dialog without removing from history." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of the last write or seen-state update." }
+      },
+      "required": [
+        "userId", "postId", "actorId", "actorName", "title", "body", "badgeEmoji",
+        "picture", "story", "comment", "follower", "targetThreadId", "targetRoomId",
+        "timestampMillis", "timestamp", "seen", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles, preferences, DM privacy policy, timed suspensions, capability restrictions, and blocklists."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Owner-scoped Notification Bell history ordered newest-first by timestamp, with unseen-only badge tracking."
     },
     "/userDirectory/{userId}": {
       "schema": { "$ref": "#/entities/DirectoryEntry" },

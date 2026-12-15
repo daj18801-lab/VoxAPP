@@ -138,6 +138,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -186,6 +187,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -491,6 +493,8 @@ fun DirectChatScreen(
     val activePttTheme by LivePttSessionManager.activePttTheme.collectAsStateWithLifecycle()
     val isGlobalPttVttEnabled by LivePttSessionManager.isPttVoiceToTextEnabled.collectAsStateWithLifecycle()
     val volumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
+    val isVolumeDownVoiceNoteEnabledGlobal by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
+    val volumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
     val livePttTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
     val lastPttTranscriptFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val pttVttTargetThreadId by LivePttSessionManager.vttTargetThreadId.collectAsStateWithLifecycle()
@@ -601,6 +605,7 @@ fun DirectChatScreen(
             return
         }
         voicePlayer.stop()
+        com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
         if (voiceRecorder.startRecording(
                 maxDurationSeconds = myMaxVoiceNoteSeconds,
                 onMaxLimitReached = { stopAndSendVoiceNote() }
@@ -612,6 +617,15 @@ fun DirectChatScreen(
             scope.launch {
                 snackbarHostState.showTopMessage("Could not start voice note recording.")
             }
+        }
+    }
+
+    LaunchedEffect(isRecordingVoiceNote) {
+        com.example.media.VoiceNoteAutoPlayManager.setUiRecordingVoiceNote(isRecordingVoiceNote)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            com.example.media.VoiceNoteAutoPlayManager.setUiRecordingVoiceNote(false)
         }
     }
 
@@ -1310,7 +1324,7 @@ fun DirectChatScreen(
         }
     }
 
-    val isGroup = thread?.isGroup == true
+    val isGroup = thread?.isGroupConversation() == true
     val isVoxOfficial = thread?.voxOfficial == true
     val isGiftReceived = thread?.isGiftReceivedThread() == true
     val isCompanyOwnerMonitor = thread?.isCompanySubOneOnOne() == true &&
@@ -1467,6 +1481,53 @@ fun DirectChatScreen(
             onBack()
         }
     }
+
+    var wasActiveParticipant by remember(viewModel.threadId) { mutableStateOf(false) }
+    LaunchedEffect(thread?.id, thread?.participantIds, viewModel.currentUserId) {
+        if (thread != null && thread.participantIds.contains(viewModel.currentUserId)) {
+            wasActiveParticipant = true
+        }
+    }
+
+    var closedForRemoval by remember(viewModel.threadId) { mutableStateOf(false) }
+    LaunchedEffect(
+        threadState,
+        thread?.id,
+        thread?.participantIds,
+        hasServerVerifiedThreadSnapshot,
+        wasActiveParticipant,
+        isStaffModMonitor,
+        isCompanyOwnerMonitor,
+        isVoxOfficial
+    ) {
+        if (closedForRemoval || isVoxOfficial || isCompanyOwnerMonitor || isStaffModMonitor) {
+            return@LaunchedEffect
+        }
+        val removedFromParticipants = thread != null &&
+            !thread.participantIds.contains(viewModel.currentUserId) &&
+            (hasServerVerifiedThreadSnapshot || wasActiveParticipant)
+        val lostAccessAfterMembership = wasActiveParticipant &&
+            (threadState is UiState.Error || (threadState is UiState.Success && thread == null))
+        if (removedFromParticipants || lostAccessAfterMembership) {
+            closedForRemoval = true
+            runCatching { LivePttSessionManager.disconnectThread(context, viewModel.threadId) }
+            runCatching { com.example.media.PrivateVoiceCallSessionManager.endCallForThread(context, viewModel.threadId) }
+            runCatching { viewModel.endCall() }
+            runCatching { com.example.media.GlobalFloatingVideoManager.clearFloatingStateOnly(viewModel.threadId) }
+            runCatching { com.example.data.DirectChatFastCache.removeThread(viewModel.currentUserId, viewModel.threadId) }
+            runCatching { com.example.notifications.DirectMessageNotificationHelper.cancelThreadNotification(context, viewModel.threadId) }
+            if (com.example.notifications.DirectMessageNotificationHelper.recentDmForLockScreen.value?.threadId == viewModel.threadId) {
+                runCatching { com.example.notifications.DirectMessageNotificationHelper.clearRecentDm(context) }
+            }
+            Toast.makeText(
+                context,
+                "You were removed from this DM.",
+                Toast.LENGTH_SHORT
+            ).show()
+            onBack()
+        }
+    }
+
     val canManageWorkOrders = false
     val canManageGroupDm = isGroup && (isGroupAdmin || isGroupSupport || isGroupSupervisor || isAppStaff)
     val requiresGroupPttSelection = isGroup && (thread?.requiresAdminPttSelection() == true)
@@ -1947,8 +2008,14 @@ fun DirectChatScreen(
         userProfile.remainingPictureUploads()
     }
 
-    val isMyPttVttOn = (thread?.isPttVoiceToTextEnabledFor(viewModel.currentUserId) == true) ||
-        (thread != null && volumeDownVttTargetThreadId == thread.id)
+    val isVolVoiceNoteActiveForThisDm = thread != null && (
+        volumeDownVoiceNoteTargetThreadId == thread.id ||
+            (isVolumeDownVoiceNoteEnabledGlobal && volumeDownVoiceNoteTargetThreadId.isNullOrBlank())
+    )
+    val isMyPttVttOn = !isVolVoiceNoteActiveForThisDm && (
+        (thread?.isPttVoiceToTextEnabledFor(viewModel.currentUserId) == true) ||
+            (thread != null && volumeDownVttTargetThreadId == thread.id)
+    )
     val isLockScreenDndOn by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val isIncomingPttMutedToVtt by LivePttSessionManager.isIncomingPttMutedToVtt.collectAsStateWithLifecycle()
     val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) ||
@@ -2421,6 +2488,14 @@ fun DirectChatScreen(
                                 }
                             } else null,
                             onOpenUserList = { showUserListDrawer = true },
+                            onSendPingKnock = {
+                                viewModel.sendPingKnock(
+                                    context = context,
+                                    senderName = myEffectiveName,
+                                    senderTier = myStaffTier,
+                                    displayedSenderTier = myDisplayedStaffTier
+                                )
+                            },
                             onOpenPriorityChirp = { showPriorityChirpDialog = true },
                             onOpenAddPersonSheet = { showAddPersonSheet = true },
                             onToggleTopActions = { showTopActionsPanel = !showTopActionsPanel },
@@ -2863,6 +2938,14 @@ fun DirectChatScreen(
             },
             onOpenGroupControls = {
                 showGroupAdminSheet = true
+            },
+            onRemoveMember = { uid, name ->
+                viewModel.removeGroupMember(
+                    targetUserId = uid,
+                    targetName = name,
+                    actorName = myEffectiveName,
+                    actorTier = myStaffTier
+                )
             },
             onReportUser = { uid, name -> reportTargetUser = uid to name },
             onClose = { showUserListDrawer = false }
@@ -3851,6 +3934,8 @@ private fun DmChatModalsPartOne(
         )
     }
 
+    var pendingLongPressRemove by remember(thread?.id) { mutableStateOf<Pair<String, String>?>(null) }
+
     val lpMember = longPressDmMember
     if (lpMember != null && thread != null) {
         val targetUid = lpMember.uid
@@ -3962,12 +4047,7 @@ private fun DmChatModalsPartOne(
             } else null,
             onRemoveFromGroup = if (canRemoveFromGroup) {
                 {
-                    viewModel.removeGroupMember(
-                        targetUserId = targetUid,
-                        targetName = lpMember.displayName,
-                        actorName = myEffectiveName,
-                        actorTier = myStaffTier
-                    )
+                    pendingLongPressRemove = targetUid to lpMember.displayName
                 }
             } else null,
             removeFromGroupLabel = "Remove User",
@@ -4019,6 +4099,59 @@ private fun DmChatModalsPartOne(
             } else null,
             hasExternalSubWindowOpen = viewReportTarget != null || warningTarget != null,
             onDismiss = onDismissLongPressDmMember
+        )
+    }
+
+    pendingLongPressRemove?.let { (targetUid, targetName) ->
+        AlertDialog(
+            onDismissRequest = { pendingLongPressRemove = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PersonRemove,
+                    contentDescription = "Remove user from DM",
+                    tint = LiveCoral
+                )
+            },
+            title = {
+                Text(
+                    text = "Remove $targetName from this DM?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "$targetName will be removed from this DM and immediately disconnected from any active Live PTT or voice session."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingLongPressRemove = null
+                        viewModel.removeGroupMember(
+                            targetUserId = targetUid,
+                            targetName = targetName,
+                            actorName = myEffectiveName,
+                            actorTier = myStaffTier
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LiveCoral,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("dm_longpress_confirm_remove_button")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingLongPressRemove = null },
+                    modifier = Modifier.testTag("dm_longpress_cancel_remove_button")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("dm_longpress_remove_confirm_dialog")
         )
     }
 
@@ -4876,7 +5009,12 @@ private fun DmChatModalsPartTwo(
                 viewModel.staffEditGroupName(newName, userProfile.effectiveDisplayName())
             },
             onRemoveMember = { uid, name ->
-                viewModel.staffRemoveGroupMember(uid, name, userProfile.effectiveDisplayName())
+                viewModel.removeGroupMember(
+                    targetUserId = uid,
+                    targetName = name,
+                    actorName = myEffectiveName,
+                    actorTier = myStaffTier
+                )
             },
             onSetGroupDisabled = { disabled, reason ->
                 viewModel.staffSetGroupDisabled(disabled, reason, userProfile.effectiveDisplayName())
@@ -5125,6 +5263,7 @@ private fun DmChatTopHeaderBar(
     onHeaderProfileClick: () -> Unit,
     onHeaderProfileLongClick: (() -> Unit)? = null,
     onOpenUserList: () -> Unit,
+    onSendPingKnock: () -> Unit = {},
     onOpenPriorityChirp: () -> Unit = {},
     onOpenAddPersonSheet: () -> Unit = {},
     onToggleTopActions: () -> Unit,
@@ -5334,6 +5473,29 @@ private fun DmChatTopHeaderBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             if (thread != null && !isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 48.dp)
+                        .clip(CircleShape)
+                        .clickable { onSendPingKnock() }
+                        .testTag("dm_header_ping_knock_button")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sensors,
+                                contentDescription = "Ping friend to talk",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -5701,6 +5863,33 @@ private fun DmMessagesAreaBox(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activePttTheme by LivePttSessionManager.activePttTheme.collectAsStateWithLifecycle()
+    val autoPlayingMessageId by com.example.media.VoiceNoteAutoPlayManager.playingMessageId.collectAsStateWithLifecycle()
+    val threadIdForAutoPlay = thread?.id.orEmpty()
+    var initialVoiceBaselineCaptured by remember(threadIdForAutoPlay) { mutableStateOf(false) }
+    val seenVoiceMessageIds = remember(threadIdForAutoPlay) { mutableSetOf<String>() }
+
+    LaunchedEffect(messagesState, visibleMessages, threadIdForAutoPlay, viewModel.currentUserId) {
+        if (messagesState !is UiState.Success || threadIdForAutoPlay.isBlank()) return@LaunchedEffect
+        if (!initialVoiceBaselineCaptured) {
+            visibleMessages.forEach { existingMsg ->
+                if (existingMsg.id.isNotBlank()) seenVoiceMessageIds.add(existingMsg.id)
+            }
+            initialVoiceBaselineCaptured = true
+            return@LaunchedEffect
+        }
+        visibleMessages.forEach { msg ->
+            if (msg.id.isNotBlank() && seenVoiceMessageIds.add(msg.id)) {
+                if (msg.hasVoiceNote() && msg.senderId != viewModel.currentUserId) {
+                    com.example.media.VoiceNoteAutoPlayManager.enqueueDirectMessageIfEligible(
+                        context = context,
+                        currentUserId = viewModel.currentUserId,
+                        threadId = threadIdForAutoPlay,
+                        message = msg
+                    )
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier,
@@ -5842,6 +6031,7 @@ private fun DmMessagesAreaBox(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                                     .clickable {
+                                        com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
                                         com.example.media.PttReplayPrefs.markClipHeard(
                                             context,
                                             viewModel.currentUserId,
@@ -5944,16 +6134,16 @@ private fun DmMessagesAreaBox(
                             itemsIndexed(visibleMessages, key = { _, it -> it.id }) { idx, msg ->
                                 val prevMsg = visibleMessages.getOrNull(idx - 1)
                                 val nextMsg = visibleMessages.getOrNull(idx + 1)
-                                val isPlayingThis = playingVoiceMessageId == msg.id
+                                val isPlayingThis = playingVoiceMessageId == msg.id || autoPlayingMessageId == msg.id
                                 val isMine = msg.senderId == viewModel.currentUserId
                                 val isUnheardClip = !isMine && msg.hasVoiceNote() && !heardClipIds.contains(msg.id)
                                 val msgCreatedMs = msg.createdAt?.toDate()?.time ?: 0L
                                 val prevCreatedMs = prevMsg?.createdAt?.toDate()?.time ?: 0L
                                 val nextCreatedMs = nextMsg?.createdAt?.toDate()?.time ?: 0L
 
-                                val msgGroupable = !msg.isSystemNotice() && !msg.isPriorityChirp() && !msg.isGroupUrgentAlert()
-                                val prevGroupable = prevMsg != null && !prevMsg.isSystemNotice() && !prevMsg.isPriorityChirp() && !prevMsg.isGroupUrgentAlert()
-                                val nextGroupable = nextMsg != null && !nextMsg.isSystemNotice() && !nextMsg.isPriorityChirp() && !nextMsg.isGroupUrgentAlert()
+                                val msgGroupable = !msg.isSystemNotice() && !msg.isPriorityChirp() && !msg.isGroupUrgentAlert() && !msg.isPingKnock()
+                                val prevGroupable = prevMsg != null && !prevMsg.isSystemNotice() && !prevMsg.isPriorityChirp() && !prevMsg.isGroupUrgentAlert() && !prevMsg.isPingKnock()
+                                val nextGroupable = nextMsg != null && !nextMsg.isSystemNotice() && !nextMsg.isPriorityChirp() && !nextMsg.isGroupUrgentAlert() && !nextMsg.isPingKnock()
 
                                 val isGroupedWithPrev = msgGroupable && prevGroupable && prevMsg != null &&
                                     shouldGroupConsecutiveMessages(
@@ -6020,21 +6210,26 @@ private fun DmMessagesAreaBox(
                                         voicePlaybackProgress = if (isPlayingThis) voicePlaybackProgress else 0f,
                                         isUnheardVoiceClip = isUnheardClip,
                                         onToggleVoicePlay = {
-                                            if (!isMine) {
-                                                com.example.media.PttReplayPrefs.markClipHeard(
-                                                    context,
-                                                    viewModel.currentUserId,
-                                                    msg.id
+                                            if (autoPlayingMessageId == msg.id) {
+                                                com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
+                                            } else {
+                                                com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
+                                                if (!isMine) {
+                                                    com.example.media.PttReplayPrefs.markClipHeard(
+                                                        context,
+                                                        viewModel.currentUserId,
+                                                        msg.id
+                                                    )
+                                                }
+                                                voicePlayer.togglePlay(
+                                                    messageId = msg.id,
+                                                    audioBase64 = msg.audioBase64,
+                                                    scope = scope,
+                                                    onError = { errMsg ->
+                                                        scope.launch { snackbarHostState.showTopMessage(errMsg) }
+                                                    }
                                                 )
                                             }
-                                            voicePlayer.togglePlay(
-                                                messageId = msg.id,
-                                                audioBase64 = msg.audioBase64,
-                                                scope = scope,
-                                                onError = { errMsg ->
-                                                    scope.launch { snackbarHostState.showTopMessage(errMsg) }
-                                                }
-                                            )
                                         },
                                         onOpenPhoto = onOpenPhoto,
                                         onOpenViewOnceSnap = { onOpenViewOnceSnap(msg) },
@@ -6072,6 +6267,26 @@ private fun DmMessagesAreaBox(
                                         } else null,
                                         onMissedCallVoiceToText = if (!isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
                                             onLaunchOneTapVoiceToText
+                                        } else null,
+                                        onPingReplyGoAhead = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
+                                            {
+                                                viewModel.sendPingQuickReply(
+                                                    context = context,
+                                                    senderName = myEffectiveName,
+                                                    senderTier = myStaffTier,
+                                                    isGoAhead = true
+                                                )
+                                            }
+                                        } else null,
+                                        onPingReplyBusy = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
+                                            {
+                                                viewModel.sendPingQuickReply(
+                                                    context = context,
+                                                    senderName = myEffectiveName,
+                                                    senderTier = myStaffTier,
+                                                    isGoAhead = false
+                                                )
+                                            }
                                         } else null
                                     )
                                 }
@@ -6314,6 +6529,12 @@ private fun DmChatTopBannersAndPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isVolumeDownVoiceNoteEnabled by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
+    val volumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
+    val isVolVoiceNoteSelectedHere = thread != null && (
+        volumeDownVoiceNoteTargetThreadId == thread.id ||
+            (isVolumeDownVoiceNoteEnabled && volumeDownVoiceNoteTargetThreadId.isNullOrBlank())
+    )
     val iBlockedOther = !isGroup && otherUid.isNotBlank() &&
         (userProfile.blockedUserIds.contains(otherUid) || thread?.isBlockedBy(viewModel.currentUserId) == true)
 
@@ -6352,7 +6573,9 @@ private fun DmChatTopBannersAndPanel(
                 }
             }
             val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
-            val isVolumeDownVoiceNoteEnabled by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
+            val autoPlayEnabledThreadIds by com.example.media.VoiceNoteAutoPlayManager.enabledThreadIds.collectAsStateWithLifecycle()
+            val isMasterAutoPlayVoiceNotesEnabled by com.example.media.VoiceNoteAutoPlayManager.isMasterEnabled.collectAsStateWithLifecycle()
+            val isAutoPlayVoiceNotesHere = activeThread.id in autoPlayEnabledThreadIds
             val isAlwaysPttHere = activeThread.id in alwaysPttThreadIds
             val alwaysPttMaxLimit = userProfile.maxAlwaysPttDms(myStaffTier)
             val proTierLabel = userProfile.effectiveProTier(myStaffTier).label
@@ -6370,7 +6593,9 @@ private fun DmChatTopBannersAndPanel(
                 isFloatingPttEnabled = isFloatingPttEnabled,
                 isLockScreenPttEnabled = isLockScreenPttEnabled,
                 isVolumeDownPttEnabled = isVolumeDownPttEnabled,
-                isVolumeDownVoiceNoteEnabled = isVolumeDownVoiceNoteEnabled,
+                isVolumeDownVoiceNoteEnabled = isVolVoiceNoteSelectedHere,
+                isAutoPlayVoiceNotesEnabled = isAutoPlayVoiceNotesHere,
+                isMasterAutoPlayVoiceNotesEnabled = isMasterAutoPlayVoiceNotesEnabled,
                 isMyPttVttOn = isMyPttVttOn,
                 isMyLiveAudioListenOn = isMyLiveAudioListenOn,
                 isMyGroupDndOn = isMyGroupDndOn,
@@ -6514,33 +6739,67 @@ private fun DmChatTopBannersAndPanel(
                         )
                     }
                 },
-                onToggleVolumeDownVoiceNote = { next ->
-                    LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, next)
+                onToggleVolumeDownVoiceNote = { next: Boolean ->
                     if (next) {
-                        LivePttSessionManager.rememberLastActiveDmForVoiceNote(
-                            context = context,
-                            threadId = activeThread.id,
-                            peerName = otherName,
-                            myUserId = viewModel.currentUserId,
-                            myDisplayName = myEffectiveName
-                        )
-                        val micGranted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!micGranted) {
-                            onRequestMicPermissionFor("VOL_DOWN_VOICE_NOTE")
+                        if (LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) {
+                            scope.launch {
+                                snackbarHostState.showTopMessage(
+                                    "End your active live PTT or call first to enable Vol- Voice Notes."
+                                )
+                            }
+                        } else {
+                            LivePttSessionManager.selectVolumeDownVoiceNoteTarget(
+                                context = context,
+                                threadId = activeThread.id,
+                                peerName = otherName,
+                                myUserId = viewModel.currentUserId,
+                                myDisplayName = myEffectiveName
+                            )
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!micGranted) {
+                                onRequestMicPermissionFor("VOL_DOWN_VOICE_NOTE")
+                            }
+                            scope.launch {
+                                snackbarHostState.showTopMessage(
+                                    "Vol- Voice Notes ON for $otherName — hold Vol- to send voice notes."
+                                )
+                            }
+                        }
+                    } else {
+                        LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                "Vol- Voice Notes turned off."
+                            )
                         }
                     }
+                },
+                onToggleAutoPlayVoiceNotes = { next: Boolean ->
+                    val toggleResult = com.example.media.VoiceNoteAutoPlayManager.setThreadAutoPlayEnabled(
+                        context = context,
+                        userId = viewModel.currentUserId,
+                        threadId = activeThread.id,
+                        enabled = next
+                    )
                     scope.launch {
                         snackbarHostState.showTopMessage(
-                            if (next) "Voice Notes ON — all Volume Down presses will record voice notes."
-                            else "Volume Down Voice Notes turned off."
+                            when {
+                                toggleResult.masterWasAutoEnabled ->
+                                    "Master Auto-Play turned on — new voice notes in $otherName will play automatically."
+                                toggleResult.threadEnabled ->
+                                    "Auto-Play Voice Notes ON for $otherName."
+                                else ->
+                                    "Auto-Play Voice Notes OFF for $otherName."
+                            }
                         )
                     }
                 },
-                onTogglePttVtt = { next ->
+                onTogglePttVtt = { next: Boolean ->
                     if (next) {
+                        LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
                         val micGranted = ContextCompat.checkSelfPermission(
                             context,
                             Manifest.permission.RECORD_AUDIO
@@ -7036,45 +7295,32 @@ private fun DmChatTopBannersAndPanel(
                     }
                 }
             } else if (isMyPttVttOn) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SafetyEmerald.copy(alpha = 0.14f))
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                        .testTag("dm_ptt_vtt_active_banner"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Subtitles,
-                        contentDescription = "PTT Voice-to-Text active",
-                        tint = SafetyEmerald,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (isVolumeDownPttEnabled) {
-                            "PTT Voice-to-Text ON · Hold Vol- to send voice as text (no live audio)"
-                        } else {
-                            "PTT Voice-to-Text ON · Hold PTT below to send voice as text (no live audio)"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = SafetyEmerald,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    TextButton(
-                        onClick = { viewModel.setPttVoiceToText(false) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.testTag("dm_ptt_vtt_turn_off_button")
-                    ) {
-                        Text(
-                            text = "Turn Off",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = SafetyEmerald
-                        )
-                    }
-                }
+                DmThemedModeBanner(
+                    icon = Icons.Rounded.Subtitles,
+                    iconContentDescription = "PTT Voice-to-Text active",
+                    title = "PTT Voice-to-Text · On",
+                    subtitle = if (isVolumeDownPttEnabled) {
+                        "Hold Vol- to send voice as text (no live audio)"
+                    } else {
+                        "Hold PTT below to send voice as text (no live audio)"
+                    },
+                    actionLabel = "Turn Off",
+                    onAction = { viewModel.setPttVoiceToText(false) },
+                    bannerTestTag = "dm_ptt_vtt_active_banner",
+                    actionTestTag = "dm_ptt_vtt_turn_off_button"
+                )
+            }
+            if (isVolVoiceNoteSelectedHere && !isVoxOfficial && !amIKicked && !isBlockedThread) {
+                DmThemedModeBanner(
+                    icon = Icons.Rounded.Mic,
+                    iconContentDescription = "Vol- Voice Notes active",
+                    title = "Vol- Voice Notes - On",
+                    subtitle = "Hold Vol- to send voice notes",
+                    actionLabel = "Turn Off",
+                    onAction = { LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false) },
+                    bannerTestTag = "dm_vol_voice_notes_active_banner",
+                    actionTestTag = "dm_vol_voice_notes_turn_off_button"
+                )
             }
             if (isPeerOnDnd) {
                 Row(
@@ -7162,12 +7408,12 @@ private fun DmChatTopBannersAndPanel(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Campaign,
-                        contentDescription = "Buy scrolling banner for Group DM",
+                        contentDescription = "Broadcast urgent banner for Group DM",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Pin a 24h Scrolling Banner at top of this Group DM",
+                        text = "Broadcast a 24h Urgent Banner to this Group DM",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -7386,6 +7632,94 @@ private fun DmChatTopBannersAndPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DmThemedModeBanner(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconContentDescription: String,
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    bannerTestTag: String,
+    actionTestTag: String
+) {
+    val vox = VoxTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(vox.proBadge.container)
+            .testTag(bannerTestTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(vox.primaryButtonBrush),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = iconContentDescription,
+                    tint = vox.primaryButtonContent,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = vox.proBadge.content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = vox.proBadge.content.copy(alpha = 0.86f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                onClick = onAction,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surface.copy(
+                    alpha = if (vox.isDark) 0.42f else 0.88f
+                ),
+                border = BorderStroke(1.dp, vox.proBadge.border.copy(alpha = 0.72f)),
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .testTag(actionTestTag)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = vox.proBadge.content
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = vox.proBadge.border.copy(alpha = 0.35f)
+        )
     }
 }
 
@@ -7808,13 +8142,12 @@ private fun DmChatBottomBar(
                                     .testTag("dm_vox_official_reply_input")
                             )
                             val canSendStaffReply = composerText.trim().isNotEmpty() && !isSending
-                            Surface(
-                                shape = CircleShape,
-                                color = if (canSendStaffReply) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = canSendStaffReply) {
                                         val draft = composerText
                                         viewModel.sendVoxOfficialReply(
                                             text = draft,
@@ -7823,24 +8156,45 @@ private fun DmChatBottomBar(
                                         ) {
                                             onComposerTextChange("")
                                         }
-                                    },
-                                    enabled = canSendStaffReply,
+                                    }
+                                    .testTag("dm_vox_official_reply_send_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("dm_vox_official_reply_send_button")
+                                        .size(42.dp)
+                                        .then(
+                                            if (canSendStaffReply) {
+                                                Modifier
+                                                    .shadow(3.dp, CircleShape, clip = false)
+                                                    .clip(CircleShape)
+                                                    .background(vox.primaryButtonBrush, CircleShape)
+                                                    .border(
+                                                        1.dp,
+                                                        Color.White.copy(alpha = if (vox.isDark) 0.16f else 0.28f),
+                                                        CircleShape
+                                                    )
+                                            } else {
+                                                Modifier
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                                            }
+                                        )
                                 ) {
                                     if (isSending) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                            color = vox.primaryButtonContent
                                         )
                                     } else {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Send,
                                             contentDescription = "Send official VOX reply",
-                                            tint = if (canSendStaffReply) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
+                                            tint = if (canSendStaffReply) vox.primaryButtonContent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(19.dp)
+                                                .offset(x = 1.dp)
                                         )
                                     }
                                 }
@@ -8259,20 +8613,30 @@ private fun DmChatBottomBar(
                             )
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = LiveCoral,
-                            modifier = Modifier.size(48.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onStopAndSendVoiceNote)
+                                .testTag("dm_voice_send_button")
                         ) {
-                            IconButton(
-                                onClick = onStopAndSendVoiceNote,
-                                modifier = Modifier.testTag("dm_voice_send_button")
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .shadow(3.dp, CircleShape, clip = false)
+                                    .clip(CircleShape)
+                                    .background(LiveCoral, CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Send voice note",
                                     tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier
+                                        .size(19.dp)
+                                        .offset(x = 1.dp)
                                 )
                             }
                         }
@@ -8420,9 +8784,9 @@ private fun DmChatBottomBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                            .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         IconButton(
                             onClick = onRequestCameraSnap,
@@ -8531,7 +8895,7 @@ private fun DmChatBottomBar(
                             },
                             singleLine = false,
                             maxLines = 3,
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(24.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = vox.searchFieldSurface,
                                 unfocusedContainerColor = vox.searchFieldSurface,
@@ -8546,16 +8910,12 @@ private fun DmChatBottomBar(
                         )
 
                         if (canSend) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Transparent,
-                                shadowElevation = 2.dp,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .background(vox.signatureBrush, CircleShape)
-                            ) {
-                                IconButton(
-                                    onClick = {
+                                    .clip(CircleShape)
+                                    .clickable(enabled = canSend && !isSending) {
                                         val rawSend = composerText.trim()
                                         val snapToSend = draftSnapBase64
                                         val activeReply = replyingToMessage
@@ -8590,23 +8950,48 @@ private fun DmChatBottomBar(
                                                 displayedSenderTier = myDisplayedStaffTier
                                             )
                                         }
-                                    },
-                                    enabled = canSend,
-                                    modifier = Modifier.testTag("dm_send_button")
+                                    }
+                                    .testTag("dm_send_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .shadow(
+                                            elevation = if (vox.isDark) 4.dp else 3.dp,
+                                            shape = CircleShape,
+                                            clip = false
+                                        )
+                                        .clip(CircleShape)
+                                        .background(vox.primaryButtonBrush, CircleShape)
+                                        .border(
+                                            width = 1.dp,
+                                            color = Color.White.copy(alpha = if (vox.isDark) 0.16f else 0.28f),
+                                            shape = CircleShape
+                                        )
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Send private message",
-                                        tint = VoxTheme.colors.signatureGradientStart.contrastingForeground(),
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    if (isSending) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = vox.primaryButtonContent
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Send private message",
+                                            tint = vox.primaryButtonContent,
+                                            modifier = Modifier
+                                                .size(19.dp)
+                                                .offset(x = 1.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
                             val canSendThumbsUp = !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isMessagingDisabledByStaff && !isSending && !isEncodingSnap
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
@@ -8625,11 +9010,21 @@ private fun DmChatBottomBar(
                                     )
                                     .testTag("dm_thumbs_up_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "👍",
-                                        fontSize = 22.sp
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (vox.isDark) 0.35f else 0.20f)
+                                    ),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "👍",
+                                            fontSize = 20.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -9491,6 +9886,7 @@ private fun BoxScope.DmUserListDrawerOverlay(
     onToggleViewVideo: (DmUserListMember) -> Unit,
     onLongPressUser: (DmUserListMember) -> Unit,
     onOpenGroupControls: () -> Unit,
+    onRemoveMember: (String, String) -> Unit,
     onReportUser: (String, String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -9614,7 +10010,8 @@ private fun BoxScope.DmUserListDrawerOverlay(
                             onToggleViewVideo = onToggleViewVideo,
                             onLongPressUser = onLongPressUser,
                             onOpenGroupControls = onOpenGroupControls,
-                            onReportUser = if (thread.isGroup) onReportUser else null,
+                            onRemoveMember = if (thread.isGroupConversation()) onRemoveMember else null,
+                            onReportUser = if (thread.isGroupConversation()) onReportUser else null,
                             onClose = onClose
                         )
                     }
@@ -11356,8 +11753,21 @@ private fun SnapChatMessageBlock(
     onLongPressReaction: (emoji: String, userIds: List<String>) -> Unit = { _, _ -> },
     onTapVideoBroadcastNotice: ((broadcasterUid: String, broadcasterName: String) -> Unit)? = null,
     onMissedCallCallBack: (() -> Unit)? = null,
-    onMissedCallVoiceToText: (() -> Unit)? = null
+    onMissedCallVoiceToText: (() -> Unit)? = null,
+    onPingReplyGoAhead: (() -> Unit)? = null,
+    onPingReplyBusy: (() -> Unit)? = null
 ) {
+    if (message.isPingKnock()) {
+        com.example.ui.components.PingKnockMessageCard(
+            message = message,
+            currentUserId = currentUserId,
+            canQuickReply = onPingReplyGoAhead != null && onPingReplyBusy != null,
+            onReplyGoAhead = onPingReplyGoAhead,
+            onReplyBusy = onPingReplyBusy
+        )
+        return
+    }
+
     if (message.isPriorityChirp()) {
         com.example.ui.components.PriorityChirpMessageCard(
             message = message,
@@ -11385,7 +11795,11 @@ private fun SnapChatMessageBlock(
         val isPttDisconnect = lowerText.contains("disconnected from push-to-talk")
         val isEntered = lowerText.endsWith("entered the chat")
         val isExited = lowerText.endsWith("exited the chat") || lowerText.endsWith("left the chat")
-        val isModNotice = lowerText.contains("was bounced") ||
+        val isRemovedNotice = lowerText.contains("was removed from the dm") ||
+            lowerText.contains("was removed from this dm") ||
+            lowerText.contains("was removed from the group")
+        val isModNotice = isRemovedNotice ||
+            lowerText.contains("was bounced") ||
             lowerText.contains("was banned") ||
             lowerText.contains("was unbanned") ||
             lowerText.contains("was muted") ||
@@ -11400,6 +11814,7 @@ private fun SnapChatMessageBlock(
             isPttDisconnect -> ModAmber
             isEntered -> SafetyEmerald
             isExited -> MaterialTheme.colorScheme.onSurfaceVariant
+            isRemovedNotice -> LiveCoral
             isModNotice -> if (lowerText.contains("banned") || lowerText.contains("bounced")) LiveCoral else ModAmber
             else -> MaterialTheme.colorScheme.primary
         }
@@ -11412,6 +11827,7 @@ private fun SnapChatMessageBlock(
             isPttDisconnect -> Icons.Rounded.RecordVoiceOver
             isEntered -> Icons.AutoMirrored.Rounded.Login
             isExited -> Icons.AutoMirrored.Rounded.Logout
+            isRemovedNotice -> Icons.Rounded.PersonRemove
             isModNotice -> Icons.Rounded.Gavel
             else -> Icons.Rounded.SupportAgent
         }
@@ -11424,6 +11840,7 @@ private fun SnapChatMessageBlock(
             isPttDisconnect -> "Push-to-Talk disconnected"
             isEntered -> "Entered chat"
             isExited -> "Exited chat"
+            isRemovedNotice -> "Member removed from DM"
             isModNotice -> "Chat moderation notice"
             else -> "Support handoff"
         }
