@@ -302,13 +302,28 @@ class LockScreenPttActivity : ComponentActivity() {
     private var volumeDownVoiceNoteStoppedOnDown = false
     private var pendingLockScreenVoiceNoteMic = false
 
+    private fun resolveDmDisplayLabel(
+        dm: LockScreenRecentDm,
+        fallback: String = if (dm.isGroupConversation()) "Group DM" else "Private Chat"
+    ): String {
+        FriendCustomizationPrefs.ensureLoaded(applicationContext)
+        val uid = runCatching { Firebase.auth.currentUser?.uid.orEmpty() }.getOrDefault("")
+        return resolveLockScreenDmTitle(
+            dm = dm,
+            currentUserId = uid,
+            liveNamesMap = LiveDisplayNameRegistry.namesFlow.value,
+            friendNicknames = FriendCustomizationPrefs.nicknames.value,
+            fallbackLabel = fallback
+        )
+    }
+
     private fun resolveLockScreenVoiceNoteTarget(): Pair<String, String>? {
         val pinnedId = LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value
         if (!pinnedId.isNullOrBlank()) {
             val pinnedName = LivePttSessionManager.volumeDownVoiceNoteTargetPeerName.value
                 .ifBlank {
                     recentDms.firstOrNull { it.threadId == pinnedId }
-                        ?.let { it.threadTitle.ifBlank { it.senderName } }
+                        ?.let { resolveDmDisplayLabel(it) }
                         .orEmpty()
                 }
                 .ifBlank { "Private Chat" }
@@ -316,13 +331,11 @@ class LockScreenPttActivity : ComponentActivity() {
         }
         val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
         if (activeDm != null && !activeDm.voxOfficial && activeDm.threadId.isNotBlank()) {
-            val label = activeDm.threadTitle.ifBlank { activeDm.senderName }.ifBlank { "Private Chat" }
-            return activeDm.threadId to label
+            return activeDm.threadId to resolveDmDisplayLabel(activeDm)
         }
         val fallbackDm = recentDms.firstOrNull { !it.voxOfficial && it.threadId.isNotBlank() }
         if (fallbackDm != null) {
-            val label = fallbackDm.threadTitle.ifBlank { fallbackDm.senderName }.ifBlank { "Private Chat" }
-            return fallbackDm.threadId to label
+            return fallbackDm.threadId to resolveDmDisplayLabel(fallbackDm)
         }
         val liveTid = LivePttSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
             ?: LivePttSessionManager.getSavedLastThreadId(this).takeIf { it.isNotBlank() }
@@ -1949,7 +1962,7 @@ class LockScreenPttActivity : ComponentActivity() {
                             thread.isGroupConversation() -> {
                                 buildList {
                                     thread.effectiveLastSenderId().takeIf { it.isNotBlank() }?.let(::add)
-                                    addAll(thread.participantIds.filter { it.isNotBlank() }.take(8))
+                                    addAll(thread.participantIds.filter { it.isNotBlank() }.take(12))
                                 }
                             }
                             else -> listOfNotNull(
@@ -1969,7 +1982,12 @@ class LockScreenPttActivity : ComponentActivity() {
                                     db.collection("userDirectory").document(peerId).get().await()
                                         .toObject(DirectoryEntry::class.java)
                                 }.getOrNull()
-                                if (entry != null) peerId to entry else null
+                                if (entry != null) {
+                                    val normalized = if (entry.userId.isBlank()) entry.copy(userId = peerId) else entry
+                                    peerId to normalized
+                                } else {
+                                    null
+                                }
                             }
                         }.awaitAll().filterNotNull().toMap()
                     }
@@ -2039,9 +2057,23 @@ class LockScreenPttActivity : ComponentActivity() {
                         val peerDir = directoryByUid[peerUid]
                         val actualSenderDir = directoryByUid[actualSenderId]
                         val resolvedPeerName = peerDir?.effectiveDisplayName()?.trim()?.takeIf { it.isNotBlank() }
+                            ?: peerUid.takeIf { it.isNotBlank() }?.let { LiveDisplayNameRegistry.resolveOrNull(it) }
                         val resolvedActualSenderName = actualSenderDir?.effectiveDisplayName()?.trim()?.takeIf { it.isNotBlank() }
+                            ?: actualSenderId.takeIf { it.isNotBlank() }?.let { LiveDisplayNameRegistry.resolveOrNull(it) }
+                        val resolvedPeerTier = when {
+                            thread.voxOfficial || isGroupThread -> StaffTier.USER
+                            peerDir != null -> peerDir.tierEnum()
+                            peerUid.isNotBlank() -> LiveDisplayNameRegistry.resolveTier(peerUid, thread.otherTier(uid))
+                            else -> thread.otherTier(uid)
+                        }
+                        val effectiveSenderId = if (rawLast.isBlank() && !isGroupThread && !thread.voxOfficial) {
+                            peerUid
+                        } else {
+                            actualSenderId
+                        }
                         val resolvedSenderTier = when {
                             thread.voxOfficial -> StaffTier.USER
+                            rawLast.isBlank() && !isGroupThread -> resolvedPeerTier
                             actualSenderId.isNotBlank() -> actualSenderDir?.tierEnum()
                                 ?: LiveDisplayNameRegistry.resolveTier(
                                     actualSenderId,
@@ -2055,7 +2087,9 @@ class LockScreenPttActivity : ComponentActivity() {
                         val rawContactTitle = when {
                             isGiftReceived -> DirectThread.GIFT_RECEIVED_TITLE
                             thread.voxOfficial -> "VOX"
-                            isGroupThread -> thread.lockScreenGroupTitle(uid).ifBlank { "Group DM" }
+                            isGroupThread -> thread.lockScreenGroupTitle(uid) { pid, name ->
+                                FriendCustomizationPrefs.resolveDisplayName(appContext, pid, name)
+                            }.ifBlank { "Group DM" }
                             !resolvedPeerName.isNullOrBlank() -> resolvedPeerName
                             else -> thread.otherName(uid).ifBlank { "Private Message" }
                         }
@@ -2067,6 +2101,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         val rawDisplaySender = when {
                             isGiftReceived -> DirectThread.GIFT_RECEIVED_TITLE
                             thread.voxOfficial -> "VOX"
+                            rawLast.isBlank() -> if (isGroupThread) contactTitle else contactTitle
                             actualSenderId == uid -> "You"
                             isGroupThread && actualSenderId.isNotBlank() ->
                                 resolvedActualSenderName
@@ -2076,17 +2111,17 @@ class LockScreenPttActivity : ComponentActivity() {
                         }
                         val displaySender = if (
                             !thread.voxOfficial &&
-                            actualSenderId.isNotBlank() &&
-                            actualSenderId != uid &&
+                            effectiveSenderId.isNotBlank() &&
+                            effectiveSenderId != uid &&
                             !rawDisplaySender.equals("Hidden Member", ignoreCase = true)
                         ) {
-                            FriendCustomizationPrefs.resolveDisplayName(appContext, actualSenderId, rawDisplaySender)
+                            FriendCustomizationPrefs.resolveDisplayName(appContext, effectiveSenderId, rawDisplaySender)
                         } else {
                             rawDisplaySender
                         }
                         LockScreenRecentDm(
                             threadId = thread.id,
-                            senderId = actualSenderId,
+                            senderId = effectiveSenderId,
                             senderName = displaySender,
                             threadTitle = contactTitle,
                             messageText = formattedPreview.take(500),
@@ -2094,6 +2129,7 @@ class LockScreenPttActivity : ComponentActivity() {
                             isGroup = isGroupThread,
                             voxOfficial = thread.voxOfficial,
                             senderTier = resolvedSenderTier.name,
+                            peerTier = resolvedPeerTier.name,
                             peerUserId = peerUid,
                             participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2)
                         )
@@ -2434,6 +2470,37 @@ class LockScreenPttActivity : ComponentActivity() {
                             (isProtectedUnread || !msg.isExpired(nowMs = nowMs, isPinned = isPinned))
                     }
                     .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                val missingHistorySenderIds = ordered
+                    .take(30)
+                    .map { it.senderId.trim() }
+                    .filter { sid ->
+                        sid.isNotBlank() &&
+                            !cachedDirectoryByUid.containsKey(sid) &&
+                            LiveDisplayNameRegistry.resolveOrNull(sid).isNullOrBlank()
+                    }
+                    .distinct()
+                if (missingHistorySenderIds.isNotEmpty()) {
+                    val fetchedSenders = coroutineScope {
+                        missingHistorySenderIds.map { sid ->
+                            async(Dispatchers.IO) {
+                                val entry = runCatching {
+                                    db.collection("userDirectory").document(sid).get().await()
+                                        .toObject(DirectoryEntry::class.java)
+                                }.getOrNull()
+                                if (entry != null) {
+                                    val normalized = if (entry.userId.isBlank()) entry.copy(userId = sid) else entry
+                                    sid to normalized
+                                } else {
+                                    null
+                                }
+                            }
+                        }.awaitAll().filterNotNull().toMap()
+                    }
+                    cachedDirectoryByUid.putAll(fetchedSenders)
+                    if (fetchedSenders.isNotEmpty()) {
+                        LiveDisplayNameRegistry.mergeDirectoryEntries(fetchedSenders.values)
+                    }
+                }
                 val historyItems = ordered
                     .mapNotNull { msg -> buildHistoryItem(threadId, msg, uid, effectiveIsGroup) }
                     .take(30)
@@ -2485,7 +2552,7 @@ class LockScreenPttActivity : ComponentActivity() {
         if (dm.threadId.isBlank() || emoji !in DirectMessage.ALLOWED_REACTIONS || isReactingToDm) return
         isReactingToDm = true
         val appContext = applicationContext
-        val targetLabel = dm.threadTitle.ifBlank { dm.senderName }
+        val targetLabel = resolveDmDisplayLabel(dm)
         activityScope.launch(Dispatchers.IO) {
             val outcome = runCatching {
                 val uid = Firebase.auth.currentUser?.uid
@@ -3471,7 +3538,7 @@ class LockScreenPttActivity : ComponentActivity() {
 
         isSendingReply = true
         replyFeedbackIsError = false
-        val targetLabel = targetDm.threadTitle.ifBlank { targetDm.senderName }
+        val targetLabel = resolveDmDisplayLabel(targetDm)
         replyFeedbackMessage = customSendingFeedback ?: if (isQuickText) {
             "Sending quick reply to $targetLabel…"
         } else {
@@ -3632,7 +3699,7 @@ class LockScreenPttActivity : ComponentActivity() {
             replyFeedbackMessage = PingKnockManager.formatCooldownNotice(remainingCooldown)
             return
         }
-        val targetLabel = resolvedTarget.threadTitle.ifBlank { resolvedTarget.senderName }.ifBlank { "Friend" }
+        val targetLabel = resolveDmDisplayLabel(resolvedTarget, fallback = "Friend")
         LivePttSessionManager.triggerPttHaptic(this)
         PingKnockManager.playSenderConfirmationChirp(this)
         sendVoiceToTextDmReply(
@@ -3649,7 +3716,7 @@ class LockScreenPttActivity : ComponentActivity() {
 
     private fun replyToLockScreenPingKnock(dm: LockScreenRecentDm, isGoAhead: Boolean) {
         if (dm.voxOfficial || isSendingReply) return
-        val targetLabel = dm.threadTitle.ifBlank { dm.senderName }.ifBlank { "Friend" }
+        val targetLabel = resolveDmDisplayLabel(dm, fallback = "Friend")
         if (isGoAhead) {
             LivePttSessionManager.triggerPttHaptic(this)
             PingKnockManager.playReplyConfirmationChirp(this)
@@ -4579,6 +4646,27 @@ private fun LockScreenPttContent(
         }
         } // end recentDmSection
 
+        LaunchedEffect(Unit) {
+            FriendCustomizationPrefs.ensureLoaded(context)
+        }
+        val stageLiveNamesMap = LocalLiveDisplayNamesByUserId.current
+        val stageFriendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+        val sanitizedEffectivePeerName = remember(
+            effectivePeerName,
+            activeThreadIsGroup,
+            currentUserId,
+            stageLiveNamesMap
+        ) {
+            if (activeThreadIsGroup && effectivePeerName.isNotBlank()) {
+                sanitizeLockScreenGroupTitle(
+                    rawTitle = effectivePeerName,
+                    currentUserId = currentUserId,
+                    liveNamesMap = stageLiveNamesMap
+                )
+            } else {
+                effectivePeerName
+            }
+        }
         val activeHeaderDm = if (voiceReplyModeActive) {
             recentDm
         } else {
@@ -4611,7 +4699,7 @@ private fun LockScreenPttContent(
                 "🎙️ $remoteSpeakingName is talking…"
             isPttSilentMode -> "Quiet Mode · Audio off, sends text"
             !activeThreadHasLiveListener && !effectivePttThreadId.isNullOrBlank() ->
-                "${effectivePeerName.ifBlank { "Contact" }} is offline · Sends text"
+                "${sanitizedEffectivePeerName.ifBlank { "Contact" }} is offline · Sends text"
             isPttVoiceToTextEnabled || activeThreadSenderSelfVttOn -> "Voice to Text · No live audio"
             isDndEffectivelyOn -> "Do Not Disturb is on"
             !remoteSpeakingName.isNullOrBlank() -> "🎙️ $remoteSpeakingName is talking…"
@@ -4623,12 +4711,26 @@ private fun LockScreenPttContent(
 
         // Flexible Middle Stage — centers the Channel Header, Status Pill, and dynamically-sized
         // PTT button to fill any phone screen while guaranteeing it NEVER clips under bottom controls.
-        val connectPttCandidate = remember(recentDm, effectiveDmList, effectivePttThreadId, effectivePeerName) {
+        val connectPttCandidate = remember(
+            recentDm,
+            effectiveDmList,
+            effectivePttThreadId,
+            sanitizedEffectivePeerName,
+            currentUserId,
+            stageLiveNamesMap,
+            stageFriendNicknames
+        ) {
             val dmTarget = recentDm?.takeIf { !it.voxOfficial && it.threadId.isNotBlank() }
                 ?: effectiveDmList.firstOrNull { !it.voxOfficial && it.threadId.isNotBlank() }
             when {
-                dmTarget != null -> dmTarget.threadId to dmTarget.threadTitle.ifBlank { dmTarget.senderName }.ifBlank { "Private Chat" }
-                !effectivePttThreadId.isNullOrBlank() -> effectivePttThreadId to effectivePeerName.ifBlank { "Last Chat" }
+                dmTarget != null -> dmTarget.threadId to resolveLockScreenDmTitle(
+                    dm = dmTarget,
+                    currentUserId = currentUserId,
+                    liveNamesMap = stageLiveNamesMap,
+                    friendNicknames = stageFriendNicknames,
+                    fallbackLabel = if (dmTarget.isGroupConversation()) "Group DM" else "Private Chat"
+                )
+                !effectivePttThreadId.isNullOrBlank() -> effectivePttThreadId to sanitizedEffectivePeerName.ifBlank { "Last Chat" }
                 else -> null
             }
         }
@@ -4672,7 +4774,7 @@ private fun LockScreenPttContent(
             remoteSpeakingTier = remoteSpeakingTier,
             isActiveThreadGroup = activeThreadIsGroup,
             effectivePttThreadId = effectivePttThreadId,
-            effectivePeerName = effectivePeerName,
+            effectivePeerName = sanitizedEffectivePeerName,
             currentUserId = currentUserId,
             recentDm = recentDm,
             activeHeaderDm = activeHeaderDm,
@@ -4699,8 +4801,14 @@ private fun LockScreenPttContent(
             isVolumeDownVoiceNoteEnabled = isVolumeDownVoiceNoteEnabled,
             voiceNoteTargetName = when {
                 !pinnedVoiceNoteThreadId.isNullOrBlank() -> pinnedVoiceNotePeerName.ifBlank { "Pinned DM" }
-                recentDm != null && !recentDm.voxOfficial -> recentDm.threadTitle.ifBlank { recentDm.senderName }
-                else -> effectivePeerName
+                recentDm != null && !recentDm.voxOfficial -> resolveLockScreenDmTitle(
+                    dm = recentDm,
+                    currentUserId = currentUserId,
+                    liveNamesMap = stageLiveNamesMap,
+                    friendNicknames = stageFriendNicknames,
+                    fallbackLabel = if (recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                )
+                else -> sanitizedEffectivePeerName
             },
             isAutoPlayVoiceNotesEnabled = isAutoPlayVoiceNotesEnabled,
             autoPlayEnabledDmCount = autoPlayEnabledThreadIds.size,
@@ -4714,8 +4822,14 @@ private fun LockScreenPttContent(
                 val dmTarget = recentDm?.takeIf { !it.voxOfficial && !it.isGroupConversation() && it.threadId.isNotBlank() }
                     ?: effectiveDmList.firstOrNull { !it.voxOfficial && !it.isGroupConversation() && it.threadId.isNotBlank() }
                 when {
-                    dmTarget != null -> dmTarget.threadTitle.ifBlank { dmTarget.senderName }
-                    !activeThreadIsGroup && !effectivePttThreadId.isNullOrBlank() -> effectivePeerName
+                    dmTarget != null -> resolveLockScreenDmTitle(
+                        dm = dmTarget,
+                        currentUserId = currentUserId,
+                        liveNamesMap = stageLiveNamesMap,
+                        friendNicknames = stageFriendNicknames,
+                        fallbackLabel = "Private Chat"
+                    )
+                    !activeThreadIsGroup && !effectivePttThreadId.isNullOrBlank() -> sanitizedEffectivePeerName
                     else -> ""
                 }
             }
@@ -4893,7 +5007,7 @@ private fun LockScreenPttContent(
                     ) {
                         val activeHeaderIsGroup = (activeHeaderDm?.isGroupConversation() == true) ||
                             (!voiceReplyModeActive && activeThreadIsGroup)
-                        val activeHeaderTier = activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+                        val activeHeaderTier = activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
                         val activeHeaderUid = resolveLockScreenDmTargetUserId(activeHeaderDm, currentUserId)
                         val activeHeaderSpecial = isSpecialLockScreenDm(activeHeaderDm, treatGroupAsSpecial = true) ||
                             activeHeaderIsGroup
@@ -4911,12 +5025,31 @@ private fun LockScreenPttContent(
                             }
                             Text(
                                 text = if (voiceReplyModeActive && recentDm != null) {
-                                    "Replying to ${recentDm.threadTitle.ifBlank { if (recentDm.isGroupConversation()) "Group DM" else recentDm.senderName }}"
+                                    "Replying to ${
+                                        resolveLockScreenDmTitle(
+                                            dm = recentDm,
+                                            currentUserId = currentUserId,
+                                            liveNamesMap = stageLiveNamesMap,
+                                            friendNicknames = stageFriendNicknames,
+                                            fallbackLabel = if (recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                                        )
+                                    }"
                                 } else if (!hasLivePttConnection) {
                                     connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Walkie"
                                 } else {
-                                    activeHeaderDm?.threadTitle?.ifBlank { null }
-                                        ?: effectivePeerName.ifBlank { if (activeHeaderIsGroup) "Group Channel" else "Private Channel" }
+                                    activeHeaderDm?.let {
+                                        resolveLockScreenDmTitle(
+                                            dm = it,
+                                            currentUserId = currentUserId,
+                                            liveNamesMap = stageLiveNamesMap,
+                                            friendNicknames = stageFriendNicknames,
+                                            fallbackLabel = sanitizedEffectivePeerName.ifBlank {
+                                                if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                            }
+                                        )
+                                    } ?: sanitizedEffectivePeerName.ifBlank {
+                                        if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                    }
                                 },
                                 style = if (isTallStage) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -5111,9 +5244,188 @@ internal fun resolveLockScreenDmTargetUserId(
     if (dm == null) return ""
     if (dm.voxOfficial || DirectThread.isGiftReceivedThreadId(dm.threadId)) return ""
     val explicitPeer = dm.peerUserId.trim()
-    if (explicitPeer.isNotBlank()) return explicitPeer
+    if (explicitPeer.isNotBlank() && explicitPeer != currentUserId) return explicitPeer
     val fallbackSender = dm.senderId.trim()
     return if (fallbackSender.isNotBlank() && fallbackSender != currentUserId) fallbackSender else ""
+}
+
+private val LOCK_SCREEN_GROUP_SPLIT_REGEX = Regex("\\s*(?:,|&|\\band\\b)\\s*", RegexOption.IGNORE_CASE)
+
+internal fun isGenericLockScreenPlaceholderName(name: String?): Boolean {
+    val clean = name?.trim().orEmpty()
+    if (clean.isBlank()) return true
+    return clean.equals("You", ignoreCase = true) ||
+        clean.equals("Member", ignoreCase = true) ||
+        clean.equals("Private Message", ignoreCase = true) ||
+        clean.equals("Private Chat", ignoreCase = true) ||
+        clean.equals("Private Channel", ignoreCase = true) ||
+        clean.equals("Direct Message", ignoreCase = true) ||
+        clean.equals("Contact", ignoreCase = true) ||
+        clean.equals("Friend", ignoreCase = true) ||
+        clean.equals("User", ignoreCase = true) ||
+        clean.equals("Unknown", ignoreCase = true) ||
+        clean.equals("Group DM", ignoreCase = true) ||
+        clean.equals("Group Chat", ignoreCase = true) ||
+        clean.equals("Group Channel", ignoreCase = true)
+}
+
+/**
+ * Defensively removes the signed-in user's own username from legacy cached/saved auto-generated
+ * group DM titles like `"MyName, Sarah & Mike"` so the lockscreen never says
+ * `"Replying to MyName, Sarah & Mike"`. Custom group names (e.g. `"Weekend Squad"`) are preserved.
+ */
+internal fun sanitizeLockScreenGroupTitle(
+    rawTitle: String,
+    currentUserId: String,
+    liveNamesMap: Map<String, String> = emptyMap(),
+    explicitSelfNames: List<String> = emptyList()
+): String {
+    val clean = rawTitle.trim()
+    if (clean.isBlank()) return "Group DM"
+    val looksLikeList = clean.contains(",") ||
+        clean.contains(" & ") ||
+        clean.contains(" and ", ignoreCase = true)
+    if (!looksLikeList) return clean
+
+    val selfNames = buildSet {
+        if (currentUserId.isNotBlank()) {
+            liveNamesMap[currentUserId]?.trim()?.takeIf { it.isNotBlank() }?.let { add(it.lowercase()) }
+        }
+        explicitSelfNames.forEach { n ->
+            n.trim().takeIf { it.isNotBlank() }?.let { add(it.lowercase()) }
+        }
+        runCatching {
+            Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()?.let { add(it.lowercase()) }
+        add("you")
+    }
+    if (selfNames.isEmpty()) return clean
+
+    val tokens = clean.split(LOCK_SCREEN_GROUP_SPLIT_REGEX)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+    if (tokens.size < 2) return clean
+
+    val hasSelfToken = tokens.any { it.lowercase() in selfNames }
+    if (!hasSelfToken) return clean
+
+    val others = tokens.filterNot { it.lowercase() in selfNames }
+    return when {
+        others.isEmpty() -> "Group DM"
+        others.size == 1 -> others.first()
+        others.size == 2 -> "${others[0]} & ${others[1]}"
+        else -> "${others[0]} +${others.size - 1}"
+    }
+}
+
+/**
+ * Resolves the display title for a [LockScreenRecentDm] (used for stage headers, "Replying to …",
+ * DM switcher chips, and group pills). Always prioritizes custom friend nicknames and live
+ * directory names for 1-on-1 DMs, never falls back to `"You"`, and strips self-names from
+ * legacy auto-generated Group DM titles.
+ */
+internal fun resolveLockScreenDmTitle(
+    dm: LockScreenRecentDm?,
+    currentUserId: String,
+    liveNamesMap: Map<String, String> = emptyMap(),
+    friendNicknames: Map<String, String> = emptyMap(),
+    fallbackLabel: String = "Private Chat",
+    explicitSelfNames: List<String> = emptyList()
+): String {
+    if (dm == null) return fallbackLabel
+    if (DirectThread.isGiftReceivedThreadId(dm.threadId)) return DirectThread.GIFT_RECEIVED_TITLE
+    if (dm.voxOfficial) return "VOX"
+    if (dm.isGroupConversation()) {
+        val raw = dm.threadTitle.trim()
+        if (raw.isBlank() || raw.equals("Group DM", ignoreCase = true)) return "Group DM"
+        return sanitizeLockScreenGroupTitle(
+            rawTitle = raw,
+            currentUserId = currentUserId,
+            liveNamesMap = liveNamesMap,
+            explicitSelfNames = explicitSelfNames
+        )
+    }
+    val peerUid = resolveLockScreenDmTargetUserId(dm, currentUserId)
+    val nickname = peerUid.takeIf { it.isNotBlank() }
+        ?.let { friendNicknames[it]?.trim() }
+        ?.takeIf { it.isNotBlank() }
+    if (!nickname.isNullOrBlank()) return nickname
+
+    val liveName = peerUid.takeIf { it.isNotBlank() }
+        ?.let { liveNamesMap[it]?.trim() }
+        ?.takeIf { !isGenericLockScreenPlaceholderName(it) }
+    if (!liveName.isNullOrBlank()) return liveName
+
+    val storedTitle = dm.threadTitle.trim()
+    if (!isGenericLockScreenPlaceholderName(storedTitle)) return storedTitle
+
+    val senderFallback = dm.senderName.trim()
+    val isSenderOther = currentUserId.isBlank() || dm.senderId != currentUserId
+    if (isSenderOther && !isGenericLockScreenPlaceholderName(senderFallback)) return senderFallback
+
+    return storedTitle.takeIf { it.isNotBlank() && !it.equals("You", ignoreCase = true) } ?: fallbackLabel
+}
+
+/**
+ * Resolves the actual sender display name for a message shown inside the LockScreen Recent DM box.
+ * Prioritizes custom friend nicknames and live [LocalLiveDisplayNamesByUserId] entries over
+ * potentially stale denormalized message/thread sender strings.
+ */
+internal fun resolveLockScreenMessageSenderName(
+    recentDm: LockScreenRecentDm,
+    viewedMessageItem: LockScreenDmMessageItem?,
+    currentUserId: String,
+    liveNamesMap: Map<String, String> = emptyMap(),
+    friendNicknames: Map<String, String> = emptyMap(),
+    explicitSelfNames: List<String> = emptyList()
+): String {
+    val isGiftThread = DirectThread.isGiftReceivedThreadId(recentDm.threadId)
+    if (isGiftThread) return DirectThread.GIFT_RECEIVED_TITLE
+    if (recentDm.voxOfficial) return "VOX"
+
+    val isGroupDm = recentDm.isGroupConversation()
+    val viewedSenderId = viewedMessageItem?.senderId?.trim()?.takeIf { it.isNotBlank() }
+        ?: recentDm.senderId.trim()
+    val isOwnViewedMsg = currentUserId.isNotBlank() && viewedSenderId == currentUserId
+    if (isOwnViewedMsg) return "You"
+
+    val isHiddenSender = viewedMessageItem?.senderName.equals("Hidden Member", ignoreCase = true) ||
+        recentDm.senderName.equals("Hidden Member", ignoreCase = true)
+    if (isHiddenSender) return "Hidden Member"
+
+    val effectiveSenderUid = viewedSenderId.ifBlank {
+        if (!isGroupDm) resolveLockScreenDmTargetUserId(recentDm, currentUserId) else ""
+    }
+    val nickname = effectiveSenderUid.takeIf { it.isNotBlank() }
+        ?.let { friendNicknames[it]?.trim() }
+        ?.takeIf { it.isNotBlank() }
+    if (!nickname.isNullOrBlank()) return nickname
+
+    val liveResolved = effectiveSenderUid.takeIf { it.isNotBlank() }
+        ?.let { liveNamesMap[it]?.trim() }
+        ?.takeIf { !isGenericLockScreenPlaceholderName(it) }
+    val rawFromItem = viewedMessageItem?.senderName?.trim()
+        ?.takeIf { !isGenericLockScreenPlaceholderName(it) }
+    val rawFromRecentSender = recentDm.senderName.trim()
+        .takeIf { !isGenericLockScreenPlaceholderName(it) }
+    val fallback = if (isGroupDm) {
+        rawFromRecentSender ?: "Member"
+    } else {
+        resolveLockScreenDmTitle(
+            dm = recentDm,
+            currentUserId = currentUserId,
+            liveNamesMap = liveNamesMap,
+            friendNicknames = friendNicknames,
+            fallbackLabel = "Private Message",
+            explicitSelfNames = explicitSelfNames
+        )
+    }
+    val base = liveResolved ?: rawFromItem ?: fallback
+    return if (effectiveSenderUid.isNotBlank()) {
+        FriendCustomizationPrefs.resolveDisplayName(friendNicknames, effectiveSenderUid, base)
+    } else {
+        base
+    }
 }
 
 @Composable
@@ -5270,7 +5582,12 @@ internal fun LockScreenRecentDmCard(
             emptyList()
         } else {
             val topHistory = threadHistory.firstOrNull()
-            val matchesTop = topHistory != null && (
+            val senderMatchesTop = topHistory != null && (
+                topHistory.senderId.isBlank() ||
+                    recentDm.senderId.isBlank() ||
+                    topHistory.senderId == recentDm.senderId
+                )
+            val matchesTop = topHistory != null && senderMatchesTop && (
                 topHistory.messageText == recentDm.messageText ||
                     (recentDm.timestampMillis > 0L &&
                         topHistory.timestampMillis > 0L &&
@@ -5521,37 +5838,77 @@ internal fun LockScreenRecentDmCard(
                             }
                         }
                     }
-                } else if (recentDm != null && recentDm.isGroupConversation()) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.accentSoftBg,
-                        border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("lock_screen_group_thread_pill")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                } else if (recentDm != null) {
+                    val pillContext = LocalContext.current
+                    LaunchedEffect(Unit) { FriendCustomizationPrefs.ensureLoaded(pillContext) }
+                    val pillLiveNames = LocalLiveDisplayNamesByUserId.current
+                    val pillFriendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+                    val pillIsGroup = recentDm.isGroupConversation()
+                    val pillViewedSenderId = viewedMessageItem?.senderId?.takeIf { it.isNotBlank() } ?: recentDm.senderId
+                    val pillShowContactPill = pillIsGroup || (
+                        !recentDm.voxOfficial &&
+                            !DirectThread.isGiftReceivedThreadId(recentDm.threadId) &&
+                            currentUserId.isNotBlank() &&
+                            pillViewedSenderId == currentUserId
+                        )
+                    if (pillShowContactPill) {
+                        val pillTitle = resolveLockScreenDmTitle(
+                            dm = recentDm,
+                            currentUserId = currentUserId,
+                            liveNamesMap = pillLiveNames,
+                            friendNicknames = pillFriendNicknames,
+                            fallbackLabel = if (pillIsGroup) "Group DM" else "Private Chat"
+                        )
+                        val pillPeerUid = resolveLockScreenDmTargetUserId(recentDm, currentUserId)
+                        val pillPeerTier = recentDm.peerTierEnum()
+                        val pillSpecial = isSpecialLockScreenDm(recentDm, treatGroupAsSpecial = true)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.accentSoftBg,
+                            border = BorderStroke(1.dp, accentBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag(
+                                if (pillIsGroup) "lock_screen_group_thread_pill" else "lock_screen_single_contact_pill"
+                            )
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Groups,
-                                contentDescription = "Group conversation",
-                                tint = accentBlue,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = recentDm.threadTitle.ifBlank { "Group DM" },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.primaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 136.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                if (pillIsGroup) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Groups,
+                                        contentDescription = "Group conversation",
+                                        tint = accentBlue,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = pillTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = resolveLockScreenUsernameColor(
+                                        tier = pillPeerTier,
+                                        userId = pillPeerUid,
+                                        isSpecialThread = pillSpecial,
+                                        defaultColor = palette.primaryText
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 136.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            val cardContext = LocalContext.current
+            LaunchedEffect(Unit) {
+                FriendCustomizationPrefs.ensureLoaded(cardContext)
+            }
+            val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+            val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
 
             // Easy horizontal toggle chips to switch between recent DMs with 1 tap
             if (recentDms.size > 1) {
@@ -5567,10 +5924,16 @@ internal fun LockScreenRecentDmCard(
                         val chipSelected = dmItem.threadId == recentDm?.threadId
                         val chipHasNewMsg = !chipSelected && dmItem.threadId in newMsgThreadIds
                         val chipIsGroup = dmItem.isGroupConversation()
-                        val chipTier = dmItem.senderTierEnum()
+                        val chipTier = dmItem.peerTierEnum()
                         val chipUserId = resolveLockScreenDmTargetUserId(dmItem, currentUserId)
                         val chipSpecial = isSpecialLockScreenDm(dmItem, treatGroupAsSpecial = true)
-                        val chipLabel = dmItem.threadTitle.ifBlank { if (chipIsGroup) "Group DM" else dmItem.senderName }
+                        val chipLabel = resolveLockScreenDmTitle(
+                            dm = dmItem,
+                            currentUserId = currentUserId,
+                            liveNamesMap = liveNamesMap,
+                            friendNicknames = friendNicknames,
+                            fallbackLabel = if (chipIsGroup) "Group DM" else "Private Chat"
+                        )
                         Surface(
                             onClick = { onSelectDm(dmItem) },
                             enabled = !isControlsLocked,
@@ -5654,41 +6017,25 @@ internal fun LockScreenRecentDmCard(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
-                val cardContext = LocalContext.current
-                val liveNamesMap = LocalLiveDisplayNamesByUserId.current
                 val isGroupDm = recentDm.isGroupConversation()
                 val viewedSenderId = viewedMessageItem?.senderId?.takeIf { it.isNotBlank() } ?: recentDm.senderId
                 val isGiftThread = DirectThread.isGiftReceivedThreadId(recentDm.threadId)
-                val isOwnViewedMsg = !recentDm.voxOfficial &&
-                    !isGiftThread &&
-                    currentUserId.isNotBlank() &&
-                    viewedSenderId == currentUserId
                 val isHiddenSender = viewedMessageItem?.senderName.equals("Hidden Member", ignoreCase = true) ||
                     recentDm.senderName.equals("Hidden Member", ignoreCase = true)
-                val actualSenderName = when {
-                    isGiftThread -> DirectThread.GIFT_RECEIVED_TITLE
-                    recentDm.voxOfficial -> "VOX"
-                    isOwnViewedMsg -> "You"
-                    isHiddenSender -> "Hidden Member"
-                    else -> {
-                        val rawFromItem = viewedMessageItem?.senderName?.trim()
-                            ?.takeIf { it.isNotBlank() && !it.equals("You", ignoreCase = true) }
-                        val liveResolved = viewedSenderId.takeIf { it.isNotBlank() }?.let { liveNamesMap[it] }
-                        val fallback = if (isGroupDm) {
-                            recentDm.senderName
-                                .takeIf { it.isNotBlank() && !it.equals("You", ignoreCase = true) }
-                                ?: "Member"
-                        } else {
-                            recentDm.threadTitle.ifBlank { recentDm.senderName }
-                        }
-                        val base = rawFromItem ?: liveResolved ?: fallback
-                        if (viewedSenderId.isNotBlank()) {
-                            FriendCustomizationPrefs.resolveDisplayName(cardContext, viewedSenderId, base)
-                        } else {
-                            base
-                        }
-                    }
-                }
+                val actualSenderName = resolveLockScreenMessageSenderName(
+                    recentDm = recentDm,
+                    viewedMessageItem = viewedMessageItem,
+                    currentUserId = currentUserId,
+                    liveNamesMap = liveNamesMap,
+                    friendNicknames = friendNicknames
+                )
+                val resolvedRecentDmTitle = resolveLockScreenDmTitle(
+                    dm = recentDm,
+                    currentUserId = currentUserId,
+                    liveNamesMap = liveNamesMap,
+                    friendNicknames = friendNicknames,
+                    fallbackLabel = if (isGroupDm) "Group DM" else "Private Chat"
+                )
                 val actualSenderUid = when {
                     recentDm.voxOfficial || isGiftThread || isHiddenSender -> ""
                     viewedSenderId.isNotBlank() -> viewedSenderId
@@ -5853,7 +6200,7 @@ internal fun LockScreenRecentDmCard(
                                     enabled = !isSendingReply,
                                     placeholder = {
                                         Text(
-                                            text = "Reply to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}…",
+                                            text = "Reply to $resolvedRecentDmTitle…",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = palette.mutedText,
                                             maxLines = 1,
@@ -6256,24 +6603,13 @@ internal fun LockScreenRecentDmCard(
                                         val isPlayingThisVoice = !playingVoiceMessageId.isNullOrBlank() &&
                                             playingVoiceMessageId == itemVoiceKey
                                         val pageGroupVoiceSender = if (isGroupDm) {
-                                            val pageSenderId = item.senderId.ifBlank { recentDm.senderId }
-                                            when {
-                                                currentUserId.isNotBlank() && pageSenderId == currentUserId -> "You"
-                                                item.senderName.equals("Hidden Member", ignoreCase = true) -> "Hidden Member"
-                                                else -> {
-                                                    val baseName = item.senderName.trim()
-                                                        .takeIf { it.isNotBlank() && !it.equals("You", ignoreCase = true) }
-                                                        ?: pageSenderId.takeIf { it.isNotBlank() }?.let { liveNamesMap[it] }
-                                                        ?: recentDm.senderName
-                                                            .takeIf { it.isNotBlank() && !it.equals("You", ignoreCase = true) }
-                                                        ?: "Member"
-                                                    if (pageSenderId.isNotBlank()) {
-                                                        FriendCustomizationPrefs.resolveDisplayName(cardContext, pageSenderId, baseName)
-                                                    } else {
-                                                        baseName
-                                                    }
-                                                }
-                                            }
+                                            resolveLockScreenMessageSenderName(
+                                                recentDm = recentDm,
+                                                viewedMessageItem = item,
+                                                currentUserId = currentUserId,
+                                                liveNamesMap = liveNamesMap,
+                                                friendNicknames = friendNicknames
+                                            )
                                         } else {
                                             null
                                         }
@@ -6303,7 +6639,13 @@ internal fun LockScreenRecentDmCard(
                                             )
                                         val renderedMessageText = when {
                                             isIncomingPingPage -> PingKnockManager.formatIncomingPingDisplay(
-                                                (item?.senderName ?: recentDm.senderName).ifBlank { recentDm.threadTitle }
+                                                resolveLockScreenMessageSenderName(
+                                                    recentDm = recentDm,
+                                                    viewedMessageItem = item,
+                                                    currentUserId = currentUserId,
+                                                    liveNamesMap = liveNamesMap,
+                                                    friendNicknames = friendNicknames
+                                                )
                                             )
                                             hasMedia && item != null -> item.rawText
                                             else -> pageText
@@ -6622,7 +6964,7 @@ internal fun LockScreenRecentDmCard(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Tap an emoji to react to ${recentDm.threadTitle.ifBlank { recentDm.senderName }}",
+                                    text = "Tap an emoji to react to $resolvedRecentDmTitle",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     fontWeight = FontWeight.SemiBold,
                                     color = accentBlue,

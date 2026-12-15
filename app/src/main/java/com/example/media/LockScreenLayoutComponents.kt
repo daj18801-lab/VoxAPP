@@ -111,10 +111,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.StaffTier
+import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
+import com.example.ui.components.LocalLiveDisplayNamesByUserId
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.SafetyEmerald
@@ -1418,8 +1421,10 @@ internal fun CleanStudioGlassLockScreenStage(
 ) {
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
+    val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+    val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+    val activeHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
     val glassBorderBrush = remember(palette.isDarkCanvas, palette.glassCardBorder) {
         if (palette.isDarkCanvas) {
             Brush.verticalGradient(
@@ -1525,13 +1530,32 @@ internal fun CleanStudioGlassLockScreenStage(
                                 }
                                 Text(
                                     text = if (state.voiceReplyModeActive && state.recentDm != null) {
-                                        "Reply to ${state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }}"
+                                        "Reply to ${
+                                            resolveLockScreenDmTitle(
+                                                dm = state.recentDm,
+                                                currentUserId = state.currentUserId,
+                                                liveNamesMap = liveNamesMap,
+                                                friendNicknames = friendNicknames,
+                                                fallbackLabel = if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                                            )
+                                        }"
                                     } else if (!state.hasLivePttConnection) {
                                         state.connectPttCandidate?.second?.takeIf { it.isNotBlank() }
                                             ?: "VOX Studio"
                                     } else {
-                                        state.activeHeaderDm?.threadTitle?.ifBlank { null }
-                                            ?: state.effectivePeerName.ifBlank { "Private Channel" }
+                                        state.activeHeaderDm?.let {
+                                            resolveLockScreenDmTitle(
+                                                dm = it,
+                                                currentUserId = state.currentUserId,
+                                                liveNamesMap = liveNamesMap,
+                                                friendNicknames = friendNicknames,
+                                                fallbackLabel = state.effectivePeerName.ifBlank {
+                                                    if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                                }
+                                            )
+                                        } ?: state.effectivePeerName.ifBlank {
+                                            if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                        }
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
@@ -1686,8 +1710,10 @@ internal fun ExecutiveCompactLockScreenStage(
 ) {
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
+    val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+    val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
     val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
-    val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+    val activeHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
     val slateCardBg = palette.cardSurface
     val slateBorder = palette.cardBorder
 
@@ -1762,13 +1788,32 @@ internal fun ExecutiveCompactLockScreenStage(
                                 }
                                 Text(
                                     text = if (state.voiceReplyModeActive && state.recentDm != null) {
-                                        "Reply · ${state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }}"
+                                        "Reply · ${
+                                            resolveLockScreenDmTitle(
+                                                dm = state.recentDm,
+                                                currentUserId = state.currentUserId,
+                                                liveNamesMap = liveNamesMap,
+                                                friendNicknames = friendNicknames,
+                                                fallbackLabel = if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                                            )
+                                        }"
                                     } else if (!state.hasLivePttConnection) {
                                         state.connectPttCandidate?.second?.takeIf { it.isNotBlank() }
                                             ?: "Standby"
                                     } else {
-                                        state.activeHeaderDm?.threadTitle?.ifBlank { null }
-                                            ?: state.effectivePeerName.ifBlank { "Private Channel" }
+                                        state.activeHeaderDm?.let {
+                                            resolveLockScreenDmTitle(
+                                                dm = it,
+                                                currentUserId = state.currentUserId,
+                                                liveNamesMap = liveNamesMap,
+                                                friendNicknames = friendNicknames,
+                                                fallbackLabel = state.effectivePeerName.ifBlank {
+                                                    if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                                }
+                                            )
+                                        } ?: state.effectivePeerName.ifBlank {
+                                            if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                        }
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,

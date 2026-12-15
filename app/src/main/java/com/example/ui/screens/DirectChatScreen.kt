@@ -197,6 +197,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -204,6 +205,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -398,6 +400,7 @@ fun DirectChatScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var composerText by remember { mutableStateOf("") }
     var showQuickThumbEmojiPicker by remember { mutableStateOf(false) }
@@ -2498,7 +2501,13 @@ fun DirectChatScreen(
                             },
                             onOpenPriorityChirp = { showPriorityChirpDialog = true },
                             onOpenAddPersonSheet = { showAddPersonSheet = true },
-                            onToggleTopActions = { showTopActionsPanel = !showTopActionsPanel },
+                            onToggleTopActions = {
+                                val nextOpen = !showTopActionsPanel
+                                if (nextOpen) {
+                                    keyboardController?.hide()
+                                }
+                                showTopActionsPanel = nextOpen
+                            },
                             onMicCallToggle = ::requestMicCallToggle,
                             onVideoCallToggle = ::requestVideoCallToggle,
                             onToggleDmPtt = ::toggleDmPtt,
@@ -2725,10 +2734,15 @@ fun DirectChatScreen(
                 )
             }
         ) { innerPadding ->
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+            ) {
+                val dropdownMaxHeight = (maxHeight - 8.dp).coerceAtLeast(160.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
                     .background(MaterialTheme.colorScheme.surface),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -2905,6 +2919,62 @@ fun DirectChatScreen(
                         .weight(1f)
                         .fillMaxWidth()
                 )
+            }
+
+            DmChatTopActionsDropdownOverlay(
+                visible = showTopActionsPanel && !isVoxOfficial && !amIKicked && !isBlockedThread && thread != null,
+                maxMenuHeight = dropdownMaxHeight,
+                viewModel = viewModel,
+                thread = thread,
+                userProfile = userProfile,
+                myStaffTier = myStaffTier,
+                myEffectiveName = myEffectiveName,
+                otherUid = otherUid,
+                otherName = otherName,
+                isGroup = isGroup,
+                isVoxOfficial = isVoxOfficial,
+                isAppStaff = isAppStaff,
+                isGroupAdminOrAppAdmin = isGroupAdminOrAppAdmin,
+                isGroupLockedOut = isGroupLockedOut,
+                isCompanyOwnerMonitor = isCompanyOwnerMonitor,
+                isFloatingPttEnabled = isFloatingPttEnabled,
+                isLockScreenPttEnabled = isLockScreenPttEnabled,
+                isVolumeDownPttEnabled = isVolumeDownPttEnabled,
+                canDrawFloatingOverlay = canDrawFloatingOverlay,
+                isMyPttVttOn = isMyPttVttOn,
+                isMyLiveAudioListenOn = isMyLiveAudioListenOn,
+                isMyGroupDndOn = isMyGroupDndOn,
+                canUseListenOnlyLiveAudio = canUseListenOnlyLiveAudio,
+                hasOtherLiveListener = hasOtherLiveListener,
+                canManageGroupDm = canManageGroupDm,
+                canKickOtherPaidMember = canKickOtherPaidMember,
+                hasFriendCustomization = hasFriendCustomization,
+                dmPanelCategory = dmPanelCategory,
+                snackbarHostState = snackbarHostState,
+                onDismiss = { showTopActionsPanel = false },
+                onSelectDmPanelCategory = { dmPanelCategory = it },
+                onRequestMicPermissionFor = { action ->
+                    pendingMicAction = action
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onOpenFriendCustomization = { showFriendCustomizationDialog = true },
+                onOpenAddPersonSheet = { showAddPersonSheet = true },
+                onOpenDmBannerDialog = { editingOwn ->
+                    isEditingOwnDmBanner = editingOwn
+                    showDmBannerDialog = true
+                },
+                onOpenPriorityChirpDialog = { showPriorityChirpDialog = true },
+                onOpenSendGroupAlertDialog = { showSendGroupAlertDialog = true },
+                onOpenChatPrivacyDialog = { showChatPrivacyDialog = true },
+                onOpenGroupAdminSheet = { showGroupAdminSheet = true },
+                onOpenRequestStaffHelpDialog = {
+                    staffHelpReasonDraft = ""
+                    showRequestStaffHelpDialog = true
+                },
+                onOpenReportUserPickerDialog = { showReportUserPickerDialog = true },
+                onOpenKickPaidMemberDialog = { showKickPaidMemberDialog = true },
+                onOpenBlockContactDialog = { showBlockContactDialog = true }
+            )
             }
         }
 
@@ -6458,6 +6528,415 @@ private fun DmMessagesAreaBox(
 }
 
 @Composable
+private fun BoxScope.DmChatTopActionsDropdownOverlay(
+    visible: Boolean,
+    maxMenuHeight: Dp,
+    viewModel: DirectChatViewModel,
+    thread: DirectThread?,
+    userProfile: UserProfile,
+    myStaffTier: StaffTier,
+    myEffectiveName: String,
+    otherUid: String,
+    otherName: String,
+    isGroup: Boolean,
+    isVoxOfficial: Boolean,
+    isAppStaff: Boolean,
+    isGroupAdminOrAppAdmin: Boolean,
+    isGroupLockedOut: Boolean,
+    isCompanyOwnerMonitor: Boolean,
+    isFloatingPttEnabled: Boolean,
+    isLockScreenPttEnabled: Boolean,
+    isVolumeDownPttEnabled: Boolean,
+    canDrawFloatingOverlay: Boolean,
+    isMyPttVttOn: Boolean,
+    isMyLiveAudioListenOn: Boolean,
+    isMyGroupDndOn: Boolean,
+    canUseListenOnlyLiveAudio: Boolean,
+    hasOtherLiveListener: Boolean,
+    canManageGroupDm: Boolean,
+    canKickOtherPaidMember: Boolean,
+    hasFriendCustomization: Boolean,
+    dmPanelCategory: Int,
+    snackbarHostState: SnackbarHostState,
+    onDismiss: () -> Unit,
+    onSelectDmPanelCategory: (Int) -> Unit,
+    onRequestMicPermissionFor: (String) -> Unit,
+    onOpenFriendCustomization: () -> Unit,
+    onOpenAddPersonSheet: () -> Unit,
+    onOpenDmBannerDialog: (Boolean) -> Unit,
+    onOpenPriorityChirpDialog: () -> Unit,
+    onOpenSendGroupAlertDialog: () -> Unit,
+    onOpenChatPrivacyDialog: () -> Unit,
+    onOpenGroupAdminSheet: () -> Unit,
+    onOpenRequestStaffHelpDialog: () -> Unit,
+    onOpenReportUserPickerDialog: () -> Unit,
+    onOpenKickPaidMemberDialog: () -> Unit,
+    onOpenBlockContactDialog: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isVolumeDownVoiceNoteEnabled by LivePttSessionManager.isVolumeDownVoiceNoteEnabled.collectAsStateWithLifecycle()
+    val volumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
+    val isVolVoiceNoteSelectedHere = thread != null && (
+        volumeDownVoiceNoteTargetThreadId == thread.id ||
+            (isVolumeDownVoiceNoteEnabled && volumeDownVoiceNoteTargetThreadId.isNullOrBlank())
+    )
+    val iBlockedOther = !isGroup && otherUid.isNotBlank() &&
+        (userProfile.blockedUserIds.contains(otherUid) || thread?.isBlockedBy(viewModel.currentUserId) == true)
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.matchParentSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.24f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .testTag("dm_top_actions_dropdown_scrim")
+        )
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+    ) {
+        val activeThread = thread
+        if (activeThread != null) {
+            val needsOverlayForFloating = isFloatingPttEnabled &&
+                !canDrawFloatingOverlay &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            val needsOverlayForLock = isLockScreenPttEnabled &&
+                !canDrawFloatingOverlay &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            val openOverlaySettings: () -> Unit = {
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                }
+            }
+            val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+            val autoPlayEnabledThreadIds by com.example.media.VoiceNoteAutoPlayManager.enabledThreadIds.collectAsStateWithLifecycle()
+            val isMasterAutoPlayVoiceNotesEnabled by com.example.media.VoiceNoteAutoPlayManager.isMasterEnabled.collectAsStateWithLifecycle()
+            val isAutoPlayVoiceNotesHere = activeThread.id in autoPlayEnabledThreadIds
+            val isAlwaysPttHere = activeThread.id in alwaysPttThreadIds
+            val alwaysPttMaxLimit = userProfile.maxAlwaysPttDms(myStaffTier)
+            val proTierLabel = userProfile.effectiveProTier(myStaffTier).label
+            Box(
+                contentAlignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                DirectChatExpandableMenuCard(
+                    selectedTab = dmPanelCategory,
+                    onSelectTab = onSelectDmPanelCategory,
+                    isGroup = isGroup,
+                    otherName = otherName,
+                    isSubAccount = userProfile.companySubAccount,
+                    isGroupLockedOut = isGroupLockedOut,
+                    canUseListenOnlyLiveAudio = canUseListenOnlyLiveAudio,
+                    isAlwaysPttEnabled = isAlwaysPttHere,
+                    alwaysPttCount = alwaysPttThreadIds.size,
+                    alwaysPttMaxLimit = alwaysPttMaxLimit,
+                    isFloatingPttEnabled = isFloatingPttEnabled,
+                    isLockScreenPttEnabled = isLockScreenPttEnabled,
+                    isVolumeDownPttEnabled = isVolumeDownPttEnabled,
+                    isVolumeDownVoiceNoteEnabled = isVolVoiceNoteSelectedHere,
+                    isAutoPlayVoiceNotesEnabled = isAutoPlayVoiceNotesHere,
+                    isMasterAutoPlayVoiceNotesEnabled = isMasterAutoPlayVoiceNotesEnabled,
+                    isMyPttVttOn = isMyPttVttOn,
+                    isMyLiveAudioListenOn = isMyLiveAudioListenOn,
+                    isMyGroupDndOn = isMyGroupDndOn,
+                    needsOverlayPermissionForFloating = needsOverlayForFloating,
+                    needsOverlayPermissionForLockScreen = needsOverlayForLock,
+                    hasActiveBanner = activeThread.hasActiveBanner(),
+                    disappearingOn = activeThread.isDisappearingEnabled(),
+                    canSendGroupUrgentAlert = isGroup && (isGroupAdminOrAppAdmin || isAppStaff),
+                    canManageGroupDm = canManageGroupDm,
+                    groupManageLabel = when {
+                        isAppStaff -> "Staff Controls"
+                        isGroupAdminOrAppAdmin -> "Group Admin"
+                        else -> "Group Support"
+                    },
+                    isAppStaff = isAppStaff,
+                    isSupportOnly = myStaffTier == StaffTier.SUPPORT,
+                    isGroupAdminOrAppAdmin = isGroupAdminOrAppAdmin,
+                    staffHelpRequested = activeThread.staffHelpRequested,
+                    canKickOtherPaidMember = canKickOtherPaidMember,
+                    canBlockContact = !isGroup && otherUid.isNotBlank() && !iBlockedOther,
+                    hasFriendCustomization = hasFriendCustomization,
+                    onOpenFriendCustomization = if (!isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank()) {
+                        {
+                            onDismiss()
+                            onOpenFriendCustomization()
+                        }
+                    } else null,
+                    onRequestAdminInDm = if (myStaffTier == StaffTier.SUPPORT && !isVoxOfficial) {
+                        {
+                            onDismiss()
+                            onOpenRequestStaffHelpDialog()
+                        }
+                    } else null,
+                    onToggleAlwaysPtt = { next ->
+                        val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
+                            context = context,
+                            threadId = activeThread.id,
+                            enabled = next,
+                            userId = viewModel.currentUserId,
+                            maxAllowed = alwaysPttMaxLimit,
+                            tierLabel = proTierLabel
+                        )
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                if (toggleResult.success) {
+                                    if (toggleResult.enabled) {
+                                        "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone here hits PTT Live."
+                                    } else {
+                                        "Always PTT OFF for $otherName."
+                                    }
+                                } else {
+                                    toggleResult.errorMessage ?: "Always PTT limit reached."
+                                }
+                            )
+                        }
+                    },
+                    onToggleFloatingPtt = { next ->
+                        LivePttSessionManager.setFloatingPttEnabled(context, next)
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                if (next) "Floating PTT enabled — bottom Hold-to-Talk bar hidden."
+                                else "Floating PTT disabled — bottom Hold-to-Talk button restored."
+                            )
+                        }
+                    },
+                    onRequestOverlayPermission = openOverlaySettings,
+                    onToggleLockScreenPtt = { next ->
+                        LivePttSessionManager.setLockScreenPttEnabled(context, next)
+                        if (next) {
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!micGranted) {
+                                onRequestMicPermissionFor("LOCK_SCREEN_PTT")
+                            } else {
+                                LivePttSessionManager.armLockScreenPttStandby(
+                                    context = context,
+                                    threadId = activeThread.id,
+                                    peerName = otherName,
+                                    myUserId = viewModel.currentUserId,
+                                    myDisplayName = myEffectiveName,
+                                    hasOtherLiveListener = hasOtherLiveListener,
+                                    senderSelfVttOn = isMyPttVttOn
+                                )
+                            }
+                        }
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                if (next) {
+                                    if (!hasOtherLiveListener) {
+                                        "Lock-Screen PTT ON — Voice-to-Text active while $otherName has PTT off."
+                                    } else {
+                                        "Lock-Screen PTT enabled — controls will appear on your lock screen."
+                                    }
+                                } else {
+                                    "Lock-Screen PTT turned off."
+                                }
+                            )
+                        }
+                    },
+                    onOpenLockScreenPtt = {
+                        if (!isLockScreenPttEnabled) {
+                            LivePttSessionManager.setLockScreenPttEnabled(context, true)
+                        }
+                        LivePttSessionManager.armLockScreenPttStandby(
+                            context = context,
+                            threadId = activeThread.id,
+                            peerName = otherName,
+                            myUserId = viewModel.currentUserId,
+                            myDisplayName = myEffectiveName,
+                            hasOtherLiveListener = hasOtherLiveListener,
+                            senderSelfVttOn = isMyPttVttOn
+                        )
+                        onDismiss()
+                        val lockIntent = Intent(
+                            context,
+                            com.example.media.LockScreenPttActivity::class.java
+                        ).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            putExtra(com.example.media.LockScreenPttActivity.EXTRA_MANUAL_LAUNCH, true)
+                        }
+                        runCatching { context.startActivity(lockIntent) }
+                    },
+                    onToggleVolumeDownPtt = { next ->
+                        LivePttSessionManager.setVolumeDownPttEnabled(context, next)
+                        if (next && isMyPttVttOn && !LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
+                            LivePttSessionManager.selectVolumeDownVttTarget(
+                                context = context,
+                                threadId = activeThread.id,
+                                peerName = otherName,
+                                myUserId = viewModel.currentUserId,
+                                myDisplayName = myEffectiveName,
+                                syncThreadVtt = false
+                            )
+                        }
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                if (next) "Volume Down key PTT enabled — hold Volume Down to talk."
+                                else "Volume Down key PTT turned off."
+                            )
+                        }
+                    },
+                    onToggleVolumeDownVoiceNote = { next: Boolean ->
+                        if (next) {
+                            if (LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) {
+                                scope.launch {
+                                    snackbarHostState.showTopMessage(
+                                        "End your active live PTT or call first to enable Vol- Voice Notes."
+                                    )
+                                }
+                            } else {
+                                LivePttSessionManager.selectVolumeDownVoiceNoteTarget(
+                                    context = context,
+                                    threadId = activeThread.id,
+                                    peerName = otherName,
+                                    myUserId = viewModel.currentUserId,
+                                    myDisplayName = myEffectiveName
+                                )
+                                val micGranted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (!micGranted) {
+                                    onRequestMicPermissionFor("VOL_DOWN_VOICE_NOTE")
+                                }
+                                scope.launch {
+                                    snackbarHostState.showTopMessage(
+                                        "Vol- Voice Notes ON for $otherName — hold Vol- to send voice notes."
+                                    )
+                                }
+                            }
+                        } else {
+                            LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
+                            scope.launch {
+                                snackbarHostState.showTopMessage(
+                                    "Vol- Voice Notes turned off."
+                                )
+                            }
+                        }
+                    },
+                    onToggleAutoPlayVoiceNotes = { next: Boolean ->
+                        val toggleResult = com.example.media.VoiceNoteAutoPlayManager.setThreadAutoPlayEnabled(
+                            context = context,
+                            userId = viewModel.currentUserId,
+                            threadId = activeThread.id,
+                            enabled = next
+                        )
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                when {
+                                    toggleResult.masterWasAutoEnabled ->
+                                        "Master Auto-Play turned on — new voice notes in $otherName will play automatically."
+                                    toggleResult.threadEnabled ->
+                                        "Auto-Play Voice Notes ON for $otherName."
+                                    else ->
+                                        "Auto-Play Voice Notes OFF for $otherName."
+                                }
+                            )
+                        }
+                    },
+                    onTogglePttVtt = { next: Boolean ->
+                        if (next) {
+                            LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
+                            val micGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!micGranted) {
+                                onRequestMicPermissionFor("PTT_VTT")
+                            }
+                        }
+                        viewModel.setPttVoiceToText(
+                            enabled = next,
+                            peerName = otherName,
+                            myDisplayName = myEffectiveName
+                        )
+                    },
+                    onToggleLiveAudio = { next ->
+                        viewModel.setPttListenOnly(
+                            enabled = next,
+                            isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                        )
+                    },
+                    onToggleGroupDnd = { next ->
+                        viewModel.setGroupPttDnd(next)
+                    },
+                    onAddToGroup = {
+                        onDismiss()
+                        onOpenAddPersonSheet()
+                    },
+                    onOpenScrollingBanner = {
+                        onDismiss()
+                        onOpenDmBannerDialog(false)
+                    },
+                    onOpenPriorityChirp = {
+                        onDismiss()
+                        onOpenPriorityChirpDialog()
+                    },
+                    onOpenGroupUrgentAlert = {
+                        onDismiss()
+                        onOpenSendGroupAlertDialog()
+                    },
+                    onOpenPrivacy = {
+                        onDismiss()
+                        onOpenChatPrivacyDialog()
+                    },
+                    onOpenGroupManageSheet = {
+                        onDismiss()
+                        onOpenGroupAdminSheet()
+                    },
+                    onToggleGroupStaffHelp = {
+                        onDismiss()
+                        if (activeThread.staffHelpRequested) {
+                            viewModel.endBusinessStaffHelp(userProfile.effectiveDisplayName(), staffTier = myStaffTier)
+                        } else {
+                            onOpenRequestStaffHelpDialog()
+                        }
+                    },
+                    onReportGroupUser = {
+                        onDismiss()
+                        onOpenReportUserPickerDialog()
+                    },
+                    onKickPaidMember = {
+                        onDismiss()
+                        onOpenKickPaidMemberDialog()
+                    },
+                    onBlockContact = {
+                        onDismiss()
+                        onOpenBlockContactDialog()
+                    },
+                    maxMenuHeight = maxMenuHeight,
+                    modifier = Modifier.widthIn(max = 600.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DmChatTopBannersAndPanel(
     viewModel: DirectChatViewModel,
     thread: DirectThread?,
@@ -6547,329 +7026,6 @@ private fun DmChatTopBannersAndPanel(
             preferCallStream = isInCall || isListenOnlyVoiceCall || isMutualPttActive,
             onDismiss = onDismissQuickVolumeControl
         )
-    }
-
-    AnimatedVisibility(
-        visible = showTopActionsPanel && !isVoxOfficial && !amIKicked && !isBlockedThread && thread != null,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
-    ) {
-        val activeThread = thread
-        if (activeThread != null) {
-            val needsOverlayForFloating = isFloatingPttEnabled &&
-                !canDrawFloatingOverlay &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-            val needsOverlayForLock = isLockScreenPttEnabled &&
-                !canDrawFloatingOverlay &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-            val openOverlaySettings: () -> Unit = {
-                runCatching {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}")
-                        )
-                    )
-                }
-            }
-            val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
-            val autoPlayEnabledThreadIds by com.example.media.VoiceNoteAutoPlayManager.enabledThreadIds.collectAsStateWithLifecycle()
-            val isMasterAutoPlayVoiceNotesEnabled by com.example.media.VoiceNoteAutoPlayManager.isMasterEnabled.collectAsStateWithLifecycle()
-            val isAutoPlayVoiceNotesHere = activeThread.id in autoPlayEnabledThreadIds
-            val isAlwaysPttHere = activeThread.id in alwaysPttThreadIds
-            val alwaysPttMaxLimit = userProfile.maxAlwaysPttDms(myStaffTier)
-            val proTierLabel = userProfile.effectiveProTier(myStaffTier).label
-            DirectChatExpandableMenuCard(
-                selectedTab = dmPanelCategory,
-                onSelectTab = onSelectDmPanelCategory,
-                isGroup = isGroup,
-                otherName = otherName,
-                isSubAccount = userProfile.companySubAccount,
-                isGroupLockedOut = isGroupLockedOut,
-                canUseListenOnlyLiveAudio = canUseListenOnlyLiveAudio,
-                isAlwaysPttEnabled = isAlwaysPttHere,
-                alwaysPttCount = alwaysPttThreadIds.size,
-                alwaysPttMaxLimit = alwaysPttMaxLimit,
-                isFloatingPttEnabled = isFloatingPttEnabled,
-                isLockScreenPttEnabled = isLockScreenPttEnabled,
-                isVolumeDownPttEnabled = isVolumeDownPttEnabled,
-                isVolumeDownVoiceNoteEnabled = isVolVoiceNoteSelectedHere,
-                isAutoPlayVoiceNotesEnabled = isAutoPlayVoiceNotesHere,
-                isMasterAutoPlayVoiceNotesEnabled = isMasterAutoPlayVoiceNotesEnabled,
-                isMyPttVttOn = isMyPttVttOn,
-                isMyLiveAudioListenOn = isMyLiveAudioListenOn,
-                isMyGroupDndOn = isMyGroupDndOn,
-                needsOverlayPermissionForFloating = needsOverlayForFloating,
-                needsOverlayPermissionForLockScreen = needsOverlayForLock,
-                hasActiveBanner = activeThread.hasActiveBanner(),
-                disappearingOn = activeThread.isDisappearingEnabled(),
-                canSendGroupUrgentAlert = isGroup && (isGroupAdminOrAppAdmin || isAppStaff),
-                canManageGroupDm = canManageGroupDm,
-                groupManageLabel = when {
-                    isAppStaff -> "Staff Controls"
-                    isGroupAdminOrAppAdmin -> "Group Admin"
-                    else -> "Group Support"
-                },
-                isAppStaff = isAppStaff,
-                isSupportOnly = myStaffTier == StaffTier.SUPPORT,
-                isGroupAdminOrAppAdmin = isGroupAdminOrAppAdmin,
-                staffHelpRequested = activeThread.staffHelpRequested,
-                canKickOtherPaidMember = canKickOtherPaidMember,
-                canBlockContact = !isGroup && otherUid.isNotBlank() && !iBlockedOther,
-                hasFriendCustomization = hasFriendCustomization,
-                onOpenFriendCustomization = if (!isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank()) {
-                    {
-                        onSetShowTopActionsPanel(false)
-                        onOpenFriendCustomization()
-                    }
-                } else null,
-                onRequestAdminInDm = if (myStaffTier == StaffTier.SUPPORT && !isVoxOfficial) {
-                    {
-                        onSetShowTopActionsPanel(false)
-                        onOpenRequestStaffHelpDialog()
-                    }
-                } else null,
-                onToggleAlwaysPtt = { next ->
-                    val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
-                        context = context,
-                        threadId = activeThread.id,
-                        enabled = next,
-                        userId = viewModel.currentUserId,
-                        maxAllowed = alwaysPttMaxLimit,
-                        tierLabel = proTierLabel
-                    )
-                    scope.launch {
-                        snackbarHostState.showTopMessage(
-                            if (toggleResult.success) {
-                                if (toggleResult.enabled) {
-                                    "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone here hits PTT Live."
-                                } else {
-                                    "Always PTT OFF for $otherName."
-                                }
-                            } else {
-                                toggleResult.errorMessage ?: "Always PTT limit reached."
-                            }
-                        )
-                    }
-                },
-                onToggleFloatingPtt = { next ->
-                    LivePttSessionManager.setFloatingPttEnabled(context, next)
-                    scope.launch {
-                        snackbarHostState.showTopMessage(
-                            if (next) "Floating PTT enabled — bottom Hold-to-Talk bar hidden."
-                            else "Floating PTT disabled — bottom Hold-to-Talk button restored."
-                        )
-                    }
-                },
-                onRequestOverlayPermission = openOverlaySettings,
-                onToggleLockScreenPtt = { next ->
-                    LivePttSessionManager.setLockScreenPttEnabled(context, next)
-                    if (next) {
-                        val micGranted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!micGranted) {
-                            onRequestMicPermissionFor("LOCK_SCREEN_PTT")
-                        } else {
-                            LivePttSessionManager.armLockScreenPttStandby(
-                                context = context,
-                                threadId = activeThread.id,
-                                peerName = otherName,
-                                myUserId = viewModel.currentUserId,
-                                myDisplayName = myEffectiveName,
-                                hasOtherLiveListener = hasOtherLiveListener,
-                                senderSelfVttOn = isMyPttVttOn
-                            )
-                        }
-                    }
-                    scope.launch {
-                        snackbarHostState.showTopMessage(
-                            if (next) {
-                                if (!hasOtherLiveListener) {
-                                    "Lock-Screen PTT ON — Voice-to-Text active while $otherName has PTT off."
-                                } else {
-                                    "Lock-Screen PTT enabled — controls will appear on your lock screen."
-                                }
-                            } else {
-                                "Lock-Screen PTT turned off."
-                            }
-                        )
-                    }
-                },
-                onOpenLockScreenPtt = {
-                    if (!isLockScreenPttEnabled) {
-                        LivePttSessionManager.setLockScreenPttEnabled(context, true)
-                    }
-                    LivePttSessionManager.armLockScreenPttStandby(
-                        context = context,
-                        threadId = activeThread.id,
-                        peerName = otherName,
-                        myUserId = viewModel.currentUserId,
-                        myDisplayName = myEffectiveName,
-                        hasOtherLiveListener = hasOtherLiveListener,
-                        senderSelfVttOn = isMyPttVttOn
-                    )
-                    onSetShowTopActionsPanel(false)
-                    val lockIntent = Intent(
-                        context,
-                        com.example.media.LockScreenPttActivity::class.java
-                    ).apply {
-                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        putExtra(com.example.media.LockScreenPttActivity.EXTRA_MANUAL_LAUNCH, true)
-                    }
-                    runCatching { context.startActivity(lockIntent) }
-                },
-                onToggleVolumeDownPtt = { next ->
-                    LivePttSessionManager.setVolumeDownPttEnabled(context, next)
-                    if (next && isMyPttVttOn && !LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
-                        LivePttSessionManager.selectVolumeDownVttTarget(
-                            context = context,
-                            threadId = activeThread.id,
-                            peerName = otherName,
-                            myUserId = viewModel.currentUserId,
-                            myDisplayName = myEffectiveName,
-                            syncThreadVtt = false
-                        )
-                    }
-                    scope.launch {
-                        snackbarHostState.showTopMessage(
-                            if (next) "Volume Down key PTT enabled — hold Volume Down to talk."
-                            else "Volume Down key PTT turned off."
-                        )
-                    }
-                },
-                onToggleVolumeDownVoiceNote = { next: Boolean ->
-                    if (next) {
-                        if (LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) {
-                            scope.launch {
-                                snackbarHostState.showTopMessage(
-                                    "End your active live PTT or call first to enable Vol- Voice Notes."
-                                )
-                            }
-                        } else {
-                            LivePttSessionManager.selectVolumeDownVoiceNoteTarget(
-                                context = context,
-                                threadId = activeThread.id,
-                                peerName = otherName,
-                                myUserId = viewModel.currentUserId,
-                                myDisplayName = myEffectiveName
-                            )
-                            val micGranted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!micGranted) {
-                                onRequestMicPermissionFor("VOL_DOWN_VOICE_NOTE")
-                            }
-                            scope.launch {
-                                snackbarHostState.showTopMessage(
-                                    "Vol- Voice Notes ON for $otherName — hold Vol- to send voice notes."
-                                )
-                            }
-                        }
-                    } else {
-                        LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
-                        scope.launch {
-                            snackbarHostState.showTopMessage(
-                                "Vol- Voice Notes turned off."
-                            )
-                        }
-                    }
-                },
-                onToggleAutoPlayVoiceNotes = { next: Boolean ->
-                    val toggleResult = com.example.media.VoiceNoteAutoPlayManager.setThreadAutoPlayEnabled(
-                        context = context,
-                        userId = viewModel.currentUserId,
-                        threadId = activeThread.id,
-                        enabled = next
-                    )
-                    scope.launch {
-                        snackbarHostState.showTopMessage(
-                            when {
-                                toggleResult.masterWasAutoEnabled ->
-                                    "Master Auto-Play turned on — new voice notes in $otherName will play automatically."
-                                toggleResult.threadEnabled ->
-                                    "Auto-Play Voice Notes ON for $otherName."
-                                else ->
-                                    "Auto-Play Voice Notes OFF for $otherName."
-                            }
-                        )
-                    }
-                },
-                onTogglePttVtt = { next: Boolean ->
-                    if (next) {
-                        LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false)
-                        val micGranted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!micGranted) {
-                            onRequestMicPermissionFor("PTT_VTT")
-                        }
-                    }
-                    viewModel.setPttVoiceToText(
-                        enabled = next,
-                        peerName = otherName,
-                        myDisplayName = myEffectiveName
-                    )
-                },
-                onToggleLiveAudio = { next ->
-                    viewModel.setPttListenOnly(
-                        enabled = next,
-                        isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
-                    )
-                },
-                onToggleGroupDnd = { next ->
-                    viewModel.setGroupPttDnd(next)
-                },
-                onAddToGroup = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenAddPersonSheet()
-                },
-                onOpenScrollingBanner = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenDmBannerDialog(false)
-                },
-                onOpenPriorityChirp = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenPriorityChirpDialog()
-                },
-                onOpenGroupUrgentAlert = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenSendGroupAlertDialog()
-                },
-                onOpenPrivacy = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenChatPrivacyDialog()
-                },
-                onOpenGroupManageSheet = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenGroupAdminSheet()
-                },
-                onToggleGroupStaffHelp = {
-                    onSetShowTopActionsPanel(false)
-                    if (activeThread.staffHelpRequested) {
-                        viewModel.endBusinessStaffHelp(userProfile.effectiveDisplayName(), staffTier = myStaffTier)
-                    } else {
-                        onOpenRequestStaffHelpDialog()
-                    }
-                },
-                onReportGroupUser = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenReportUserPickerDialog()
-                },
-                onKickPaidMember = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenKickPaidMemberDialog()
-                },
-                onBlockContact = {
-                    onSetShowTopActionsPanel(false)
-                    onOpenBlockContactDialog()
-                }
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        }
     }
 
     com.example.ui.components.GlobalChatNoticeBanner(isRoomContext = false)

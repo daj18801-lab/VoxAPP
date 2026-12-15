@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,8 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardVoice
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -47,14 +53,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LiveCoral
@@ -62,6 +72,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoxTheme
+import kotlinx.coroutines.launch
 
 /**
  * Compact 3-tab expandable dropdown card for Private & Group DM controls:
@@ -127,20 +138,34 @@ fun DirectChatExpandableMenuCard(
     onReportGroupUser: () -> Unit,
     onKickPaidMember: () -> Unit,
     onBlockContact: () -> Unit,
+    maxMenuHeight: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier
 ) {
     val vox = VoxTheme.colors
     val popup = VoxTheme.popupStyle
+    val surfaceBg = popup.surfaceColor(vox)
+    val contentScrollState = rememberScrollState()
+    val scrollScope = rememberCoroutineScope()
+    LaunchedEffect(selectedTab) {
+        contentScrollState.scrollTo(0)
+    }
     Surface(
         shape = popup.menuShape,
-        color = popup.surfaceColor(vox),
+        color = surfaceBg,
         border = popup.borderStroke(vox),
-        shadowElevation = (popup.shadowElevation / 2).coerceAtLeast(2.dp),
+        shadowElevation = (popup.shadowElevation / 2).coerceAtLeast(4.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(
                 horizontal = popup.bannerHorizontalPadding,
                 vertical = if (popup.isCompact) 4.dp else 6.dp
+            )
+            .then(
+                if (maxMenuHeight != Dp.Unspecified) {
+                    Modifier.heightIn(max = maxMenuHeight)
+                } else {
+                    Modifier
+                }
             )
             .testTag("dm_top_actions_dropdown_panel")
     ) {
@@ -200,6 +225,19 @@ fun DirectChatExpandableMenuCard(
                 }
             }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(contentScrollState)
+                    .padding(bottom = 2.dp)
+                    .testTag("dm_top_actions_dropdown_scroll_content"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
             when (selectedTab) {
                 0 -> {
                     // TAB 0: PTT & AUDIO — Clean toggle rows
@@ -629,6 +667,65 @@ fun DirectChatExpandableMenuCard(
                         }
                     }
                 }
+            }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = contentScrollState.canScrollForward,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    surfaceBg.copy(alpha = 0.94f)
+                                )
+                            )
+                        )
+                        .clickable {
+                            scrollScope.launch {
+                                contentScrollState.animateScrollTo(contentScrollState.maxValue)
+                            }
+                        }
+                        .padding(bottom = 2.dp)
+                        .testTag("dm_top_actions_scroll_more_indicator")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, vox.cardBorder)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll down for more options",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "More",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
             }
         }
         }

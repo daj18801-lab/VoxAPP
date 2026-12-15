@@ -72,9 +72,11 @@ data class LockScreenRecentDm(
     val voxOfficial: Boolean = false,
     val senderTier: String = StaffTier.USER.name,
     val peerUserId: String = "",
-    val participantCount: Int = 2
+    val participantCount: Int = 2,
+    val peerTier: String = senderTier
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
+    fun peerTierEnum(): StaffTier = StaffTier.fromRaw(peerTier)
     fun isGroupConversation(): Boolean = isGroup || participantCount > 2
 }
 
@@ -392,6 +394,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_RECENT_DM_IS_GROUP = "lock_recent_dm_is_group"
     private const val KEY_RECENT_DM_VOX_OFFICIAL = "lock_recent_dm_vox_official"
     private const val KEY_RECENT_DM_SENDER_TIER = "lock_recent_dm_sender_tier"
+    private const val KEY_RECENT_DM_PEER_TIER = "lock_recent_dm_peer_tier"
     private const val KEY_RECENT_DM_PEER_USER_ID = "lock_recent_dm_peer_user_id"
     private const val KEY_RECENT_DM_PARTICIPANT_COUNT = "lock_recent_dm_participant_count"
     private const val KEY_PTT_LOUDSPEAKER_ENABLED = "ptt_loudspeaker_enabled"
@@ -790,6 +793,7 @@ object DirectMessageNotificationPrefs {
             .putBoolean(KEY_RECENT_DM_IS_GROUP, dm.isGroup)
             .putBoolean(KEY_RECENT_DM_VOX_OFFICIAL, dm.voxOfficial)
             .putString(KEY_RECENT_DM_SENDER_TIER, dm.senderTier)
+            .putString(KEY_RECENT_DM_PEER_TIER, dm.peerTier)
             .putString(KEY_RECENT_DM_PEER_USER_ID, dm.peerUserId)
             .putInt(KEY_RECENT_DM_PARTICIPANT_COUNT, dm.participantCount)
             .apply()
@@ -802,6 +806,8 @@ object DirectMessageNotificationPrefs {
         if (threadId.isBlank() || messageText.isBlank()) return null
         val savedIsGroup = p.getBoolean(KEY_RECENT_DM_IS_GROUP, false)
         val savedCount = p.getInt(KEY_RECENT_DM_PARTICIPANT_COUNT, if (savedIsGroup) 3 else 2)
+        val savedSenderTier = p.getString(KEY_RECENT_DM_SENDER_TIER, StaffTier.USER.name).orEmpty()
+        val savedPeerTier = p.getString(KEY_RECENT_DM_PEER_TIER, "").orEmpty().ifBlank { savedSenderTier }
         return LockScreenRecentDm(
             threadId = threadId,
             senderId = p.getString(KEY_RECENT_DM_SENDER_ID, "").orEmpty(),
@@ -811,9 +817,10 @@ object DirectMessageNotificationPrefs {
             timestampMillis = p.getLong(KEY_RECENT_DM_TIME, 0L),
             isGroup = savedIsGroup || savedCount > 2,
             voxOfficial = p.getBoolean(KEY_RECENT_DM_VOX_OFFICIAL, false),
-            senderTier = p.getString(KEY_RECENT_DM_SENDER_TIER, StaffTier.USER.name).orEmpty(),
+            senderTier = savedSenderTier,
             peerUserId = p.getString(KEY_RECENT_DM_PEER_USER_ID, "").orEmpty(),
-            participantCount = savedCount
+            participantCount = savedCount,
+            peerTier = savedPeerTier
         )
     }
 
@@ -828,6 +835,7 @@ object DirectMessageNotificationPrefs {
             .remove(KEY_RECENT_DM_IS_GROUP)
             .remove(KEY_RECENT_DM_VOX_OFFICIAL)
             .remove(KEY_RECENT_DM_SENDER_TIER)
+            .remove(KEY_RECENT_DM_PEER_TIER)
             .remove(KEY_RECENT_DM_PEER_USER_ID)
             .remove(KEY_RECENT_DM_PARTICIPANT_COUNT)
             .apply()
@@ -1917,6 +1925,24 @@ object DirectMessageNotificationHelper {
             isGroupThread -> actualSenderId
             else -> thread.otherUserId(currentUserId)
         }
+        val effectivePeerTier = when {
+            thread.voxOfficial || isGroupThread -> StaffTier.USER
+            resolvedTier != null && peerUid == actualSenderId -> resolvedTier
+            else -> LiveDisplayNameRegistry.resolveTier(peerUid, thread.otherTier(currentUserId))
+        }
+        val oneOnOneTitle = if (!thread.voxOfficial && !isGroupThread) {
+            val basePeer = when {
+                !resolvedDisplayName.isNullOrBlank() && peerUid == actualSenderId -> resolvedDisplayName.trim()
+                else -> thread.otherName(currentUserId).ifBlank { rawSenderName }
+            }
+            if (peerUid.isNotBlank()) {
+                FriendCustomizationPrefs.resolveDisplayName(context, peerUid, basePeer)
+            } else {
+                basePeer
+            }
+        } else {
+            ""
+        }
         val participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2)
         val dm = LockScreenRecentDm(
             threadId = thread.id,
@@ -1925,8 +1951,10 @@ object DirectMessageNotificationHelper {
             threadTitle = when {
                 isGiftReceived -> DirectThread.GIFT_RECEIVED_TITLE
                 thread.voxOfficial -> "VOX"
-                isGroupThread -> thread.lockScreenGroupTitle(currentUserId)
-                else -> senderName
+                isGroupThread -> thread.lockScreenGroupTitle(currentUserId) { pid, name ->
+                    FriendCustomizationPrefs.resolveDisplayName(context, pid, name)
+                }
+                else -> oneOnOneTitle.ifBlank { senderName }
             },
             messageText = trimmedText,
             timestampMillis = stableTs,
@@ -1934,7 +1962,8 @@ object DirectMessageNotificationHelper {
             voxOfficial = thread.voxOfficial,
             senderTier = effectiveTier.name,
             peerUserId = peerUid,
-            participantCount = participantCount
+            participantCount = participantCount,
+            peerTier = effectivePeerTier.name
         )
         if (dm == current) return
         _recentDmForLockScreen.value = dm

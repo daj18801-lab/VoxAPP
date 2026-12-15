@@ -6855,6 +6855,8 @@ class VoxStageRepository(
                 "lastInvitedUserId" to addedUser.userId,
                 "lastMessageText" to noticeText.take(300),
                 "lastMessageSenderId" to uid,
+                "lastSenderId" to uid,
+                "lastSenderName" to myName.take(40),
                 "unreadByUserIds" to updatedIds.filter { it != uid },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -6865,10 +6867,9 @@ class VoxStageRepository(
                 updatePayload["hostId"] = resolvedOwnerUid
             }
             if (!currentThread.isGroup) {
-                val otherName = currentThread.otherName(uid).trim().ifBlank { "Member" }.take(40)
-                val title = currentThread.groupName.ifBlank {
-                    "$myName, $otherName & $addedName".take(60)
-                }
+                // Keep groupName blank unless a custom name already exists so every member dynamically
+                // sees only the OTHER participants' usernames (never their own name).
+                val title = currentThread.groupName.trim().take(60)
                 updatePayload["isGroup"] = true
                 updatePayload["groupName"] = title
                 updatePayload["groupAdminId"] = resolvedOwnerUid
@@ -6880,6 +6881,8 @@ class VoxStageRepository(
                     val legacyPayload = updatePayload.toMutableMap().apply {
                         remove("creatorId")
                         remove("hostId")
+                        remove("lastSenderId")
+                        remove("lastSenderName")
                         if (!currentThread.isGroup) {
                             put("groupAdminId", uid)
                         }

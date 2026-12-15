@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,8 +49,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.StaffTier
+import com.example.notifications.FriendCustomizationPrefs
 import com.example.ui.components.LocalBadgeOnDarkSurface
+import com.example.ui.components.LocalLiveDisplayNamesByUserId
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.VoxTheme
@@ -326,7 +330,9 @@ internal fun MinimalDriveLockScreenStage(
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                val driveHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+                val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+                val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+                val driveHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
                 val driveHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
                 val driveHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
                     (!state.voiceReplyModeActive && state.isActiveThreadGroup)
@@ -346,10 +352,20 @@ internal fun MinimalDriveLockScreenStage(
                             )
                         }
                         Text(
-                            text = state.activeHeaderDm?.threadTitle?.ifBlank { null }
-                                ?: state.effectivePeerName.ifBlank {
-                                    state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
-                                },
+                            text = state.activeHeaderDm?.let {
+                                resolveLockScreenDmTitle(
+                                    dm = it,
+                                    currentUserId = state.currentUserId,
+                                    liveNamesMap = liveNamesMap,
+                                    friendNicknames = friendNicknames,
+                                    fallbackLabel = state.effectivePeerName.ifBlank {
+                                        state.connectPttCandidate?.second?.takeIf { s -> s.isNotBlank() }
+                                            ?: if (driveHeaderIsGroup) "Group DM" else "Private Chat"
+                                    }
+                                )
+                            } ?: state.effectivePeerName.ifBlank {
+                                state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                            },
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = resolveLockScreenUsernameColor(
                                 tier = driveHeaderTier,
@@ -558,19 +574,36 @@ internal fun BroadcastProLockScreenStage(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        val proHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+                        val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+                        val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+                        val proHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
                         val proHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
                         val proHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
                             (!state.voiceReplyModeActive && state.isActiveThreadGroup)
                         val proHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
                             proHeaderIsGroup
                         val proTargetLabel = if (state.voiceReplyModeActive && state.recentDm != null) {
-                            state.recentDm.threadTitle.ifBlank { state.recentDm.senderName }
+                            resolveLockScreenDmTitle(
+                                dm = state.recentDm,
+                                currentUserId = state.currentUserId,
+                                liveNamesMap = liveNamesMap,
+                                friendNicknames = friendNicknames,
+                                fallbackLabel = if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                            )
                         } else if (!state.hasLivePttConnection) {
                             state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
                         } else {
-                            state.activeHeaderDm?.threadTitle?.ifBlank { null }
-                                ?: state.effectivePeerName.ifBlank { "Private Chat" }
+                            state.activeHeaderDm?.let {
+                                resolveLockScreenDmTitle(
+                                    dm = it,
+                                    currentUserId = state.currentUserId,
+                                    liveNamesMap = liveNamesMap,
+                                    friendNicknames = friendNicknames,
+                                    fallbackLabel = state.effectivePeerName.ifBlank {
+                                        if (proHeaderIsGroup) "Group DM" else "Private Chat"
+                                    }
+                                )
+                            } ?: state.effectivePeerName.ifBlank { "Private Chat" }
                         }
                         CompositionLocalProvider(LocalBadgeOnDarkSurface provides true) {
                             Row(
@@ -659,7 +692,9 @@ internal fun BroadcastProLockScreenStage(
 @Composable
 private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
     val palette = LocalLockScreenPalette.current
-    val activeHeaderTier = state.activeHeaderDm?.senderTierEnum() ?: StaffTier.USER
+    val liveNamesMap = LocalLiveDisplayNamesByUserId.current
+    val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
+    val activeHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
     val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
     val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
         (!state.voiceReplyModeActive && state.isActiveThreadGroup)
@@ -684,10 +719,20 @@ private fun ExtraLayoutTargetReadoutRow(state: LockScreenStageUiState) {
                     )
                 }
                 Text(
-                    text = state.activeHeaderDm?.threadTitle?.ifBlank { null }
-                        ?: state.effectivePeerName.ifBlank {
-                            state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
-                        },
+                    text = state.activeHeaderDm?.let {
+                        resolveLockScreenDmTitle(
+                            dm = it,
+                            currentUserId = state.currentUserId,
+                            liveNamesMap = liveNamesMap,
+                            friendNicknames = friendNicknames,
+                            fallbackLabel = state.effectivePeerName.ifBlank {
+                                state.connectPttCandidate?.second?.takeIf { s -> s.isNotBlank() }
+                                    ?: if (activeHeaderIsGroup) "Group DM" else "Private Chat"
+                            }
+                        )
+                    } ?: state.effectivePeerName.ifBlank {
+                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Private Chat"
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = resolveLockScreenUsernameColor(
                         tier = activeHeaderTier,

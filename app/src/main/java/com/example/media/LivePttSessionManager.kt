@@ -2070,10 +2070,12 @@ object LivePttSessionManager {
             }
 
             val isGroupThread = thread.isGroupConversation()
+            val peerUid = if (isGroupThread) "" else thread.otherUserId(uid)
             val resolvedTitle = when {
-                isGroupThread -> thread.lockScreenGroupTitle(uid).ifBlank { fallbackTargetLabel.ifBlank { "Group DM" } }
+                isGroupThread -> thread.lockScreenGroupTitle(uid) { pid, name ->
+                    com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(appContext, pid, name)
+                }.ifBlank { fallbackTargetLabel.ifBlank { "Group DM" } }
                 else -> {
-                    val peerUid = thread.otherUserId(uid)
                     val basePeer = thread.otherName(uid).ifBlank { fallbackTargetLabel.ifBlank { "Private Chat" } }
                     if (peerUid.isNotBlank()) {
                         com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(appContext, peerUid, basePeer)
@@ -2081,6 +2083,11 @@ object LivePttSessionManager {
                         basePeer
                     }
                 }
+            }
+            val resolvedPeerTier = if (isGroupThread || peerUid.isBlank()) {
+                com.example.data.StaffTier.USER
+            } else {
+                com.example.data.LiveDisplayNameRegistry.resolveTier(peerUid, thread.otherTier(uid))
             }
             val nowMs = System.currentTimeMillis()
             val participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2)
@@ -2094,7 +2101,8 @@ object LivePttSessionManager {
                 isGroup = isGroupThread,
                 voxOfficial = false,
                 senderTier = senderTier.name,
-                peerUserId = if (isGroupThread) "" else thread.otherUserId(uid),
+                peerTier = resolvedPeerTier.name,
+                peerUserId = peerUid,
                 participantCount = participantCount
             )
             runCatching {
@@ -2361,15 +2369,27 @@ object LivePttSessionManager {
         if (participantMap.isNotEmpty()) {
             threadParticipantNamesByThreadId[thread.id] = participantMap
         }
+        val appCtx = context.applicationContext
         val syncedPeerName = if (isGroupThread) {
-            thread.lockScreenGroupTitle(currentUserId).ifBlank { "Group DM" }
+            thread.lockScreenGroupTitle(currentUserId) { pid, name ->
+                com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(appCtx, pid, name)
+            }.ifBlank { "Group DM" }
         } else {
-            thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+            val peerUid = thread.otherUserId(currentUserId)
+            val base = thread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+            if (peerUid.isNotBlank()) {
+                com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(appCtx, peerUid, base)
+            } else {
+                base
+            }
         }
         threadPeerNameById[thread.id] = syncedPeerName
         val activeTid = _activeThreadId.value
         if (!activeTid.isNullOrBlank() && thread.id == activeTid) {
             _activeThreadIsGroup.value = isGroupThread
+            if (syncedPeerName.isNotBlank() && _activePeerName.value != syncedPeerName) {
+                _activePeerName.value = syncedPeerName
+            }
         }
         val myActiveInThread = policy.myPttEnabled ||
             policy.myListenOnlyOn ||

@@ -116,6 +116,8 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 val threadUpdates = mutableMapOf<String, Any>(
                     "lastMessageText" to boundedReplyText.take(300),
                     "lastMessageSenderId" to uid,
+                    "lastSenderId" to uid,
+                    "lastSenderName" to senderName.take(40),
                     "unreadByUserIds" to unreadRecipients,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -129,10 +131,25 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                         (thread.lastPriorityChirpAcknowledgedBy + uid).distinct().take(20)
                 }
 
-                val batch = db.batch()
-                batch.set(msgRef, msgPayload)
-                batch.update(threadRef, threadUpdates)
-                batch.commit().await()
+                try {
+                    val batch = db.batch()
+                    batch.set(msgRef, msgPayload)
+                    batch.update(threadRef, threadUpdates)
+                    batch.commit().await()
+                } catch (err: com.google.firebase.firestore.FirebaseFirestoreException) {
+                    if (err.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        val legacyUpdates = threadUpdates.toMutableMap().apply {
+                            remove("lastSenderId")
+                            remove("lastSenderName")
+                        }
+                        val retryBatch = db.batch()
+                        retryBatch.set(msgRef, msgPayload)
+                        retryBatch.update(threadRef, legacyUpdates)
+                        retryBatch.commit().await()
+                    } else {
+                        throw err
+                    }
+                }
 
                 // Clear the top-bar notification cleanly once the reply is sent and message is marked read
                 DirectMessageNotificationHelper.cancelThreadNotification(appContext, threadId)
