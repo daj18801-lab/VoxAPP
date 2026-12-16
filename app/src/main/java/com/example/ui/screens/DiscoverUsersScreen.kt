@@ -51,6 +51,8 @@ fun DiscoverUsersScreen(
         if (data.resetToPostsToken > 0) {
             uiState.subTabHistory.clear()
             uiState.selectedTab = 2
+            uiState.postsFriendsOnly = false
+            uiState.postsSexFilter = null
         }
     }
     LaunchedEffect(Unit) {
@@ -139,10 +141,10 @@ fun DiscoverUsersScreen(
                             val layoutInfo = tabListState.layoutInfo
                             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                             val totalItems = layoutInfo.totalItemsCount
-                            Triple(lastVisibleIndex, totalItems, tabListState.canScrollBackward)
-                        }.collect { (lastVisibleIndex, totalItems, canScrollBackward) ->
+                            lastVisibleIndex to totalItems
+                        }.collect { (lastVisibleIndex, totalItems) ->
                             if (totalItems <= 0 || lastVisibleIndex < 0) return@collect
-                            val nearBottom = lastVisibleIndex >= totalItems - 2 && canScrollBackward
+                            val nearBottom = lastVisibleIndex >= totalItems - 3
                             if (!nearBottom) return@collect
                             when (uiState.selectedTab) {
                                 0 -> if (uiState.visiblePeopleCount < derived.browseUsers.size) {
@@ -259,23 +261,6 @@ private fun rememberDiscoverUsersDerived(
         }
         val cachedTier = effectiveStaffTiers[uid]
         if (cachedTier == StaffTier.ADMIN || cachedTier == StaffTier.SUPPORT) return true
-        return false
-    }
-
-    fun isAdminOrSupportPost(post: ProfilePost): Boolean {
-        // 1. Exclude if the post document itself has an explicit Admin or Support staff flag.
-        val rawPostTier = StaffTier.fromRaw(post.authorTier)
-        if (rawPostTier == StaffTier.ADMIN || rawPostTier == StaffTier.SUPPORT) return true
-        val resolvedPostTier = post.authorTierEnum()
-        if (resolvedPostTier == StaffTier.ADMIN || resolvedPostTier == StaffTier.SUPPORT) return true
-        // 2. Only exclude via author cache when the author's profile is loaded AND explicitly Admin/Support
-        //    (never hide a post when the author's profile is null or hasn't loaded yet).
-        if (isAdminOrSupportUid(post.authorId, directoryByUid[post.authorId])) return true
-        if (post.sharedFromAuthorId.isNotBlank() &&
-            isAdminOrSupportUid(post.sharedFromAuthorId, directoryByUid[post.sharedFromAuthorId])
-        ) {
-            return true
-        }
         return false
     }
 
@@ -497,9 +482,9 @@ private fun rememberDiscoverUsersDerived(
     }
 
     val rawRecentPosts = (data.recentPostsState as? UiState.Success)?.data.orEmpty()
-    val allRecentPosts = remember(rawRecentPosts, directoryByUid, effectiveStaffTiers, disguisedAdminIds, nowMillis) {
+    val allRecentPosts = remember(rawRecentPosts, nowMillis) {
         rawRecentPosts
-            .filter { post -> !post.isStory() && !isAdminOrSupportPost(post) }
+            .filterNot { post -> post.isStory() }
             .sortedWith(
                 compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMillis) }
                     .thenByDescending { if (it.isCurrentlyBoosted(nowMillis)) it.boostedAtMillis else 0L }

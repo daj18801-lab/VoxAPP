@@ -355,6 +355,8 @@ internal fun DiscoverUsersHeaderBar(
                             icon = Icons.Rounded.DynamicFeed,
                             compact = true,
                             onClick = {
+                                uiState.postsFriendsOnly = false
+                                uiState.postsSexFilter = null
                                 uiState.selectDiscoverTab(2)
                                 uiState.showCategoriesMenu = false
                             },

@@ -628,9 +628,7 @@ fun TesterDiscoverTabContent(
     }
 
     val filteredPublicPosts = remember(publicPosts) {
-        publicPosts.filter { post ->
-            !com.example.data.StaffTier.fromRaw(post.authorTier).isStaff() && !post.authorTierEnum().isStaff()
-        }
+        publicPosts.filterNot { post -> post.isStory() }
     }
 
     LazyColumn(
@@ -862,7 +860,7 @@ fun TesterDiscoverTabContent(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
-            itemsIndexed(filteredPublicPosts.take(15), key = { idx, p -> "pub_post_${p.id}_$idx" }) { _, post ->
+            itemsIndexed(filteredPublicPosts, key = { idx, p -> "pub_post_${p.id}_$idx" }) { _, post ->
                 PublicReadOnlyPostCard(post)
             }
         }

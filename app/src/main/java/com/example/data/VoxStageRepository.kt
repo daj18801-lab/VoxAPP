@@ -8086,7 +8086,7 @@ class VoxStageRepository(
                             compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
                                 .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
                                 .thenByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
-                        ).take(200)
+                        )
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -9968,14 +9968,14 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    snap.toObjects(ProfilePost::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { !it.locked }
+                    snap.toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.locked && !it.isStory() }
+                        .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
                         .sortedWith(
                             compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
                                 .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                                .thenByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
                         )
-                        .take(60)
                 }
                 .catch { emit(emptyList()) }
         )
