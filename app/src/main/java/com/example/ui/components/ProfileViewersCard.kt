@@ -101,7 +101,7 @@ fun WhoViewedMyProfileCard(
     val isProOrStaff = userProfile?.isProActive(staffTier, now) == true
     val isUnlocked = userProfile?.hasProfileViewersUnlocked(staffTier, now) == true
     val unlockLabel = when {
-        staffTier != StaffTier.USER -> staffTier.label.uppercase()
+        staffTier != StaffTier.USER -> "UNLOCKED"
         userProfile?.proLifetime == true -> "LIFETIME PRO"
         isProOrStaff -> "VOX PRO"
         isUnlocked -> "UNLOCKED · ${userProfile?.profileViewersUnlockRemainingLabel(now).orEmpty()}"

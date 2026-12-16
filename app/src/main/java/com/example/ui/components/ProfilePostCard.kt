@@ -477,8 +477,8 @@ fun ProfilePostCard(
                     Spacer(modifier = Modifier.width(if (compactFeed) 8.dp else 10.dp))
                     if (compactFeed) {
                         val inlineAuthorLabel = when (effectiveTier) {
-                            StaffTier.ADMIN -> "@$liveAuthorName • ADMIN"
-                            StaffTier.SUPPORT -> "@$liveAuthorName • SUPPORT"
+                            StaffTier.ADMIN -> "@$liveAuthorName"
+                            StaffTier.SUPPORT -> "@$liveAuthorName"
                             else -> liveAuthorName
                         }
                         val inlineAuthorColor = when (effectiveTier) {

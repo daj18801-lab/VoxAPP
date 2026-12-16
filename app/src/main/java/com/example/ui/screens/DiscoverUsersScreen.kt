@@ -27,9 +27,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DirectoryEntry
 import com.example.data.PresenceStatus
+import com.example.data.ProfilePost
 import com.example.data.StaffTier
 import com.example.data.UiState
 import com.example.media.StoryViewTracker
+import com.example.ui.components.LocalDisguisedAdminUserIds
+import com.example.ui.components.LocalEffectiveStaffTiersByUserId
 import com.example.ui.components.computeTop10Reels
 import com.example.ui.components.discoverTopReelsTabItems
 import com.example.ui.components.filterAndGroupStories
@@ -238,6 +241,24 @@ private fun rememberDiscoverUsersDerived(
     val directoryByUid = remember(normalizedDirectoryEntries) {
         normalizedDirectoryEntries.associateBy { it.userId }
     }
+    val effectiveStaffTiers = LocalEffectiveStaffTiersByUserId.current
+    val disguisedAdminIds = LocalDisguisedAdminUserIds.current
+
+    fun isAdminOrSupportUid(uid: String, entry: DirectoryEntry? = directoryByUid[uid]): Boolean {
+        if (uid.isBlank()) return false
+        if (uid in disguisedAdminIds) return true
+        if (entry != null && (StaffTier.fromRaw(entry.staffTier).isStaff() || entry.tierEnum().isStaff())) return true
+        if (effectiveStaffTiers[uid]?.isStaff() == true) return true
+        return false
+    }
+
+    fun isAdminOrSupportPost(post: ProfilePost): Boolean {
+        if (StaffTier.fromRaw(post.authorTier).isStaff() || post.authorTierEnum().isStaff()) return true
+        if (isAdminOrSupportUid(post.authorId)) return true
+        if (post.sharedFromAuthorId.isNotBlank() && isAdminOrSupportUid(post.sharedFromAuthorId)) return true
+        return false
+    }
+
     val friendshipByOtherUid = remember(data.friendships, data.currentUserId) {
         data.friendships.associateBy { it.otherUserId(data.currentUserId) }
     }
@@ -259,6 +280,8 @@ private fun rememberDiscoverUsersDerived(
         data.currentUserId,
         acceptedFriendUidSet,
         directoryByUid,
+        effectiveStaffTiers,
+        disguisedAdminIds,
         viewedStoryIds,
         data.staffCapabilities.isStaff,
         nowMillis,
@@ -277,7 +300,9 @@ private fun rememberDiscoverUsersDerived(
             blockedUserIds = data.blockedUserIds
         )
         val visibleGroups = baseGroups.filter { group ->
-            group.authorId == data.currentUserId || directoryByUid[group.authorId]?.hiddenFromDiscovery != true
+            !group.authorTier.isStaff() &&
+                !isAdminOrSupportUid(group.authorId) &&
+                (group.authorId == data.currentUserId || directoryByUid[group.authorId]?.hiddenFromDiscovery != true)
         }
         val q = searchQuery.trim()
         if (q.isEmpty()) visibleGroups else visibleGroups.filter { g ->
@@ -293,9 +318,21 @@ private fun rememberDiscoverUsersDerived(
     val allDiscoverReels = remember(data.reelsState) {
         (data.reelsState as? UiState.Success)?.data.orEmpty()
     }
-    val top10DiscoverReels = remember(allDiscoverReels, directoryByUid, data.currentUserId, data.blockedUserIds, nowMillis, searchQuery) {
+    val top10DiscoverReels = remember(
+        allDiscoverReels,
+        directoryByUid,
+        effectiveStaffTiers,
+        disguisedAdminIds,
+        data.currentUserId,
+        data.blockedUserIds,
+        nowMillis,
+        searchQuery
+    ) {
         val visibleReels = allDiscoverReels.filter { reel ->
-            reel.authorId == data.currentUserId || directoryByUid[reel.authorId]?.hiddenFromDiscovery != true
+            !StaffTier.fromRaw(reel.authorTier).isStaff() &&
+                !reel.authorTierEnum().isStaff() &&
+                !isAdminOrSupportUid(reel.authorId) &&
+                (reel.authorId == data.currentUserId || directoryByUid[reel.authorId]?.hiddenFromDiscovery != true)
         }
         computeTop10Reels(
             allReels = visibleReels,
@@ -311,6 +348,8 @@ private fun rememberDiscoverUsersDerived(
 
     val browseUsers = remember(
         normalizedDirectoryEntries,
+        effectiveStaffTiers,
+        disguisedAdminIds,
         data.currentUserId,
         searchQuery,
         uiState.peopleSexFilter,
@@ -320,11 +359,15 @@ private fun rememberDiscoverUsersDerived(
     ) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { it.userId != data.currentUserId && !it.hiddenFromDiscovery }
+            .filter {
+                it.userId != data.currentUserId &&
+                    !it.hiddenFromDiscovery &&
+                    !isAdminOrSupportUid(it.userId, it)
+            }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.handle.contains(q, ignoreCase = true) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .filter { entry -> uiState.peopleSexFilter == null || entry.sexEnum() == uiState.peopleSexFilter }
@@ -359,6 +402,8 @@ private fun rememberDiscoverUsersDerived(
         acceptedFriends,
         friendshipByOtherUid,
         directoryByUid,
+        effectiveStaffTiers,
+        disguisedAdminIds,
         data.blockedUserIds,
         data.currentUserId,
         searchQuery
@@ -383,7 +428,7 @@ private fun rememberDiscoverUsersDerived(
         candidateToMutuals.entries
             .mapNotNull { (candidateUid, mutualNames) ->
                 val entry = directoryByUid[candidateUid] ?: return@mapNotNull null
-                if (entry.hiddenFromDiscovery) return@mapNotNull null
+                if (entry.hiddenFromDiscovery || isAdminOrSupportUid(entry.userId, entry)) return@mapNotNull null
                 SuggestedFriend(entry = entry, mutualNames = mutualNames.toList())
             }
             .filter { suggestion ->
@@ -391,7 +436,7 @@ private fun rememberDiscoverUsersDerived(
                 q.isEmpty() ||
                     entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.handle.contains(q, ignoreCase = true) ||
                     suggestion.mutualNames.any { it.contains(q, ignoreCase = true) }
             }
             .sortedWith(
@@ -431,7 +476,10 @@ private fun rememberDiscoverUsersDerived(
         }
     }
 
-    val allRecentPosts = (data.recentPostsState as? UiState.Success)?.data.orEmpty()
+    val rawRecentPosts = (data.recentPostsState as? UiState.Success)?.data.orEmpty()
+    val allRecentPosts = remember(rawRecentPosts, directoryByUid, effectiveStaffTiers, disguisedAdminIds) {
+        rawRecentPosts.filter { post -> !isAdminOrSupportPost(post) }
+    }
     val filteredPosts = remember(
         allRecentPosts,
         searchQuery,
@@ -449,7 +497,7 @@ private fun rememberDiscoverUsersDerived(
             .filter { post ->
                 q.isEmpty() ||
                     post.authorName.contains(q, ignoreCase = true) ||
-                    (post.authorTierEnum() != StaffTier.ADMIN && post.authorHandle.contains(q, ignoreCase = true)) ||
+                    post.authorHandle.contains(q, ignoreCase = true) ||
                     post.text.contains(q, ignoreCase = true)
             }
             .filter { post -> !uiState.postsFriendsOnly || post.authorId in acceptedFriendUidSet }
@@ -477,7 +525,7 @@ private fun rememberDiscoverUsersDerived(
             .filter { post ->
                 q.isEmpty() ||
                     post.authorName.contains(q, ignoreCase = true) ||
-                    (post.authorTierEnum() != StaffTier.ADMIN && post.authorHandle.contains(q, ignoreCase = true)) ||
+                    post.authorHandle.contains(q, ignoreCase = true) ||
                     post.text.contains(q, ignoreCase = true)
             }
             .filter { post -> uiState.photosSexFilter == null || directoryByUid[post.authorId]?.sexEnum() == uiState.photosSexFilter }
@@ -487,14 +535,20 @@ private fun rememberDiscoverUsersDerived(
         filteredRecentPhotoPosts.chunked(2)
     }
 
-    val top10FollowedUsers = remember(normalizedDirectoryEntries, data.followerCountsByUserId, searchQuery) {
+    val top10FollowedUsers = remember(
+        normalizedDirectoryEntries,
+        effectiveStaffTiers,
+        disguisedAdminIds,
+        data.followerCountsByUserId,
+        searchQuery
+    ) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery }
+            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.handle.contains(q, ignoreCase = true) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(
@@ -505,14 +559,20 @@ private fun rememberDiscoverUsersDerived(
             .take(10)
     }
 
-    val top10PttMinutesUsers = remember(normalizedDirectoryEntries, data.pttUsedSecondsByUserId, searchQuery) {
+    val top10PttMinutesUsers = remember(
+        normalizedDirectoryEntries,
+        effectiveStaffTiers,
+        disguisedAdminIds,
+        data.pttUsedSecondsByUserId,
+        searchQuery
+    ) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery }
+            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.handle.contains(q, ignoreCase = true) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(
@@ -525,14 +585,20 @@ private fun rememberDiscoverUsersDerived(
             .take(10)
     }
 
-    val top10NewestUsers = remember(normalizedDirectoryEntries, data.joinedAtMillisByUserId, searchQuery) {
+    val top10NewestUsers = remember(
+        normalizedDirectoryEntries,
+        effectiveStaffTiers,
+        disguisedAdminIds,
+        data.joinedAtMillisByUserId,
+        searchQuery
+    ) {
         val q = searchQuery.trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery }
+            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
             .filter { entry ->
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true)) ||
+                    entry.handle.contains(q, ignoreCase = true) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(

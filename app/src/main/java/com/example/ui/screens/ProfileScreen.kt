@@ -5439,19 +5439,7 @@ private fun ProMembershipCard(
                     )
                 }
                 if (staffCapabilities.isStaff) {
-                    val staffColor = usernameColor(staffCapabilities.tier)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = staffColor.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, staffColor.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = staffCapabilities.tier.label.uppercase(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = staffColor,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
+                    // Staff role pills are omitted app-wide.
                 } else if (userProfile?.proLifetime == true) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),

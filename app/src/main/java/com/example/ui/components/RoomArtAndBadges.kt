@@ -466,26 +466,8 @@ fun StaffTierBadge(
         }
         return
     }
-    val badge = when (effectiveTier) {
-        StaffTier.ADMIN -> resolvedAdminBadgeTokens()
-        StaffTier.SUPPORT -> resolvedSupportBadgeTokens()
-        StaffTier.USER -> VoxTheme.colors.neutralBadge
-    }
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = badge.container,
-        border = BorderStroke(1.dp, badge.border)
-    ) {
-        Text(
-            text = effectiveTier.label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = badge.content,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        )
-    }
+    // Admin and Support text badges/pills are intentionally omitted app-wide;
+    // role identity is conveyed via red/green username and @ styling.
 }
 
 fun parseHexColor(hex: String, fallback: Color = ElectricIndigoBright): Color {

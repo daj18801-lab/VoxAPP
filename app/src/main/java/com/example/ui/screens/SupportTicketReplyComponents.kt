@@ -305,7 +305,6 @@ internal fun SupportTicketReplyThreadSection(
         replies.forEachIndexed { index: Int, reply: SupportTicketReply ->
             val isAdmin = reply.senderRole.equals("Admin", ignoreCase = true)
             val accentColor = if (isAdmin) MaterialTheme.colorScheme.primary else SafetyEmerald
-            val roleLabel = if (isAdmin) "Admin" else "Support"
             val formattedTime = formatSupportReplyMillis(reply.timestamp)
             val imageUrl = reply.imageUrl?.takeIf { it.isNotBlank() }
 
@@ -332,21 +331,10 @@ internal fun SupportTicketReplyThreadSection(
                             tint = accentColor,
                             modifier = Modifier.size(15.dp)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = accentColor.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = roleLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accentColor,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
                         Text(
-                            text = reply.senderName.ifBlank { roleLabel },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = reply.senderName.ifBlank { "VOX Team" },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)

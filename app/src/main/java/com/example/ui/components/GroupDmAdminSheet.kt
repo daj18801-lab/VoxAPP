@@ -491,9 +491,6 @@ fun GroupDmAdminControlsSheet(
                                 if (isDnd) {
                                     GroupModStatusPill("DND", LiveCoral)
                                 }
-                                if (isSupport) {
-                                    GroupModStatusPill("SUPPORT", SafetyEmerald)
-                                }
                                 if (requiresPttSelection && isPttSpeaker) {
                                     GroupModStatusPill("PTT", VoiceCyan)
                                 }

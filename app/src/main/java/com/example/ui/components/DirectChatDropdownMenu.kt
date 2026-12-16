@@ -623,7 +623,7 @@ fun DirectChatExpandableMenuCard(
                                     iconTint = LiveCoral,
                                     title = "Request Admin to DM",
                                     subtitle = "Notify App Admins right away to join this DM",
-                                    badgeText = "ADMIN",
+                                    badgeText = null,
                                     badgeColor = LiveCoral,
                                     testTag = "dm_menu_request_admin_button",
                                     onClick = onRequestAdminInDm

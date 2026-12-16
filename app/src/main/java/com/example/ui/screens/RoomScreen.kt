@@ -3859,11 +3859,6 @@ private fun ChatMessageBubble(
                             .removeSuffix(" left the room")
                             .trim()
                     }
-                    val roleTag = when (noticeSenderTier) {
-                        StaffTier.ADMIN -> " (admin)"
-                        StaffTier.SUPPORT -> " (support)"
-                        else -> ""
-                    }
                     val annotatedNotice = buildAnnotatedString {
                         if ((isJoin || isLeave) && baseName.isNotBlank()) {
                             val actionText = if (isJoin) " joined the room" else " left the room"
@@ -3874,7 +3869,7 @@ private fun ChatMessageBubble(
                                         color = staffHighlightColor
                                     )
                                 ) {
-                                    append("$baseName$roleTag")
+                                    append(baseName)
                                 }
                             } else {
                                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {

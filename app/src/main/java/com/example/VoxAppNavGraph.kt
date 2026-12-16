@@ -35,6 +35,7 @@ import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ReportStatus
 import com.example.data.RestrictableFeature
+import com.example.data.StaffTier
 import com.example.data.SuspensionRequestStatus
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -506,7 +507,16 @@ private fun DiscoverUsersRouteContent(state: VoxAppState) {
             onTogglePostCommentReaction = mainViewModel::togglePostCommentReaction,
             onReportContent = mainViewModel::reportProfileContent,
             onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
-            onOpenPost = { post -> state.openPostViewer(post, openComments = false) },
+            onOpenPost = { post ->
+                val isStaffAuthor = StaffTier.fromRaw(post.authorTier).isStaff() ||
+                    post.authorTierEnum().isStaff() ||
+                    state.visibleDirectoryEntries.any {
+                        it.userId == post.authorId && (StaffTier.fromRaw(it.staffTier).isStaff() || it.tierEnum().isStaff())
+                    }
+                if (!isStaffAuthor) {
+                    state.openPostViewer(post, openComments = false)
+                }
+            },
             onOpenSafety = state::openSafetyCenter,
             onNavigateBackTab = { state.stepBackTopTab() },
             media = DiscoverUsersMediaActions(

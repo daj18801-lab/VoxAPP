@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.DirectoryEntry
+import com.example.data.ProfilePost
 import com.example.data.Reel
 import com.example.data.StaffTier
 import com.example.data.SupportTicketStatus
@@ -27,6 +29,8 @@ import com.example.ui.components.DiscoveryPhotoPostDialog
 import com.example.ui.components.DiscoveryPhotoPreviewDialog
 import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.FullScreenStoryViewerDialog
+import com.example.ui.components.LocalDisguisedAdminUserIds
+import com.example.ui.components.LocalEffectiveStaffTiersByUserId
 import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.ProfilePeekBottomSheet
 import com.example.ui.components.PromoteOwnReelPickerDialog
@@ -38,6 +42,26 @@ import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
 import com.example.ui.components.resolveReactionReactors
 import com.example.ui.theme.ModAmber
+
+private fun isDiscoveryStaffPost(
+    post: ProfilePost,
+    directoryByUid: Map<String, DirectoryEntry>,
+    effectiveStaffTiers: Map<String, StaffTier>,
+    disguisedAdminIds: Set<String>
+): Boolean {
+    fun isStaffUid(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        if (uid in disguisedAdminIds) return true
+        val entry = directoryByUid[uid]
+        if (entry != null && (StaffTier.fromRaw(entry.staffTier).isStaff() || entry.tierEnum().isStaff())) return true
+        if (effectiveStaffTiers[uid]?.isStaff() == true) return true
+        return false
+    }
+    if (StaffTier.fromRaw(post.authorTier).isStaff() || post.authorTierEnum().isStaff()) return true
+    if (isStaffUid(post.authorId)) return true
+    if (post.sharedFromAuthorId.isNotBlank() && isStaffUid(post.sharedFromAuthorId)) return true
+    return false
+}
 
 @Composable
 internal fun DiscoverUsersDialogsHost(
@@ -154,7 +178,13 @@ private fun DiscoverPostInteractionDialogs(
     uiState: DiscoverUsersUiState,
     derived: DiscoverUsersDerived
 ) {
+    val effectiveStaffTiers = LocalEffectiveStaffTiersByUserId.current
+    val disguisedAdminIds = LocalDisguisedAdminUserIds.current
     uiState.activeCommentsPost?.let { post ->
+        if (isDiscoveryStaffPost(post, derived.directoryByUid, effectiveStaffTiers, disguisedAdminIds)) {
+            uiState.activeCommentsPost = null
+            return@let
+        }
         val commentsFlow = remember(post.id) { actions.onObservePostComments(post.id) }
         PostCommentsDialog(
             post = post,
@@ -222,6 +252,10 @@ private fun DiscoverPostInteractionDialogs(
     }
 
     uiState.activeSharePost?.let { post ->
+        if (isDiscoveryStaffPost(post, derived.directoryByUid, effectiveStaffTiers, disguisedAdminIds)) {
+            uiState.activeSharePost = null
+            return@let
+        }
         SharePostDialog(
             post = post,
             onRepostToFeed = { note, onShared ->
@@ -415,8 +449,12 @@ private fun DiscoverPhotoStoryAndProfileDialogs(
         )
     }
 
-    val previewPost = remember(uiState.previewPhotoPostId, derived.allRecentPosts) {
-        uiState.previewPhotoPostId?.let { id -> derived.allRecentPosts.firstOrNull { it.id == id } }
+    val effectiveStaffTiers = LocalEffectiveStaffTiersByUserId.current
+    val disguisedAdminIds = LocalDisguisedAdminUserIds.current
+    val previewPost = remember(uiState.previewPhotoPostId, derived.allRecentPosts, effectiveStaffTiers, disguisedAdminIds) {
+        uiState.previewPhotoPostId
+            ?.let { id -> derived.allRecentPosts.firstOrNull { it.id == id } }
+            ?.takeUnless { isDiscoveryStaffPost(it, derived.directoryByUid, effectiveStaffTiers, disguisedAdminIds) }
     }
     if (previewPost != null) {
         val unlocked = previewPost.isUnlockedFor(
@@ -615,8 +653,20 @@ private fun DiscoverPhotoStoryAndProfileDialogs(
             friendship = peekFriendship,
             activeStories = data.activeStories,
             recentPosts = derived.allRecentPosts,
-            onLoadRecentPosts = actions.onLoadUserRecentPosts,
-            onOpenPost = actions.onOpenPost,
+            onLoadRecentPosts = actions.onLoadUserRecentPosts?.let { loader ->
+                { uid ->
+                    loader(uid).filterNot {
+                        isDiscoveryStaffPost(it, derived.directoryByUid, effectiveStaffTiers, disguisedAdminIds)
+                    }
+                }
+            },
+            onOpenPost = actions.onOpenPost?.let { openPost ->
+                { post ->
+                    if (!isDiscoveryStaffPost(post, derived.directoryByUid, effectiveStaffTiers, disguisedAdminIds)) {
+                        openPost(post)
+                    }
+                }
+            },
             showMessageButton = !isPeekingSelf,
             onWatchStory = { group ->
                 uiState.profilePeekUserId = null

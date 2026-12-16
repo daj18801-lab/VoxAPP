@@ -938,24 +938,13 @@ private fun UnlimitedPassGrantLogRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = granterColor.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = granterTier.label.uppercase(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = granterColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
                     Text(
                         text = buildString {
                             append("By ${grant.grantedByName.ifBlank { "Staff" }}")
                             if (timeLabel.isNotBlank()) append(" · $timeLabel")
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = granterColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -5304,24 +5304,6 @@ private fun DmChatTopHeaderBar(
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
-                    } else if (!isGroup && (otherTier == StaffTier.ADMIN || otherTier == StaffTier.SUPPORT)) {
-                        val roleTint = usernameColor(otherTier)
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = roleTint.copy(alpha = 0.16f),
-                            border = BorderStroke(0.8.dp, roleTint.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("dm_header_role_badge")
-                        ) {
-                            Text(
-                                text = if (otherTier == StaffTier.ADMIN) "ADMIN" else "SUPPORT",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                color = roleTint,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
                     }
                     val showOutgoingRingState = isOutgoingRinging ||
                         (thread?.isOutgoingVoiceCallRingingFor(currentUserId) == true)

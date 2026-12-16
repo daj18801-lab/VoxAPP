@@ -627,6 +627,12 @@ fun TesterDiscoverTabContent(
         MaterialTheme.colorScheme.onSurface
     }
 
+    val filteredPublicPosts = remember(publicPosts) {
+        publicPosts.filter { post ->
+            !com.example.data.StaffTier.fromRaw(post.authorTier).isStaff() && !post.authorTierEnum().isStaff()
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -849,14 +855,14 @@ fun TesterDiscoverTabContent(
             }
         }
 
-        if (publicPosts.isNotEmpty()) {
+        if (filteredPublicPosts.isNotEmpty()) {
             item(key = "tester_public_posts_header") {
                 Text(
-                    text = "Live Community Posts (${publicPosts.size})",
+                    text = "Live Community Posts (${filteredPublicPosts.size})",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
-            itemsIndexed(publicPosts.take(15), key = { idx, p -> "pub_post_${p.id}_$idx" }) { _, post ->
+            itemsIndexed(filteredPublicPosts.take(15), key = { idx, p -> "pub_post_${p.id}_$idx" }) { _, post ->
                 PublicReadOnlyPostCard(post)
             }
         }

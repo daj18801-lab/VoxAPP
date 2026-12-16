@@ -388,10 +388,13 @@ fun FriendsScreen(
     val discoverPeople = remember(directoryEntries, connectedUserIds, searchQuery) {
         val q = searchQuery.trim()
         directoryEntries.filter { entry ->
-            !connectedUserIds.contains(entry.userId) && (
+            !connectedUserIds.contains(entry.userId) &&
+                !entry.hiddenFromDiscovery &&
+                !StaffTier.fromRaw(entry.staffTier).isStaff() &&
+                !entry.tierEnum().isStaff() && (
                 q.isEmpty() ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (entry.tierEnum() != StaffTier.ADMIN && entry.handle.contains(q, ignoreCase = true))
+                    entry.handle.contains(q, ignoreCase = true)
                 )
         }
     }

@@ -789,9 +789,8 @@ private fun DmUserListRow(
                     StaffTierBadge(tier = member.staffTier, userId = member.uid)
                     val roleLabel = when {
                         member.staffTier.isStaff() -> null
-                        member.isGroupAdmin -> "Group Admin"
-                        member.isSupervisor -> if (isCompanyThread) "Supervisor" else "Room Admin"
-                        member.isSupport -> "Group Support"
+                        member.isGroupAdmin -> "Host"
+                        member.isSupervisor -> if (isCompanyThread) "Supervisor" else "Mod"
                         else -> null
                     }
                     if (roleLabel != null) {
