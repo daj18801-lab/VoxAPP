@@ -283,6 +283,8 @@ import com.example.ui.theme.contrastingForeground
 import com.example.ui.components.rememberBase64ImageBitmap
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.showTopMessage
+import com.example.ui.components.formatStaffPrefixedUsername
+import com.example.ui.components.resolveEffectiveStaffTier
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -5266,8 +5268,22 @@ private fun DmChatTopHeaderBar(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
+                val effectiveHeaderTier = if (isGroup || isVoxOfficial) {
+                    StaffTier.USER
+                } else {
+                    resolveEffectiveStaffTier(tier = otherTier, userId = otherUid)
+                }
+                val displayHeaderName = if (isGroup || isVoxOfficial) {
+                    otherName
+                } else {
+                    formatStaffPrefixedUsername(
+                        name = otherName,
+                        tier = effectiveHeaderTier,
+                        userId = otherUid
+                    )
+                }
                 Text(
-                    text = otherName,
+                    text = displayHeaderName,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.5.sp
@@ -5276,7 +5292,7 @@ private fun DmChatTopHeaderBar(
                         isGiftReceived -> ModAmber
                         isVoxOfficial -> SnapBlue
                         isGroup -> MaterialTheme.colorScheme.onSurface
-                        else -> usernameColor(otherTier, userId = otherUid)
+                        else -> usernameColor(effectiveHeaderTier, userId = otherUid)
                     },
                     maxLines = 1,
                     softWrap = false,
@@ -5841,7 +5857,15 @@ private fun DmMessagesAreaBox(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = otherName,
+                            text = if (isGroup || isVoxOfficial) {
+                                otherName
+                            } else {
+                                formatStaffPrefixedUsername(
+                                    name = otherName,
+                                    tier = otherTier,
+                                    userId = otherUid
+                                )
+                            },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = usernameColor(otherTier, userId = otherUid)
                         )
@@ -11637,7 +11661,11 @@ private fun SnapChatMessageBlock(
                                 if (isMe && !isOfficialAnonymousVox) "$base · You" else base
                             }
                             isHiddenForViewer -> "Hidden Member"
-                            else -> liveSenderName.ifBlank { "Member" }
+                            else -> formatStaffPrefixedUsername(
+                                name = liveSenderName.ifBlank { "Member" },
+                                tier = tier,
+                                userId = message.senderId
+                            )
                         },
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold,

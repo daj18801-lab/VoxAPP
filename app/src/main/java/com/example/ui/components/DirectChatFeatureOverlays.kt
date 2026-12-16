@@ -856,20 +856,22 @@ fun PriorityChirpPinnedInboxCard(
                             )
                         }
                     }
-                    val resolvedSenderTier = when {
-                        !senderUserId.isNullOrBlank() && senderUserId in LocalDisguisedAdminUserIds.current ->
-                            LocalEffectiveStaffTiersByUserId.current[senderUserId] ?: StaffTier.USER
-                        senderTier == StaffTier.USER && !senderUserId.isNullOrBlank() ->
-                            LocalEffectiveStaffTiersByUserId.current[senderUserId] ?: StaffTier.USER
-                        else -> senderTier
-                    }
+                    val resolvedSenderTier = resolveEffectiveStaffTier(
+                        tier = senderTier,
+                        userId = senderUserId
+                    )
+                    val senderDisplayName = formatStaffPrefixedUsername(
+                        name = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
+                        tier = resolvedSenderTier,
+                        userId = senderUserId
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = thread.lastPriorityChirpSenderName.ifBlank { "Close Friend" },
+                            text = senderDisplayName,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = if (!senderUserId.isNullOrBlank()) {
                                 usernameColor(resolvedSenderTier, userId = senderUserId)

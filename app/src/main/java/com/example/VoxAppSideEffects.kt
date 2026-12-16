@@ -291,13 +291,15 @@ private fun VoxAppAlertsAndDirectoryEffects(state: VoxAppState) {
         state.realUserProfile,
         state.userProfile,
         state.allUsers,
-        state.realStaffCapabilities.tier
+        state.realStaffCapabilities.tier,
+        state.staffRoles
     ) {
         com.example.data.LiveDisplayNameRegistry.updateFromDirectory(
             directoryEntries = state.directoryEntries,
             currentUserProfile = state.realUserProfile ?: state.userProfile,
             allUsers = state.allUsers,
-            currentUserRealTier = state.realStaffCapabilities.tier
+            currentUserRealTier = state.realStaffCapabilities.tier,
+            staffRoles = state.staffRoles
         )
     }
 

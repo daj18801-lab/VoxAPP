@@ -217,6 +217,8 @@ import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.openReportUsernameBorder
+import com.example.ui.components.formatStaffPrefixedUsername
+import com.example.ui.components.resolveEffectiveStaffTier
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.AdminNameRedDark
 import com.example.ui.theme.AdminNameRedLight
@@ -1556,7 +1558,9 @@ fun ChatsHomeScreen(
                                                 val otherName = directoryByUid[otherId]?.effectiveDisplayName()?.takeIf { it.isNotBlank() }
                                                     ?: com.example.ui.components.resolveLiveDisplayName(otherId, friendship.otherName(currentUserId))
                                                 val otherColor = friendship.otherColorHex(currentUserId)
-                                                val otherTier = friendship.otherTier(currentUserId)
+                                                val otherTier = directoryByUid[otherId]?.tierEnum()
+                                                    ?.takeIf { it != StaffTier.USER || directoryByUid[otherId]?.isAdminIdentityDisguised() == true }
+                                                    ?: friendship.otherTier(currentUserId)
                                                 val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
                                                 val hasStory = friendStoryIndex >= 0
                                                 val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
@@ -1973,7 +1977,11 @@ fun ChatsHomeScreen(
                                                 else -> group.authorTier
                                             }
                                             Text(
-                                                text = group.authorName,
+                                                text = formatStaffPrefixedUsername(
+                                                    name = group.authorName,
+                                                    tier = storyAuthorTier,
+                                                    userId = group.authorId
+                                                ),
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = usernameColor(storyAuthorTier, userId = group.authorId),
                                                 maxLines = 1,
@@ -3060,7 +3068,11 @@ private fun QuickFriendCircleItem(
                 )
             }
             Text(
-                text = name.substringBefore(" "),
+                text = formatStaffPrefixedUsername(
+                    name = name.substringBefore(" "),
+                    tier = tier,
+                    userId = userId
+                ),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.sp,
                     fontWeight = if (hasUnviewedStory || isOnline) FontWeight.Bold else FontWeight.SemiBold
@@ -3241,16 +3253,16 @@ private fun SnapChatFeedRow(
     val otherUidForBadges = if (isGroup || isVoxOfficial) null else thread.otherUserId(currentUserId)
     val rawOtherTier = when {
         isGroup || isVoxOfficial -> StaffTier.USER
-        otherDirectoryEntry != null -> otherDirectoryEntry.tierEnum()
+        otherDirectoryEntry != null && otherDirectoryEntry.isAdminIdentityDisguised() ->
+            otherDirectoryEntry.tierEnum()
+        otherDirectoryEntry != null && otherDirectoryEntry.tierEnum() != StaffTier.USER ->
+            otherDirectoryEntry.tierEnum()
         else -> thread.otherTier(currentUserId)
     }
-    val otherTier = when {
-        isGroup || isVoxOfficial -> StaffTier.USER
-        !otherUidForBadges.isNullOrBlank() && otherUidForBadges in LocalDisguisedAdminUserIds.current ->
-            LocalEffectiveStaffTiersByUserId.current[otherUidForBadges] ?: StaffTier.USER
-        rawOtherTier == StaffTier.USER && !otherUidForBadges.isNullOrBlank() ->
-            LocalEffectiveStaffTiersByUserId.current[otherUidForBadges] ?: StaffTier.USER
-        else -> rawOtherTier
+    val otherTier = if (isGroup || isVoxOfficial) {
+        StaffTier.USER
+    } else {
+        resolveEffectiveStaffTier(tier = rawOtherTier, userId = otherUidForBadges)
     }
     val isUnread = thread.isUnreadFor(currentUserId)
     val lastSentByMe = thread.lastMessageSenderId == currentUserId
@@ -3407,11 +3419,14 @@ private fun SnapChatFeedRow(
                 } else {
                     otherTier
                 }
-                val displayUsername = when {
-                    isVoxOfficial || isGroup -> title
-                    effectiveOtherTier == StaffTier.ADMIN -> "@$title"
-                    effectiveOtherTier == StaffTier.SUPPORT -> "@$title"
-                    else -> title
+                val displayUsername = if (isVoxOfficial || isGroup) {
+                    title
+                } else {
+                    formatStaffPrefixedUsername(
+                        name = title,
+                        tier = effectiveOtherTier,
+                        userId = otherUid
+                    )
                 }
                 val resolvedNameColor = when {
                     isGiftReceived -> ModAmber

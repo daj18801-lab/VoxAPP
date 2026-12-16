@@ -216,6 +216,39 @@ fun usernameFontWeight(
     defaultWeight: FontWeight = FontWeight.SemiBold
 ): FontWeight = defaultWeight
 
+@Composable
+fun resolveEffectiveStaffTier(
+    tier: StaffTier,
+    userId: String? = null
+): StaffTier {
+    val liveTier = if (!userId.isNullOrBlank()) LocalEffectiveStaffTiersByUserId.current[userId] else null
+    return when {
+        !userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current ->
+            liveTier ?: StaffTier.USER
+        tier != StaffTier.USER -> tier
+        liveTier != null -> liveTier
+        else -> StaffTier.USER
+    }
+}
+
+@Composable
+fun formatStaffPrefixedUsername(
+    name: String,
+    tier: StaffTier,
+    userId: String? = null
+): String {
+    val effectiveTier = resolveEffectiveStaffTier(tier = tier, userId = userId)
+    return if (
+        (effectiveTier == StaffTier.ADMIN || effectiveTier == StaffTier.SUPPORT) &&
+        name.isNotBlank() &&
+        !name.startsWith("@")
+    ) {
+        "@$name"
+    } else {
+        name
+    }
+}
+
 /**
  * Role & Membership-coded username colors across the entire app:
  * - Admin Custom Identity Color (if set for this userId)
@@ -238,11 +271,7 @@ fun usernameColor(
     if (!customHex.isNullOrBlank()) {
         return parseHexColor(customHex).readableOnCurrentTheme()
     }
-    val effectiveTier = if (!userId.isNullOrBlank() && userId in LocalDisguisedAdminUserIds.current) {
-        LocalEffectiveStaffTiersByUserId.current[userId] ?: StaffTier.USER
-    } else {
-        tier
-    }
+    val effectiveTier = resolveEffectiveStaffTier(tier = tier, userId = userId)
     val isDark = LocalBadgeOnDarkSurface.current ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
     val proIds = LocalProUserIds.current
     val resolvedPro = isPro || (userId != null && userId in proIds)

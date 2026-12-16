@@ -1312,10 +1312,19 @@ class VoxStageRepository(
                 effectiveAutoIdle -> existingIdleSince
                 else -> 0L
             }
+            val roleDocTier = runCatching {
+                val roleSnap = db.collection("staffRoles").document(userId).get().await()
+                if (roleSnap.exists()) StaffTier.fromRaw(roleSnap.getString("staffTier")) else null
+            }.getOrNull()
+            val effectiveStaffTier = when {
+                roleDocTier != null && roleDocTier != StaffTier.USER -> roleDocTier
+                staffTier != StaffTier.USER -> staffTier
+                else -> StaffTier.USER
+            }
             val existingCustomDisplayName = existing.getString("customDisplayName").orEmpty()
             val existingCustomNameColor = existing.getString("customNameColorHex").orEmpty()
             val existingCustomMembershipTier = existing.getString("customMembershipTier").orEmpty()
-            val hasActiveAdminDisguise = staffTier == StaffTier.ADMIN && (
+            val hasActiveAdminDisguise = effectiveStaffTier == StaffTier.ADMIN && (
                 existingCustomDisplayName.isNotBlank() ||
                     existingCustomNameColor.isNotBlank() ||
                     (existingCustomMembershipTier.isNotBlank() && !existingCustomMembershipTier.equals("ADMIN", ignoreCase = true))
@@ -1379,7 +1388,7 @@ class VoxStageRepository(
                 "bio" to resolvedDirBio,
                 "avatarColorHex" to safeColor,
                 "photoBase64" to resolvedDirPhoto,
-                "staffTier" to staffTier.name,
+                "staffTier" to effectiveStaffTier.name,
                 "proMember" to effectiveProMember,
                 "proExpiresAtMillis" to effectiveProExpiry,
                 "proLifetime" to effectiveProLifetime,

@@ -43,12 +43,13 @@ object LiveDisplayNameRegistry {
         directoryEntries: List<DirectoryEntry>,
         currentUserProfile: UserProfile? = null,
         allUsers: List<UserProfile> = emptyList(),
-        currentUserRealTier: StaffTier = StaffTier.USER
+        currentUserRealTier: StaffTier = StaffTier.USER,
+        staffRoles: List<StaffRole> = emptyList()
     ) {
         val nowMs = System.currentTimeMillis()
         val next = LinkedHashMap<String, String>(directoryEntries.size + allUsers.size + 1)
         val nextDisguised = LinkedHashSet<String>()
-        val nextTiers = LinkedHashMap<String, StaffTier>(directoryEntries.size + 1)
+        val nextTiers = LinkedHashMap<String, StaffTier>(directoryEntries.size + staffRoles.size + 1)
         val nextProIds = LinkedHashSet<String>()
         val nextVipIds = LinkedHashSet<String>()
         val nextCustomColors = LinkedHashMap<String, String>()
@@ -82,6 +83,13 @@ object LiveDisplayNameRegistry {
                         nextCustomColors[entry.userId] = hex
                     }
                 }
+            }
+        }
+        staffRoles.forEach { role ->
+            val uid = role.userId.trim()
+            val roleTier = role.tierEnum()
+            if (uid.isNotBlank() && roleTier != StaffTier.USER && uid !in nextDisguised) {
+                nextTiers[uid] = roleTier
             }
         }
         currentUserProfile?.let { me ->
@@ -269,7 +277,12 @@ object LiveDisplayNameRegistry {
         if (disguisedAdminIdsMap[userId] == true) {
             return effectiveTierMap[userId] ?: StaffTier.USER
         }
-        return fallback
+        val live = effectiveTierMap[userId]
+        return when {
+            live != null && live != StaffTier.USER -> live
+            fallback != StaffTier.USER -> fallback
+            else -> live ?: StaffTier.USER
+        }
     }
 
     fun resolve(userId: String?, fallback: String): String {

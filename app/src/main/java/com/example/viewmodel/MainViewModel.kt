@@ -952,7 +952,7 @@ class MainViewModel(
                     repository.ensureUserProfile(
                         displayName = safeName,
                         emailPrefix = emailPrefix,
-                        staffTier = staffCapabilities.value.tier,
+                        staffTier = realStaffCapabilities.value.tier,
                         acceptedPolicyVersion = initialAcceptedPolicyVersion
                     )
                 }.getOrElse { Result.failure(it) }

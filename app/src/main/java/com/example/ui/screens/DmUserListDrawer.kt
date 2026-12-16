@@ -70,6 +70,7 @@ import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.openReportUsernameBorder
+import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -728,8 +729,13 @@ private fun DmUserListRow(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     PresenceStatusDot(status = member.status)
+                    val formattedMemberName = formatStaffPrefixedUsername(
+                        name = member.displayName,
+                        tier = member.staffTier,
+                        userId = member.uid
+                    )
                     Text(
-                        text = if (member.isSelf) "${member.displayName} (You)" else member.displayName,
+                        text = if (member.isSelf) "$formattedMemberName (You)" else formattedMemberName,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = usernameColor(member.staffTier, isRoomLeader = isLeader, userId = member.uid),
