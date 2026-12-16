@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -137,52 +138,73 @@ fun FriendsScreen(
             ) {
                 item(key = "company_roster_header") {
                     VoxChatBlockRow {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Business,
-                                        contentDescription = "Company Team Friends List",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${userProfile.companyName.ifBlank { "Company" }} Team",
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${teamMemberIds.size} members in your company group chat",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = onOpenCompanyDm,
-                                shape = RoundedCornerShape(14.dp),
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("team_friends_open_company_dm_button")
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Open Company Group DM")
+                                Icon(
+                                    imageVector = Icons.Rounded.Business,
+                                    contentDescription = "Company Team Friends List",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${userProfile.companyName.ifBlank { "Company" }} Team",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${teamMemberIds.size} members in company group",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onOpenCompanyDm)
+                                    .testTag("team_friends_open_company_dm_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Forum,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Group DM",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -193,9 +215,9 @@ fun FriendsScreen(
                         VoxChatBlockRow {
                             Text(
                                 text = "Syncing your company group members…",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                             )
                         }
                     }
@@ -214,36 +236,48 @@ fun FriendsScreen(
                             modifier = Modifier.testTag("company_team_member_$memberUid")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                SpeakingAvatarCircle(
-                                    displayName = displayName,
-                                    colorHex = entry?.avatarColorHex ?: "#0088FF",
-                                    speakingLevel = 0f,
-                                    micActive = false,
-                                    size = 44.dp,
-                                    photoBase64 = entry?.photoBase64.orEmpty(),
-                                    userId = memberUid
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Box(modifier = Modifier.size(36.dp)) {
+                                    SpeakingAvatarCircle(
+                                        displayName = displayName,
+                                        colorHex = entry?.avatarColorHex ?: "#0088FF",
+                                        speakingLevel = 0f,
+                                        micActive = false,
+                                        size = 36.dp,
+                                        photoBase64 = entry?.photoBase64.orEmpty(),
+                                        userId = memberUid
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .padding(1.5.dp)
                                     ) {
-                                        PresenceStatusDot(status = status)
-                                        Text(
-                                            text = if (memberUid == currentUserId) "$displayName (You)" else displayName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
+                                        PresenceStatusDot(status = status, size = 7.dp)
                                     }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                                ) {
+                                    Text(
+                                        text = if (memberUid == currentUserId) "$displayName (You)" else displayName,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val roleLabel = when {
@@ -262,9 +296,12 @@ fun FriendsScreen(
                                         ) {
                                             Text(
                                                 text = roleLabel,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 9.5.sp
+                                                ),
                                                 color = roleColor,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                             )
                                         }
                                         if (isDnd) {
@@ -274,34 +311,45 @@ fun FriendsScreen(
                                             ) {
                                                 Text(
                                                     text = "DND",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.5.sp
+                                                    ),
                                                     color = LiveCoral,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
                                 if (memberUid != currentUserId) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            onStartTeamOneOnOneDm(
-                                                memberUid,
-                                                displayName,
-                                                entry?.avatarColorHex ?: "#0088FF",
-                                                entry?.tierEnum() ?: StaffTier.USER
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    Box(
                                         modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("team_member_dm_button_$memberUid")
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                onStartTeamOneOnOneDm(
+                                                    memberUid,
+                                                    displayName,
+                                                    entry?.avatarColorHex ?: "#0088FF",
+                                                    entry?.tierEnum() ?: StaffTier.USER
+                                                )
+                                            }
+                                            .testTag("team_member_dm_button_$memberUid"),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "DM",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                                        ) {
+                                            Text(
+                                                text = "DM",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -419,38 +467,67 @@ fun FriendsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Friends",
-                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 20.sp
+                                        ),
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
                                     Text(
-                                        text = "${friendships.count { it.isAccepted() }} friends · ${incomingRequests.size} pending requests",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "${friendships.count { it.isAccepted() }} friends · ${incomingRequests.size} pending",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(46.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            exactHandleInput = searchQuery.trim().removePrefix("@")
+                                            showAddByHandleDialog = true
+                                        }
+                                        .testTag("friends_add_by_handle_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Group,
-                                            contentDescription = "Friends hub",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonAdd,
+                                                contentDescription = "Add by exact handle",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (viewerIsAdult18Plus) "@Add Family" else "@Add Handle",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -458,82 +535,43 @@ fun FriendsScreen(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it.take(40) },
-                                placeholder = { Text(stringResource(R.string.hint_search_friends)) },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.hint_search_friends),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Rounded.Search,
                                         contentDescription = "Search friends",
-                                        tint = MaterialTheme.colorScheme.primary
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
                                         IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Clear search",
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                     }
                                 },
                                 singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall,
                                 shape = RoundedCornerShape(999.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    focusedContainerColor = vox.searchFieldSurface,
+                                    unfocusedContainerColor = vox.searchFieldSurface,
                                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                    unfocusedBorderColor = vox.searchFieldBorder
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("friends_search_input")
-                            )
-                        }
-                    }
-
-                    VoxChatBlockRow(
-                        backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                            .compositeOver(vox.cardSurface),
-                        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
-                        modifier = Modifier
-                            .clickable {
-                                exactHandleInput = searchQuery.trim().removePrefix("@")
-                                showAddByHandleDialog = true
-                            }
-                            .testTag("friends_add_by_handle_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
-                                contentDescription = "Add by exact handle",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (viewerIsAdult18Plus) {
-                                        "Add Relative or Family Friend by @handle"
-                                    } else {
-                                        "Add Someone by Exact @handle"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (viewerIsAdult18Plus) {
-                                        "Know an under-18 relative or family friend's @handle? Enter it here to send a request."
-                                    } else {
-                                        "Send a friend request directly by entering their @handle."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = "@Add",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -558,6 +596,10 @@ fun FriendsScreen(
                     val resolvedReqName = name.ifBlank {
                         handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
                     }
+                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                        viewerIsStaff = viewerIsStaff,
+                        nowMillis = nowMillis
+                    ) ?: PresenceStatus.OFFLINE
                     val vox = VoxTheme.colors
                     VoxChatBlockRow(
                         backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
@@ -565,101 +607,133 @@ fun FriendsScreen(
                         dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
                         modifier = Modifier.clickable { onOpenUserProfile(otherId) }
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Box(modifier = Modifier.size(36.dp)) {
                                 SpeakingAvatarCircle(
                                     displayName = resolvedReqName,
                                     colorHex = color,
                                     speakingLevel = 0f,
                                     micActive = false,
-                                    size = 46.dp,
+                                    size = 36.dp,
                                     photoBase64 = directoryPhotoByUid[otherId].orEmpty()
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(1.5.dp)
                                 ) {
-                                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
-                                        viewerIsStaff = viewerIsStaff,
-                                        nowMillis = nowMillis
-                                    ) ?: PresenceStatus.OFFLINE
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        PresenceStatusDot(
-                                            status = presenceStatus,
-                                            modifier = Modifier.testTag("friend_request_presence_$otherId")
-                                        )
-                                        Text(
-                                            text = resolvedReqName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = usernameColor(tier, userId = otherId),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        StaffTierBadge(tier = tier)
-                                    }
-                                    Text(
-                                        text = when {
-                                            req.familyFriendRequest -> "18+ Relative / Family Friend request (@$handle)"
-                                            tier == StaffTier.ADMIN -> "Wants to be friends"
-                                            else -> "@$handle wants to be friends"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (req.familyFriendRequest) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        fontWeight = if (req.familyFriendRequest) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                    PresenceStatusDot(
+                                        status = presenceStatus,
+                                        size = 7.dp,
+                                        modifier = Modifier.testTag("friend_request_presence_$otherId")
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
-                                Button(
-                                    onClick = { onAcceptFriendRequest(req) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 42.dp)
-                                        .testTag("accept_friend_${req.id}")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Accept", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Accept", style = MaterialTheme.typography.labelMedium)
-                                }
-                                OutlinedButton(
-                                    onClick = { onRemoveOrDeclineFriendship(req) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier.heightIn(min = 42.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Decline request",
-                                        tint = LiveCoral,
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = resolvedReqName,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        ),
+                                        color = usernameColor(tier, userId = otherId),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Decline", style = MaterialTheme.typography.labelMedium, color = LiveCoral)
+                                    StaffTierBadge(tier = tier)
+                                }
+                                Text(
+                                    text = when {
+                                        req.familyFriendRequest -> "18+ Family request (@$handle)"
+                                        tier == StaffTier.ADMIN -> "Wants to be friends"
+                                        else -> "@$handle · Friend request"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = if (req.familyFriendRequest) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (req.familyFriendRequest) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onAcceptFriendRequest(req) }
+                                        .padding(horizontal = 2.dp)
+                                        .testTag("accept_friend_${req.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Accept",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Accept",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemoveOrDeclineFriendship(req) }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = LiveCoral.copy(alpha = 0.12f),
+                                        border = BorderStroke(0.8.dp, LiveCoral.copy(alpha = 0.45f)),
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Decline request",
+                                                tint = LiveCoral,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -731,6 +805,10 @@ fun FriendsScreen(
                     val resolvedFriendName = name.ifBlank {
                         handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member"
                     }
+                    val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                        viewerIsStaff = viewerIsStaff,
+                        nowMillis = nowMillis
+                    ) ?: PresenceStatus.OFFLINE
                     val vox = VoxTheme.colors
                     VoxChatBlockRow(
                         backgroundColor = if (isFavoriteFriend) {
@@ -741,137 +819,306 @@ fun FriendsScreen(
                         dividerColor = if (isFavoriteFriend) ModAmber.copy(alpha = 0.45f) else vox.cardBorder,
                         modifier = Modifier.clickable { onOpenUserProfile(otherId) }
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                SpeakingAvatarCircle(
-                                    displayName = resolvedFriendName,
-                                    colorHex = color,
-                                    speakingLevel = 0f,
-                                    micActive = false,
-                                    size = 48.dp,
-                                    photoBase64 = directoryPhotoByUid[otherId].orEmpty()
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                val presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
-                                    viewerIsStaff = viewerIsStaff,
-                                    nowMillis = nowMillis
-                                ) ?: PresenceStatus.OFFLINE
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val singleRow = maxWidth >= 380.dp
+                            if (singleRow) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(36.dp)) {
+                                        SpeakingAvatarCircle(
+                                            displayName = resolvedFriendName,
+                                            colorHex = color,
+                                            speakingLevel = 0f,
+                                            micActive = false,
+                                            size = 36.dp,
+                                            photoBase64 = directoryPhotoByUid[otherId].orEmpty()
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(1.5.dp)
+                                        ) {
+                                            PresenceStatusDot(
+                                                status = presenceStatus,
+                                                size = 7.dp,
+                                                modifier = Modifier.testTag("friend_presence_$otherId")
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = resolvedFriendName,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.5.sp
+                                                ),
+                                                color = usernameColor(tier, userId = otherId),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            StaffTierBadge(tier = tier)
+                                        }
+                                        Text(
+                                            text = buildString {
+                                                if (customNick.isNotBlank() && baseName.isNotBlank()) {
+                                                    append(baseName)
+                                                    append(" · ")
+                                                }
+                                                if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
+                                                    append("@$handle · ")
+                                                }
+                                                append(presenceStatus.label)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            color = when (presenceStatus) {
+                                                PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                                PresenceStatus.IDLE -> ModAmber
+                                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onMessageUser(otherId, resolvedFriendName, color, tier) },
+                                            modifier = Modifier.testTag("chat_friend_$otherId")
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ChatBubble,
+                                                        contentDescription = "Chat with $resolvedFriendName",
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                com.example.notifications.UserFavoritesPrefs.toggleFavoriteFriend(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    friendUid = otherId
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("friend_favorite_button_$otherId")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isFavoriteFriend) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = if (isFavoriteFriend) "Remove $resolvedFriendName from favorites" else "Favorite $resolvedFriendName",
+                                                tint = if (isFavoriteFriend) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { customizingFriendTarget = otherId to baseName },
+                                            modifier = Modifier.testTag("friend_customize_sound_$otherId")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsActive,
+                                                contentDescription = "Customize nickname and sounds for $resolvedFriendName",
+                                                tint = if (customNick.isNotBlank() || hasCustomSound) {
+                                                    PresenceOnlineGreen
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveOrDeclineFriendship(friend) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonRemove,
+                                                contentDescription = "Remove $resolvedFriendName from friends",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
                                 Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        PresenceStatusDot(
-                                            status = presenceStatus,
-                                            modifier = Modifier.testTag("friend_presence_$otherId")
-                                        )
-                                        Text(
-                                            text = resolvedFriendName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = usernameColor(tier, userId = otherId),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        StaffTierBadge(tier = tier)
+                                        Box(modifier = Modifier.size(36.dp)) {
+                                            SpeakingAvatarCircle(
+                                                displayName = resolvedFriendName,
+                                                colorHex = color,
+                                                speakingLevel = 0f,
+                                                micActive = false,
+                                                size = 36.dp,
+                                                photoBase64 = directoryPhotoByUid[otherId].orEmpty()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surface)
+                                                    .padding(1.5.dp)
+                                            ) {
+                                                PresenceStatusDot(
+                                                    status = presenceStatus,
+                                                    size = 7.dp,
+                                                    modifier = Modifier.testTag("friend_presence_$otherId")
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = resolvedFriendName,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp
+                                                    ),
+                                                    color = usernameColor(tier, userId = otherId),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                StaffTierBadge(tier = tier)
+                                            }
+                                            Text(
+                                                text = buildString {
+                                                    if (customNick.isNotBlank() && baseName.isNotBlank()) {
+                                                        append(baseName)
+                                                        append(" · ")
+                                                    }
+                                                    if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
+                                                        append("@$handle · ")
+                                                    }
+                                                    append(presenceStatus.label)
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                color = when (presenceStatus) {
+                                                    PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                                    PresenceStatus.IDLE -> ModAmber
+                                                    PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable { onMessageUser(otherId, resolvedFriendName, color, tier) }
+                                                .padding(horizontal = 2.dp)
+                                                .testTag("chat_friend_$otherId"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.primary
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ChatBubble,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Chat",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.sp
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                    Text(
-                                        text = buildString {
-                                            if (customNick.isNotBlank() && baseName.isNotBlank()) {
-                                                append(baseName)
-                                                append(" · ")
-                                            }
-                                            if (tier != StaffTier.ADMIN && handle.isNotBlank()) {
-                                                append("@$handle · ")
-                                            }
-                                            append(presenceStatus.label)
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = when (presenceStatus) {
-                                            PresenceStatus.ONLINE -> PresenceOnlineGreen
-                                            PresenceStatus.IDLE -> ModAmber
-                                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Button(
-                                    onClick = { onMessageUser(otherId, resolvedFriendName, color, tier) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 42.dp)
-                                        .testTag("chat_friend_$otherId")
-                                ) {
-                                    Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Chat", style = MaterialTheme.typography.labelMedium)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        com.example.notifications.UserFavoritesPrefs.toggleFavoriteFriend(
-                                            context = context,
-                                            userId = currentUserId,
-                                            friendUid = otherId
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("friend_favorite_button_$otherId")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isFavoriteFriend) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                        contentDescription = if (isFavoriteFriend) "Remove $resolvedFriendName from favorites" else "Favorite $resolvedFriendName",
-                                        tint = if (isFavoriteFriend) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { customizingFriendTarget = otherId to baseName },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("friend_customize_sound_$otherId")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NotificationsActive,
-                                        contentDescription = "Customize nickname and sounds for $resolvedFriendName",
-                                        tint = if (customNick.isNotBlank() || hasCustomSound) {
-                                            PresenceOnlineGreen
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onRemoveOrDeclineFriendship(friend) },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PersonRemove,
-                                        contentDescription = "Remove $resolvedFriendName from friends",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                com.example.notifications.UserFavoritesPrefs.toggleFavoriteFriend(
+                                                    context = context,
+                                                    userId = currentUserId,
+                                                    friendUid = otherId
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("friend_favorite_button_$otherId")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isFavoriteFriend) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = if (isFavoriteFriend) "Remove $resolvedFriendName from favorites" else "Favorite $resolvedFriendName",
+                                                tint = if (isFavoriteFriend) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { customizingFriendTarget = otherId to baseName },
+                                            modifier = Modifier.testTag("friend_customize_sound_$otherId")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsActive,
+                                                contentDescription = "Customize nickname and sounds for $resolvedFriendName",
+                                                tint = if (customNick.isNotBlank() || hasCustomSound) {
+                                                    PresenceOnlineGreen
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveOrDeclineFriendship(friend) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonRemove,
+                                                contentDescription = "Remove $resolvedFriendName from friends",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -901,50 +1148,84 @@ fun FriendsScreen(
 
                     VoxChatBlockRow {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SpeakingAvatarCircle(
-                                displayName = name,
-                                colorHex = color,
-                                speakingLevel = 0f,
-                                micActive = false,
-                                size = 42.dp,
-                                photoBase64 = directoryPhotoByUid[otherId].orEmpty()
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Box(modifier = Modifier.size(36.dp)) {
+                                SpeakingAvatarCircle(
+                                    displayName = name,
+                                    colorHex = color,
+                                    speakingLevel = 0f,
+                                    micActive = false,
+                                    size = 36.dp,
+                                    photoBase64 = directoryPhotoByUid[otherId].orEmpty()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(1.5.dp)
                                 ) {
                                     PresenceStatusDot(
                                         status = presenceStatus,
+                                        size = 7.dp,
                                         modifier = Modifier.testTag("outgoing_friend_presence_$otherId")
                                     )
-                                    Text(
-                                        text = name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = usernameColor(tier, userId = otherId),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    color = usernameColor(tier, userId = otherId),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = if (tier == StaffTier.ADMIN) {
-                                        "Request pending"
+                                        "Pending"
                                     } else {
-                                        "@$handle · Request pending"
+                                        "@$handle · Pending"
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            OutlinedButton(
-                                onClick = { onRemoveOrDeclineFriendship(req) },
-                                shape = RoundedCornerShape(999.dp)
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onRemoveOrDeclineFriendship(req) }
+                                    .padding(horizontal = 2.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -967,7 +1248,7 @@ fun FriendsScreen(
                             text = "No new people match your search right now. Anyone who signs into VOX appears here automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                         )
                     }
                 }
@@ -977,81 +1258,126 @@ fun FriendsScreen(
                     val resolvedPersonName = person.effectiveDisplayName()
                         .ifBlank { person.displayName }
                         .ifBlank { person.handle.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "VOX Member" }
+                    val presenceStatus = person.displayedStatusFor(
+                        viewerIsStaff = viewerIsStaff,
+                        nowMillis = nowMillis
+                    )
                     VoxChatBlockRow(
                         modifier = Modifier.clickable { onOpenUserProfile(person.userId) }
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Box(modifier = Modifier.size(36.dp)) {
                                 SpeakingAvatarCircle(
                                     displayName = resolvedPersonName,
                                     colorHex = person.avatarColorHex,
                                     speakingLevel = 0f,
                                     micActive = false,
-                                    size = 46.dp,
+                                    size = 36.dp,
                                     photoBase64 = person.photoBase64
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                val presenceStatus = person.displayedStatusFor(
-                                    viewerIsStaff = viewerIsStaff,
-                                    nowMillis = nowMillis
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(1.5.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        PresenceStatusDot(
-                                            status = presenceStatus,
-                                            modifier = Modifier.testTag("directory_presence_${person.userId}")
-                                        )
-                                        Text(
-                                            text = resolvedPersonName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        StaffTierBadge(tier = tier)
-                                    }
-                                    Text(
-                                        text = if (tier == StaffTier.ADMIN || person.handle.isBlank()) {
-                                            presenceStatus.label
-                                        } else {
-                                            "@${person.handle} · ${presenceStatus.label}"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (tier == StaffTier.ADMIN || person.handle.isBlank()) {
-                                            when (presenceStatus) {
-                                                PresenceStatus.ONLINE -> PresenceOnlineGreen
-                                                PresenceStatus.IDLE -> ModAmber
-                                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    PresenceStatusDot(
+                                        status = presenceStatus,
+                                        size = 7.dp,
+                                        modifier = Modifier.testTag("directory_presence_${person.userId}")
                                     )
                                 }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
-                                OutlinedButton(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = resolvedPersonName,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        ),
+                                        color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    StaffTierBadge(tier = tier)
+                                }
+                                Text(
+                                    text = if (tier == StaffTier.ADMIN || person.handle.isBlank()) {
+                                        presenceStatus.label
+                                    } else {
+                                        "@${person.handle} · ${presenceStatus.label}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    color = if (tier == StaffTier.ADMIN || person.handle.isBlank()) {
+                                        when (presenceStatus) {
+                                            PresenceStatus.ONLINE -> PresenceOnlineGreen
+                                            PresenceStatus.IDLE -> ModAmber
+                                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onSendFriendRequest(person) }
+                                        .padding(horizontal = 2.dp)
+                                        .testTag("add_friend_${person.userId}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PersonAdd,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Add",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
                                     onClick = {
                                         onMessageUser(
                                             person.userId,
@@ -1060,37 +1386,22 @@ fun FriendsScreen(
                                             tier
                                         )
                                     },
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 42.dp)
-                                        .testTag("message_person_${person.userId}")
+                                    modifier = Modifier.testTag("message_person_${person.userId}")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChatBubble,
-                                        contentDescription = "Message $resolvedPersonName",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Message", style = MaterialTheme.typography.labelMedium)
-                                }
-                                Button(
-                                    onClick = { onSendFriendRequest(person) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 42.dp)
-                                        .testTag("add_friend_${person.userId}")
-                                ) {
-                                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Add Friend", style = MaterialTheme.typography.labelMedium)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChatBubble,
+                                                contentDescription = "Message $resolvedPersonName",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

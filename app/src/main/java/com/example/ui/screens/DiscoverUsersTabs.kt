@@ -1226,7 +1226,7 @@ internal fun LazyListScope.discoverFriendsTabItems(
                     text = "You haven't added friends yet. Switch to People to browse profiles and send friend requests!",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                 )
             }
         }
@@ -1297,6 +1297,10 @@ private fun DiscoverIncomingRequestCard(
 
     val vox = VoxTheme.colors
     val rowBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.055f).compositeOver(vox.cardSurface)
+    val presenceStatus = entry?.displayedStatusFor(
+        viewerIsStaff = data.staffCapabilities.isStaff,
+        nowMillis = nowMillis
+    ) ?: PresenceStatus.OFFLINE
 
     VoxChatBlockRow(
         backgroundColor = rowBg,
@@ -1310,98 +1314,125 @@ private fun DiscoverIncomingRequestCard(
             }
         )
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val presenceStatus = entry?.displayedStatusFor(
-                viewerIsStaff = data.staffCapabilities.isStaff,
-                nowMillis = nowMillis
-            ) ?: PresenceStatus.OFFLINE
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(modifier = Modifier.size(44.dp)) {
-                    SpeakingAvatarCircle(
-                        displayName = name,
-                        colorHex = color,
-                        speakingLevel = 0f,
-                        micActive = false,
-                        size = 44.dp,
-                        photoBase64 = photo,
-                        userId = otherId
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(1.5.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            size = 8.dp,
-                            modifier = Modifier.testTag("discover_request_presence_$otherId")
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            Box(modifier = Modifier.size(36.dp)) {
+                SpeakingAvatarCircle(
+                    displayName = name,
+                    colorHex = color,
+                    speakingLevel = 0f,
+                    micActive = false,
+                    size = 36.dp,
+                    photoBase64 = photo,
+                    userId = otherId
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            ),
-                            color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StaffTierBadge(tier = tier, userId = otherId)
-                    }
-                    Text(
-                        text = if (tier == StaffTier.ADMIN) "Wants to be friends" else "@$handle wants to be friends",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_request_presence_$otherId")
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                OutlinedButton(
-                    onClick = { actions.onRemoveOrDeclineFriendship(req) },
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.5f)),
-                    modifier = Modifier.heightIn(min = 34.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Decline", tint = LiveCoral, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Decline", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = LiveCoral)
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StaffTierBadge(tier = tier, userId = otherId)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { actions.onAcceptFriendRequest(req) },
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 34.dp)
+                Text(
+                    text = if (tier == StaffTier.ADMIN) "Wants to be friends" else "@$handle · Friend request",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { actions.onAcceptFriendRequest(req) }
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Accept", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Accept",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Accept",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = { actions.onRemoveOrDeclineFriendship(req) }
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LiveCoral.copy(alpha = 0.12f),
+                        border = BorderStroke(0.8.dp, LiveCoral.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Decline",
+                                tint = LiveCoral,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1429,6 +1460,10 @@ private fun DiscoverAcceptedFriendCard(
     val tier = entry?.tierEnum() ?: friend.otherTier(data.currentUserId)
     val photo = entry?.photoBase64.orEmpty()
     val giftController = LocalMinutePackGiftController.current
+    val presenceStatus = entry?.displayedStatusFor(
+        viewerIsStaff = data.staffCapabilities.isStaff,
+        nowMillis = nowMillis
+    ) ?: PresenceStatus.OFFLINE
 
     VoxChatBlockRow(
         modifier = Modifier.combinedClickable(
@@ -1440,105 +1475,120 @@ private fun DiscoverAcceptedFriendCard(
             }
         )
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val presenceStatus = entry?.displayedStatusFor(
-                viewerIsStaff = data.staffCapabilities.isStaff,
-                nowMillis = nowMillis
-            ) ?: PresenceStatus.OFFLINE
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(modifier = Modifier.size(44.dp)) {
-                    SpeakingAvatarCircle(
-                        displayName = name,
-                        colorHex = color,
-                        speakingLevel = 0f,
-                        micActive = false,
-                        size = 44.dp,
-                        photoBase64 = photo,
-                        userId = otherId
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(1.5.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            size = 8.dp,
-                            modifier = Modifier.testTag("discover_friend_presence_$otherId")
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            Box(modifier = Modifier.size(36.dp)) {
+                SpeakingAvatarCircle(
+                    displayName = name,
+                    colorHex = color,
+                    speakingLevel = 0f,
+                    micActive = false,
+                    size = 36.dp,
+                    photoBase64 = photo,
+                    userId = otherId
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                            color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StaffTierBadge(tier = tier, userId = otherId)
-                    }
-                    Text(
-                        text = if (tier == StaffTier.ADMIN) presenceStatus.label else "@$handle · ${presenceStatus.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when (presenceStatus) {
-                            PresenceStatus.ONLINE -> PresenceOnlineGreen
-                            PresenceStatus.IDLE -> ModAmber
-                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_friend_presence_$otherId")
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                OutlinedButton(
-                    onClick = { actions.onRemoveOrDeclineFriendship(friend) },
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    modifier = Modifier.heightIn(min = 34.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StaffTierBadge(tier = tier, userId = otherId)
+                }
+                Text(
+                    text = if (tier == StaffTier.ADMIN) presenceStatus.label else "@$handle · ${presenceStatus.label}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = when (presenceStatus) {
+                        PresenceStatus.ONLINE -> PresenceOnlineGreen
+                        PresenceStatus.IDLE -> ModAmber
+                        PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { actions.onMessageUser(otherId, name, color, tier) }
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubble,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Chat",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = { actions.onRemoveOrDeclineFriendship(friend) }
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PersonRemove,
                         contentDescription = "Remove friend",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { actions.onMessageUser(otherId, name, color, tier) },
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
-                    modifier = Modifier.heightIn(min = 34.dp)
-                ) {
-                    Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Chat", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
         }
@@ -1566,6 +1616,10 @@ private fun DiscoverOutgoingRequestCard(
     val tier = entry?.tierEnum() ?: req.otherTier(data.currentUserId)
     val photo = entry?.photoBase64.orEmpty()
     val giftController = LocalMinutePackGiftController.current
+    val presenceStatus = entry?.displayedStatusFor(
+        viewerIsStaff = data.staffCapabilities.isStaff,
+        nowMillis = nowMillis
+    ) ?: PresenceStatus.OFFLINE
 
     VoxChatBlockRow(
         modifier = Modifier.combinedClickable(
@@ -1577,82 +1631,89 @@ private fun DiscoverOutgoingRequestCard(
             }
         )
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val presenceStatus = entry?.displayedStatusFor(
-                viewerIsStaff = data.staffCapabilities.isStaff,
-                nowMillis = nowMillis
-            ) ?: PresenceStatus.OFFLINE
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(modifier = Modifier.size(42.dp)) {
-                    SpeakingAvatarCircle(
-                        displayName = name,
-                        colorHex = color,
-                        speakingLevel = 0f,
-                        micActive = false,
-                        size = 42.dp,
-                        photoBase64 = photo,
-                        userId = otherId
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(1.5.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            size = 8.dp,
-                            modifier = Modifier.testTag("discover_outgoing_presence_$otherId")
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            Box(modifier = Modifier.size(36.dp)) {
+                SpeakingAvatarCircle(
+                    displayName = name,
+                    colorHex = color,
+                    speakingLevel = 0f,
+                    micActive = false,
+                    size = 36.dp,
+                    photoBase64 = photo,
+                    userId = otherId
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                            color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StaffTierBadge(tier = tier, userId = otherId)
-                    }
-                    Text(
-                        text = if (tier == StaffTier.ADMIN) "Pending" else "@$handle · Pending",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_outgoing_presence_$otherId")
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
-                OutlinedButton(
-                    onClick = { actions.onRemoveOrDeclineFriendship(req) },
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
-                    modifier = Modifier.heightIn(min = 34.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry?.isProActive() == true, userId = otherId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StaffTierBadge(tier = tier, userId = otherId)
+                }
+                Text(
+                    text = if (tier == StaffTier.ADMIN) "Pending" else "@$handle · Pending",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { actions.onRemoveOrDeclineFriendship(req) }
+                    .padding(horizontal = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
             }
         }
@@ -1926,7 +1987,7 @@ internal fun LazyListScope.discoverTop10TabItems(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 DiscoverChatStylePill(
@@ -1972,34 +2033,36 @@ internal fun LazyListScope.discoverTop10TabItems(
             modifier = Modifier.testTag("discover_top10_banner")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = themePrimary,
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = top10BannerIcon,
                             contentDescription = top10BannerTitle,
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = top10BannerTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = top10BannerSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2111,12 +2174,12 @@ private fun DiscoverTop10MemberCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
-                modifier = Modifier.size(50.dp),
+                modifier = Modifier.size(42.dp),
                 contentAlignment = Alignment.Center
             ) {
                 SpeakingAvatarCircle(
@@ -2124,27 +2187,27 @@ private fun DiscoverTop10MemberCard(
                     colorHex = entry.avatarColorHex,
                     speakingLevel = 0f,
                     micActive = false,
-                    size = 44.dp,
+                    size = 36.dp,
                     photoBase64 = entry.photoBase64,
                     userId = entry.userId
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = rankBadgeColor,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.surface),
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .height(20.dp)
-                        .widthIn(min = 22.dp)
+                        .height(17.dp)
+                        .widthIn(min = 19.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier.padding(horizontal = 3.5.dp)
                     ) {
                         Text(
                             text = "#$rank",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
+                                fontSize = 8.5.sp,
                                 fontWeight = FontWeight.ExtraBold
                             ),
                             color = MaterialTheme.colorScheme.onPrimary,
@@ -2158,11 +2221,11 @@ private fun DiscoverTop10MemberCard(
                         .align(Alignment.BottomEnd)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface)
-                        .padding(2.dp)
+                        .padding(1.5.dp)
                 ) {
                     PresenceStatusDot(
                         status = presenceStatus,
-                        size = 9.dp,
+                        size = 7.5.dp,
                         modifier = Modifier.testTag("discover_top10_presence_${entry.userId}")
                     )
                 }
@@ -2172,16 +2235,26 @@ private fun DiscoverTop10MemberCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = entry.effectiveDisplayName(),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("discover_top10_name_${entry.userId}")
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = entry.effectiveDisplayName(),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("discover_top10_name_${entry.userId}")
+                    )
+                    StaffTierBadge(tier = tier, userId = entry.userId)
+                }
                 val handleLine = buildList {
                     if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) add("@${entry.handle}")
                     if (entry.userId == data.currentUserId) add("You")
@@ -2191,11 +2264,37 @@ private fun DiscoverTop10MemberCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StaffTierBadge(tier = tier, userId = entry.userId)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = rankBadgeColor.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = metricIcon,
+                                contentDescription = null,
+                                tint = rankBadgeColor,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = metricText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = rankBadgeColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     if (handleLine.isNotBlank()) {
                         Text(
                             text = handleLine,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2203,54 +2302,28 @@ private fun DiscoverTop10MemberCard(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(2.dp))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = rankBadgeColor.copy(alpha = 0.14f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = metricIcon,
-                            contentDescription = null,
-                            tint = rankBadgeColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = metricText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = rankBadgeColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
             }
 
             if (entry.userId != data.currentUserId) {
-                Surface(
+                IconButton(
                     onClick = {
                         actions.onMessageUser(entry.userId, entry.displayName, entry.avatarColorHex, tier)
                     },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("discover_top10_chat_${entry.userId}")
+                    modifier = Modifier.testTag("discover_top10_chat_${entry.userId}")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubble,
-                            contentDescription = "Chat with ${entry.effectiveDisplayName()}",
-                            modifier = Modifier.size(17.dp)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubble,
+                                contentDescription = "Chat with ${entry.effectiveDisplayName()}",
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2271,21 +2344,21 @@ internal fun LazyListScope.discoverStoriesTabItems(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = LiveCoral.copy(alpha = 0.14f),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = "Discover Stories",
                             tint = LiveCoral,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -2296,21 +2369,43 @@ internal fun LazyListScope.discoverStoriesTabItems(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Online & unviewed Stories appear first · Auto-delete after 24h",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Online & unviewed first · 24h",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Button(
-                    onClick = { uiState.showAddStorySheet = true },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LiveCoral),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("discover_add_story_button")
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { uiState.showAddStorySheet = true }
+                        .testTag("discover_add_story_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add Story", modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add Story", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LiveCoral
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add Story",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Add Story",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2526,282 +2621,344 @@ internal fun DiscoverUserCard(
             )
             .testTag("discover_user_card_${entry.userId}")
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(modifier = Modifier.size(42.dp)) {
-                    SpeakingAvatarCircle(
-                        displayName = entry.effectiveDisplayName(),
-                        colorHex = entry.avatarColorHex,
-                        speakingLevel = 0f,
-                        micActive = false,
-                        size = 42.dp,
-                        photoBase64 = entry.photoBase64,
-                        userId = entry.userId
+            Box(modifier = Modifier.size(36.dp)) {
+                SpeakingAvatarCircle(
+                    displayName = entry.effectiveDisplayName(),
+                    colorHex = entry.avatarColorHex,
+                    speakingLevel = 0f,
+                    micActive = false,
+                    size = 36.dp,
+                    photoBase64 = entry.photoBase64,
+                    userId = entry.userId
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
+                ) {
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_user_presence_${entry.userId}")
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(1.5.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            size = 8.dp,
-                            modifier = Modifier.testTag("discover_user_presence_${entry.userId}")
-                        )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = entry.effectiveDisplayName(),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isPromoted) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "BOOST",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 8.sp
+                                ),
+                                color = ModAmber,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    StaffTierBadge(tier = tier, userId = entry.userId)
+                }
+
+                val demoParts = buildList {
+                    if (entry.effectiveAge() >= 18) add("${entry.effectiveAge()}")
+                    if (entry.sexEnum() != UserSex.UNSPECIFIED) add(entry.sexEnum().label)
+                }
+                val metaText = buildString {
+                    if (tier != StaffTier.ADMIN) {
+                        append("@${entry.handle} · ")
+                    }
+                    append("${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}")
+                    if (demoParts.isNotEmpty()) {
+                        append(" · ${demoParts.joinToString(" · ")}")
                     }
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = entry.effectiveDisplayName(),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            ),
-                            color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (isPromoted) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    when (entry.dmPolicyEnum()) {
+                        DmPolicy.FRIENDS_ONLY -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "Friends DM",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 9.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                )
+                            }
+                        }
+                        DmPolicy.PAID -> {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = ModAmber.copy(alpha = 0.16f)
                             ) {
                                 Text(
-                                    text = "PROMOTED",
+                                    text = "\$5 DM",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 8.5.sp
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
                                     ),
                                     color = ModAmber,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
                                 )
                             }
                         }
-                        StaffTierBadge(tier = tier, userId = entry.userId)
-                    }
-
-                    val demoParts = buildList {
-                        if (entry.effectiveAge() >= 18) add("${entry.effectiveAge()}")
-                        if (entry.sexEnum() != UserSex.UNSPECIFIED) add(entry.sexEnum().label)
-                    }
-                    val metaText = buildString {
-                        if (tier != StaffTier.ADMIN) {
-                            append("@${entry.handle} · ")
-                        }
-                        append("${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}")
-                        if (demoParts.isNotEmpty()) {
-                            append(" · ${demoParts.joinToString(" · ")}")
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = metaText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        when (entry.dmPolicyEnum()) {
-                            DmPolicy.FRIENDS_ONLY -> {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = "Friends DM",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 9.5.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
+                        DmPolicy.DISABLED -> {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "DMs Off",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                )
                             }
-                            DmPolicy.PAID -> {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = ModAmber.copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = "\$5 DM",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 9.5.sp
-                                        ),
-                                        color = ModAmber,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            DmPolicy.DISABLED -> {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = "DMs Off",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            DmPolicy.OPEN -> Unit
                         }
-                    }
-
-                    if (!staffTrueOnlineHiddenLabel.isNullOrBlank()) {
-                        Text(
-                            text = staffTrueOnlineHiddenLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.5.sp
-                            ),
-                            color = PresenceOnlineGreen,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (presenceStatus == PresenceStatus.IDLE && !idleLastSeenText.isNullOrBlank()) {
-                        Text(
-                            text = "Idle · $idleLastSeenText",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 10.5.sp
-                            ),
-                            color = ModAmber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (entry.bio.isNotBlank()) {
-                        Text(
-                            text = entry.bio,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        DmPolicy.OPEN -> Unit
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    when {
-                        friendship == null -> {
-                            Surface(
-                                onClick = onSendFriendRequest,
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("discover_add_friend_${entry.userId}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Rounded.PersonAdd, contentDescription = "Add ${entry.displayName}", modifier = Modifier.size(14.dp))
-                                    Text("Add", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
-                        }
+                if (!staffTrueOnlineHiddenLabel.isNullOrBlank()) {
+                    Text(
+                        text = staffTrueOnlineHiddenLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp
+                        ),
+                        color = PresenceOnlineGreen,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (presenceStatus == PresenceStatus.IDLE && !idleLastSeenText.isNullOrBlank()) {
+                    Text(
+                        text = "Idle · $idleLastSeenText",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp
+                        ),
+                        color = ModAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (entry.bio.isNotBlank()) {
+                    Text(
+                        text = entry.bio,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
-                        friendship.isAccepted() -> {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when {
+                    friendship == null -> {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onSendFriendRequest)
+                                .padding(horizontal = 2.dp)
+                                .testTag("discover_add_friend_${entry.userId}"),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.height(30.dp)
+                                color = MaterialTheme.colorScheme.primary
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Friends", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Friends", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-
-                        friendship.isIncomingFor(currentUserId) -> {
-                            Surface(
-                                onClick = { onAcceptFriendRequest(friendship) },
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Accept friend request", modifier = Modifier.size(14.dp))
-                                    Text("Accept", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
-                        }
-
-                        else -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.HourglassTop, contentDescription = "Pending", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Pending", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(
+                                        imageVector = Icons.Rounded.PersonAdd,
+                                        contentDescription = "Add ${entry.displayName}",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Add",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
                     }
 
+                    friendship.isAccepted() -> {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Friends",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.5.dp))
+                                Text(
+                                    text = "Friends",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    friendship.isIncomingFor(currentUserId) -> {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onAcceptFriendRequest(friendship) }
+                                .padding(horizontal = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Accept friend request",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Accept",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.HourglassTop,
+                                    contentDescription = "Pending",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.5.dp))
+                                Text(
+                                    text = "Pending",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onMessageUser,
+                    modifier = Modifier.testTag("discover_message_${entry.userId}")
+                ) {
                     Surface(
-                        onClick = onMessageUser,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("discover_message_${entry.userId}")
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.ChatBubble,
                                 contentDescription = "Message ${entry.displayName}",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -2834,8 +2991,9 @@ internal fun DiscoverCollapsibleFilterSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag(toggleTestTag),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

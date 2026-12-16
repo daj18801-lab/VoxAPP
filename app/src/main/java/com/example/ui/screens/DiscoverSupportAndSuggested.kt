@@ -280,137 +280,151 @@ internal fun SuggestedFriendCard(
             )
             .testTag("discover_suggested_card_${entry.userId}")
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(36.dp)) {
                 SpeakingAvatarCircle(
                     displayName = entry.effectiveDisplayName(),
                     colorHex = entry.avatarColorHex,
                     speakingLevel = 0f,
                     micActive = false,
-                    size = 54.dp,
+                    size = 36.dp,
                     photoBase64 = entry.photoBase64,
                     userId = entry.userId
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            modifier = Modifier.testTag("discover_suggested_presence_${entry.userId}")
-                        )
-                        Text(
-                            text = entry.effectiveDisplayName(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StaffTierBadge(tier = tier, userId = entry.userId)
-                    }
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_suggested_presence_${entry.userId}")
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = entry.effectiveDisplayName(),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StaffTierBadge(tier = tier, userId = entry.userId)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
                         Text(
-                            text = "@${entry.handle}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = "@${entry.handle} ·",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Group,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = mutualSummary,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Group,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = mutualSummary,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                OutlinedButton(
-                    onClick = onClickProfile,
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .testTag("discover_suggested_profile_${entry.userId}")
-                ) {
-                    Text(
-                        text = "View Profile",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Button(
-                    onClick = onSendFriendRequest,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .testTag("discover_suggested_add_${entry.userId}")
-                ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Add Friend",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable(onClick = onMessageUser)
-                        .testTag("discover_suggested_message_${entry.userId}")
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onSendFriendRequest)
+                        .padding(horizontal = 2.dp)
+                        .testTag("discover_suggested_add_${entry.userId}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChatBubble,
-                        contentDescription = "Message ${entry.displayName}",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = "Add ${entry.effectiveDisplayName()}",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Add",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onMessageUser,
+                    modifier = Modifier.testTag("discover_suggested_message_${entry.userId}")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChatBubble,
+                                contentDescription = "Message ${entry.displayName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -429,6 +443,11 @@ internal fun SupportStaffMemberCard(
     val tier = entry.tierEnum()
     val vox = VoxTheme.colors
     val accent = if (tier == StaffTier.ADMIN) LiveCoral else SafetyEmerald
+    val nowPresenceMs = com.example.ui.components.rememberPresenceClockMillis()
+    val idleLastSeen = entry.idleLastSeenText(
+        viewerIsStaff = false,
+        nowMillis = nowPresenceMs
+    )
     VoxChatBlockRow(
         backgroundColor = accent.copy(alpha = 0.04f).compositeOver(vox.cardSurface),
         dividerColor = accent.copy(alpha = 0.32f),
@@ -436,117 +455,155 @@ internal fun SupportStaffMemberCard(
             .clickable(onClick = onClickProfile)
             .testTag("discover_staff_card_${entry.userId}")
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(36.dp)) {
                 SpeakingAvatarCircle(
                     displayName = entry.displayName,
                     colorHex = entry.avatarColorHex,
                     speakingLevel = 0f,
                     micActive = false,
-                    size = 52.dp,
+                    size = 36.dp,
                     photoBase64 = entry.photoBase64,
                     userId = entry.userId
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PresenceStatusDot(
-                            status = presenceStatus,
-                            modifier = Modifier.testTag("discover_staff_presence_${entry.userId}")
-                        )
-                        Text(
-                            text = entry.displayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        StaffTierBadge(tier = tier, userId = entry.userId)
-                    }
-                    val nowPresenceMs = com.example.ui.components.rememberPresenceClockMillis()
-                    val idleLastSeen = entry.idleLastSeenText(
-                        viewerIsStaff = false,
-                        nowMillis = nowPresenceMs
+                    PresenceStatusDot(
+                        status = presenceStatus,
+                        size = 7.dp,
+                        modifier = Modifier.testTag("discover_staff_presence_${entry.userId}")
                     )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
-                        text = buildString {
-                            if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
-                                append("@${entry.handle} · ")
-                            }
-                            append(
-                                when (presenceStatus) {
-                                    PresenceStatus.ONLINE -> "Online now"
-                                    PresenceStatus.IDLE -> if (!idleLastSeen.isNullOrBlank()) {
-                                        "Idle · $idleLastSeen"
-                                    } else {
-                                        "Idle"
-                                    }
-                                    PresenceStatus.OFFLINE -> "Offline"
-                                }
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when (presenceStatus) {
-                            PresenceStatus.ONLINE -> PresenceOnlineGreen
-                            PresenceStatus.IDLE -> ModAmber
-                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                        text = entry.displayName,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        ),
+                        color = usernameColor(tier, isPro = entry.isProActive(), userId = entry.userId),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (entry.bio.isNotBlank()) {
-                        Text(
-                            text = entry.bio,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    StaffTierBadge(tier = tier, userId = entry.userId)
+                }
+                Text(
+                    text = buildString {
+                        if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
+                            append("@${entry.handle} · ")
+                        }
+                        append(
+                            when (presenceStatus) {
+                                PresenceStatus.ONLINE -> "Online"
+                                PresenceStatus.IDLE -> if (!idleLastSeen.isNullOrBlank()) {
+                                    "Idle · $idleLastSeen"
+                                } else {
+                                    "Idle"
+                                }
+                                PresenceStatus.OFFLINE -> "Offline"
+                            }
                         )
-                    }
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = when (presenceStatus) {
+                        PresenceStatus.ONLINE -> PresenceOnlineGreen
+                        PresenceStatus.IDLE -> ModAmber
+                        PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (entry.bio.isNotBlank()) {
+                    Text(
+                        text = entry.bio,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             if (!isSelf) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = onMessageStaff,
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_staff_message_${entry.userId}")
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenTicketWithStaff)
+                            .padding(horizontal = 2.dp)
+                            .testTag("discover_staff_ticket_${entry.userId}"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Message", style = MaterialTheme.typography.labelMedium)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ConfirmationNumber,
+                                    contentDescription = "Open ticket",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Ticket",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
-                    Button(
-                        onClick = onOpenTicketWithStaff,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_staff_ticket_${entry.userId}")
+                    IconButton(
+                        onClick = onMessageStaff,
+                        modifier = Modifier.testTag("discover_staff_message_${entry.userId}")
                     ) {
-                        Icon(Icons.Rounded.ConfirmationNumber, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open Ticket", style = MaterialTheme.typography.labelMedium)
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChatBubble,
+                                    contentDescription = "Message ${entry.displayName}",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
