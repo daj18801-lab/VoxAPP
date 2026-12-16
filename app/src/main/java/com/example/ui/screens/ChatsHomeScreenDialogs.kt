@@ -584,15 +584,11 @@ internal fun ChatsHomeThreadActionDialogs(
     activeVoiceCallThreadId: String?,
     isVoiceCallActive: Boolean,
     isAnyPttOrVoiceCallLive: Boolean,
-    volumeDownVttTargetThreadId: String?,
-    isVolVttBannerHidden: Boolean,
     volumeDownVoiceNoteTargetThreadId: String?,
     isVolVoiceNoteBannerHidden: Boolean,
     alwaysPttThreadIds: Set<String>,
     onStartVoiceCallForThread: (DirectThread) -> Unit,
     onRequestMicForVoiceCall: (DirectThread) -> Unit,
-    onSelectVolumeDownVtt: (DirectThread) -> Unit,
-    onRequestMicForVolumeVtt: (DirectThread) -> Unit,
     onSelectVolumeDownVoiceNote: (DirectThread) -> Unit,
     onRequestMicForVolumeVoiceNote: (DirectThread) -> Unit,
     onConnectPttForThread: (DirectThread) -> Unit,
@@ -604,7 +600,6 @@ internal fun ChatsHomeThreadActionDialogs(
 ) {
     modalState.longPressedThread?.let { selectedThread ->
         val freshThread = allThreads.firstOrNull { it.id == selectedThread.id } ?: selectedThread
-        val isSelectedForVolVtt = !isAnyPttOrVoiceCallLive && volumeDownVttTargetThreadId == freshThread.id
         val isSelectedForVolVoiceNote = !isAnyPttOrVoiceCallLive && volumeDownVoiceNoteTargetThreadId == freshThread.id
         val isAlwaysPttOn = freshThread.id in alwaysPttThreadIds
         val validThreadIdSet = allThreads.map { it.id }.toSet()
@@ -620,8 +615,6 @@ internal fun ChatsHomeThreadActionDialogs(
             directoryByUid = directoryByUid,
             isVoiceCallActiveOnThread = isVoiceCallActive && activeVoiceCallThreadId == freshThread.id,
             isAnyPttOrVoiceCallLive = isAnyPttOrVoiceCallLive,
-            isSelectedForVolumeDownVtt = isSelectedForVolVtt,
-            isVolVttBannerHidden = isVolVttBannerHidden,
             isSelectedForVolumeDownVoiceNote = isSelectedForVolVoiceNote,
             isVolVoiceNoteBannerHidden = isVolVoiceNoteBannerHidden,
             isAlwaysPttSelected = isAlwaysPttOn,
@@ -655,7 +648,6 @@ internal fun ChatsHomeThreadActionDialogs(
             },
             onStartVoiceCall = {
                 modalState.longPressedThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget()
                 LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
@@ -666,41 +658,6 @@ internal fun ChatsHomeThreadActionDialogs(
                 } else {
                     onRequestMicForVoiceCall(freshThread)
                 }
-            },
-            onToggleVolumeDownVttTarget = {
-                modalState.longPressedThread = null
-                if (isSelectedForVolVtt) {
-                    LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
-                    android.widget.Toast.makeText(
-                        context,
-                        "Vol Down Voice-to-Text target cleared",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                } else if (!LivePttSessionManager.isAnyPttOrVoiceCallLive()) {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) {
-                        onSelectVolumeDownVtt(freshThread)
-                    } else {
-                        onRequestMicForVolumeVtt(freshThread)
-                    }
-                }
-            },
-            onToggleVolVttBannerHidden = {
-                modalState.longPressedThread = null
-                val nextHidden = !isVolVttBannerHidden
-                LivePttSessionManager.setVolVttBannerHidden(context, nextHidden)
-                android.widget.Toast.makeText(
-                    context,
-                    if (nextHidden) {
-                        "Vol- VTT banner hidden — Vol Down still replies to this DM"
-                    } else {
-                        "Vol- VTT banner shown"
-                    },
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
             },
             onToggleVolumeDownVoiceNoteTarget = {
                 modalState.longPressedThread = null
@@ -752,7 +709,6 @@ internal fun ChatsHomeThreadActionDialogs(
             },
             onConnectPtt = {
                 modalState.longPressedThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget()
                 LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
@@ -809,7 +765,7 @@ internal fun ChatsHomeThreadActionDialogs(
             onDismiss = { modalState.confirmRemoveDmThread = null },
             onConfirm = {
                 modalState.confirmRemoveDmThread = null
-                LivePttSessionManager.clearVolumeDownVttTarget(ifMatchesThreadId = freshThread.id)
+                LivePttSessionManager.clearVolumeDownVoiceNoteTarget(ifMatchesThreadId = freshThread.id)
                 onRemoveDirectThread(freshThread)
             }
         )

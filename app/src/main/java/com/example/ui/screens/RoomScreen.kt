@@ -1367,35 +1367,14 @@ fun RoomScreen(
                             }
                         }
 
-                        val roomVttTargetKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}room_${activeRoom.id}"
-                        com.example.ui.components.RegisterVolumeDownVttWindowTarget(
-                            targetKey = roomVttTargetKey,
+                        val roomVoiceNoteTargetKey = "room_vn_${activeRoom.id}"
+                        com.example.ui.components.RegisterVolumeDownVoiceNoteWindowTarget(
+                            targetKey = roomVoiceNoteTargetKey,
                             enabled = !isMicActive && !isCamActive && !isViewingRoomLiveVideo && !isCurrentlyInvisible && !isPttActive,
-                            onTranscriptReady = { spoken ->
-                                val maxLen = ChatMessage.maxMessageLengthFor(staffCapabilities.tier)
-                                val combined = if (messageInput.isBlank()) {
-                                    spoken.trim()
-                                } else {
-                                    "${messageInput.trim()} ${spoken.trim()}"
-                                }.take(maxLen).trim()
-                                if (combined.isNotEmpty()) {
-                                    if (slowModeCountdown > 0) {
-                                        messageInput = combined
-                                    } else {
-                                        viewModel.sendChatMessage(combined, userProfile)
-                                        messageInput = ""
-                                    }
-                                }
-                            },
                             voiceNoteLabel = activeRoom.title.ifBlank { "room chat" },
                             onSendVoiceNote = { recorded ->
                                 viewModel.sendVoiceNoteMessage(recorded, userProfile)
                             }
-                        )
-                        com.example.ui.components.InlineVolumeDownVttListeningBar(
-                            targetKey = roomVttTargetKey,
-                            destinationLabel = "room chat",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
 
                         // Bottom Real-Time Chat Input + Voice/Video Stage Control Deck

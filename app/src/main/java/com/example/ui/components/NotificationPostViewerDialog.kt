@@ -44,6 +44,7 @@ import com.example.data.ProfilePost
 import com.example.data.ReportCategory
 import com.example.data.StaffCapabilities
 import com.example.data.UserProfile
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.flow.Flow
 
 @Composable
@@ -108,16 +109,20 @@ fun NotificationPostViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            border = popup.borderStroke(vox),
+            shadowElevation = popup.shadowElevation,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 560.dp)
                 .heightIn(max = 720.dp)
                 .testTag("notification_post_viewer_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -213,6 +218,7 @@ fun NotificationPostViewerDialog(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                 }
+            }
             }
         }
     }

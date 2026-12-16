@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Flag
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -71,6 +71,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.launch
 
@@ -98,7 +99,6 @@ fun DirectChatExpandableMenuCard(
     isVolumeDownVoiceNoteEnabled: Boolean = false,
     isAutoPlayVoiceNotesEnabled: Boolean = false,
     isMasterAutoPlayVoiceNotesEnabled: Boolean = false,
-    isMyPttVttOn: Boolean,
     isMyLiveAudioListenOn: Boolean,
     isMyGroupDndOn: Boolean,
     needsOverlayPermissionForFloating: Boolean,
@@ -125,7 +125,6 @@ fun DirectChatExpandableMenuCard(
     onToggleVolumeDownPtt: (Boolean) -> Unit,
     onToggleVolumeDownVoiceNote: (Boolean) -> Unit = {},
     onToggleAutoPlayVoiceNotes: (Boolean) -> Unit = {},
-    onTogglePttVtt: (Boolean) -> Unit,
     onToggleLiveAudio: (Boolean) -> Unit,
     onToggleGroupDnd: (Boolean) -> Unit,
     onAddToGroup: () -> Unit,
@@ -138,6 +137,8 @@ fun DirectChatExpandableMenuCard(
     onReportGroupUser: () -> Unit,
     onKickPaidMember: () -> Unit,
     onBlockContact: () -> Unit,
+    savedMessagesCount: Int = 0,
+    onOpenSavedMessages: (() -> Unit)? = null,
     maxMenuHeight: Dp = Dp.Unspecified,
     modifier: Modifier = Modifier
 ) {
@@ -176,6 +177,84 @@ fun DirectChatExpandableMenuCard(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (onOpenSavedMessages != null) {
+                Surface(
+                    onClick = onOpenSavedMessages,
+                    shape = popup.menuShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("dm_open_saved_messages_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bookmark,
+                                contentDescription = "Saved messages",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Saved",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (savedMessagesCount > 0) {
+                                    "$savedMessagesCount saved item${if (savedMessagesCount == 1) "" else "s"} · Search & filter"
+                                } else {
+                                    "Saved texts, photos & videos"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (savedMessagesCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "$savedMessagesCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open Saved",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // Compact 3-Tab Segmented Switcher
             Surface(
                 shape = popup.menuShape,
@@ -215,7 +294,7 @@ fun DirectChatExpandableMenuCard(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -375,22 +454,6 @@ fun DirectChatExpandableMenuCard(
                                 checked = isAutoPlayVoiceNotesEnabled,
                                 onCheckedChange = onToggleAutoPlayVoiceNotes,
                                 testTag = "dm_autoplay_voice_notes_toggle"
-                            )
-
-                            DmRowDivider()
-
-                            DmDropdownToggleRow(
-                                icon = Icons.Rounded.Subtitles,
-                                iconTint = if (isMyPttVttOn) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                title = "PTT Voice-to-Text",
-                                subtitle = "Transcribe PTT speech into chat",
-                                checked = isMyPttVttOn,
-                                onCheckedChange = onTogglePttVtt,
-                                testTag = "dm_toggle_ptt_vtt_button"
                             )
 
                             if (canUseListenOnlyLiveAudio) {
@@ -793,7 +856,7 @@ private fun DmDropdownToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = MaterialTheme.colorScheme.primary
             )
         )

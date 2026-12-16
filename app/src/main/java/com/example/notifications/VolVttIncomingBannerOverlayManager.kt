@@ -369,8 +369,8 @@ object VolVttIncomingBannerOverlayManager {
         badgeBgDrawable = badgeBg
 
         val badgeView = TextView(appContext).apply {
-            text = "VOL- VTT"
-            setTextColor(0xFF7DD3FC.toInt())
+            text = "VOL- VOICE NOTE"
+            setTextColor(0xFFFCA5A5.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(6), dp(2), dp(6), dp(2))
@@ -601,21 +601,12 @@ object VolVttIncomingBannerOverlayManager {
         senderNameTextView?.text = event.senderName.ifBlank { "Private Message" }
         messageBodyTextView?.text = event.messageText.ifBlank { "Sent you a message" }
 
-        if (event.isVoiceNoteTarget) {
-            cardBgDrawable?.setStroke(dp1, 0xCCEF4444.toInt())
-            badgeTextView?.text = "VOL- VOICE NOTE"
-            badgeTextView?.setTextColor(0xFFFCA5A5.toInt())
-            badgeBgDrawable?.setColor(0x33EF4444)
-            badgeBgDrawable?.setStroke(dp1, 0x80F87171.toInt())
-            hintTextView?.text = "Tap to open DM · Hold Vol- to send voice note"
-        } else {
-            cardBgDrawable?.setStroke(dp1, 0xB30088FF.toInt())
-            badgeTextView?.text = "VOL- VTT"
-            badgeTextView?.setTextColor(0xFF7DD3FC.toInt())
-            badgeBgDrawable?.setColor(0x330088FF)
-            badgeBgDrawable?.setStroke(dp1, 0x660088FF)
-            hintTextView?.text = "Tap to open DM · Hold Vol- to reply"
-        }
+        cardBgDrawable?.setStroke(dp1, 0xCCEF4444.toInt())
+        badgeTextView?.text = "VOL- VOICE NOTE"
+        badgeTextView?.setTextColor(0xFFFCA5A5.toInt())
+        badgeBgDrawable?.setColor(0x33EF4444)
+        badgeBgDrawable?.setStroke(dp1, 0x80F87171.toInt())
+        hintTextView?.text = "Tap to open DM · Hold Vol- to send voice note"
 
         val showVoicePlay = event.isVoiceNoteMessage || event.hasPlayableVoiceNote()
         playVoiceNoteButton?.visibility = if (showVoicePlay) View.VISIBLE else View.GONE

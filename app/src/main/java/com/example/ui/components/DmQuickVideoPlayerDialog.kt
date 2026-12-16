@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -190,13 +191,17 @@ fun DmQuickVideoPlayerDialog(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                imageVector = if (message.isSaved) Icons.Rounded.Bookmark else Icons.Rounded.LocalFireDepartment,
                                 contentDescription = null,
-                                tint = LiveCoral,
+                                tint = if (message.isSaved) SnapBlue else LiveCoral,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "View-once · 0:%02d · Auto-deletes".format(durationSec),
+                                text = if (message.isSaved) {
+                                    "Saved in Chat · 0:%02d".format(durationSec)
+                                } else {
+                                    "View-once · 0:%02d · Auto-deletes".format(durationSec)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.82f),
                                 maxLines = 1,
@@ -233,7 +238,7 @@ fun DmQuickVideoPlayerDialog(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close and delete video",
+                                    contentDescription = if (message.isSaved) "Close video" else "Close and delete video",
                                     tint = Color.White
                                 )
                             }
@@ -299,14 +304,16 @@ fun DmQuickVideoPlayerDialog(
                                                 setVideoURI(Uri.fromFile(file))
                                                 setOnPreparedListener { mp ->
                                                     mediaPlayerRef = mp
-                                                    mp.isLooping = false
+                                                    mp.isLooping = message.isSaved
                                                     val vol = if (isMuted) 0f else 1f
                                                     runCatching { mp.setVolume(vol, vol) }
                                                     start()
                                                     isPaused = false
                                                 }
                                                 setOnCompletionListener {
-                                                    finishAndDelete()
+                                                    if (!message.isSaved) {
+                                                        finishAndDelete()
+                                                    }
                                                 }
                                                 setOnErrorListener { _, _, _ ->
                                                     loadError = "Unable to play this video."
@@ -473,7 +480,7 @@ fun DmQuickVideoPlayerDialog(
                                 onClick = { finishAndDelete() },
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = LiveCoral,
+                                    containerColor = if (message.isSaved) SnapBlue else LiveCoral,
                                     contentColor = Color.White
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -483,7 +490,7 @@ fun DmQuickVideoPlayerDialog(
                                     .testTag("dm_video_player_done_button")
                             ) {
                                 Text(
-                                    text = "Close & Delete",
+                                    text = if (message.isSaved) "Close" else "Close & Delete",
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     softWrap = false,

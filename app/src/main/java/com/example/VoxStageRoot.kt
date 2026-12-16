@@ -190,10 +190,14 @@ fun VoxStageRoot(
                 )
             }
         }
+        val activeSignedOutLayout = remember(context) {
+            com.example.ui.theme.AppLayoutPreferences.getLastResolvedLayout(context)
+        }
         val currentTester = activeTesterSession
         VoxStageTheme(
             darkTheme = activeSignedOutTheme.isDark,
-            themeOption = activeSignedOutTheme
+            themeOption = activeSignedOutTheme,
+            appLayoutOption = activeSignedOutLayout
         ) {
             if (currentTester != null && appConfig.trialLoginsEnabled) {
                 key(currentTester.sessionId) {

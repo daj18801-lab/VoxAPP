@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -164,13 +165,13 @@ fun DmViewOnceSnapViewerDialog(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                imageVector = if (message.isSaved) Icons.Rounded.Bookmark else Icons.Rounded.LocalFireDepartment,
                                 contentDescription = null,
-                                tint = LiveCoral,
+                                tint = if (message.isSaved) SnapBlue else LiveCoral,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "View-once · Deletes when closed",
+                                text = if (message.isSaved) "Saved in Chat" else "View-once · Deletes when closed",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.82f),
                                 maxLines = 1,
@@ -430,7 +431,7 @@ fun DmViewOnceSnapViewerDialog(
                                 onClick = { finishAndDelete() },
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = LiveCoral,
+                                    containerColor = if (message.isSaved) SnapBlue else LiveCoral,
                                     contentColor = Color.White
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -440,7 +441,7 @@ fun DmViewOnceSnapViewerDialog(
                                     .testTag("dm_view_once_done_button")
                             ) {
                                 Text(
-                                    text = "Close & Delete",
+                                    text = if (message.isSaved) "Close" else "Close & Delete",
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     softWrap = false,

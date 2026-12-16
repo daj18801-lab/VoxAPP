@@ -88,6 +88,8 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
+import com.example.ui.theme.contrastingForeground
 
 private data class GuideTipItem(
     val icon: ImageVector,
@@ -121,7 +123,7 @@ fun VoxFeatureGuideDialog(
                 tabLabel = "PTT",
                 tabIcon = Icons.Rounded.Mic,
                 title = "Push-to-Talk & Walkie",
-                subtitle = "Talk live like a walkie-talkie, send voice notes, or dictate hands-free.",
+                subtitle = "Talk live like a walkie-talkie or send quick voice notes.",
                 accent = SafetyEmerald,
                 tips = listOf(
                     GuideTipItem(
@@ -141,8 +143,8 @@ fun VoxFeatureGuideDialog(
                     ),
                     GuideTipItem(
                         icon = Icons.Rounded.RecordVoiceOver,
-                        title = "Voice-to-Text & Quick Voice Notes",
-                        description = "Enable Voice-to-Text to turn speech into instant typed messages, or record voice notes directly in any chat (Free: 15s · 500/mo, VOX Pro: 1m · 1,500/mo, VIP Pro: 2m · Unlimited, Staff & Admins: Unlimited)."
+                        title = "Quick Voice Notes",
+                        description = "Record and send voice notes directly in any chat (Free: 15s · 500/mo, VOX Pro: 1m · 1,500/mo, VIP Pro: 2m · Unlimited, Staff & Admins: Unlimited)."
                     )
                 )
             ),
@@ -167,7 +169,7 @@ fun VoxFeatureGuideDialog(
                     GuideTipItem(
                         icon = Icons.Rounded.PushPin,
                         title = "Reactions, Replies & Live Activity",
-                        description = "Tap a message to react with emojis, or long-press to reply, edit, pin, copy, or delete. Live typing, PTT, and Voice-to-Text activity lights up in a bright green bubble on your Chat tab."
+                        description = "Tap a message to react with emojis, or long-press to reply, edit, pin, save, copy, or delete. Live typing and PTT activity lights up in a bright green bubble on your Chat tab."
                     ),
                     GuideTipItem(
                         icon = Icons.Rounded.Call,
@@ -267,7 +269,7 @@ fun VoxFeatureGuideDialog(
                     GuideTipItem(
                         icon = Icons.Rounded.Lock,
                         title = "Quick Replies & Walkie PTT",
-                        description = "Turn on Lock Screen Mode to talk on PTT, tap a quick reply, dictate with Voice-to-Text, or react to incoming DMs right from your lock screen."
+                        description = "Turn on Lock Screen Mode to talk on PTT, tap a quick reply, or react to incoming DMs right from your lock screen."
                     ),
                     GuideTipItem(
                         icon = Icons.Rounded.VolumeUp,
@@ -329,24 +331,27 @@ fun VoxFeatureGuideDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         EnableVolumeDownPttInDialog()
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
             tonalElevation = 6.dp,
-            shadowElevation = 16.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth(0.93f)
                 .widthIn(max = 430.dp)
                 .heightIn(max = 640.dp)
                 .testTag("vox_welcome_guide_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = activeSection.accent) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f))
+                        .background(vox.subtleCardSurface)
                         .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -434,10 +439,11 @@ fun VoxFeatureGuideDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                val chipOnAccent = section.accent.contrastingForeground()
                                 Icon(
                                     imageVector = section.tabIcon,
                                     contentDescription = null,
-                                    tint = if (isSelected) Color.White else section.accent,
+                                    tint = if (isSelected) chipOnAccent else section.accent,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -445,7 +451,7 @@ fun VoxFeatureGuideDialog(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
                                     ),
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    color = if (isSelected) chipOnAccent else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -504,7 +510,7 @@ fun VoxFeatureGuideDialog(
                                         Icon(
                                             imageVector = section.tabIcon,
                                             contentDescription = null,
-                                            tint = Color.White,
+                                            tint = section.accent.contrastingForeground(),
                                             modifier = Modifier.size(21.dp)
                                         )
                                     }
@@ -692,7 +698,7 @@ fun VoxFeatureGuideDialog(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = activeSection.accent,
-                                contentColor = Color.White
+                                contentColor = activeSection.accent.contrastingForeground()
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -720,6 +726,7 @@ fun VoxFeatureGuideDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

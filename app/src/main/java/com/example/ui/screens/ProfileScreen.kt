@@ -117,6 +117,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2190,48 +2191,78 @@ fun ProfileScreen(
 
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                                    Text(
-                                        text = "Avatar Ring Color",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    var isAvatarRingColorExpanded by rememberSaveable { mutableStateOf(false) }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { isAvatarRingColorExpanded = !isAvatarRingColorExpanded }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("avatar_ring_color_collapsible_header")
                                     ) {
-                                        AvatarAccentHexPalette.forEach { hex ->
-                                            val swatch = parseHexColor(hex)
-                                            val selected = avatarColorHex.equals(hex, ignoreCase = true)
-                                            val checkTint = if (swatch.luminance() > 0.55f) Color.Black else Color.White
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .semantics { contentDescription = "Select avatar color $hex" }
-                                                    .clip(CircleShape)
-                                                    .clickable { avatarColorHex = hex }
-                                                    .testTag("avatar_color_swatch_${hex.removePrefix("#")}"),
-                                                contentAlignment = Alignment.Center
-                                            ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(parseHexColor(avatarColorHex))
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                        )
+                                        Text(
+                                            text = "Avatar Ring Color",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = if (isAvatarRingColorExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isAvatarRingColorExpanded) "Collapse Avatar Ring Color" else "Expand Avatar Ring Color",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = isAvatarRingColorExpanded) {
+                                        FlowRow(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            AvatarAccentHexPalette.forEach { hex ->
+                                                val swatch = parseHexColor(hex)
+                                                val selected = avatarColorHex.equals(hex, ignoreCase = true)
+                                                val checkTint = if (swatch.luminance() > 0.55f) Color.Black else Color.White
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(36.dp)
+                                                        .size(48.dp)
+                                                        .semantics { contentDescription = "Select avatar color $hex" }
                                                         .clip(CircleShape)
-                                                        .background(swatch)
-                                                        .border(
-                                                            width = if (selected) 3.dp else 1.dp,
-                                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.18f),
-                                                            shape = CircleShape
-                                                        ),
+                                                        .clickable { avatarColorHex = hex }
+                                                        .testTag("avatar_color_swatch_${hex.removePrefix("#")}"),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    if (selected) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = "Selected avatar color",
-                                                            tint = checkTint,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(36.dp)
+                                                            .clip(CircleShape)
+                                                            .background(swatch)
+                                                            .border(
+                                                                width = if (selected) 3.dp else 1.dp,
+                                                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.18f),
+                                                                shape = CircleShape
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Check,
+                                                                contentDescription = "Selected avatar color",
+                                                                tint = checkTint,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2345,6 +2376,7 @@ fun ProfileScreen(
                         }
 
                         item(key = "edit_profile_defaults_card") {
+                            var isAppearanceDefaultsExpanded by rememberSaveable { mutableStateOf(false) }
                             VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -2354,7 +2386,13 @@ fun ProfileScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { isAppearanceDefaultsExpanded = !isAppearanceDefaultsExpanded }
+                                            .testTag("appearance_stage_defaults_collapsible_header")
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -2376,13 +2414,29 @@ fun ProfileScreen(
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
                                             )
                                             Text(
-                                                text = "Theme, room entry & microphone defaults",
+                                                text = if (isAppearanceDefaultsExpanded) {
+                                                    "Theme, layout, room entry & microphone defaults"
+                                                } else {
+                                                    "${activeAppTheme.label} · ${activeAppLayout.label} · Tap to expand"
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        Icon(
+                                            imageVector = if (isAppearanceDefaultsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isAppearanceDefaultsExpanded) "Collapse Appearance and Stage Defaults" else "Expand Appearance and Stage Defaults",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
 
+                                    AnimatedVisibility(visible = isAppearanceDefaultsExpanded) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.fillMaxWidth()
@@ -2781,6 +2835,8 @@ fun ProfileScreen(
                                             checked = invisibleModePreferred,
                                             onCheckedChange = { invisibleModePreferred = it }
                                         )
+                                    }
+                                    }
                                     }
 
                                     Button(
@@ -5087,20 +5143,24 @@ fun ProfileScreen(
     }
 
     if (showQuickLayoutDialog) {
+        val quickLayoutVox = VoxTheme.colors
+        val quickLayoutPopup = VoxTheme.popupStyle
         Dialog(
             onDismissRequest = { showQuickLayoutDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = quickLayoutPopup.dialogShape,
+                color = quickLayoutPopup.surfaceColor(quickLayoutVox),
+                tonalElevation = if (quickLayoutPopup.useGlassSurface) 2.dp else 4.dp,
+                shadowElevation = quickLayoutPopup.shadowElevation,
+                border = quickLayoutPopup.borderStroke(quickLayoutVox),
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .widthIn(max = 520.dp)
                     .testTag("app_layout_quick_dialog")
             ) {
+                com.example.ui.components.VoxLayoutAccentFrame {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5237,6 +5297,7 @@ fun ProfileScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -6291,61 +6352,21 @@ private fun PointsWalletSettingsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // Buy Points Packages via Google Play Store Billing
-                Row(
+                // Compact Buy Points Packages via Google Play Store Billing
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BuyPointsPackageButton(
-                        points = 2L,
-                        priceLabel = priceLabelFor(2L),
-                        enabled = buyEnabled,
-                        onClick = { onBuyPoints(2L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("buy_points_2")
-                    )
-                    BuyPointsPackageButton(
-                        points = 5L,
-                        priceLabel = priceLabelFor(5L),
-                        enabled = buyEnabled,
-                        onClick = { onBuyPoints(5L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("buy_points_5")
-                    )
-                    BuyPointsPackageButton(
-                        points = 10L,
-                        priceLabel = priceLabelFor(10L),
-                        enabled = buyEnabled,
-                        onClick = { onBuyPoints(10L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("buy_points_10")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BuyPointsPackageButton(
-                        points = 20L,
-                        priceLabel = priceLabelFor(20L),
-                        enabled = buyEnabled,
-                        onClick = { onBuyPoints(20L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("buy_points_20")
-                    )
-                    BuyPointsPackageButton(
-                        points = 50L,
-                        priceLabel = priceLabelFor(50L),
-                        enabled = buyEnabled,
-                        onClick = { onBuyPoints(50L) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("buy_points_50")
-                    )
+                    listOf(2L, 5L, 10L, 20L, 50L).forEach { pts ->
+                        BuyPointsPackageButton(
+                            points = pts,
+                            priceLabel = priceLabelFor(pts),
+                            enabled = buyEnabled,
+                            onClick = { onBuyPoints(pts) },
+                            modifier = Modifier.testTag("buy_points_$pts")
+                        )
+                    }
                 }
             }
 
@@ -6614,26 +6635,48 @@ private fun BuyPointsPackageButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
-        ),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-        modifier = modifier.height(52.dp)
+    val containerColor = if (enabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    }
+    val contentColor = MaterialTheme.colorScheme.onPrimary
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(32.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(containerColor)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(999.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Text(
-                text = "$points Points",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                text = "$points pts",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = contentColor,
+                maxLines = 1
+            )
+            Text(
+                text = "·",
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.75f),
+                maxLines = 1
             )
             Text(
                 text = priceLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f)
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor.copy(alpha = 0.92f),
+                maxLines = 1
             )
         }
     }

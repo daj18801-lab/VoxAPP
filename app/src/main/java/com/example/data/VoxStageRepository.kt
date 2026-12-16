@@ -7811,7 +7811,7 @@ class VoxStageRepository(
         val ref = db.collection("safetyReports").document()
         val path = ref.path
         return try {
-            require(thread.isGroup) { "User reporting here is for Group DMs." }
+            require(thread.isGroupConversation()) { "User reporting here is for Group DMs." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another member to report." }
             val safeReporterName = reporterName.trim().ifBlank { "Member" }.take(40)
             val safeTargetName = targetName.trim().ifBlank { "Member" }.take(40)
@@ -10070,19 +10070,8 @@ class VoxStageRepository(
                     throw primaryResult.exceptionOrNull()!!
                 }
             }
-            // When connecting PTT Live, also uncheck PTT Voice-to-Text, Listen-Only, and Do Not Disturb
+            // When connecting PTT Live, also uncheck Listen-Only and Do Not Disturb
             // for this user on this DM (separate updates to satisfy Firestore's strict per-field rules).
-            if (enabled && thread.pttVoiceToTextUserIds.contains(uid)) {
-                val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != uid }
-                runCatching {
-                    db.collection("directThreads").document(thread.id).update(
-                        mapOf(
-                            "pttVoiceToTextUserIds" to updatedVtt,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-            }
             if (enabled && thread.pttListenOnlyUserIds.contains(uid)) {
                 val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != uid }
                 runCatching {
@@ -10094,10 +10083,7 @@ class VoxStageRepository(
                     ).await()
                 }
             }
-            if (enabled &&
-                thread.pttDndUserIds.contains(uid) &&
-                !com.example.media.LivePttSessionManager.isIncomingPttMutedToVtt.value
-            ) {
+            if (enabled && thread.pttDndUserIds.contains(uid)) {
                 val updatedDnd = thread.pttDndUserIds.filter { it != uid }
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
@@ -10107,44 +10093,6 @@ class VoxStageRepository(
                     ).await()
                 }
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Toggles PTT Voice-to-Text for the current user in `directThreads/{threadId}.pttVoiceToTextUserIds`.
-     * When enabled by any member, PTT transmissions in this DM also send a voice-to-text message
-     * so nobody misses important Push-to-Talk audios.
-     */
-    suspend fun setDirectThreadPttVoiceToText(
-        thread: DirectThread,
-        enabled: Boolean
-    ): Result<Unit> {
-        val uid = auth.currentUser?.uid
-            ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "directThreads/${thread.id}"
-        return try {
-            require(!thread.hasAnyBlock()) { "Unavailable in a blocked chat." }
-            require(!thread.isUserKicked(uid)) { "You can no longer change settings in this chat." }
-            val currentList = thread.pttVoiceToTextUserIds
-            val updatedList = if (enabled) {
-                if (currentList.contains(uid)) return Result.success(Unit)
-                currentList + uid
-            } else {
-                if (!currentList.contains(uid)) return Result.success(Unit)
-                currentList.filter { it != uid }
-            }
-            db.collection("directThreads").document(thread.id).update(
-                mapOf(
-                    "pttVoiceToTextUserIds" to updatedList,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -10630,6 +10578,118 @@ class VoxStageRepository(
         }
     }
 
+    private suspend fun cleanupDirectMessageStorageIfPresent(docSnap: DocumentSnapshot?) {
+        if (docSnap == null || !docSnap.exists()) return
+        val storagePaths = listOfNotNull(
+            docSnap.getString("storagePath")?.takeIf { it.isNotBlank() },
+            docSnap.getString("mediaStoragePath")?.takeIf { it.isNotBlank() }
+        ).distinct()
+        val storageUrls = listOfNotNull(
+            docSnap.getString("mediaUrl")?.takeIf { it.startsWith("https://") || it.startsWith("gs://") },
+            docSnap.getString("photoUrl")?.takeIf { it.startsWith("https://") || it.startsWith("gs://") },
+            docSnap.getString("videoUrl")?.takeIf { it.startsWith("https://") || it.startsWith("gs://") }
+        ).distinct()
+        if (storagePaths.isEmpty() && storageUrls.isEmpty()) return
+        val storage = runCatching { FirebaseStorage.getInstance() }.getOrNull() ?: return
+        storagePaths.forEach { path ->
+            runCatching { storage.reference.child(path).delete().await() }
+        }
+        storageUrls.forEach { url ->
+            runCatching { storage.getReferenceFromUrl(url).delete().await() }
+        }
+    }
+
+    suspend fun countUserSavedMediaTotal(
+        threads: List<DirectThread>,
+        currentThreadId: String = "",
+        currentThreadMessages: List<DirectMessage> = emptyList()
+    ): Int {
+        val uid = auth.currentUser?.uid ?: return 0
+        var total = currentThreadMessages.count { it.isSaved && it.isSavedMediaItem() }
+        val targetThreads = if (threads.isNotEmpty()) {
+            threads
+        } else {
+            runCatching {
+                db.collection("directThreads")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .mapNotNull { it.toObject(DirectThread::class.java) }
+            }.getOrDefault(emptyList())
+        }
+        for (thread in targetThreads) {
+            if (thread.id.isBlank() || thread.id == currentThreadId || thread.voxOfficial) continue
+            if (uid !in thread.participantIds) continue
+            val count = runCatching {
+                db.collection("directThreads").document(thread.id)
+                    .collection("messages")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .mapNotNull { it.toObject(DirectMessage::class.java) }
+                    .count { it.isSaved && it.isSavedMediaItem() }
+            }.getOrDefault(0)
+            total += count
+            if (total >= DirectMessage.FREE_SAVED_MEDIA_LIMIT) {
+                return total
+            }
+        }
+        return total
+    }
+
+    /**
+     * Toggles `isSaved` and `savedBy` on a DM or Group DM message.
+     * When unsaving a message that is already past its 12-hour expiration window (and not pinned/unread-protected),
+     * cleans up any corresponding Firebase Storage media file and deletes the expired Firestore message document.
+     * Returns `Result.success(true)` if the unsaved expired message was also immediately cleaned up.
+     */
+    suspend fun setDirectMessageSaved(
+        threadId: String,
+        message: DirectMessage,
+        save: Boolean,
+        isPinned: Boolean = false,
+        isUnreadProtected: Boolean = false
+    ): Result<Boolean> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (threadId.isBlank() || message.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message."))
+        }
+        val msgRef = db.collection("directThreads").document(threadId)
+            .collection("messages").document(message.id)
+        val path = msgRef.path
+        return try {
+            val updatePayload: Map<String, Any?> = if (save) {
+                mapOf(
+                    "isSaved" to true,
+                    "savedBy" to uid
+                )
+            } else {
+                mapOf(
+                    "isSaved" to false,
+                    "savedBy" to null
+                )
+            }
+            msgRef.update(updatePayload).await()
+
+            var cleanedUpExpired = false
+            if (!save && !isPinned && !isUnreadProtected && message.isPastNaturalExpiration(System.currentTimeMillis())) {
+                val snap = runCatching { msgRef.get().await() }.getOrNull()
+                cleanupDirectMessageStorageIfPresent(snap)
+                val deleted = runCatching { msgRef.delete().await() }.isSuccess
+                cleanedUpExpired = deleted
+            }
+            Result.success(cleanedUpExpired)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteDirectMessage(
         threadId: String,
         messageId: String
@@ -10642,8 +10702,10 @@ class VoxStageRepository(
             if (pinnedIds.contains(messageId)) {
                 return Result.failure(IllegalStateException("Unpin this message before deleting it."))
             }
-            threadRef
-                .collection("messages").document(messageId)
+            val msgRef = threadRef.collection("messages").document(messageId)
+            val msgSnap = runCatching { msgRef.get().await() }.getOrNull()
+            cleanupDirectMessageStorageIfPresent(msgSnap)
+            msgRef
                 .delete()
                 .await()
             Result.success(Unit)
@@ -10761,22 +10823,27 @@ class VoxStageRepository(
                     .await()
                 val docsWithMsg = snap.documents.mapNotNull { doc ->
                     val msg = doc.toObject(DirectMessage::class.java) ?: return@mapNotNull null
-                    doc.reference to msg
+                    Triple(doc, doc.reference, msg)
                 }
                 val unreadProtectedIds = DirectMessage.computeUnreadProtectedTailIds(
-                    messages = docsWithMsg.map { it.second },
+                    messages = docsWithMsg.map { it.third },
                     thread = freshThread,
                     currentUserId = uid,
                     nowMs = nowMs,
                     includeRemoteReadGrace = true
                 )
-                val expiredRefs = docsWithMsg.mapNotNull { (ref, msg) ->
+                val expiredDocs = docsWithMsg.filter { (_, _, msg) ->
                     val isPinned = freshPinnedIds.contains(msg.id) || cachedPinnedIds.contains(msg.id)
                     val isUnreadProtected = unreadProtectedIds.contains(msg.id)
-                    if (!isUnreadProtected && msg.isExpired(nowMs, isPinned = isPinned)) ref else null
+                    !msg.isSaved && !isUnreadProtected && msg.isExpired(nowMs, isPinned = isPinned)
                 }
-                if (expiredRefs.isNotEmpty()) {
-                    expiredRefs.chunked(400).forEach { chunk ->
+                if (expiredDocs.isNotEmpty()) {
+                    expiredDocs.forEach { (docSnap, _, msg) ->
+                        if (msg.isSavedMediaItem()) {
+                            cleanupDirectMessageStorageIfPresent(docSnap)
+                        }
+                    }
+                    expiredDocs.map { it.second }.chunked(400).forEach { chunk ->
                         val batch = db.batch()
                         chunk.forEach { ref -> batch.delete(ref) }
                         runCatching { batch.commit().await() }
@@ -16931,7 +16998,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Group DM moderation is only available in group chats." }
+            require(thread.isGroupConversation()) { "Group DM moderation is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot mute yourself." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "You cannot mute the Group DM Administrator." }
             val actorRealTier = resolveRealStaffTier(uid)
@@ -16946,12 +17013,14 @@ class VoxStageRepository(
             val nextMuted = thread.mutedUserIds.toMutableSet().apply {
                 if (mute) add(targetUserId) else remove(targetUserId)
             }.toList()
-            db.collection("directThreads").document(thread.id).update(
-                mapOf(
-                    "mutedUserIds" to nextMuted,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updatePayload = mutableMapOf<String, Any>(
+                "mutedUserIds" to nextMuted,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!thread.isGroup) {
+                updatePayload["isGroup"] = true
+            }
+            db.collection("directThreads").document(thread.id).update(updatePayload).await()
             val safeName = targetName.trim().ifBlank { "Member" }.take(40)
             postGroupDmModNotice(
                 thread = thread,
@@ -16975,7 +17044,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Group DM bounce is only available in group chats." }
+            require(thread.isGroupConversation()) { "Group DM bounce is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot bounce yourself." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "You cannot bounce the Group DM Administrator." }
             val actorRealTier = resolveRealStaffTier(uid)
@@ -17023,7 +17092,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Not a group DM." }
+            require(thread.isGroupConversation()) { "Not a group DM." }
             val safeName = thread.bouncedNamesByUserId[targetUserId]?.trim()?.takeIf { it.isNotBlank() } ?: "Member"
             val nextBouncedUntil = thread.bouncedUntilByUserId.toMutableMap().apply {
                 remove(targetUserId)
@@ -17061,7 +17130,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Group DM ban is only available in group chats." }
+            require(thread.isGroupConversation()) { "Group DM ban is only available in group chats." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "You cannot ban yourself." }
             val actorRealTier = resolveRealStaffTier(uid)
             if (actorRealTier.isStaff()) {
@@ -17134,7 +17203,7 @@ class VoxStageRepository(
         }
         val cleanActor = actorName.trim().ifBlank { "VOX Staff" }.take(40)
         return try {
-            require(thread.isGroup) { "Only Group DMs can be renamed." }
+            require(thread.isGroupConversation()) { "Only Group DMs can be renamed." }
             db.collection("directThreads").document(thread.id).update(
                 mapOf(
                     "groupName" to cleanTitle,
@@ -17349,6 +17418,16 @@ class VoxStageRepository(
                     )
                 ).await()
             } else {
+                // Best-effort cleanup of any Firebase Storage files attached to messages in the deleted thread
+                runCatching {
+                    val msgDocs = db.collection("directThreads").document(thread.id)
+                        .collection("messages")
+                        .whereArrayContains("participantIds", uid)
+                        .get()
+                        .await()
+                        .documents
+                    msgDocs.forEach { doc -> cleanupDirectMessageStorageIfPresent(doc) }
+                }
                 db.collection("directThreads").document(thread.id).delete().await()
             }
             Result.success(Unit)
@@ -17374,7 +17453,7 @@ class VoxStageRepository(
         }.take(240)
         val cleanActor = actorName.trim().ifBlank { "VOX Staff" }.take(40)
         return try {
-            require(thread.isGroup) { "Only Group DMs can be disabled." }
+            require(thread.isGroupConversation()) { "Only Group DMs can be disabled." }
             db.collection("directThreads").document(thread.id).update(
                 mapOf(
                     "groupDisabled" to disabled,
@@ -17406,7 +17485,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Not a group DM." }
+            require(thread.isGroupConversation()) { "Not a group DM." }
             val safeName = thread.bannedNamesByUserId[targetUserId]?.trim()?.takeIf { it.isNotBlank() } ?: "Member"
             val nextBanned = thread.bannedUserIds.filter { it != targetUserId }
             val nextBannedNames = thread.bannedNamesByUserId.toMutableMap().apply {
@@ -17441,7 +17520,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Group Support Staff is only available in group DMs." }
+            require(thread.isGroupConversation()) { "Group Support Staff is only available in group DMs." }
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Select another group member." }
             require(targetUserId != thread.effectiveGroupAdminId()) { "The Group DM Administrator already has full control." }
             if (promote) {
@@ -17477,7 +17556,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "PTT speaker selection is only available in group DMs." }
+            require(thread.isGroupConversation()) { "PTT speaker selection is only available in group DMs." }
             require(targetUserId.isNotBlank()) { "Select a group member." }
             val nextAllowed = thread.pttAllowedUserIds.toMutableSet().apply {
                 if (allowed) add(targetUserId) else remove(targetUserId)
@@ -17535,7 +17614,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Anonymous Mode settings are only available in Group DMs." }
+            require(thread.isGroupConversation()) { "Anonymous Mode settings are only available in Group DMs." }
             val safeActor = actorName.trim().ifBlank { "Group Admin" }.take(40)
             val statusSummary = if (disabled) {
                 "🔒 $safeActor disabled Anonymous Mode in this Group DM."
@@ -17576,7 +17655,7 @@ class VoxStageRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "directThreads/${thread.id}"
         return try {
-            require(thread.isGroup) { "Urgent Group Alerts are only available in Group DMs." }
+            require(thread.isGroupConversation()) { "Urgent Group Alerts are only available in Group DMs." }
             require(!thread.groupDisabled || senderTier.isStaff()) {
                 "This Group DM is currently disabled."
             }

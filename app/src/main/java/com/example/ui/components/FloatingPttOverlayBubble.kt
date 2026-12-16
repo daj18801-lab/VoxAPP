@@ -270,14 +270,13 @@ fun FloatingPttOverlayBubble(
  * displayed at the bottom-right of a Private DM right above the thumbs-up button when the user
  * closed the floating PTT button while choosing to keep the PTT stream open.
  *
- * - Press & Hold: transmits live PTT audio (or Voice-to-Text when VTT-only mode is active).
+ * - Press & Hold: transmits live PTT audio.
  * - Double-Tap: immediately reopens the floating PTT button overlay.
  */
 @Composable
 fun DockedCirclePttButton(
     peerName: String,
     isTransmitting: Boolean,
-    isVttOnlyMode: Boolean,
     remoteSpeakerName: String?,
     blockedByGroupAdmin: Boolean,
     onSetTransmitting: (Boolean) -> Unit,
@@ -297,15 +296,12 @@ fun DockedCirclePttButton(
     val circleColor = when {
         blockedByGroupAdmin -> Color(0xFF475569)
         isTransmitting -> liveColor
-        isVttOnlyMode -> SnapBlue
         !remoteSpeakerName.isNullOrBlank() -> SnapBlue
         else -> standbyColor
     }
     val circleLabel = when {
         blockedByGroupAdmin -> "WAIT"
-        isTransmitting && isVttOnlyMode -> "VTT"
         isTransmitting -> "LIVE"
-        isVttOnlyMode -> "VTT"
         !remoteSpeakerName.isNullOrBlank() -> "HEAR"
         else -> "PTT"
     }
@@ -337,7 +333,7 @@ fun DockedCirclePttButton(
         modifier = modifier
     ) {
         val vox = VoxTheme.colors
-        val useDockedSignature = !blockedByGroupAdmin && pttTheme == PttThemeStyle.CLASSIC && !isTransmitting && !isVttOnlyMode && remoteSpeakerName.isNullOrBlank()
+        val useDockedSignature = !blockedByGroupAdmin && pttTheme == PttThemeStyle.CLASSIC && !isTransmitting && remoteSpeakerName.isNullOrBlank()
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(78.dp)

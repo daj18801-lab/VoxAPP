@@ -948,8 +948,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
                     thread.isPttEnabledFor(currentUserId) &&
                     (thread.hasAnyLiveAudioListenerOtherThan(currentUserId) ||
                         thread.isOtherPttEnabled(currentUserId) ||
-                        thread.id in alwaysPttThreadIds) &&
-                    !thread.isPttVoiceToTextEnabledFor(currentUserId)
+                        thread.id in alwaysPttThreadIds)
             }
         } else emptyList()
         val targetBroadcastThread = broadcastThreads.firstOrNull { it.id == activeTid } ?: broadcastThreads.firstOrNull()
@@ -1009,9 +1008,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         } else if (LivePttSessionManager.activeThreadId.value != null &&
             (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
             !LivePttSessionManager.isThreadInConnectGraceWindow(LivePttSessionManager.activeThreadId.value) &&
-            !LivePttSessionManager.isTransmitting.value &&
-            !LivePttSessionManager.isVttFinalizing.value &&
-            !LivePttSessionManager.isSpeechCaptureActive()
+            !LivePttSessionManager.isTransmitting.value
         ) {
             LivePttSessionManager.disconnect(context)
         }
@@ -1122,7 +1119,6 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
                 currentSessionLabel = conflictSessionLabel
             )
         } else {
-            LivePttSessionManager.clearVolumeDownVttTarget()
             LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
             mainViewModel.connectPttForDirectThread(
                 context = context,

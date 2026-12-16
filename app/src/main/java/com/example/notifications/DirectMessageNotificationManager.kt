@@ -399,12 +399,9 @@ object DirectMessageNotificationPrefs {
     private const val KEY_RECENT_DM_PARTICIPANT_COUNT = "lock_recent_dm_participant_count"
     private const val KEY_PTT_LOUDSPEAKER_ENABLED = "ptt_loudspeaker_enabled"
     private const val KEY_PTT_SILENT_MODE_ENABLED = "ptt_silent_mode_enabled"
-    private const val KEY_INCOMING_PTT_MUTED_TO_VTT = "incoming_ptt_muted_to_vtt"
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
     private const val KEY_FLOATING_PTT_ENABLED = "ptt_floating_overlay_enabled"
     private const val KEY_BACKGROUND_FLOATING_PTT_BUBBLE_ENABLED = "ptt_background_floating_bubble_enabled"
-    private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
-    private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
     private const val KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED = "ptt_volume_down_voice_note_enabled"
     private const val KEY_VOL_VOICE_NOTE_INITIALIZED_UID = "ptt_vol_voice_note_initialized_uid"
     private const val KEY_VOL_VOICE_NOTE_BANNER_HIDDEN = "vol_voice_note_banner_hidden"
@@ -561,13 +558,6 @@ object DirectMessageNotificationPrefs {
         prefs(context).edit().putBoolean(KEY_PTT_SILENT_MODE_ENABLED, enabled).apply()
     }
 
-    fun isIncomingPttMutedToVttEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_INCOMING_PTT_MUTED_TO_VTT, false)
-
-    fun setIncomingPttMutedToVttEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_INCOMING_PTT_MUTED_TO_VTT, enabled).apply()
-    }
-
     fun isPttBeepSilenced(context: Context): Boolean =
         prefs(context).getBoolean(KEY_PTT_BEEP_SILENCED, false)
 
@@ -591,20 +581,6 @@ object DirectMessageNotificationPrefs {
 
     fun setBackgroundFloatingPttBubbleEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_BACKGROUND_FLOATING_PTT_BUBBLE_ENABLED, enabled).apply()
-    }
-
-    fun isPttVoiceToTextEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_PTT_VOICE_TO_TEXT_ENABLED, false)
-
-    fun setPttVoiceToTextEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_PTT_VOICE_TO_TEXT_ENABLED, enabled).apply()
-    }
-
-    fun isVolVttBannerHidden(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_VOL_VTT_BANNER_HIDDEN, false)
-
-    fun setVolVttBannerHidden(context: Context, hidden: Boolean) {
-        prefs(context).edit().putBoolean(KEY_VOL_VTT_BANNER_HIDDEN, hidden).apply()
     }
 
     fun isVolumeDownVoiceNoteEnabled(context: Context): Boolean =
@@ -3024,11 +3000,9 @@ object DirectMessageNotificationHelper {
         msgKey: String,
         isDeviceLockedOrScreenOff: Boolean
     ): Boolean {
-        val pinnedVttTid = LivePttSessionManager.volumeDownVttTargetThreadId.value
         val pinnedVoiceNoteTid = LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value
-        val matchesVtt = !pinnedVttTid.isNullOrBlank() && thread.id == pinnedVttTid
         val matchesVoiceNote = !pinnedVoiceNoteTid.isNullOrBlank() && thread.id == pinnedVoiceNoteTid
-        if (!matchesVtt && !matchesVoiceNote) return false
+        if (!matchesVoiceNote) return false
         if (LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()) return false
         if (isDeviceLockedOrScreenOff || VoxStageNotificationState.isLockScreenOpen) return false
         if (VoxStageNotificationState.isAppInForeground &&

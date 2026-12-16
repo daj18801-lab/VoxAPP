@@ -324,12 +324,12 @@ private val PureWhiteBlueColorScheme = lightColorScheme(
     surfaceVariant = Color(0xFFF0F2F5),
     onSurfaceVariant = Color(0xFF65676B),
     surfaceContainerLowest = PureWhite,
-    surfaceContainerLow = Color(0xFFF0F2F5),
-    surfaceContainer = Color(0xFFF0F2F5),
-    surfaceContainerHigh = Color(0xFFE4E6EB),
-    surfaceContainerHighest = Color(0xFFD8DADF),
-    outline = Color(0xFFBCC0C4),
-    outlineVariant = Color(0xFFE4E6EB)
+    surfaceContainerLow = Color(0xFFF5F9FF),
+    surfaceContainer = PureWhite,
+    surfaceContainerHigh = PureWhite,
+    surfaceContainerHighest = Color(0xFFEAF3FF),
+    outline = Color(0xFFBCC9DB),
+    outlineVariant = Color(0xFFDCE7F5)
 )
 
 private val PitchBlackBlueColorScheme = darkColorScheme(
@@ -356,12 +356,12 @@ private val PitchBlackBlueColorScheme = darkColorScheme(
     surfaceVariant = Color(0xFF262628),
     onSurfaceVariant = Color(0xFFA8A8AE),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF121214),
-    surfaceContainer = Color(0xFF262628),
-    surfaceContainerHigh = Color(0xFF2B2B2E),
-    surfaceContainerHighest = Color(0xFF36363A),
-    outline = Color(0xFF3D3D42),
-    outlineVariant = Color(0xFF222226)
+    surfaceContainerLow = Color(0xFF0E1015),
+    surfaceContainer = Color(0xFF141820),
+    surfaceContainerHigh = Color(0xFF161B24),
+    surfaceContainerHighest = Color(0xFF222A38),
+    outline = Color(0xFF323C4E),
+    outlineVariant = Color(0xFF1F2633)
 )
 
 private val OceanBreezeColorScheme = lightColorScheme(
@@ -1098,7 +1098,7 @@ object AppThemePreferences {
         val resolved = AppThemeOption.fromId(cachedId)
             ?: _resolvedTheme.value
             ?: _selectedTheme.value
-            ?: AppThemeOption.CLASSIC_LIGHT
+            ?: AppThemeOption.PURE_WHITE_BLUE
         if (_resolvedTheme.value != resolved) {
             _resolvedTheme.value = resolved
         }
@@ -1111,12 +1111,12 @@ object AppThemePreferences {
         allowCustomThemes: Boolean = true
     ): AppThemeOption {
         val candidate = selected ?: if (nightModeEnabled) {
-            AppThemeOption.MIDNIGHT_DARK
+            AppThemeOption.PITCH_BLACK_BLUE
         } else {
-            AppThemeOption.CLASSIC_LIGHT
+            AppThemeOption.PURE_WHITE_BLUE
         }
         return if (!allowCustomThemes && candidate.isProOnly) {
-            if (nightModeEnabled || candidate.isDark) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+            if (nightModeEnabled || candidate.isDark) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
         } else {
             candidate
         }
@@ -1139,7 +1139,7 @@ fun VoxStageTheme(
     forceDarkStatusBarBackground: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+    val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
     val effectiveDark = resolvedOption.isDark
     val colorScheme = resolvedOption.colorScheme
     val extendedColors = resolvedOption.extendedColors

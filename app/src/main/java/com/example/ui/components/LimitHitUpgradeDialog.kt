@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
@@ -63,7 +64,8 @@ import com.example.media.UsageLimitHitPrompt
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
-import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
+import com.example.ui.theme.contrastingForeground
 
 /**
  * Instant-conversion popup shown the exact moment a Free or VOX Pro user hits a usage or feature
@@ -81,12 +83,15 @@ fun LimitHitUpgradeDialog(
 ) {
     var dontShowFor24Hours by remember(prompt.limitType) { mutableStateOf(false) }
 
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     val recommended = prompt.recommendedTier
     val accentColor = when (recommended) {
-        ProTier.VIP_PRO -> ModAmber
-        ProTier.PRO -> VoiceCyan
+        ProTier.VIP_PRO -> MaterialTheme.colorScheme.secondary
+        ProTier.PRO -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.primary
     }
+    val accentForeground = accentColor.contrastingForeground()
     val featureIcon: ImageVector = when (prompt.limitType) {
         UsageLimitType.PTT_MONTHLY -> Icons.Rounded.Radio
         UsageLimitType.VOICE_NOTE_MONTHLY -> Icons.Rounded.Mic
@@ -94,6 +99,7 @@ fun LimitHitUpgradeDialog(
         UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> Icons.Rounded.Videocam
         UsageLimitType.STORIES_WEEKLY -> Icons.Rounded.AutoStories
         UsageLimitType.CUSTOM_THEME -> Icons.Rounded.Palette
+        UsageLimitType.SAVED_MEDIA_TOTAL -> Icons.Rounded.Bookmark
     }
     val quickMinutePacks: List<MinutePackType> = when (prompt.limitType) {
         UsageLimitType.PTT_MONTHLY -> MinutePackType.pttPacks()
@@ -111,15 +117,17 @@ fun LimitHitUpgradeDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
             tonalElevation = 8.dp,
-            border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.45f)),
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox, accentColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("limit_hit_upgrade_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = accentColor) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -224,10 +232,14 @@ fun LimitHitUpgradeDialog(
 
                     // Quick PTT / Voice Minute Packs section
                     if (quickMinutePacks.isNotEmpty() && onBuyMinutePack != null) {
-                        val packAccent = if (prompt.limitType == UsageLimitType.PTT_MONTHLY) VoiceCyan else SafetyEmerald
+                        val packAccent = if (prompt.limitType == UsageLimitType.PTT_MONTHLY) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = packAccent.copy(alpha = 0.08f),
+                            color = vox.subtleCardSurface,
                             border = BorderStroke(1.dp, packAccent.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -244,14 +256,14 @@ fun LimitHitUpgradeDialog(
                                 )
                                 quickMinutePacks.forEach { pack ->
                                     val isBundle = pack == MinutePackType.PTT_500_VIP || pack == MinutePackType.VOICE_500_COLOR
-                                    val rowAccent = if (isBundle) ModAmber else packAccent
+                                    val rowAccent = if (isBundle) MaterialTheme.colorScheme.tertiary else packAccent
                                     Surface(
                                         onClick = { onBuyMinutePack(pack) },
                                         shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surface,
+                                        color = vox.cardSurface,
                                         border = BorderStroke(
                                             if (isBundle) 1.5.dp else 1.dp,
-                                            rowAccent.copy(alpha = if (isBundle) 0.6f else 0.35f)
+                                            rowAccent.copy(alpha = if (isBundle) 0.55f else 0.32f)
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -289,7 +301,7 @@ fun LimitHitUpgradeDialog(
                                                 Text(
                                                     text = pack.priceLabel,
                                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                    color = Color.Black,
+                                                    color = rowAccent.contrastingForeground(),
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                 )
                                             }
@@ -354,7 +366,7 @@ fun LimitHitUpgradeDialog(
                                         Text(
                                             text = recommended.priceLabel,
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = Color.Black,
+                                            color = accentForeground,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                         )
                                     }
@@ -395,7 +407,7 @@ fun LimitHitUpgradeDialog(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accentColor,
-                                    contentColor = Color.Black
+                                    contentColor = accentForeground
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                                 modifier = Modifier
@@ -467,6 +479,7 @@ fun LimitHitUpgradeDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

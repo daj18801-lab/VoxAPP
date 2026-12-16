@@ -207,9 +207,6 @@ class LiveKitRoomManager(
     private var remoteAudioVolumeGain: Double = 1.0
 
     @Volatile
-    private var audioPausedForSpeech: Boolean = false
-
-    @Volatile
     private var reconcilingAudioDevice: Boolean = false
 
     private fun shouldKeepNormalMediaModeForCurrentRoute(): Boolean {
@@ -224,7 +221,7 @@ class LiveKitRoomManager(
 
     init {
         audioHandler.audioDeviceChangeListener = { devices, selected ->
-            if (!reconcilingAudioDevice && _isConnected.value && audioRoutingEnabled && !audioPausedForSpeech) {
+            if (!reconcilingAudioDevice && _isConnected.value && audioRoutingEnabled) {
                 reconcilingAudioDevice = true
                 try {
                     val keepNormalMode = shouldKeepNormalMediaModeForCurrentRoute()
@@ -642,10 +639,10 @@ class LiveKitRoomManager(
         hasExplicitRouteOverride = true
         updatePreferredDeviceListFor(route)
         applyCurrentAudioOutputRoute()
-        if (_isConnected.value && audioRoutingEnabled && !audioPausedForSpeech) {
+        if (_isConnected.value && audioRoutingEnabled) {
             scope.launch {
                 delay(180L)
-                if (_isConnected.value && audioRoutingEnabled && !audioPausedForSpeech && audioOutputRoute == route) {
+                if (_isConnected.value && audioRoutingEnabled && audioOutputRoute == route) {
                     applyCurrentAudioOutputRoute()
                 }
             }
@@ -750,7 +747,7 @@ class LiveKitRoomManager(
     }
 
     private fun applyCurrentAudioOutputRoute() = runCatching {
-        if (!audioRoutingEnabled || audioPausedForSpeech) return@runCatching
+        if (!audioRoutingEnabled) return@runCatching
         when (audioOutputRoute) {
             AudioOutputRoute.SPEAKER -> enforceLoudspeakerRoute()
             AudioOutputRoute.EARPIECE -> enforceEarpieceRoute()
@@ -829,34 +826,6 @@ class LiveKitRoomManager(
 
     private fun releaseLoudspeakerRoute() {
         AudioOutputRouteManager.releaseToSystemMediaMode(appContext)
-    }
-
-    /**
-     * Temporarily releases WebRTC communication audio mode so Android's SpeechRecognizer
-     * has clean, uncontested access to the microphone for PTT Voice-to-Text.
-     */
-    fun pauseAudioForSpeechRecognition() {
-        audioPausedForSpeech = true
-        scope.launch { runCatching { room.localParticipant.setMicrophoneEnabled(false) } }
-        runCatching { audioHandler.stop() }
-        if (audioOutputRoute == AudioOutputRoute.BLUETOOTH &&
-            AudioOutputRouteManager.activateBluetoothMicIfSelected(appContext)
-        ) {
-            // Keep Bluetooth SCO / BLE communication device active so SpeechRecognizer uses BT mic
-            return
-        }
-        releaseLoudspeakerRoute()
-    }
-
-    /**
-     * Restores LiveKit audio routing after PTT Voice-to-Text finishes when still connected.
-     */
-    fun resumeAudioAfterSpeechRecognition() {
-        audioPausedForSpeech = false
-        if (!_isConnected.value) return
-        runCatching { audioHandler.start() }
-        applyCurrentAudioOutputRoute()
-        applyRemoteAudioMuteState()
     }
 
     private fun syncRemoteVideoTracksFromRoom() {
@@ -1229,11 +1198,11 @@ class LiveKitRoomManager(
         if (!enabled) {
             return runCatching {
                 room.localParticipant.setMicrophoneEnabled(false)
-                if (_isConnected.value && audioRoutingEnabled && !audioPausedForSpeech) {
+                if (_isConnected.value && audioRoutingEnabled) {
                     applyCurrentAudioOutputRoute()
                     scope.launch {
                         delay(160L)
-                        if (_isConnected.value && audioRoutingEnabled && !audioPausedForSpeech) {
+                        if (_isConnected.value && audioRoutingEnabled) {
                             applyCurrentAudioOutputRoute()
                         }
                     }
@@ -1269,7 +1238,7 @@ class LiveKitRoomManager(
             scope.launch {
                 for (delayMs in longArrayOf(120L, 320L)) {
                     delay(delayMs)
-                    if (!_isConnected.value || !audioRoutingEnabled || audioPausedForSpeech) break
+                    if (!_isConnected.value || !audioRoutingEnabled) break
                     applyCurrentAudioOutputRoute()
                 }
             }

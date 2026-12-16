@@ -98,7 +98,7 @@ data class TesterSandboxState(
     val bio: String = "",
     val tier: TesterTier = TesterTier.FREE,
     val customNameColorHex: String = "",
-    val selectedTheme: AppThemeOption = AppThemeOption.CLASSIC_LIGHT,
+    val selectedTheme: AppThemeOption = AppThemeOption.PURE_WHITE_BLUE,
     val selectedLayout: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
     val selectedLockScreenLayout: LockScreenLayoutOption = LockScreenLayoutOption.MATCH_APP_LAYOUT,
     val selectedPttTheme: PttThemeStyle = PttThemeStyle.CLASSIC,
@@ -160,7 +160,7 @@ data class TesterSandboxState(
             allowCustomThemes: Boolean
         ): AppThemeOption {
             return if (!allowCustomThemes && selected.isProOnly) {
-                if (selected.isDark) AppThemeOption.MIDNIGHT_DARK else AppThemeOption.CLASSIC_LIGHT
+                if (selected.isDark) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
             } else {
                 selected
             }

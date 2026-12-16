@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 sealed interface UiState<out T> {
@@ -2007,7 +2008,7 @@ data class Friendship(
 data class DirectThread(
     @DocumentId val id: String = "",
     val participantIds: List<String> = emptyList(),
-    val isGroup: Boolean = false,
+    @get:PropertyName("isGroup") @field:PropertyName("isGroup") val isGroup: Boolean = false,
     val groupName: String = "",
     val creatorId: String = "",
     val hostId: String = "",
@@ -2189,12 +2190,7 @@ data class DirectThread(
                 2 -> "${names[0]} and ${names[1]} are recording PTT..."
                 else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are recording PTT..."
             }
-            DmLiveActivityType.VOICE_TO_TEXT -> when (names.size) {
-                0 -> null
-                1 -> "${names[0]} is using Voice-to-Text..."
-                2 -> "${names[0]} and ${names[1]} are using Voice-to-Text..."
-                else -> "${names[0]}, ${names[1]} and ${names.size - 2} others are using Voice-to-Text..."
-            }
+            DmLiveActivityType.VOICE_TO_TEXT -> null
             DmLiveActivityType.LISTENING_CLIP -> when (names.size) {
                 0 -> null
                 1 -> "${names[0]} is listening to your clip..."
@@ -2345,7 +2341,6 @@ data class DirectThread(
     fun isOtherPttEnabled(myUid: String): Boolean = pttEnabledUserIds.any { it != myUid }
     fun isMutualPttActive(myUid: String): Boolean =
         isPttEnabledFor(myUid) && pttEnabledUserIds.any { it != myUid }
-    fun isPttVoiceToTextEnabledFor(uid: String): Boolean = pttVoiceToTextUserIds.contains(uid)
     fun isPttDndEnabledFor(uid: String): Boolean = pttDndUserIds.contains(uid)
     fun isPttListenOnlyEnabledFor(uid: String): Boolean = pttListenOnlyUserIds.contains(uid)
     fun hasAnyLiveAudioListenerOtherThan(senderUid: String): Boolean {
@@ -2355,13 +2350,6 @@ data class DirectThread(
                 (pttEnabledUserIds.contains(otherId) || pttListenOnlyUserIds.contains(otherId))
         }
     }
-    fun shouldForceVoiceToTextOnlyFrom(senderUid: String): Boolean =
-        pttVoiceToTextUserIds.contains(senderUid) || !hasAnyLiveAudioListenerOtherThan(senderUid)
-    fun shouldAutoTranscribePttFrom(senderUid: String): Boolean =
-        pttVoiceToTextUserIds.contains(senderUid) ||
-            pttVoiceToTextUserIds.any { it != senderUid } ||
-            pttDndUserIds.any { it != senderUid } ||
-            !hasAnyLiveAudioListenerOtherThan(senderUid)
     fun areAllOtherParticipantsInDnd(senderUid: String): Boolean {
         val others = participantIds.filter { it.isNotBlank() && it != senderUid }
         return others.isNotEmpty() && others.all { pttDndUserIds.contains(it) }
@@ -2772,6 +2760,8 @@ data class DirectMessage(
     val hideSenderName: Boolean = false,
     val hiddenByUserIds: List<String> = emptyList(),
     val edited: Boolean = false,
+    @get:PropertyName("isSaved") @field:PropertyName("isSaved") val isSaved: Boolean = false,
+    val savedBy: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun senderTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(senderId, StaffTier.fromRaw(senderTier))
@@ -2786,6 +2776,20 @@ data class DirectMessage(
     fun isQuickVideo(): Boolean = imageBase64.isNotBlank() && text.trim().startsWith(QUICK_VIDEO_MARKER)
     fun quickVideoBase64(): String = if (isQuickVideo()) imageBase64 + audioBase64 else ""
     fun viewOnceCaption(): String = if (isViewOnceSnap()) text.trim().removePrefix(VIEW_ONCE_SNAP_MARKER).trim() else text
+    fun isPhotoMessage(): Boolean = imageBase64.isNotBlank() && !isQuickVideo()
+    fun isVideoMessage(): Boolean = isQuickVideo()
+    fun isSavedMediaItem(): Boolean = isPhotoMessage() || isVideoMessage()
+    fun isSaveableInChat(): Boolean =
+        !isSystemNotice() &&
+            !isPriorityChirp() &&
+            !isGroupUrgentAlert() &&
+            !isPingKnock() &&
+            (text.isNotBlank() || imageBase64.isNotBlank() || isQuickVideo() || audioBase64.isNotBlank())
+    fun savedDisplayText(): String = when {
+        isViewOnceSnap() -> viewOnceCaption()
+        isQuickVideo() -> text.trim().removePrefix(QUICK_VIDEO_MARKER).trim()
+        else -> text.trim()
+    }
     fun isViewOnceConsumedForSender(isGroup: Boolean): Boolean {
         if (!isViewOnceSnap()) return false
         return if (!isGroup) {
@@ -2861,14 +2865,18 @@ data class DirectMessage(
         }
     }
 
+    fun isPastNaturalExpiration(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (expiresAtMillis > 0L && nowMs >= expiresAtMillis) return true
+        val createdMs = createdAt?.toDate()?.time ?: 0L
+        return createdMs > 0L && (nowMs - createdMs) >= DEFAULT_SELF_DELETE_MILLIS
+    }
+
     fun isExpired(
         nowMs: Long = System.currentTimeMillis(),
         isPinned: Boolean = false
     ): Boolean {
-        if (isPinned) return false
-        if (expiresAtMillis > 0L && nowMs >= expiresAtMillis) return true
-        val createdMs = createdAt?.toDate()?.time ?: 0L
-        return createdMs > 0L && (nowMs - createdMs) >= DEFAULT_SELF_DELETE_MILLIS
+        if (isPinned || isSaved) return false
+        return isPastNaturalExpiration(nowMs)
     }
     fun remainingExpiryLabel(nowMs: Long = System.currentTimeMillis()): String {
         if (expiresAtMillis <= 0L) return ""
@@ -2883,6 +2891,7 @@ data class DirectMessage(
 
     companion object {
         const val DEFAULT_SELF_DELETE_MILLIS = 12L * 60L * 60L * 1000L // 12 hours
+        const val FREE_SAVED_MEDIA_LIMIT = 15
         const val UNREAD_PROTECTED_TAIL_COUNT = 5
         const val POST_READ_REMOTE_PURGE_GRACE_MILLIS = 30_000L
 
@@ -4566,7 +4575,8 @@ enum class UsageLimitType(
     VIDEO_DAILY("Video Calls (Daily)", "Video Daily", true),
     VIDEO_MONTHLY("Video Calls (Monthly)", "Video Monthly", false),
     STORIES_WEEKLY("Stories (Weekly)", "Stories", false),
-    CUSTOM_THEME("Custom App Themes", "Themes", false);
+    CUSTOM_THEME("Custom App Themes", "Themes", false),
+    SAVED_MEDIA_TOTAL("Saved Chat Media (Free Limit)", "Saved Media", false);
 
     companion object {
         fun fromRaw(raw: String?): UsageLimitType =

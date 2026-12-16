@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Insights
@@ -981,6 +982,7 @@ private fun limitTypeIcon(type: UsageLimitType): ImageVector = when (type) {
     UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> Icons.Rounded.Videocam
     UsageLimitType.STORIES_WEEKLY -> Icons.Rounded.AutoStories
     UsageLimitType.CUSTOM_THEME -> Icons.Rounded.Palette
+    UsageLimitType.SAVED_MEDIA_TOTAL -> Icons.Rounded.Bookmark
 }
 
 private fun limitTypeAccent(type: UsageLimitType): Color = when (type) {
@@ -992,4 +994,5 @@ private fun limitTypeAccent(type: UsageLimitType): Color = when (type) {
     UsageLimitType.VIDEO_MONTHLY -> ModAmber
     UsageLimitType.STORIES_WEEKLY -> SafetyEmerald
     UsageLimitType.CUSTOM_THEME -> Color(0xFFA855F7)
+    UsageLimitType.SAVED_MEDIA_TOTAL -> VoiceCyan
 }

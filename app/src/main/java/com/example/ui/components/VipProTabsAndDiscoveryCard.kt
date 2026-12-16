@@ -1,7 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
@@ -28,6 +36,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,6 +65,7 @@ fun VipProTabsAndDiscoveryCard(
     cardTestTag: String = "vip_pro_tabs_and_discovery_card",
     modifier: Modifier = Modifier
 ) {
+    var isExpanded by rememberSaveable(cardTestTag) { mutableStateOf(false) }
     val vox = VoxTheme.colors
     val canCustomize = userProfile?.canHideTabsAndDiscovery(staffTier) == true
     val isHiddenFromDiscovery = userProfile?.hiddenFromDiscovery == true
@@ -68,12 +81,18 @@ fun VipProTabsAndDiscoveryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isExpanded) 12.dp else 0.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { isExpanded = !isExpanded }
+                    .testTag("${cardTestTag}_header")
             ) {
                 Box(
                     modifier = Modifier
@@ -99,158 +118,182 @@ fun VipProTabsAndDiscoveryCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (canCustomize) {
-                            "Hide unused navigation tabs and control whether others can find you in Discovery."
+                        text = if (isExpanded) {
+                            if (canCustomize) {
+                                "Hide unused navigation tabs and control whether others can find you in Discovery."
+                            } else {
+                                "Upgrade to VIP Pro to hide Reels, Discovery, or Rooms tabs and hide your profile from Discovery."
+                            }
                         } else {
-                            "Upgrade to VIP Pro to hide Reels, Discovery, or Rooms tabs and hide your profile from Discovery."
+                            if (canCustomize) {
+                                "Tap to manage hidden tabs & Discovery visibility"
+                            } else {
+                                "VIP Pro privacy controls · Tap to expand"
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse VIP Pro Tabs and Discovery Privacy" else "Expand VIP Pro Tabs and Discovery Privacy",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (canCustomize) 1f else 0.72f)
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "HIDE NAVIGATION TABS",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = vox.proBadge.content
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (canCustomize) 1f else 0.72f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "HIDE NAVIGATION TABS",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = vox.proBadge.content
+                            )
 
-                    VipProPrivacyToggleRow(
-                        icon = Icons.Rounded.VideoLibrary,
-                        title = "Hide Reels Tab",
-                        subtitle = if (AppConfig.TAB_REELS in appConfigHiddenTabs) {
-                            "Already hidden globally by VOX"
-                        } else {
-                            "Remove the Reels tab from your navigation bar"
-                        },
-                        checked = AppConfig.TAB_REELS in hiddenNavTabs,
-                        enabled = canCustomize,
-                        onCheckedChange = { hidden: Boolean ->
-                            onToggleHideTab(AppConfig.TAB_REELS, hidden)
-                        },
-                        switchTestTag = "${cardTestTag}_hide_reels_switch"
-                    )
+                            VipProPrivacyToggleRow(
+                                icon = Icons.Rounded.VideoLibrary,
+                                title = "Hide Reels Tab",
+                                subtitle = if (AppConfig.TAB_REELS in appConfigHiddenTabs) {
+                                    "Already hidden globally by VOX"
+                                } else {
+                                    "Remove the Reels tab from your navigation bar"
+                                },
+                                checked = AppConfig.TAB_REELS in hiddenNavTabs,
+                                enabled = canCustomize,
+                                onCheckedChange = { hidden: Boolean ->
+                                    onToggleHideTab(AppConfig.TAB_REELS, hidden)
+                                },
+                                switchTestTag = "${cardTestTag}_hide_reels_switch"
+                            )
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                    VipProPrivacyToggleRow(
-                        icon = Icons.Rounded.Explore,
-                        title = "Hide Discovery Tab",
-                        subtitle = if (AppConfig.TAB_DISCOVER in appConfigHiddenTabs) {
-                            "Already hidden globally by VOX"
-                        } else {
-                            "Remove the Discovery tab from your navigation bar"
-                        },
-                        checked = AppConfig.TAB_DISCOVER in hiddenNavTabs,
-                        enabled = canCustomize,
-                        onCheckedChange = { hidden: Boolean ->
-                            onToggleHideTab(AppConfig.TAB_DISCOVER, hidden)
-                        },
-                        switchTestTag = "${cardTestTag}_hide_discovery_switch"
-                    )
+                            VipProPrivacyToggleRow(
+                                icon = Icons.Rounded.Explore,
+                                title = "Hide Discovery Tab",
+                                subtitle = if (AppConfig.TAB_DISCOVER in appConfigHiddenTabs) {
+                                    "Already hidden globally by VOX"
+                                } else {
+                                    "Remove the Discovery tab from your navigation bar"
+                                },
+                                checked = AppConfig.TAB_DISCOVER in hiddenNavTabs,
+                                enabled = canCustomize,
+                                onCheckedChange = { hidden: Boolean ->
+                                    onToggleHideTab(AppConfig.TAB_DISCOVER, hidden)
+                                },
+                                switchTestTag = "${cardTestTag}_hide_discovery_switch"
+                            )
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                    VipProPrivacyToggleRow(
-                        icon = Icons.Rounded.GraphicEq,
-                        title = "Hide Rooms Tab",
-                        subtitle = if (AppConfig.TAB_ROOMS in appConfigHiddenTabs) {
-                            "Already hidden globally by VOX"
-                        } else {
-                            "Remove the Rooms tab from your navigation bar"
-                        },
-                        checked = AppConfig.TAB_ROOMS in hiddenNavTabs,
-                        enabled = canCustomize,
-                        onCheckedChange = { hidden: Boolean ->
-                            onToggleHideTab(AppConfig.TAB_ROOMS, hidden)
-                        },
-                        switchTestTag = "${cardTestTag}_hide_rooms_switch"
-                    )
+                            VipProPrivacyToggleRow(
+                                icon = Icons.Rounded.GraphicEq,
+                                title = "Hide Rooms Tab",
+                                subtitle = if (AppConfig.TAB_ROOMS in appConfigHiddenTabs) {
+                                    "Already hidden globally by VOX"
+                                } else {
+                                    "Remove the Rooms tab from your navigation bar"
+                                },
+                                checked = AppConfig.TAB_ROOMS in hiddenNavTabs,
+                                enabled = canCustomize,
+                                onCheckedChange = { hidden: Boolean ->
+                                    onToggleHideTab(AppConfig.TAB_ROOMS, hidden)
+                                },
+                                switchTestTag = "${cardTestTag}_hide_rooms_switch"
+                            )
 
-                    Text(
-                        text = "Chats and Profile always stay visible so you can restore hidden tabs anytime.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (canCustomize && isHiddenFromDiscovery) {
-                        vox.proBadge.border.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            Text(
+                                text = "Chats and Profile always stay visible so you can restore hidden tabs anytime.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (canCustomize || isHiddenFromDiscovery) 1f else 0.72f)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "DISCOVERY VISIBILITY",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = vox.proBadge.content
-                    )
-                    VipProPrivacyToggleRow(
-                        icon = Icons.Rounded.PersonOff,
-                        title = "Hide Me from Discovery",
-                        subtitle = if (isHiddenFromDiscovery) {
-                            "Hidden · Your profile, suggested card, top lists, and public Discovery feed posts won't appear in Discovery"
-                        } else {
-                            "Opt out of appearing in Discovery browse, suggested friends, and top lists"
-                        },
-                        checked = isHiddenFromDiscovery,
-                        enabled = canCustomize || isHiddenFromDiscovery,
-                        onCheckedChange = { hide: Boolean ->
-                            onSetHiddenFromDiscovery(hide)
-                        },
-                        switchTestTag = "${cardTestTag}_hide_from_discovery_switch"
-                    )
-                }
-            }
 
-            if (!canCustomize) {
-                Button(
-                    onClick = onUpgradeToVipPro,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("${cardTestTag}_upgrade_button")
-                ) {
-                    Text(
-                        text = "Upgrade to VIP Pro",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (canCustomize && isHiddenFromDiscovery) {
+                                vox.proBadge.border.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (canCustomize || isHiddenFromDiscovery) 1f else 0.72f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "DISCOVERY VISIBILITY",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = vox.proBadge.content
+                            )
+                            VipProPrivacyToggleRow(
+                                icon = Icons.Rounded.PersonOff,
+                                title = "Hide Me from Discovery",
+                                subtitle = if (isHiddenFromDiscovery) {
+                                    "Hidden · Your profile, suggested card, top lists, and public Discovery feed posts won't appear in Discovery"
+                                } else {
+                                    "Opt out of appearing in Discovery browse, suggested friends, and top lists"
+                                },
+                                checked = isHiddenFromDiscovery,
+                                enabled = canCustomize || isHiddenFromDiscovery,
+                                onCheckedChange = { hide: Boolean ->
+                                    onSetHiddenFromDiscovery(hide)
+                                },
+                                switchTestTag = "${cardTestTag}_hide_from_discovery_switch"
+                            )
+                        }
+                    }
+
+                    if (!canCustomize) {
+                        Button(
+                            onClick = onUpgradeToVipPro,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("${cardTestTag}_upgrade_button")
+                        ) {
+                            Text(
+                                text = "Upgrade to VIP Pro",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
                 }
             }
         }

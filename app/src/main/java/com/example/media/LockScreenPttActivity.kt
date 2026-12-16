@@ -11,9 +11,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
@@ -100,7 +97,6 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -212,9 +208,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Lock-Screen Push-to-Talk & Recent DM Voice-to-Text Activity rendered over the Android lock screen
- * (`showWhenLocked="true"`) so users can transmit live PTT or select the most recent DM and reply
- * via Push-to-Talk voice-to-text without unlocking their phone.
+ * Lock-Screen Push-to-Talk & Recent DM Activity rendered over the Android lock screen
+ * (`showWhenLocked="true"`) so users can transmit live PTT, send voice notes, or quick-reply to
+ * recent DMs without unlocking their phone.
  *
  * Uses zero sensitive permissions (no USE_FULL_SCREEN_INTENT, no DISABLE_KEYGUARD) and supports
  * both direct touch hold-to-talk and hardware Volume Down Push-to-Talk.
@@ -223,29 +219,12 @@ class LockScreenPttActivity : ComponentActivity() {
 
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var dictationAudioPipe: FastSpeechCaptureHelper.InstantAudioPipe? = null
-    private var dictationTargetDm: LockScreenRecentDm? = null
-    private var fallbackCommitRunnable: Runnable? = null
-    private var stopGraceRunnable: Runnable? = null
-    private var dictationPipeWatchdogRunnable: Runnable? = null
-    private var isDictationReady = false
-    private var dictationServiceConfirmed = false
-    private var dictationReadyAtMs = 0L
     private val markedReadDmKeys = mutableSetOf<String>()
     private val localSentOverridesByThreadId = java.util.concurrent.ConcurrentHashMap<String, LockScreenRecentDm>()
     private val localSentHistoryItemByThreadId = java.util.concurrent.ConcurrentHashMap<String, LockScreenDmMessageItem>()
     private val cachedDirectoryByUid = java.util.concurrent.ConcurrentHashMap<String, DirectoryEntry>()
     private var recentDmsSnapshotListener: ListenerRegistration? = null
     private var recentDmsProcessJob: Job? = null
-    private var dictationLastEndedCleanly = true
-    private var dictationUseOnDevice = false
-    private var dictationRetriedBusy = false
-    private var dictationRetriedOnDevice = false
-    private var dictationRetriedWithoutPipe = false
-    private var dictationSessionToken = 0L
-    private var volumeDownDictationPressedAtMs = 0L
-    private var volumeDownDictationStoppedOnDown = false
 
     private var isPreviewLaunch by mutableStateOf(false)
     private var isManualLaunchSession: Boolean = false
@@ -254,7 +233,7 @@ class LockScreenPttActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_USER_PRESENT) return
             if (isPreviewLaunch || isManualLaunchSession) return
-            if (isDictating || typingReplyTargetDm != null || LivePttSessionManager.isTransmitting.value) return
+            if (typingReplyTargetDm != null || LivePttSessionManager.isTransmitting.value) return
             runCatching { dismissLockScreenUntilNextScreenOff() }
         }
     }
@@ -266,9 +245,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var isDmReplySelected by mutableStateOf(false)
     private var typingReplyTargetDm by mutableStateOf<LockScreenRecentDm?>(null)
     private var newMsgWhileLockedThreadIds by mutableStateOf<Set<String>>(emptySet())
-    private var isDictating by mutableStateOf(false)
     private var isSendingReply by mutableStateOf(false)
-    private var liveTranscript by mutableStateOf("")
     private var replyFeedbackMessage by mutableStateOf<String?>(null)
     private var replyFeedbackIsError by mutableStateOf(false)
     private var isVolumeAdjustMode by mutableStateOf(false)
@@ -278,7 +255,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var isLockScreenCustomBgUnlocked by mutableStateOf(false)
     private var lockScreenLayoutId by mutableStateOf(LockScreenLayoutOption.MATCH_APP_LAYOUT.id)
     private var isLockScreenLayoutsUnlocked by mutableStateOf(false)
-    private var matchedAppTheme by mutableStateOf(AppThemeOption.CLASSIC_LIGHT)
+    private var matchedAppTheme by mutableStateOf(AppThemeOption.PURE_WHITE_BLUE)
     private var matchedAppLayout by mutableStateOf(AppLayoutOption.FLOATING_PILL)
     private var reactionsByThreadId by mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     private var messageHistoryByThreadId by mutableStateOf<Map<String, List<LockScreenDmMessageItem>>>(emptyMap())
@@ -369,7 +346,6 @@ class LockScreenPttActivity : ComponentActivity() {
             return
         }
         lockScreenVoicePlayer.stop()
-        if (isDictating) cancelDictation()
         if (LivePttSessionManager.isTransmitting.value) {
             LivePttSessionManager.setTransmitting(this, false)
         }
@@ -393,7 +369,6 @@ class LockScreenPttActivity : ComponentActivity() {
 
     private fun togglePlayLockScreenVoiceNote(item: LockScreenDmMessageItem) {
         if (!item.hasVoiceNote()) return
-        if (isDictating) cancelDictation()
         if (LivePttSessionManager.isTransmitting.value) {
             LivePttSessionManager.setTransmitting(this, false)
         }
@@ -422,7 +397,6 @@ class LockScreenPttActivity : ComponentActivity() {
     private fun openLockScreenVideo(item: LockScreenDmMessageItem) {
         if (!item.isQuickVideo) return
         lockScreenVoicePlayer.stop()
-        if (isDictating) cancelDictation()
         LivePttSessionManager.triggerPttHaptic(this)
         activeLockScreenVideoItem = item
     }
@@ -534,7 +508,6 @@ class LockScreenPttActivity : ComponentActivity() {
             return
         }
 
-        if (isDictating) cancelDictation()
         isLockScreenVoiceCallBusy = true
         activityScope.launch {
             try {
@@ -846,10 +819,8 @@ class LockScreenPttActivity : ComponentActivity() {
             )
             return
         }
-        if (isDictating) cancelDictation()
         isDmReplySelected = false
         typingReplyTargetDm = null
-        liveTranscript = ""
         LivePttSessionManager.triggerPttHaptic(this)
         LivePttSessionManager.connectLivePttFromLockScreen(
             context = this,
@@ -1009,7 +980,6 @@ class LockScreenPttActivity : ComponentActivity() {
         isVolumeAdjustMode = enabled
         LivePttSessionManager.setLockScreenVolumeAdjustActive(enabled)
         if (enabled) {
-            if (isDictating) cancelDictation()
             if (LivePttSessionManager.isTransmitting.value) {
                 LivePttSessionManager.setTransmitting(this, false)
             }
@@ -1094,7 +1064,7 @@ class LockScreenPttActivity : ComponentActivity() {
     }
 
     private fun isDmSelectionLocked(): Boolean =
-        isUserPinnedDm || isDmReplySelected || isDictating || typingReplyTargetDm != null
+        isUserPinnedDm || isDmReplySelected || typingReplyTargetDm != null
 
     private fun ensureDmPinnedInList(dm: LockScreenRecentDm) {
         if (recentDms.none { it.threadId == dm.threadId }) {
@@ -1114,12 +1084,10 @@ class LockScreenPttActivity : ComponentActivity() {
     }
 
     private fun selectDmForQuickReply(dm: LockScreenRecentDm) {
-        if (isDictating) cancelDictation()
         ensureDmPinnedInList(dm)
         selectedDmThreadId = dm.threadId
         isUserPinnedDm = true
         newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds - dm.threadId
-        liveTranscript = ""
         loadLatestMessageReactionsForThread(dm.threadId, isGroup = dm.isGroup)
         if (dm.voxOfficial) {
             isDmReplySelected = false
@@ -1237,11 +1205,7 @@ class LockScreenPttActivity : ComponentActivity() {
         LivePttSessionManager.setLockScreenOpen(this, false)
         isVolumeAdjustMode = false
         LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
-        runCatching { cancelDictation() }
         runCatching {
-            if (LivePttSessionManager.isSpeechCaptureActive()) {
-                LivePttSessionManager.cancelPttSpeechCapture()
-            }
             if (LivePttSessionManager.isTransmitting.value) {
                 LivePttSessionManager.setTransmitting(this, false)
             }
@@ -1329,15 +1293,6 @@ class LockScreenPttActivity : ComponentActivity() {
             val uid = Firebase.auth.currentUser?.uid.orEmpty()
             if (uid.isNotBlank()) {
                 LivePttSessionManager.loadAlwaysPttThreadsForUser(this, uid)
-            }
-        }
-        warmUpSpeechRecognizers()
-
-        // Ensure voice-to-text messages sent through the main lock-screen PTT button also appear
-        // immediately on the Recent DM box.
-        activityScope.launch {
-            LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, sentText) ->
-                applySentMessageToRecentDm(threadId = sentThreadId, spokenText = sentText)
             }
         }
 
@@ -1434,9 +1389,7 @@ class LockScreenPttActivity : ComponentActivity() {
                         isDmReplySelected = isDmReplySelected,
                         typingReplyTargetDm = typingReplyTargetDm,
                         newMsgWhileLockedThreadIds = newMsgWhileLockedThreadIds,
-                        isDictating = isDictating,
                         isSendingReply = isSendingReply,
-                        liveTranscript = liveTranscript,
                         replyFeedbackMessage = replyFeedbackMessage,
                         replyFeedbackIsError = replyFeedbackIsError,
                         currentUserId = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty(),
@@ -1478,7 +1431,6 @@ class LockScreenPttActivity : ComponentActivity() {
                                 showRecentDm -> {
                                     showRecentDm = false
                                     DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, false)
-                                    cancelDictation()
                                     isUserPinnedDm = false
                                     isDmReplySelected = false
                                     typingReplyTargetDm = null
@@ -1487,7 +1439,6 @@ class LockScreenPttActivity : ComponentActivity() {
                                     isControlsLocked = true
                                     showRecentDm = true
                                     DirectMessageNotificationPrefs.setLockScreenRecentDmEnabled(this, true)
-                                    cancelDictation()
                                     isUserPinnedDm = false
                                     isDmReplySelected = false
                                     typingReplyTargetDm = null
@@ -1508,10 +1459,8 @@ class LockScreenPttActivity : ComponentActivity() {
                                 replyFeedbackIsError = false
                                 replyFeedbackMessage = "Official VOX update messages are read-only."
                             } else {
-                                if (isDictating) cancelDictation()
                                 replyFeedbackMessage = null
                                 replyFeedbackIsError = false
-                                liveTranscript = ""
                                 isDmReplySelected = !isDmReplySelected
                                 if (isDmReplySelected && dm != null) {
                                     ensureDmPinnedInList(dm)
@@ -1545,22 +1494,8 @@ class LockScreenPttActivity : ComponentActivity() {
                                 replyFeedbackIsError = false
                                 replyFeedbackMessage = "Official VOX update messages are read-only."
                             } else if (!isSendingReply) {
-                                sendVoiceToTextDmReply(dm, quickText, isQuickText = true)
+                                sendLockScreenTextDmReply(dm, quickText)
                             }
-                        },
-                        onStartVoiceToTextReply = { dm ->
-                            if (dm.voxOfficial) {
-                                replyFeedbackIsError = false
-                                replyFeedbackMessage = "Official VOX update messages are read-only."
-                            } else {
-                                startVoiceToTextDictation(dm)
-                            }
-                        },
-                        onStopVoiceToTextReply = { keepListeningIfNotReady ->
-                            stopVoiceToTextDictation(keepListeningIfNotReady = keepListeningIfNotReady)
-                        },
-                        onCancelDictation = {
-                            if (isDictating) cancelDictation()
                         },
                         onShowReadOnlyNotice = {
                             replyFeedbackIsError = false
@@ -1749,7 +1684,6 @@ class LockScreenPttActivity : ComponentActivity() {
             AudioOutputRouteManager.refreshAvailableDevices(this)
         }
         refreshPhoneVolumePercent()
-        warmUpSpeechRecognizers()
     }
 
     private fun selectLockScreenAudioOutputRoute(route: AudioOutputRoute) {
@@ -1792,46 +1726,6 @@ class LockScreenPttActivity : ComponentActivity() {
         }
     }
 
-    private fun warmUpSpeechRecognizers() {
-        if (isFinishing || isDestroyed) return
-        runCatching { LivePttSessionManager.warmUpPttSpeechRecognizer(this) }
-        val hasMic = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic && !isDictating && FastSpeechCaptureHelper.isAnyInlineRecognitionAvailable(applicationContext)) {
-            val preferOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
-            runCatching {
-                val recognizer = ensureSpeechRecognizer(
-                    useOnDevice = preferOnDevice,
-                    forceRecreate = !dictationLastEndedCleanly
-                )
-                FastSpeechCaptureHelper.prebindAndVerifySupport(
-                    context = applicationContext,
-                    recognizer = recognizer,
-                    isOnDeviceRecognizer = preferOnDevice,
-                    onOnDeviceLocaleUnavailable = {
-                        if (!isFinishing && !isDestroyed && !isDictating &&
-                            FastSpeechCaptureHelper.isDefaultRecognitionAvailable(applicationContext)
-                        ) {
-                            runCatching {
-                                val fallback = ensureSpeechRecognizer(
-                                    useOnDevice = false,
-                                    forceRecreate = true
-                                )
-                                FastSpeechCaptureHelper.prebindAndVerifySupport(
-                                    context = applicationContext,
-                                    recognizer = fallback,
-                                    isOnDeviceRecognizer = false
-                                )
-                            }
-                        }
-                    }
-                )
-            }
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -1860,7 +1754,6 @@ class LockScreenPttActivity : ComponentActivity() {
         runCatching { DirectMessageNotificationHelper.ensureRecentDmLoaded(this) }
         refreshRecentDmFromFirestoreIfNeeded()
         runCatching { LivePttSessionManager.syncAudioPrefs(this) }
-        warmUpSpeechRecognizers()
     }
 
     private fun startRecentDmsSnapshotListener() {
@@ -1927,7 +1820,7 @@ class LockScreenPttActivity : ComponentActivity() {
         preferIncomingThreadId: String?
     ) {
         val appContext = applicationContext
-        val pinnedThreadIdSnapshot = selectedDmThreadId ?: typingReplyTargetDm?.threadId ?: dictationTargetDm?.threadId
+        val pinnedThreadIdSnapshot = selectedDmThreadId ?: typingReplyTargetDm?.threadId
         recentDmsProcessJob?.cancel()
         recentDmsProcessJob = activityScope.launch(Dispatchers.IO) {
             runCatching {
@@ -2194,16 +2087,14 @@ class LockScreenPttActivity : ComponentActivity() {
                         val selectionLocked = isDmSelectionLocked()
                         val lockedThreadId = selectedDmThreadId
                             ?: typingReplyTargetDm?.threadId
-                            ?: dictationTargetDm?.threadId
 
-                        // If the user has a DM selected/locked (for VTT or keyboard reply), never drop
+                        // If the user has a DM selected/locked (for quick reply), never drop
                         // that thread from the list even if a burst of messages pushed it down.
                         if (selectionLocked && !lockedThreadId.isNullOrBlank() &&
                             mergedList.none { it.threadId == lockedThreadId }
                         ) {
                             val preserved = existingByThreadId[lockedThreadId]
                                 ?: typingReplyTargetDm?.takeIf { it.threadId == lockedThreadId }
-                                ?: dictationTargetDm?.takeIf { it.threadId == lockedThreadId }
                             if (preserved != null) {
                                 mergedList.add(preserved)
                             }
@@ -2892,9 +2783,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.onVolumeUpHardwarePressCheckQuickVolume(this, nowMs)) {
                             volumeDownVoiceNoteStoppedOnDown = false
-                            volumeDownDictationStoppedOnDown = false
                             cancelLockScreenVoiceNoteRecording()
-                            cancelDictation()
                         }
                     } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
                         LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
@@ -2918,9 +2807,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(this, nowMs)) {
                             volumeDownVoiceNoteStoppedOnDown = false
-                            volumeDownDictationStoppedOnDown = false
                             cancelLockScreenVoiceNoteRecording()
-                            cancelDictation()
                             stepPhoneVolume(AudioManager.ADJUST_LOWER)
                             return true
                         }
@@ -2933,7 +2820,6 @@ class LockScreenPttActivity : ComponentActivity() {
                 KeyEvent.ACTION_UP -> {
                     if (LivePttSessionManager.isQuickVolumeAdjustWindowActive()) {
                         volumeDownVoiceNoteStoppedOnDown = false
-                        volumeDownDictationStoppedOnDown = false
                         return true
                     }
                 }
@@ -2970,57 +2856,22 @@ class LockScreenPttActivity : ComponentActivity() {
                     }
                 }
             }
-            val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
-            val hasLivePtt = (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
-                !LivePttSessionManager.activeThreadId.value.isNullOrBlank()
-            val useVoiceToTextMode = activeDm != null && !activeDm.voxOfficial &&
-                ((showRecentDm && isDmReplySelected) || !hasLivePtt)
-            if (useVoiceToTextMode && activeDm != null) {
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            if (isDictating) {
-                                volumeDownDictationStoppedOnDown = true
-                                stopVoiceToTextDictation(keepListeningIfNotReady = false)
-                            } else {
-                                volumeDownDictationStoppedOnDown = false
-                                volumeDownDictationPressedAtMs = SystemClock.elapsedRealtime()
-                                startVoiceToTextDictation(activeDm)
-                                LivePttSessionManager.triggerPttHaptic(this)
-                            }
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (event.repeatCount == 0) {
+                        if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
+                            LivePttSessionManager.triggerPttHaptic(this)
+                            return true
                         }
-                        return true
-                    }
-                    KeyEvent.ACTION_UP -> {
-                        if (volumeDownDictationStoppedOnDown) {
-                            volumeDownDictationStoppedOnDown = false
-                        } else {
-                            val heldMs = SystemClock.elapsedRealtime() - volumeDownDictationPressedAtMs
-                            if (heldMs >= 300L) {
-                                stopVoiceToTextDictation(keepListeningIfNotReady = true)
-                            }
-                        }
+                    } else if (!LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
+                        LivePttSessionManager.getSavedLastThreadId(this).isNotBlank()
+                    ) {
                         return true
                     }
                 }
-            } else {
-                when (event.action) {
-                    KeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
-                                LivePttSessionManager.triggerPttHaptic(this)
-                                return true
-                            }
-                        } else if (!LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
-                            LivePttSessionManager.getSavedLastThreadId(this).isNotBlank()
-                        ) {
-                            return true
-                        }
-                    }
-                    KeyEvent.ACTION_UP -> {
-                        if (LivePttSessionManager.handleHardwarePttKey(this, pressed = false)) {
-                            return true
-                        }
+                KeyEvent.ACTION_UP -> {
+                    if (LivePttSessionManager.handleHardwarePttKey(this, pressed = false)) {
+                        return true
                     }
                 }
             }
@@ -3031,7 +2882,7 @@ class LockScreenPttActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         LivePttSessionManager.setLockScreenOpen(this, false)
-        // Release transmission, dictation, and temporary volume adjust mode safely when leaving lock screen
+        // Release transmission and temporary volume adjust mode safely when leaving lock screen
         if (isVolumeAdjustMode) {
             isVolumeAdjustMode = false
             LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
@@ -3043,7 +2894,6 @@ class LockScreenPttActivity : ComponentActivity() {
         if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
             LivePttSessionManager.cancelVolumeDownVoiceNote()
         }
-        cancelDictation()
     }
 
     override fun onStop() {
@@ -3065,470 +2915,14 @@ class LockScreenPttActivity : ComponentActivity() {
         isVolumeAdjustMode = false
         LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
         lockScreenVoicePlayer.release()
-        cancelStopGrace()
-        cancelFallbackCommit()
         clearLockScreenVoiceCallSignalTracking(stopRingtone = !lockScreenOutgoingCallThreadId.isNullOrBlank())
-        destroySpeechRecognizer()
         activityScope.cancel()
         super.onDestroy()
     }
 
-    private fun buildDictationSpeechIntent(
-        useOnDevice: Boolean = dictationUseOnDevice,
-        audioSourceReadFd: android.os.ParcelFileDescriptor? = null
-    ): Intent {
-        return FastSpeechCaptureHelper.buildFastSpeechIntent(
-            context = applicationContext,
-            useOnDevice = useOnDevice,
-            audioSourceReadFd = audioSourceReadFd
-        )
-    }
-
-    private fun stopDictationAudioPipe() {
-        val pipe = dictationAudioPipe
-        dictationAudioPipe = null
-        pipe?.stopAndCloseWriteEnd()
-    }
-
-    private fun cancelDictationPipeWatchdog() {
-        dictationPipeWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
-        dictationPipeWatchdogRunnable = null
-    }
-
-    private fun restartDictationWithoutAudioPipe(sessionToken: Long): Boolean {
-        if (!isDictating || dictationSessionToken != sessionToken) return false
-        if (dictationRetriedWithoutPipe || liveTranscript.isNotBlank()) return false
-        dictationRetriedWithoutPipe = true
-        FastSpeechCaptureHelper.markAudioSourcePipeUnsupported()
-        stopDictationAudioPipe()
-        cancelDictationPipeWatchdog()
-        isDictationReady = false
-        dictationServiceConfirmed = false
-        dictationReadyAtMs = 0L
-        return runCatching {
-            val useOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
-            val fresh = ensureSpeechRecognizer(useOnDevice = useOnDevice, forceRecreate = true)
-            dictationLastEndedCleanly = false
-            fresh.startListening(buildDictationSpeechIntent(useOnDevice = useOnDevice, audioSourceReadFd = null))
-            true
-        }.getOrDefault(false)
-    }
-
-    private fun startVoiceToTextDictation(targetDm: LockScreenRecentDm) {
-        if (isSendingReply || isDictating) return
-        val hasMic = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasMic) {
-            replyFeedbackIsError = true
-            replyFeedbackMessage = "Microphone permission is required in VOX to send voice-to-text replies."
-            return
-        }
-        if (!FastSpeechCaptureHelper.isAnyInlineRecognitionAvailable(applicationContext)) {
-            replyFeedbackIsError = true
-            replyFeedbackMessage = "On-device voice-to-text recognition is unavailable on this device."
-            return
-        }
-
-        // Stop any active lock-screen voice note playback and walkie/PTT capture before dictation
-        lockScreenVoicePlayer.stop()
-        if (LivePttSessionManager.isSpeechCaptureActive()) {
-            LivePttSessionManager.cancelPttSpeechCapture()
-        }
-        if (LivePttSessionManager.isTransmitting.value) {
-            LivePttSessionManager.setTransmitting(this, false)
-        }
-        val routedBluetoothMic = AudioOutputRouteManager.activateBluetoothMicIfSelected(this)
-        if (!routedBluetoothMic) {
-            runCatching {
-                val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (audioManager != null && audioManager.mode != AudioManager.MODE_NORMAL) {
-                    audioManager.mode = AudioManager.MODE_NORMAL
-                }
-            }
-        }
-
-        val sessionToken = ++dictationSessionToken
-        cancelStopGrace()
-        cancelFallbackCommit()
-        cancelDictationPipeWatchdog()
-        stopDictationAudioPipe()
-        dictationTargetDm = targetDm
-        liveTranscript = ""
-        replyFeedbackMessage = null
-        replyFeedbackIsError = false
-        isDictationReady = false
-        dictationServiceConfirmed = false
-        dictationReadyAtMs = 0L
-        dictationRetriedBusy = false
-        dictationRetriedOnDevice = false
-        dictationRetriedWithoutPipe = false
-        isDictating = true
-
-        try {
-            val useOnDevice = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
-            val instantPipe = if (FastSpeechCaptureHelper.canUseInstantAudioPipe(
-                    isVttOnly = true,
-                    useBluetoothMic = routedBluetoothMic
-                )
-            ) {
-                FastSpeechCaptureHelper.startInstantAudioPipe(
-                    onRmsLevel = {},
-                    onPipeRejectedByRecognizer = {
-                        if (isDictating && dictationSessionToken == sessionToken) {
-                            restartDictationWithoutAudioPipe(sessionToken)
-                        }
-                    }
-                )
-            } else {
-                null
-            }
-            dictationAudioPipe = instantPipe
-            if (instantPipe != null) {
-                isDictationReady = true
-                dictationReadyAtMs = SystemClock.elapsedRealtime()
-            }
-
-            val recognizer = ensureSpeechRecognizer(
-                useOnDevice = useOnDevice,
-                forceRecreate = !dictationLastEndedCleanly
-            )
-            dictationLastEndedCleanly = false
-            recognizer.startListening(
-                buildDictationSpeechIntent(
-                    useOnDevice = useOnDevice,
-                    audioSourceReadFd = instantPipe?.readFd
-                )
-            )
-            instantPipe?.closeLocalReadEnd()
-            if (instantPipe != null) {
-                val watchdog = Runnable {
-                    if (isDictating && dictationSessionToken == sessionToken && !dictationServiceConfirmed) {
-                        restartDictationWithoutAudioPipe(sessionToken)
-                    }
-                }
-                dictationPipeWatchdogRunnable = watchdog
-                mainHandler.postDelayed(watchdog, 750L)
-            }
-        } catch (err: Exception) {
-            Log.w(TAG, "Failed to start lock-screen SpeechRecognizer", err)
-            stopDictationAudioPipe()
-            cancelDictationPipeWatchdog()
-            isDictating = false
-            isDictationReady = false
-            dictationServiceConfirmed = false
-            dictationReadyAtMs = 0L
-            dictationTargetDm = null
-            destroySpeechRecognizer()
-            replyFeedbackIsError = true
-            replyFeedbackMessage = "Unable to start voice-to-text. Hold PTT to try again."
-        }
-    }
-
-    private fun stopVoiceToTextDictation(keepListeningIfNotReady: Boolean = false) {
-        if (!isDictating) return
-        val readyElapsedMs = if (isDictationReady && dictationReadyAtMs > 0L) {
-            SystemClock.elapsedRealtime() - dictationReadyAtMs
-        } else {
-            0L
-        }
-        val pipeDetectedSpeech = dictationAudioPipe?.hadVoiceEnergy == true
-        val minReadyWindowMs = if (dictationAudioPipe != null) 180L else 280L
-        if (keepListeningIfNotReady &&
-            (!isDictationReady || (!pipeDetectedSpeech && readyElapsedMs < minReadyWindowMs)) &&
-            liveTranscript.isBlank()
-        ) {
-            // Mic was still starting up or had just opened — stay hands-free so we don't drop the user's words
-            return
-        }
-        cancelStopGrace()
-        cancelDictationPipeWatchdog()
-        val graceDelayMs = if (keepListeningIfNotReady) 95L else 20L
-        val grace = Runnable {
-            stopGraceRunnable = null
-            if (!isDictating) return@Runnable
-            stopDictationAudioPipe()
-            try {
-                speechRecognizer?.stopListening()
-            } catch (err: Exception) {
-                Log.w(TAG, "Error stopping SpeechRecognizer", err)
-            }
-            // Safety fallback: if the speech service takes too long after release, commit any captured partial text
-            cancelFallbackCommit()
-            val runnable = Runnable {
-                if (isDictating) {
-                    val target = dictationTargetDm
-                    val captured = liveTranscript.trim()
-                    isDictating = false
-                    isDictationReady = false
-                    dictationServiceConfirmed = false
-                    dictationReadyAtMs = 0L
-                    dictationTargetDm = null
-                    destroySpeechRecognizer()
-                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 40L)
-                    if (target != null && captured.isNotBlank()) {
-                        sendVoiceToTextDmReply(target, captured)
-                    } else {
-                        replyFeedbackIsError = true
-                        replyFeedbackMessage = "Didn't catch any speech — tap or hold PTT and speak clearly."
-                    }
-                }
-            }
-            fallbackCommitRunnable = runnable
-            val fallbackMs = if (liveTranscript.isNotBlank()) 550L else 850L
-            mainHandler.postDelayed(runnable, fallbackMs)
-        }
-        stopGraceRunnable = grace
-        mainHandler.postDelayed(grace, graceDelayMs)
-    }
-
-    private fun cancelDictation() {
-        dictationSessionToken++
-        cancelStopGrace()
-        cancelFallbackCommit()
-        cancelDictationPipeWatchdog()
-        stopDictationAudioPipe()
-        isDictating = false
-        isDictationReady = false
-        dictationServiceConfirmed = false
-        dictationReadyAtMs = 0L
-        dictationTargetDm = null
-        dictationLastEndedCleanly = false
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {
-            // Ignored
-        }
-    }
-
-    private fun cancelStopGrace() {
-        stopGraceRunnable?.let { mainHandler.removeCallbacks(it) }
-        stopGraceRunnable = null
-    }
-
-    private fun cancelFallbackCommit() {
-        fallbackCommitRunnable?.let { mainHandler.removeCallbacks(it) }
-        fallbackCommitRunnable = null
-    }
-
-    private fun destroySpeechRecognizer() {
-        cancelDictationPipeWatchdog()
-        stopDictationAudioPipe()
-        try {
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {
-            // Ignored
-        }
-        speechRecognizer = null
-        dictationLastEndedCleanly = true
-    }
-
-    private fun ensureSpeechRecognizer(
-        useOnDevice: Boolean = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext),
-        forceRecreate: Boolean = false
-    ): SpeechRecognizer {
-        if (!forceRecreate && dictationUseOnDevice == useOnDevice) {
-            speechRecognizer?.let { return it }
-        } else {
-            runCatching { speechRecognizer?.cancel() }
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = null
-        }
-        val recognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(applicationContext)
-        }
-        dictationUseOnDevice = useOnDevice
-        dictationLastEndedCleanly = true
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                if (!isDictating) return
-                cancelDictationPipeWatchdog()
-                dictationServiceConfirmed = true
-                if (!isDictationReady) {
-                    isDictationReady = true
-                    dictationReadyAtMs = SystemClock.elapsedRealtime()
-                }
-            }
-
-            override fun onBeginningOfSpeech() {
-                if (!isDictating) return
-                cancelDictationPipeWatchdog()
-                dictationServiceConfirmed = true
-                isDictationReady = true
-                if (dictationReadyAtMs == 0L) {
-                    dictationReadyAtMs = SystemClock.elapsedRealtime()
-                }
-            }
-
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                if (!isDictating) return
-                stopDictationAudioPipe()
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                if (!isDictating) return
-                cancelDictationPipeWatchdog()
-                dictationServiceConfirmed = true
-                isDictationReady = true
-                if (dictationReadyAtMs == 0L) {
-                    dictationReadyAtMs = SystemClock.elapsedRealtime()
-                }
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (partial.isNotBlank()) {
-                    liveTranscript = partial
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                if (!isDictating) return
-                cancelStopGrace()
-                cancelFallbackCommit()
-                cancelDictationPipeWatchdog()
-                stopDictationAudioPipe()
-                val target = dictationTargetDm
-                val spoken = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                    .ifBlank { liveTranscript.trim() }
-                isDictating = false
-                isDictationReady = false
-                dictationServiceConfirmed = false
-                dictationReadyAtMs = 0L
-                dictationLastEndedCleanly = true
-                dictationTargetDm = null
-                if (target != null && spoken.isNotBlank()) {
-                    liveTranscript = spoken
-                    sendVoiceToTextDmReply(target, spoken)
-                } else {
-                    replyFeedbackIsError = true
-                    replyFeedbackMessage = "Didn't catch any speech — tap or hold PTT and speak clearly."
-                }
-            }
-
-            override fun onError(error: Int) {
-                if (!isDictating) return
-                cancelStopGrace()
-                cancelFallbackCommit()
-                cancelDictationPipeWatchdog()
-                val currentToken = dictationSessionToken
-                val activePipe = dictationAudioPipe
-                val pipeHadVoice = activePipe?.hadVoiceEnergy == true
-                stopDictationAudioPipe()
-
-                if (activePipe != null &&
-                    FastSpeechCaptureHelper.isPipeFailureError(error, pipeHadVoice) &&
-                    restartDictationWithoutAudioPipe(currentToken)
-                ) {
-                    return
-                }
-
-                if (dictationUseOnDevice && FastSpeechCaptureHelper.isOnDevicePermanentError(error)) {
-                    FastSpeechCaptureHelper.markOnDeviceUnsupported()
-                }
-                if (!dictationUseOnDevice &&
-                    (error == SpeechRecognizer.ERROR_NETWORK ||
-                        error == SpeechRecognizer.ERROR_CLIENT ||
-                        FastSpeechCaptureHelper.isOnDevicePermanentError(error))
-                ) {
-                    FastSpeechCaptureHelper.markOfflineExtraUnsupported()
-                }
-
-                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY &&
-                    !dictationRetriedBusy &&
-                    liveTranscript.isBlank()
-                ) {
-                    dictationRetriedBusy = true
-                    runCatching {
-                        val fresh = ensureSpeechRecognizer(
-                            useOnDevice = dictationUseOnDevice,
-                            forceRecreate = true
-                        )
-                        dictationLastEndedCleanly = false
-                        fresh.startListening(buildDictationSpeechIntent(useOnDevice = dictationUseOnDevice))
-                        return
-                    }
-                }
-
-                val onDeviceAvailableForRetry = FastSpeechCaptureHelper.shouldPreferOnDevice(applicationContext)
-                val defaultAvailableForRetry = FastSpeechCaptureHelper.isDefaultRecognitionAvailable(applicationContext)
-                val targetRetryOnDevice: Boolean? = when {
-                    !dictationUseOnDevice && onDeviceAvailableForRetry -> true
-                    dictationUseOnDevice && defaultAvailableForRetry -> false
-                    else -> null
-                }
-                if (targetRetryOnDevice != null &&
-                    !dictationRetriedOnDevice &&
-                    liveTranscript.isBlank() &&
-                    error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
-                    error != SpeechRecognizer.ERROR_NO_MATCH &&
-                    error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                ) {
-                    dictationRetriedOnDevice = true
-                    runCatching {
-                        val alternate = ensureSpeechRecognizer(
-                            useOnDevice = targetRetryOnDevice,
-                            forceRecreate = true
-                        )
-                        dictationLastEndedCleanly = false
-                        alternate.startListening(buildDictationSpeechIntent(useOnDevice = targetRetryOnDevice))
-                        return
-                    }
-                }
-
-                val target = dictationTargetDm
-                val partial = liveTranscript.trim()
-                val isSilenceError =
-                    error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                isDictating = false
-                isDictationReady = false
-                dictationServiceConfirmed = false
-                dictationReadyAtMs = 0L
-                dictationTargetDm = null
-                if (isSilenceError) {
-                    dictationLastEndedCleanly = true
-                } else {
-                    destroySpeechRecognizer()
-                    mainHandler.postDelayed({ warmUpSpeechRecognizers() }, 200L)
-                }
-                // If user released button after speaking and we already have partial text, send it!
-                if (target != null && partial.isNotBlank() && isSilenceError) {
-                    sendVoiceToTextDmReply(target, partial)
-                    return
-                }
-                replyFeedbackIsError = true
-                replyFeedbackMessage = when (error) {
-                    SpeechRecognizer.ERROR_AUDIO -> "Audio recording error — check microphone."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
-                    SpeechRecognizer.ERROR_NETWORK,
-                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during voice-to-text."
-                    SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that — tap or hold PTT and speak clearly."
-                    else -> "Voice-to-text interrupted. Tap or hold PTT to try again."
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        speechRecognizer = recognizer
-        return recognizer
-    }
-
-    private fun sendVoiceToTextDmReply(
+    private fun sendLockScreenTextDmReply(
         targetDm: LockScreenRecentDm,
         spokenText: String,
-        isQuickText: Boolean = false,
         customSendingFeedback: String? = null,
         customSuccessFeedback: String? = null,
         onFailureCallback: (() -> Unit)? = null
@@ -3539,11 +2933,7 @@ class LockScreenPttActivity : ComponentActivity() {
         isSendingReply = true
         replyFeedbackIsError = false
         val targetLabel = resolveDmDisplayLabel(targetDm)
-        replyFeedbackMessage = customSendingFeedback ?: if (isQuickText) {
-            "Sending quick reply to $targetLabel…"
-        } else {
-            "Sending voice-to-text reply to $targetLabel…"
-        }
+        replyFeedbackMessage = customSendingFeedback ?: "Sending quick reply to $targetLabel…"
 
         val appContext = applicationContext
         activityScope.launch(Dispatchers.IO) {
@@ -3583,11 +2973,7 @@ class LockScreenPttActivity : ComponentActivity() {
                 }
 
                 val maxLen = DirectMessage.maxMessageLengthFor(realTier)
-                val formattedReplyText = if (!isQuickText && !cleanText.startsWith("🎙")) {
-                    "🎙️ $cleanText".take(maxLen)
-                } else {
-                    cleanText.take(maxLen)
-                }
+                val formattedReplyText = cleanText.take(maxLen)
 
                 val msgRef = threadRef.collection("messages").document()
                 val msgPayload = mapOf(
@@ -3655,7 +3041,6 @@ class LockScreenPttActivity : ComponentActivity() {
                     LivePttSessionManager.triggerPttHaptic(this@LockScreenPttActivity)
                     replyFeedbackIsError = false
                     replyFeedbackMessage = customSuccessFeedback ?: "Sent to $targetLabel: \"$sentDisplayText\""
-                    liveTranscript = ""
                     applySentMessageToRecentDm(
                         threadId = targetDm.threadId,
                         spokenText = sentDisplayText,
@@ -3664,7 +3049,7 @@ class LockScreenPttActivity : ComponentActivity() {
                     )
                 }.onFailure { err ->
                     onFailureCallback?.invoke()
-                    Log.w(TAG, "Failed to send lock-screen voice-to-text DM reply", err)
+                    Log.w(TAG, "Failed to send lock-screen DM reply", err)
                     replyFeedbackIsError = true
                     replyFeedbackMessage = err.message ?: "Unable to send reply right now."
                 }
@@ -3702,10 +3087,9 @@ class LockScreenPttActivity : ComponentActivity() {
         val targetLabel = resolveDmDisplayLabel(resolvedTarget, fallback = "Friend")
         LivePttSessionManager.triggerPttHaptic(this)
         PingKnockManager.playSenderConfirmationChirp(this)
-        sendVoiceToTextDmReply(
+        sendLockScreenTextDmReply(
             targetDm = resolvedTarget,
             spokenText = PingKnockManager.PING_MESSAGE_TEXT,
-            isQuickText = true,
             customSendingFeedback = "Sending Ping to $targetLabel…",
             customSuccessFeedback = "📡 Ping sent to $targetLabel",
             onFailureCallback = {
@@ -3721,19 +3105,17 @@ class LockScreenPttActivity : ComponentActivity() {
             LivePttSessionManager.triggerPttHaptic(this)
             PingKnockManager.playReplyConfirmationChirp(this)
             selectDmForQuickReply(dm)
-            sendVoiceToTextDmReply(
+            sendLockScreenTextDmReply(
                 targetDm = dm,
                 spokenText = PingKnockManager.PING_ACCEPTED_REPLY_TEXT,
-                isQuickText = true,
                 customSendingFeedback = "Sending 10-4 to $targetLabel…",
                 customSuccessFeedback = "✅ 10-4 sent to $targetLabel — ready to talk!"
             )
         } else {
             LivePttSessionManager.triggerPttHaptic(this)
-            sendVoiceToTextDmReply(
+            sendLockScreenTextDmReply(
                 targetDm = dm,
                 spokenText = PingKnockManager.PING_BUSY_REPLY_TEXT,
-                isQuickText = true,
                 customSendingFeedback = "Sending reply to $targetLabel…",
                 customSuccessFeedback = "Replied to $targetLabel: Busy — talk later"
             )
@@ -3823,9 +3205,7 @@ private data class LockScreenPttContentState(
     val isDmReplySelected: Boolean,
     val typingReplyTargetDm: LockScreenRecentDm?,
     val newMsgWhileLockedThreadIds: Set<String>,
-    val isDictating: Boolean,
     val isSendingReply: Boolean,
-    val liveTranscript: String,
     val replyFeedbackMessage: String?,
     val replyFeedbackIsError: Boolean,
     val currentUserId: String,
@@ -3852,9 +3232,6 @@ private data class LockScreenPttContentActions(
     val onSelectDmThread: (LockScreenRecentDm) -> Unit,
     val onCycleDm: (Int) -> Unit,
     val onSendQuickTextReply: (LockScreenRecentDm, String) -> Unit,
-    val onStartVoiceToTextReply: (LockScreenRecentDm) -> Unit,
-    val onStopVoiceToTextReply: (keepListeningIfNotReady: Boolean) -> Unit,
-    val onCancelDictation: () -> Unit,
     val onShowReadOnlyNotice: () -> Unit,
     val onMarkDmViewed: (LockScreenRecentDm) -> Unit,
     val onRefreshRecentDms: (incomingThreadId: String?) -> Unit,
@@ -3903,9 +3280,7 @@ private fun LockScreenPttContent(
     val isDmReplySelected = contentState.isDmReplySelected
     val typingReplyTargetDm = contentState.typingReplyTargetDm
     val newMsgWhileLockedThreadIds = contentState.newMsgWhileLockedThreadIds
-    val isDictating = contentState.isDictating
     val isSendingReply = contentState.isSendingReply
-    val liveTranscript = contentState.liveTranscript
     val replyFeedbackMessage = contentState.replyFeedbackMessage
     val replyFeedbackIsError = contentState.replyFeedbackIsError
     val currentUserId = contentState.currentUserId
@@ -3930,9 +3305,6 @@ private fun LockScreenPttContent(
     val onSelectDmThread = contentActions.onSelectDmThread
     val onCycleDm = contentActions.onCycleDm
     val onSendQuickTextReply = contentActions.onSendQuickTextReply
-    val onStartVoiceToTextReply = contentActions.onStartVoiceToTextReply
-    val onStopVoiceToTextReply = contentActions.onStopVoiceToTextReply
-    val onCancelDictation = contentActions.onCancelDictation
     val onShowReadOnlyNotice = contentActions.onShowReadOnlyNotice
     val onMarkDmViewed = contentActions.onMarkDmViewed
     val onRefreshRecentDms = contentActions.onRefreshRecentDms
@@ -3990,17 +3362,9 @@ private fun LockScreenPttContent(
     val isLoudspeakerEnabled by LivePttSessionManager.isLoudspeakerEnabled.collectAsStateWithLifecycle()
     val isPttSilentMode by LivePttSessionManager.isPttSilentMode.collectAsStateWithLifecycle()
     val isBeepSilenced by LivePttSessionManager.isBeepSilenced.collectAsStateWithLifecycle()
-    val isPttVoiceToTextEnabled by LivePttSessionManager.isPttVoiceToTextEnabled.collectAsStateWithLifecycle()
     val isLockScreenDndEnabled by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val isVolumeDownPttEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
-    val threadRequiresVoiceToText by LivePttSessionManager.threadRequiresVoiceToText.collectAsStateWithLifecycle()
     val threadDndActiveForMe by LivePttSessionManager.threadDndActiveForMe.collectAsStateWithLifecycle()
-    val activeThreadHasLiveListener by LivePttSessionManager.activeThreadHasLiveListener.collectAsStateWithLifecycle()
-    val activeThreadSenderSelfVttOn by LivePttSessionManager.activeThreadSenderSelfVttOn.collectAsStateWithLifecycle()
-    val isVttFinalizing by LivePttSessionManager.isVttFinalizing.collectAsStateWithLifecycle()
-    val isSpeechRecognizerReady by LivePttSessionManager.isSpeechRecognizerReady.collectAsStateWithLifecycle()
-    val livePttTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
-    val lastPttTranscriptFeedback by LivePttSessionManager.lastPttTranscriptFeedback.collectAsStateWithLifecycle()
     val lastIncomingBeep by LivePttSessionManager.lastIncomingBeep.collectAsStateWithLifecycle()
     val beepLimitVersion by LivePttSessionManager.beepLimitVersion.collectAsStateWithLifecycle()
     val cachedRecentDm by DirectMessageNotificationHelper.recentDmForLockScreen.collectAsStateWithLifecycle()
@@ -4060,7 +3424,6 @@ private fun LockScreenPttContent(
 
     // Mark the displayed lock-screen DM as read once per message content.
     val isDndEffectivelyOn = isLockScreenDndEnabled || threadDndActiveForMe
-    val isVttEffectivelyOn = isPttVoiceToTextEnabled || threadRequiresVoiceToText
 
     LaunchedEffect(
         showRecentDm,
@@ -4111,13 +3474,6 @@ private fun LockScreenPttContent(
         }
     }
 
-    LaunchedEffect(lastPttTranscriptFeedback) {
-        if (!lastPttTranscriptFeedback.isNullOrBlank()) {
-            delay(4_000L)
-            LivePttSessionManager.clearPttTranscriptFeedback()
-        }
-    }
-
     LaunchedEffect(lastIncomingBeep?.timestampMillis, isDndEffectivelyOn) {
         if (isDndEffectivelyOn) return@LaunchedEffect
         val beep = lastIncomingBeep ?: return@LaunchedEffect
@@ -4148,35 +3504,16 @@ private fun LockScreenPttContent(
     }
 
     val hasLivePttConnection = (isConnected || isConnecting || isPttReconnectingAudio) && !activeThreadId.isNullOrBlank()
-    val autoRecentDmVttMode = !isDndEffectivelyOn && !hasLivePttConnection && recentDm != null && recentDm?.voxOfficial != true
-    val voiceReplyModeActive = !isDndEffectivelyOn && (
-        (showRecentDm && isDmReplySelected && recentDm != null && recentDm?.voxOfficial != true) ||
-            autoRecentDmVttMode
-        )
-    val isLocalPttVttOnlyMode = !voiceReplyModeActive && (
-        isPttVoiceToTextEnabled ||
-            isPttSilentMode ||
-            activeThreadSenderSelfVttOn ||
-            !activeThreadHasLiveListener
-        )
     val standbyColor = when {
-        voiceReplyModeActive -> Color(0xFF0EA5E9)
         isPttSilentMode -> Color(0xFFF97316)
-        isLocalPttVttOnlyMode -> Color(0xFF0EA5E9)
         else -> parseHexOrFallback(activeTheme.standbyColorHex, Color(0xFF10B981))
     }
-    val liveColor = when {
-        voiceReplyModeActive -> Color(0xFF6366F1)
-        isLocalPttVttOnlyMode -> Color(0xFF0EA5E9)
-        else -> parseHexOrFallback(activeTheme.liveColorHex, Color(0xFFEF4444))
-    }
+    val liveColor = parseHexOrFallback(activeTheme.liveColorHex, Color(0xFFEF4444))
     val ringColor = when {
-        voiceReplyModeActive -> Color(0xFF38BDF8)
         isPttSilentMode -> Color(0xFFFB923C)
-        isLocalPttVttOnlyMode -> Color(0xFF38BDF8)
         else -> parseHexOrFallback(activeTheme.ringGlowHex, Color(0xFF34D399))
     }
-    val isActiveAction = if (voiceReplyModeActive) isDictating else isTransmitting
+    val isActiveAction = isTransmitting
     val activeCoreColor = if (isActiveAction) liveColor else standbyColor
 
     val infiniteTransition = rememberInfiniteTransition(label = "lock_ptt_pulse")
@@ -4449,9 +3786,7 @@ private fun LockScreenPttContent(
                 editFocusRequester = editFocusRequester,
                 isModifyingOwnMessage = isModifyingOwnMessage,
                 newMsgThreadIds = newMsgWhileLockedThreadIds,
-                isDictating = isDictating,
                 isSendingReply = isSendingReply,
-                liveTranscript = liveTranscript,
                 currentUserId = currentUserId,
                 latestReactions = activeDmReactions,
                 threadHistory = activeDmHistory,
@@ -4471,7 +3806,6 @@ private fun LockScreenPttContent(
                     if (target.voxOfficial) {
                         onShowReadOnlyNotice()
                     } else {
-                        onCancelDictation()
                         clearOwnMessageMode()
                         reactionPickerTargetDm = null
                         reactionPickerTargetMessageId = null
@@ -4667,13 +4001,9 @@ private fun LockScreenPttContent(
                 effectivePeerName
             }
         }
-        val activeHeaderDm = if (voiceReplyModeActive) {
-            recentDm
-        } else {
-            effectiveDmList.firstOrNull { it.threadId == effectivePttThreadId }
-                ?: recentDm?.takeIf { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
-                ?: effectiveDmList.firstOrNull { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
-        }
+        val activeHeaderDm = effectiveDmList.firstOrNull { it.threadId == effectivePttThreadId }
+            ?: recentDm?.takeIf { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
+            ?: effectiveDmList.firstOrNull { !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) }
         val activeAudioRouteLabel = when (audioOutputRoute) {
             AudioOutputRoute.SPEAKER -> "Loudspeaker"
             AudioOutputRoute.EARPIECE -> "Phone Speaker"
@@ -4684,26 +4014,15 @@ private fun LockScreenPttContent(
             isVoiceCallActive -> "On Voice Call · ${activeVoiceCallPeerName.ifBlank { "Private Chat" }}"
             isOutgoingVoiceCallRinging -> "Calling ${outgoingVoiceCallPeerName.ifBlank { "Private Chat" }}…"
             isVoiceCallConnecting -> "Connecting voice call…"
-            voiceReplyModeActive && isSendingReply -> "Sending your reply…"
-            voiceReplyModeActive && isDictating -> "Listening · Release to send"
-            voiceReplyModeActive -> "Voice reply · Hold or tap button"
             !hasLivePttConnection && recentDm?.let { DirectThread.isGiftReceivedThreadId(it.threadId) } == true -> "Gift Received · Read-only"
             !hasLivePttConnection && recentDm?.voxOfficial == true -> "Official VOX notice · Read-only"
             !hasLivePttConnection -> "Tap Live PTT below to talk live"
-            isLocalPttVttOnlyMode && isVttFinalizing -> "Sending voice-to-text…"
-            isTransmitting && isPttSilentMode -> "Quiet Mode · Listening ${elapsedSec}s"
-            isTransmitting && isLocalPttVttOnlyMode -> "Voice to Text · Listening ${elapsedSec}s"
-            isTransmitting && isVttEffectivelyOn -> "Talking & Captions · ${elapsedSec}s / ${maxSec}s"
             isTransmitting -> "Talking · ${elapsedSec}s / ${maxSec}s"
             !remoteSpeakingName.isNullOrBlank() && !isPttSilentMode && !isDndEffectivelyOn ->
                 "🎙️ $remoteSpeakingName is talking…"
-            isPttSilentMode -> "Quiet Mode · Audio off, sends text"
-            !activeThreadHasLiveListener && !effectivePttThreadId.isNullOrBlank() ->
-                "${sanitizedEffectivePeerName.ifBlank { "Contact" }} is offline · Sends text"
-            isPttVoiceToTextEnabled || activeThreadSenderSelfVttOn -> "Voice to Text · No live audio"
+            isPttSilentMode -> "Quiet Mode · Incoming audio muted"
             isDndEffectivelyOn -> "Do Not Disturb is on"
             !remoteSpeakingName.isNullOrBlank() -> "🎙️ $remoteSpeakingName is talking…"
-            isConnected && isVttEffectivelyOn -> "Live + Text · $activeAudioRouteLabel"
             isConnected -> "Ready to talk · $activeAudioRouteLabel"
             !effectivePttThreadId.isNullOrBlank() -> "Ready · Hold to talk"
             else -> "Select a message above to reply"
@@ -4745,22 +4064,16 @@ private fun LockScreenPttContent(
             showRecentDm = showRecentDm,
             isControlsLocked = isControlsLocked,
             isControlsExpanded = isControlsExpanded,
-            voiceReplyModeActive = voiceReplyModeActive,
             hasLivePttConnection = hasLivePttConnection,
-            isLocalPttVttOnlyMode = isLocalPttVttOnlyMode,
             isConnected = isConnected,
             isConnecting = isConnecting,
             isTransmitting = isTransmitting,
-            isDictating = isDictating,
             isSendingReply = isSendingReply,
-            isVttFinalizing = isVttFinalizing,
-            isSpeechRecognizerReady = isSpeechRecognizerReady,
             isLoudspeakerEnabled = isLoudspeakerEnabled,
             audioOutputRoute = audioOutputRoute,
             isBluetoothAvailable = isBluetoothAvailable,
             isPttSilentMode = isPttSilentMode,
             isBeepSilenced = isBeepSilenced,
-            isPttVoiceToTextEnabled = isPttVoiceToTextEnabled,
             isDndEffectivelyOn = isDndEffectivelyOn,
             isVolumeDownPttEnabled = isVolumeDownPttEnabled,
             isVolumeAdjustMode = isVolumeAdjustMode,
@@ -4786,8 +4099,6 @@ private fun LockScreenPttContent(
             pulseScale = pulseScale,
             replyFeedbackMessage = replyFeedbackMessage,
             replyFeedbackIsError = replyFeedbackIsError,
-            livePttTranscript = livePttTranscript,
-            lastPttTranscriptFeedback = lastPttTranscriptFeedback,
             beepFeedbackText = beepFeedbackText,
             beepFeedbackIsError = beepFeedbackIsError,
             isVoiceCallActive = isVoiceCallActive,
@@ -4859,8 +4170,6 @@ private fun LockScreenPttContent(
             onToggleVolumeAdjustMode = onToggleVolumeAdjustMode,
             onStepPhoneVolume = onStepPhoneVolume,
             onSetPhoneVolumePercent = onSetPhoneVolumePercent,
-            onStartVoiceToTextReply = onStartVoiceToTextReply,
-            onStopVoiceToTextReply = onStopVoiceToTextReply,
             onStartVoiceNote = onStartVoiceNote,
             onStopVoiceNote = onStopVoiceNote,
             onCancelVoiceNote = onCancelVoiceNote,
@@ -4962,7 +4271,6 @@ private fun LockScreenPttContent(
                 recentDmSection()
 
                 val hasStageFeedbackBanner = !replyFeedbackMessage.isNullOrBlank() ||
-                    (!voiceReplyModeActive && (livePttTranscript.isNotBlank() || !lastPttTranscriptFeedback.isNullOrBlank())) ||
                     !beepFeedbackText.isNullOrBlank()
 
                 BoxWithConstraints(
@@ -5006,7 +4314,7 @@ private fun LockScreenPttContent(
                         verticalArrangement = Arrangement.Center
                     ) {
                         val activeHeaderIsGroup = (activeHeaderDm?.isGroupConversation() == true) ||
-                            (!voiceReplyModeActive && activeThreadIsGroup)
+                            activeThreadIsGroup
                         val activeHeaderTier = activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
                         val activeHeaderUid = resolveLockScreenDmTargetUserId(activeHeaderDm, currentUserId)
                         val activeHeaderSpecial = isSpecialLockScreenDm(activeHeaderDm, treatGroupAsSpecial = true) ||
@@ -5024,17 +4332,7 @@ private fun LockScreenPttContent(
                                 )
                             }
                             Text(
-                                text = if (voiceReplyModeActive && recentDm != null) {
-                                    "Replying to ${
-                                        resolveLockScreenDmTitle(
-                                            dm = recentDm,
-                                            currentUserId = currentUserId,
-                                            liveNamesMap = stageLiveNamesMap,
-                                            friendNicknames = stageFriendNicknames,
-                                            fallbackLabel = if (recentDm.isGroupConversation()) "Group DM" else "Private Chat"
-                                        )
-                                    }"
-                                } else if (!hasLivePttConnection) {
+                                text = if (!hasLivePttConnection) {
                                     connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Walkie"
                                 } else {
                                     activeHeaderDm?.let {
@@ -5502,9 +4800,7 @@ internal fun LockScreenRecentDmCard(
     editFocusRequester: FocusRequester,
     isModifyingOwnMessage: Boolean,
     newMsgThreadIds: Set<String>,
-    isDictating: Boolean,
     isSendingReply: Boolean,
-    liveTranscript: String,
     currentUserId: String,
     latestReactions: Map<String, String>,
     threadHistory: List<LockScreenDmMessageItem>,
@@ -6671,7 +5967,6 @@ internal fun LockScreenRecentDmCard(
                 // Single permanent footer slot so actions swap in-place smoothly.
                 // When viewing an incoming Ping/Knock, surface prominent one-tap "10-4, Go Ahead"
                 // and "Busy — Talk Later" pills directly below the ping card.
-                val showLiveDictationBar = isDictating || (isSendingReply && liveTranscript.isNotBlank())
                 val viewedRawTextForPing = viewedMessageItem?.rawText?.ifBlank { viewedMessageItem.messageText }
                     ?: recentDm.messageText
                 val isOwnViewedForPing = !recentDm.voxOfficial &&
@@ -6690,8 +5985,7 @@ internal fun LockScreenRecentDmCard(
                     !isTypingReplyOpen &&
                     !isEditingOwnMessageOpen &&
                     !isOwnMessageActionsOpen &&
-                    !isReactionPickerOpen &&
-                    !showLiveDictationBar
+                    !isReactionPickerOpen
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7000,39 +6294,6 @@ internal fun LockScreenRecentDmCard(
                                             color = palette.primaryText
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        showLiveDictationBar && !recentDm.voxOfficial -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = palette.accentSoftBg,
-                                border = BorderStroke(1.dp, palette.accentBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(30.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Mic,
-                                        contentDescription = null,
-                                        tint = accentBlue,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = liveTranscript.ifBlank { "Listening… speak your message now" },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontStyle = if (liveTranscript.isBlank()) FontStyle.Italic else FontStyle.Normal,
-                                        color = palette.primaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
                             }
                         }

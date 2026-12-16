@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +16,21 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -82,6 +90,7 @@ import com.example.data.PostComment
 import com.example.data.ProfilePost
 import com.example.data.StaffTier
 import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.flow.Flow
 
 fun launchSystemPostShare(context: Context, post: ProfilePost) {
@@ -132,6 +141,7 @@ fun PostCommentsDialog(
     var longPressCommentTarget by remember { mutableStateOf<PostComment?>(null) }
     var editingCommentTarget by remember { mutableStateOf<PostComment?>(null) }
     val inputFocusRequester = remember { FocusRequester() }
+    val commentsListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     val clipboardManager = LocalClipboardManager.current
 
@@ -147,47 +157,46 @@ fun PostCommentsDialog(
 
     Dialog(
         onDismissRequest = handleDialogDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         EnableVolumeDownPttInDialog()
-        val commentVttTargetKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}post_comment_${post.id}"
-        RegisterVolumeDownVttWindowTarget(
-            targetKey = commentVttTargetKey,
-            enabled = !isSending && editingCommentTarget == null,
-            onTranscriptReady = { spoken ->
-                val combined = if (draftText.isBlank()) {
-                    spoken.trim()
-                } else {
-                    "${draftText.trim()} ${spoken.trim()}"
-                }.take(500).trim()
-                if (combined.isNotEmpty() && !isSending) {
-                    isSending = true
-                    val currentReply = replyingToComment
-                    val onSentDone: () -> Unit = {
-                        draftText = ""
-                        replyingToComment = null
-                        isSending = false
-                    }
-                    if (currentReply != null && onReplyComment != null) {
-                        onReplyComment(combined, currentReply, onSentDone)
-                    } else if (currentReply != null) {
-                        onAddComment("@${currentReply.authorName} $combined", onSentDone)
-                    } else {
-                        onAddComment(combined, onSentDone)
-                    }
-                }
-            }
-        )
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(min = 320.dp, max = 590.dp)
-                .testTag("post_comments_dialog")
+                .fillMaxSize()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = handleDialogDismiss
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            val vox = VoxTheme.colors
+            val popup = VoxTheme.popupStyle
+            Surface(
+                shape = popup.dialogShape,
+                color = popup.surfaceColor(vox),
+                border = popup.borderStroke(vox),
+                shadowElevation = popup.shadowElevation,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .fillMaxHeight(0.84f)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = {}
+                    )
+                    .testTag("post_comments_dialog")
+            ) {
+                VoxLayoutAccentFrame {
+                Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -263,6 +272,7 @@ fun PostCommentsDialog(
                     }
                 } else {
                     LazyColumn(
+                        state = commentsListState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -834,14 +844,12 @@ fun PostCommentsDialog(
                             }
                             IconButton(
                                 onClick = { replyingToComment = null },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("clear_reply_target_button")
+                                modifier = Modifier.testTag("clear_reply_target_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Cancel reply",
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -849,11 +857,6 @@ fun PostCommentsDialog(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                InlineVolumeDownVttListeningBar(
-                    targetKey = commentVttTargetKey,
-                    destinationLabel = replyingToComment?.let { "reply to ${it.authorName}" } ?: "comment",
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -916,6 +919,8 @@ fun PostCommentsDialog(
                         )
                     }
                 }
+            }
+            }
             }
         }
     }

@@ -61,6 +61,7 @@ import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 /**
  * Quiet Staff & Admin Activity & Limit Peek dialog.
@@ -84,16 +85,21 @@ fun ActivityLimitPeekDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
+        val primaryAccent = MaterialTheme.colorScheme.primary
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.25.dp, VoiceCyan.copy(alpha = 0.45f)),
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            border = popup.borderStroke(vox, primaryAccent),
             tonalElevation = 6.dp,
+            shadowElevation = popup.shadowElevation,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .heightIn(max = 700.dp)
                 .testTag("activity_limit_peek_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = primaryAccent) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -108,14 +114,14 @@ fun ActivityLimitPeekDialog(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = VoiceCyan.copy(alpha = 0.14f),
+                        color = primaryAccent.copy(alpha = 0.14f),
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.VisibilityOff,
                                 contentDescription = "Quiet Activity Peek",
-                                tint = VoiceCyan,
+                                tint = primaryAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -149,22 +155,18 @@ fun ActivityLimitPeekDialog(
                     }
                     IconButton(
                         onClick = onRefresh,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("activity_peek_refresh_button")
+                        modifier = Modifier.testTag("activity_peek_refresh_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Refresh peek",
-                            tint = VoiceCyan,
+                            tint = primaryAccent,
                             modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("activity_peek_close_button")
+                        modifier = Modifier.testTag("activity_peek_close_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -177,8 +179,8 @@ fun ActivityLimitPeekDialog(
                 // Quiet mode notice pill
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = VoiceCyan.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.28f)),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, primaryAccent.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -189,14 +191,14 @@ fun ActivityLimitPeekDialog(
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
                             contentDescription = null,
-                            tint = VoiceCyan,
+                            tint = primaryAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Quiet Staff Peek · Read-only snapshot (user is NOT notified)",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = VoiceCyan,
+                            color = primaryAccent,
                             modifier = Modifier.weight(1f)
                         )
                         if (peek != null) {
@@ -626,6 +628,7 @@ fun ActivityLimitPeekDialog(
                         Text("Close")
                     }
                 }
+            }
             }
         }
     }

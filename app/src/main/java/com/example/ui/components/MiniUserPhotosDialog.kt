@@ -82,8 +82,7 @@ import com.example.data.StaffCapabilities
 import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.ui.theme.LiveCoral
-import com.example.ui.theme.SnapBlue
-import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -290,17 +289,20 @@ fun MiniUserPhotosDialog(
             showReactionPicker = false
         }
 
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 14.dp,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            border = popup.borderStroke(vox),
+            shadowElevation = popup.shadowElevation,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 560.dp)
                 .heightIn(max = 700.dp)
                 .testTag("mini_user_photos_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header: Gallery Header OR Selected Photo Header with Back + Prev/Next
                 Row(
@@ -442,7 +444,7 @@ fun MiniUserPhotosDialog(
                             ) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.5.dp,
-                                    color = VoiceCyan,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(30.dp)
                                 )
                                 Text(
@@ -538,8 +540,8 @@ fun MiniUserPhotosDialog(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFF0E1117),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            color = vox.subtleCardSurface,
+                            border = BorderStroke(1.dp, vox.cardBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 240.dp, max = 380.dp)
@@ -561,7 +563,7 @@ fun MiniUserPhotosDialog(
                                 } else {
                                     CircularProgressIndicator(
                                         strokeWidth = 2.dp,
-                                        color = VoiceCyan,
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(28.dp)
                                     )
                                 }
@@ -609,13 +611,13 @@ fun MiniUserPhotosDialog(
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
                                         color = if (isMine) {
-                                            SnapBlue.copy(alpha = 0.16f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                         } else {
                                             MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isMine) SnapBlue.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                            if (isMine) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
                                         ),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
@@ -634,7 +636,7 @@ fun MiniUserPhotosDialog(
                                             Text(
                                                 text = "${uids.size}",
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isMine) SnapBlue else MaterialTheme.colorScheme.onSurface
+                                                color = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -670,13 +672,13 @@ fun MiniUserPhotosDialog(
                                         },
                                         shape = CircleShape,
                                         color = if (isSelected) {
-                                            SnapBlue.copy(alpha = 0.18f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                         } else {
                                             MaterialTheme.colorScheme.surface
                                         },
                                         border = BorderStroke(
                                             width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) SnapBlue else MaterialTheme.colorScheme.outlineVariant
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                         ),
                                         modifier = Modifier
                                             .size(48.dp)
@@ -755,6 +757,7 @@ fun MiniUserPhotosDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -224,7 +224,7 @@ private fun ChatsRouteContent(state: VoxAppState) {
             if (voiceNotice != null) {
                 state.scope.launch { state.snackbarHostState.showTopMessage(voiceNotice) }
             } else {
-                LivePttSessionManager.clearVolumeDownVttTarget()
+                LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                 PendingDmVoiceCallStore.request(thread.id)
                 state.navigateForward("dm/${thread.id}")
             }

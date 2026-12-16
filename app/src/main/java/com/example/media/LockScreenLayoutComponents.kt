@@ -67,7 +67,6 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -247,22 +246,18 @@ internal data class LockScreenStageUiState(
     val showRecentDm: Boolean,
     val isControlsLocked: Boolean = false,
     val isControlsExpanded: Boolean = false,
-    val voiceReplyModeActive: Boolean,
+    val voiceReplyModeActive: Boolean = false,
     val hasLivePttConnection: Boolean,
-    val isLocalPttVttOnlyMode: Boolean,
     val isConnected: Boolean,
     val isConnecting: Boolean,
     val isTransmitting: Boolean,
-    val isDictating: Boolean,
+    val isDictating: Boolean = false,
     val isSendingReply: Boolean,
-    val isVttFinalizing: Boolean,
-    val isSpeechRecognizerReady: Boolean,
     val isLoudspeakerEnabled: Boolean,
     val audioOutputRoute: AudioOutputRoute = if (isLoudspeakerEnabled) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE,
     val isBluetoothAvailable: Boolean = false,
     val isPttSilentMode: Boolean,
     val isBeepSilenced: Boolean,
-    val isPttVoiceToTextEnabled: Boolean,
     val isDndEffectivelyOn: Boolean,
     val isVolumeDownPttEnabled: Boolean,
     val isVolumeAdjustMode: Boolean,
@@ -288,8 +283,6 @@ internal data class LockScreenStageUiState(
     val pulseScale: Float,
     val replyFeedbackMessage: String?,
     val replyFeedbackIsError: Boolean,
-    val livePttTranscript: String,
-    val lastPttTranscriptFeedback: String?,
     val beepFeedbackText: String?,
     val beepFeedbackIsError: Boolean,
     val isVoiceCallActive: Boolean = false,
@@ -321,8 +314,6 @@ internal data class LockScreenStageActions(
     val onToggleVolumeAdjustMode: () -> Unit,
     val onStepPhoneVolume: (Int) -> Unit,
     val onSetPhoneVolumePercent: (Int) -> Unit,
-    val onStartVoiceToTextReply: (LockScreenRecentDm) -> Unit,
-    val onStopVoiceToTextReply: (Boolean) -> Unit,
     val onStartVoiceNote: () -> Unit = {},
     val onStopVoiceNote: () -> Unit = {},
     val onCancelVoiceNote: () -> Unit = {},
@@ -1125,9 +1116,6 @@ internal fun LockScreenHeroPttDial(
     val primaryLabel = pttButtonLabel(state)
     val subHint = when {
         state.isTransmitting -> "${state.elapsedSec}s / ${state.maxSec}s"
-        state.voiceReplyModeActive && state.isDictating -> "Release to send"
-        state.voiceReplyModeActive -> "Tap or hold"
-        state.isLocalPttVttOnlyMode -> "Sends as text"
         state.hasLivePttConnection && state.isVolumeDownPttEnabled -> "Or hold Vol −"
         state.hasLivePttConnection -> "Press & hold"
         else -> null
@@ -1299,12 +1287,8 @@ internal fun LockScreenPttTouchTarget(
     borderWidth: Dp = 2.dp,
     content: @Composable () -> Unit
 ) {
-    val latestVoiceReplyMode by rememberUpdatedState(state.voiceReplyModeActive)
     val latestHasLivePtt by rememberUpdatedState(state.hasLivePttConnection)
     val latestRecentDm by rememberUpdatedState(state.recentDm)
-    val latestIsDictating by rememberUpdatedState(state.isDictating)
-    val latestIsLocalVttOnly by rememberUpdatedState(state.isLocalPttVttOnlyMode)
-    val latestIsTransmitting by rememberUpdatedState(state.isTransmitting)
     val latestPttThreadId by rememberUpdatedState(state.effectivePttThreadId)
     val latestPeerName by rememberUpdatedState(state.effectivePeerName)
 
@@ -1320,74 +1304,14 @@ internal fun LockScreenPttTouchTarget(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     LivePttSessionManager.triggerPttHaptic(context)
-                    val downAtMs = SystemClock.elapsedRealtime()
                     val targetDm = latestRecentDm
                     val targetPttTid = latestPttThreadId
 
-                    if (latestVoiceReplyMode && targetDm != null) {
-                        if (latestIsDictating) {
-                            actions.onStopVoiceToTextReply(false)
-                            awaitPttPointerRelease(down.id)
-                        } else {
-                            actions.onStartVoiceToTextReply(targetDm)
-                            awaitPttPointerRelease(down.id)
-                            val heldMs = SystemClock.elapsedRealtime() - downAtMs
-                            if (heldMs >= 400L) {
-                                actions.onStopVoiceToTextReply(true)
-                            }
-                        }
-                    } else if (!latestHasLivePtt) {
+                    if (!latestHasLivePtt) {
                         if (targetDm?.voxOfficial == true) {
                             actions.onShowReadOnlyNotice()
                         }
                         awaitPttPointerRelease(down.id)
-                    } else if (latestIsLocalVttOnly && !targetPttTid.isNullOrBlank()) {
-                        val hasMic = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasMic) {
-                            (context as? android.app.Activity)?.let { act ->
-                                androidx.core.app.ActivityCompat.requestPermissions(
-                                    act,
-                                    arrayOf(Manifest.permission.RECORD_AUDIO),
-                                    201
-                                )
-                            }
-                            awaitPttPointerRelease(down.id)
-                            return@awaitEachGesture
-                        }
-                        if (latestIsTransmitting) {
-                            LivePttSessionManager.setTransmitting(
-                                context = context,
-                                transmitting = false,
-                                threadId = targetPttTid,
-                                peerName = latestPeerName,
-                                forceVoiceToTextOnly = true,
-                                keepListeningIfNotReady = false
-                            )
-                            awaitPttPointerRelease(down.id)
-                        } else {
-                            LivePttSessionManager.setTransmitting(
-                                context = context,
-                                transmitting = true,
-                                threadId = targetPttTid,
-                                peerName = latestPeerName,
-                                forceVoiceToTextOnly = true
-                            )
-                            awaitPttPointerRelease(down.id)
-                            val heldMs = SystemClock.elapsedRealtime() - downAtMs
-                            if (heldMs >= 450L) {
-                                LivePttSessionManager.setTransmitting(
-                                    context = context,
-                                    transmitting = false,
-                                    threadId = targetPttTid,
-                                    peerName = latestPeerName,
-                                    forceVoiceToTextOnly = true,
-                                    keepListeningIfNotReady = true
-                                )
-                            }
-                        }
                     } else if (!targetPttTid.isNullOrBlank()) {
                         LivePttSessionManager.setTransmitting(
                             context = context,
@@ -1492,7 +1416,6 @@ internal fun CleanStudioGlassLockScreenStage(
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     val hasStageFeedback = !state.replyFeedbackMessage.isNullOrBlank() ||
-                        (!state.voiceReplyModeActive && (state.livePttTranscript.isNotBlank() || !state.lastPttTranscriptFeedback.isNullOrBlank())) ||
                         !state.beepFeedbackText.isNullOrBlank()
                     val showQuickStrip = maxHeight >= 245.dp
                     val headerReserve = 58.dp +
@@ -1638,17 +1561,6 @@ internal fun CleanStudioGlassLockScreenStage(
                                         .weight(1f)
                                         .testTag("lock_screen_studio_quick_speaker"),
                                     onClick = actions.onCycleAudioOutputRoute
-                                )
-                                StudioGlassQuickTile(
-                                    label = if (state.isPttVoiceToTextEnabled) "Text On" else "To Text",
-                                    icon = Icons.Filled.Subtitles,
-                                    active = state.isPttVoiceToTextEnabled,
-                                    accentColor = Color(0xFF10B981),
-                                    enabled = !state.isControlsLocked,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("lock_screen_studio_quick_vtt"),
-                                    onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
                                 )
                                 StudioGlassQuickTile(
                                     label = if (state.isDndEffectivelyOn) "DND On" else "DND",
@@ -1918,18 +1830,6 @@ internal fun ExecutiveCompactLockScreenStage(
                                     .fillMaxWidth()
                                     .testTag("lock_screen_exec_quick_speaker"),
                                 onClick = actions.onCycleAudioOutputRoute
-                            )
-                            ExecutiveCompactActionTile(
-                                title = if (state.isPttVoiceToTextEnabled) "Text Mode On" else "Voice to Text",
-                                icon = Icons.Filled.Subtitles,
-                                isActive = state.isPttVoiceToTextEnabled,
-                                accentColor = Color(0xFF10B981),
-                                enabled = !state.isControlsLocked,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .testTag("lock_screen_exec_quick_vtt"),
-                                onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
                             )
                             ExecutiveCompactActionTile(
                                 title = if (state.isDndEffectivelyOn) "DND On" else "Do Not Disturb",
@@ -2362,48 +2262,6 @@ internal fun LockScreenStageFeedbackBanners(state: LockScreenStageUiState) {
         }
     }
 
-    AnimatedVisibility(
-        visible = !state.voiceReplyModeActive &&
-            (state.livePttTranscript.isNotBlank() || !state.lastPttTranscriptFeedback.isNullOrBlank())
-    ) {
-        val showingLive = state.livePttTranscript.isNotBlank()
-        val vttColor = if (showingLive) palette.accent else SafetyEmerald
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (palette.isDarkCanvas) vttColor.copy(alpha = 0.20f) else palette.cardSurface,
-            border = BorderStroke(1.dp, vttColor.copy(alpha = 0.55f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-                .testTag("lock_screen_ptt_vtt_live_transcript")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Subtitles,
-                    contentDescription = null,
-                    tint = vttColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = if (showingLive) {
-                        "\"${state.livePttTranscript}\""
-                    } else {
-                        state.lastPttTranscriptFeedback.orEmpty()
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.primaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-
     AnimatedVisibility(visible = !state.beepFeedbackText.isNullOrBlank()) {
         val pillColor = if (state.beepFeedbackIsError) Color(0xFFEF4444) else Color(0xFFF59E0B)
         Surface(
@@ -2446,7 +2304,6 @@ private fun buildFriendlyControlsSummary(state: LockScreenStageUiState): String 
             }
         )
         if (state.isPttSilentMode) add("Quiet Mode")
-        if (state.isPttVoiceToTextEnabled) add("Voice to Text")
         if (state.isVolumeDownVoiceNoteEnabled) add("Vol− Voice Note")
         if (state.isAutoPlayVoiceNotesEnabled) add("Auto-Play")
         if (state.isDndEffectivelyOn) add("Do Not Disturb")
@@ -2469,7 +2326,6 @@ internal fun LockScreenControlsDrawer(
         state.audioOutputRoute,
         state.isLoudspeakerEnabled,
         state.isPttSilentMode,
-        state.isPttVoiceToTextEnabled,
         state.isVolumeDownVoiceNoteEnabled,
         state.isAutoPlayVoiceNotesEnabled,
         state.isDndEffectivelyOn,
@@ -2801,7 +2657,6 @@ internal fun LockScreenControlsOverlaySheet(
         state.audioOutputRoute,
         state.isLoudspeakerEnabled,
         state.isPttSilentMode,
-        state.isPttVoiceToTextEnabled,
         state.isVolumeDownVoiceNoteEnabled,
         state.isDndEffectivelyOn,
         state.isBeepSilenced,
@@ -3010,45 +2865,25 @@ internal fun LockScreenControlsOverlaySheet(
                             // SECTION 2: VOICE & HARDWARE KEYS
                             ControlsSectionLabel("VOICE & HARDWARE KEYS")
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                LockScreenQuickControlButton(
-                                    title = if (state.isPttVoiceToTextEnabled) "Voice to Text On" else "Voice to Text",
-                                    subtitle = if (state.isPttVoiceToTextEnabled) {
-                                        "Speak to send text"
-                                    } else {
-                                        "Send text instead of audio"
-                                    },
-                                    icon = Icons.Filled.Subtitles,
-                                    isActive = state.isPttVoiceToTextEnabled,
-                                    accentColor = Color(0xFF10B981),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("lock_screen_vtt_toggle_button"),
-                                    onClick = { LivePttSessionManager.togglePttVoiceToText(context) }
-                                )
-                                LockScreenQuickControlButton(
-                                    title = if (state.isPttSilentMode) "Quiet Mode On" else "Quiet Mode",
-                                    subtitle = if (state.isPttSilentMode) {
-                                        "Audio off · Sends text"
-                                    } else {
-                                        "Mute live audio"
-                                    },
-                                    icon = if (state.isPttSilentMode) {
-                                        Icons.AutoMirrored.Filled.VolumeOff
-                                    } else {
-                                        Icons.Filled.Hearing
-                                    },
-                                    isActive = state.isPttSilentMode,
-                                    accentColor = Color(0xFFF97316),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("lock_screen_ptt_silent_toggle"),
-                                    onClick = { LivePttSessionManager.togglePttSilentMode(context) }
-                                )
-                            }
+                            LockScreenQuickControlButton(
+                                title = if (state.isPttSilentMode) "Quiet Mode On" else "Quiet Mode",
+                                subtitle = if (state.isPttSilentMode) {
+                                    "Incoming live audio muted"
+                                } else {
+                                    "Mute live audio"
+                                },
+                                icon = if (state.isPttSilentMode) {
+                                    Icons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    Icons.Filled.Hearing
+                                },
+                                isActive = state.isPttSilentMode,
+                                accentColor = Color(0xFFF97316),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("lock_screen_ptt_silent_toggle"),
+                                onClick = { LivePttSessionManager.togglePttSilentMode(context) }
+                            )
 
                             LockScreenQuickControlButton(
                                 title = if (state.isVolumeDownVoiceNoteEnabled) "Vol− Voice Note On" else "Vol− for Voice Note",
@@ -3410,9 +3245,7 @@ internal fun LockScreenControlsOverlaySheet(
                                 text = when {
                                     state.isVolumeDownPttEnabled && state.isVolumeAdjustMode ->
                                         "Volume keys currently adjust phone volume. Tap Adjust Volume again to resume talking with Volume Down."
-                                    state.voiceReplyModeActive -> "Press or hold the main button to reply by voice as a text message."
-                                    state.isPttSilentMode -> "Quiet Mode is on — live audio is muted and speaking sends a text message instead."
-                                    state.isPttVoiceToTextEnabled -> "Voice to Text is on — speaking sends a text message without live audio."
+                                    state.isPttSilentMode -> "Quiet Mode is on — incoming live audio is muted."
                                     !state.isVolumeDownPttEnabled -> "Hold the main button to talk live, or tap Voice Note / Voice Call below."
                                     else -> "Hold the main button or Volume Down to talk. Tap Adjust Volume anytime to change volume."
                                 },
@@ -3433,26 +3266,12 @@ internal fun LockScreenControlsOverlaySheet(
     }
 }
 
-internal fun pttButtonIcon(state: LockScreenStageUiState): ImageVector = when {
-    state.voiceReplyModeActive -> Icons.Filled.RecordVoiceOver
-    state.isLocalPttVttOnlyMode -> Icons.Filled.Subtitles
-    else -> Icons.Filled.Mic
-}
+internal fun pttButtonIcon(state: LockScreenStageUiState): ImageVector = Icons.Filled.Mic
 
-internal fun pttButtonContentDescription(state: LockScreenStageUiState): String = when {
-    state.voiceReplyModeActive -> "Press or hold to send a voice-to-text reply"
-    state.isLocalPttVttOnlyMode -> "Press or hold to send voice-to-text without live audio"
-    else -> "Hold to talk on lock screen"
-}
+internal fun pttButtonContentDescription(state: LockScreenStageUiState): String =
+    "Hold to talk on lock screen"
 
 internal fun pttButtonLabel(state: LockScreenStageUiState): String = when {
-    state.voiceReplyModeActive && state.isSendingReply -> "Sending…"
-    state.voiceReplyModeActive && state.isDictating -> "Listening…"
-    state.voiceReplyModeActive -> "Hold to Reply"
-    state.isLocalPttVttOnlyMode && state.isVttFinalizing -> "Sending…"
-    state.isLocalPttVttOnlyMode && state.isTransmitting ->
-        if (state.isSpeechRecognizerReady) "Listening…" else "Starting…"
-    state.isLocalPttVttOnlyMode -> "Voice to Text"
     state.isTransmitting -> "Talking"
     else -> "Hold to Talk"
 }

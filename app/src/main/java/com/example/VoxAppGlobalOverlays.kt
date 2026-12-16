@@ -147,7 +147,6 @@ import com.example.ui.components.TopSnackbarOverlay
 import com.example.ui.components.UserStoryGroup
 import com.example.ui.components.VolVttIncomingMessageBanner
 import com.example.ui.components.VolumeDownVoiceNoteTargetPill
-import com.example.ui.components.VolumeDownVttTargetPill
 import com.example.ui.components.VoxCompactDialog
 import com.example.ui.components.VoxCompactDialogFooter
 import com.example.ui.components.VoxCompactDialogHeader
@@ -833,15 +832,6 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
     val isSoloInActivePttSession by LivePttSessionManager.isSoloInActivePttSession.collectAsStateWithLifecycle()
     val pttActiveSessions by LivePttSessionManager.activePttSessions.collectAsStateWithLifecycle()
 
-    val pttVolumeDownVttTargetThreadId by LivePttSessionManager.volumeDownVttTargetThreadId.collectAsStateWithLifecycle()
-    val pttVolumeDownVttTargetPeerName by LivePttSessionManager.volumeDownVttTargetPeerName.collectAsStateWithLifecycle()
-    val pttVolVttBannerHidden by LivePttSessionManager.isVolVttBannerHidden.collectAsStateWithLifecycle()
-    val pttIsVoiceToTextOnly by LivePttSessionManager.isVoiceToTextOnlyTransmitting.collectAsStateWithLifecycle()
-    val pttIsVttFinalizing by LivePttSessionManager.isVttFinalizing.collectAsStateWithLifecycle()
-    val pttVttTargetThreadId by LivePttSessionManager.vttTargetThreadId.collectAsStateWithLifecycle()
-    val pttIsSpeechReady by LivePttSessionManager.isSpeechRecognizerReady.collectAsStateWithLifecycle()
-    val pttLiveTranscript by LivePttSessionManager.livePttTranscript.collectAsStateWithLifecycle()
-
     val pttVolumeDownVoiceNoteTargetThreadId by LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.collectAsStateWithLifecycle()
     val pttVolumeDownVoiceNoteTargetPeerName by LivePttSessionManager.volumeDownVoiceNoteTargetPeerName.collectAsStateWithLifecycle()
     val pttVolVoiceNoteBannerHidden by LivePttSessionManager.isVolVoiceNoteBannerHidden.collectAsStateWithLifecycle()
@@ -984,7 +974,7 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
                             "${secondarySpeakingSession.remoteSpeakerName} talking (${secondarySpeakingSession.peerName})"
                         isSoloAlwaysPtt -> "Always PTT · Standby (alone) · Vol- released"
                         effectivePttMuted ->
-                            "Muted · Voice-to-Text only · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
+                            "Muted · ${if (!pttVolumeDownEnabled && !pttIsListenOnly) "Hold to talk" else "Tap to open"}"
                         pttIsListenOnly -> "Listening live · Tap to open"
                         multiPttCount > 1 -> "Multi-PTT ($multiPttCount live) · Tap chip to switch"
                         !pttVolumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
@@ -1133,8 +1123,7 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
                     context = context,
                     transmitting = tx,
                     threadId = pttTid,
-                    peerName = pttPeerName,
-                    keepListeningIfNotReady = !tx
+                    peerName = pttPeerName
                 )
             }
         },
@@ -1214,28 +1203,9 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
             .padding(top = 10.dp)
     )
 
-    val latestViewedDmForVttToast by rememberUpdatedState(currentViewedDmThreadId)
-    val latestThreadsForVttToast by rememberUpdatedState(state.allDirectThreads)
-    val latestPinnedPeerForVttToast by rememberUpdatedState(pttVolumeDownVttTargetPeerName)
     LaunchedEffect(currentUserId) {
         PrivateVoiceCallSessionManager.remoteMuteNoticeEvents.collect { notice ->
             state.snackbarHostState.showTopMessage(notice)
-        }
-    }
-    LaunchedEffect(currentUserId) {
-        LivePttSessionManager.vttMessageSentEvents.collect { (sentThreadId, spokenText) ->
-            if (sentThreadId.isNotBlank() && latestViewedDmForVttToast != sentThreadId) {
-                val matched = latestThreadsForVttToast.firstOrNull { it.id == sentThreadId }
-                val peerLabel = matched?.let { t ->
-                    if (t.isGroup) t.displayTitle(currentUserId)
-                    else FriendCustomizationPrefs.resolveDisplayName(
-                        context = context,
-                        friendUserId = t.otherUserId(currentUserId),
-                        fallbackName = t.otherName(currentUserId).ifBlank { latestPinnedPeerForVttToast }
-                    )
-                }?.ifBlank { null } ?: latestPinnedPeerForVttToast.ifBlank { "DM" }
-                state.snackbarHostState.showTopMessage("Sent to $peerLabel: \"$spokenText\"")
-            }
         }
     }
     LaunchedEffect(currentUserId) {
@@ -1262,73 +1232,10 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
 
     LaunchedEffect(isAnyLiveVoiceOrPttForVttPill) {
         if (isAnyLiveVoiceOrPttForVttPill) {
-            LivePttSessionManager.clearVolumeDownVttTarget()
             LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
             LivePttSessionManager.cancelVolumeDownVoiceNote()
         }
     }
-
-    val activePinnedVttTid = if (!isAnyLiveVoiceOrPttForVttPill) pttVolumeDownVttTargetThreadId?.takeIf { it.isNotBlank() } else null
-    val isListeningOffDmVtt = !isAnyLiveVoiceOrPttForVttPill &&
-        ((pttIsTransmitting && pttIsVoiceToTextOnly) || pttIsVttFinalizing) &&
-        !pttVttTargetThreadId.isNullOrBlank() &&
-        !pttVttTargetThreadId.orEmpty().startsWith(LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX) &&
-        currentViewedDmThreadId != pttVttTargetThreadId
-    val pillVttTid = if (isListeningOffDmVtt) pttVttTargetThreadId else activePinnedVttTid
-    val pillVttPeerLabel = remember(pillVttTid, state.allDirectThreads, pttVolumeDownVttTargetPeerName, currentUserId) {
-        val matched = if (pillVttTid.isNullOrBlank()) null else state.allDirectThreads.firstOrNull { it.id == pillVttTid }
-        matched?.let { t ->
-            if (t.isGroup) t.displayTitle(currentUserId)
-            else FriendCustomizationPrefs.resolveDisplayName(
-                context = context,
-                friendUserId = t.otherUserId(currentUserId),
-                fallbackName = t.otherName(currentUserId).ifBlank { pttVolumeDownVttTargetPeerName }
-            )
-        }?.ifBlank { null } ?: pttVolumeDownVttTargetPeerName.ifBlank { "Private Chat" }
-    }
-    val showGlobalVolVttPill = !state.isSuspendedNow &&
-        !state.isReturningDeviceFlagged &&
-        incomingVoiceCallThread == null &&
-        !isLockScreenOpen &&
-        persistentPillState == null &&
-        !pillVttTid.isNullOrBlank() &&
-        currentViewedDmThreadId != pillVttTid &&
-        (isListeningOffDmVtt || !pttVolVttBannerHidden)
-
-    VolumeDownVttTargetPill(
-        visible = showGlobalVolVttPill,
-        peerName = pillVttPeerLabel,
-        isListening = isListeningOffDmVtt && pttIsTransmitting && pttIsVoiceToTextOnly,
-        isFinalizing = isListeningOffDmVtt && pttIsVttFinalizing,
-        isSpeechReady = pttIsSpeechReady,
-        liveTranscript = pttLiveTranscript,
-        bottomPadding = if (currentViewedDmThreadId == null && currentViewedRoomId == null) 84.dp else 72.dp,
-        onOpenTargetDm = {
-            if (!pillVttTid.isNullOrBlank()) state.navController.navigate(dmRoute(pillVttTid)) { launchSingleTop = true }
-        },
-        onSendNow = {
-            val tid = pillVttTid ?: return@VolumeDownVttTargetPill
-            LivePttSessionManager.setTransmitting(
-                context = context,
-                transmitting = false,
-                threadId = tid,
-                peerName = pillVttPeerLabel,
-                forceVoiceToTextOnly = true,
-                keepListeningIfNotReady = false
-            )
-        },
-        onCancelListening = { LivePttSessionManager.cancelPttSpeechCapture() },
-        onHideBanner = {
-            LivePttSessionManager.setVolVttBannerHidden(context, true)
-            Toast.makeText(
-                context,
-                "Vol- VTT banner hidden — Vol Down still replies to $pillVttPeerLabel (long-press DM to show)",
-                Toast.LENGTH_SHORT
-            ).show()
-        },
-        onClearTarget = { LivePttSessionManager.clearVolumeDownVttTarget() },
-        modifier = Modifier.align(Alignment.BottomCenter)
-    )
 
     val activePinnedVoiceNoteTid = if (!isAnyLiveVoiceOrPttForVttPill) pttVolumeDownVoiceNoteTargetThreadId?.takeIf { it.isNotBlank() } else null
     val isActivelyCapturingVolVoiceNote = isRecordingVolVoiceNote || isSendingVolVoiceNote
@@ -1396,7 +1303,6 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
     VoxAppVolVttIncomingBannerOverlay(
         state = state,
         isAnyLiveVoiceOrPttForVttPill = isAnyLiveVoiceOrPttForVttPill,
-        activePinnedVttTid = activePinnedVttTid,
         activePinnedVoiceNoteTid = activePinnedVoiceNoteTid,
         isLockScreenOpen = isLockScreenOpen
     )
@@ -1419,8 +1325,7 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
                     context = context,
                     transmitting = tx,
                     threadId = activeTid,
-                    peerName = pttPeerName,
-                    keepListeningIfNotReady = !tx
+                    peerName = pttPeerName
                 )
             },
             onOpenChat = {
@@ -1437,7 +1342,6 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
 private fun BoxScope.VoxAppVolVttIncomingBannerOverlay(
     state: VoxAppState,
     isAnyLiveVoiceOrPttForVttPill: Boolean,
-    activePinnedVttTid: String?,
     activePinnedVoiceNoteTid: String?,
     isLockScreenOpen: Boolean
 ) {
@@ -1518,7 +1422,6 @@ private fun BoxScope.VoxAppVolVttIncomingBannerOverlay(
 
     val latestViewedDm by rememberUpdatedState(currentViewedDmThreadId)
     val latestLiveVoiceOrPtt by rememberUpdatedState(isAnyLiveVoiceOrPttForVttPill)
-    val latestPinnedVttTid by rememberUpdatedState(activePinnedVttTid)
     val latestPinnedVoiceNoteTid by rememberUpdatedState(activePinnedVoiceNoteTid)
     val latestLockScreenOpen by rememberUpdatedState(isLockScreenOpen)
 
@@ -1527,7 +1430,7 @@ private fun BoxScope.VoxAppVolVttIncomingBannerOverlay(
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
             val screenOnAndUnlocked = pm?.isInteractive != false && km?.isKeyguardLocked != true
-            val matchesPinnedTarget = latestPinnedVttTid == event.threadId || latestPinnedVoiceNoteTid == event.threadId
+            val matchesPinnedTarget = latestPinnedVoiceNoteTid == event.threadId
             if (screenOnAndUnlocked &&
                 !latestLiveVoiceOrPtt &&
                 !latestLockScreenOpen &&
@@ -1568,10 +1471,9 @@ private fun BoxScope.VoxAppVolVttIncomingBannerOverlay(
         }
     }
 
-    LaunchedEffect(currentViewedDmThreadId, isAnyLiveVoiceOrPttForVttPill, activePinnedVttTid, activePinnedVoiceNoteTid, isLockScreenOpen) {
+    LaunchedEffect(currentViewedDmThreadId, isAnyLiveVoiceOrPttForVttPill, activePinnedVoiceNoteTid, isLockScreenOpen) {
         val banner = state.activeVolVttIncomingBanner ?: return@LaunchedEffect
-        val matchesPinnedTarget = (!activePinnedVttTid.isNullOrBlank() && activePinnedVttTid == banner.threadId) ||
-            (!activePinnedVoiceNoteTid.isNullOrBlank() && activePinnedVoiceNoteTid == banner.threadId)
+        val matchesPinnedTarget = !activePinnedVoiceNoteTid.isNullOrBlank() && activePinnedVoiceNoteTid == banner.threadId
         if (isAnyLiveVoiceOrPttForVttPill || isLockScreenOpen || !matchesPinnedTarget || currentViewedDmThreadId == banner.threadId) {
             bannerVoicePlayer.stop()
             state.isBannerVoiceNoteLoading = false
@@ -1882,7 +1784,6 @@ private fun VoxAppPttAndCallConfirmDialogs(state: VoxAppState) {
                                 notifyDmUsers = true
                             )
                         }
-                        LivePttSessionManager.clearVolumeDownVttTarget()
                         LivePttSessionManager.clearVolumeDownVoiceNoteTarget()
                         state.mainViewModel.connectPttForDirectThread(
                             context = context,

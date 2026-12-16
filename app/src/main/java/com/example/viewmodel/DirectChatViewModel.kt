@@ -9,9 +9,12 @@ import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DmLiveActivityType
 import com.example.data.EmployeeRequestCategory
+import com.example.data.ProTier
 import com.example.data.ReportCategory
 import com.example.data.StaffTier
 import com.example.data.UiState
+import com.example.data.UsageLimitType
+import com.example.data.UserProfile
 import com.example.data.VoxStageRepository
 import com.example.data.WorkOrderPriority
 import com.example.data.WorkOrderType
@@ -20,6 +23,7 @@ import com.example.media.CallRingtoneEngine
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateCallForegroundService
 import com.example.media.PrivateVoiceCallSessionManager
+import com.example.media.UsageQuotaManager
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.RemoteVideoTrack
@@ -268,7 +272,6 @@ class DirectChatViewModel(
     private var lastPublishedActivity: DmLiveActivityType? = null
     private var isLocallyTyping: Boolean = false
     private var isLocallyRecordingPtt: Boolean = false
-    private var isLocallyUsingVoiceToText: Boolean = false
     private var isLocallyListeningClip: Boolean = false
     private var listeningClipDurationMs: Long = 0L
     private var listeningClipStartedAtMs: Long = 0L
@@ -310,7 +313,6 @@ class DirectChatViewModel(
 
     private fun desiredLocalActivity(): DmLiveActivityType? = when {
         isLocallyRecordingPtt -> DmLiveActivityType.RECORDING_PTT
-        isLocallyUsingVoiceToText -> DmLiveActivityType.VOICE_TO_TEXT
         isLocallyListeningClip -> DmLiveActivityType.LISTENING_CLIP
         isLocallyTyping -> DmLiveActivityType.TYPING
         else -> null
@@ -384,7 +386,6 @@ class DirectChatViewModel(
             scheduleSerializedActivityPublish()
         }
         if (desired == DmLiveActivityType.RECORDING_PTT ||
-            desired == DmLiveActivityType.VOICE_TO_TEXT ||
             desired == DmLiveActivityType.LISTENING_CLIP
         ) {
             if (liveActivityHeartbeatJob?.isActive != true) {
@@ -395,7 +396,6 @@ class DirectChatViewModel(
                         delay(intervalMs)
                         val activeNow = if (isActivityBroadcastBlocked()) null else desiredLocalActivity()
                         if (activeNow != DmLiveActivityType.RECORDING_PTT &&
-                            activeNow != DmLiveActivityType.VOICE_TO_TEXT &&
                             activeNow != DmLiveActivityType.LISTENING_CLIP
                         ) {
                             break
@@ -449,13 +449,6 @@ class DirectChatViewModel(
         syncLocalLiveActivity(forcePublish = true)
     }
 
-    fun setVoiceToTextActivity(active: Boolean, suppressed: Boolean = false) {
-        val next = active && !suppressed && !isActivityBroadcastBlocked()
-        if (isLocallyUsingVoiceToText == next) return
-        isLocallyUsingVoiceToText = next
-        syncLocalLiveActivity(forcePublish = true)
-    }
-
     fun setListeningClipActivity(
         active: Boolean,
         suppressed: Boolean = false,
@@ -481,11 +474,9 @@ class DirectChatViewModel(
         val hadAnyPublished = lastPublishedActivity != null ||
             isLocallyTyping ||
             isLocallyRecordingPtt ||
-            isLocallyUsingVoiceToText ||
             isLocallyListeningClip
         isLocallyTyping = false
         isLocallyRecordingPtt = false
-        isLocallyUsingVoiceToText = false
         isLocallyListeningClip = false
         listeningClipDurationMs = 0L
         listeningClipStartedAtMs = 0L
@@ -996,6 +987,7 @@ class DirectChatViewModel(
         )
         val isOfficial = thread.voxOfficial
         val expiredDeletable = messages.filter { msg ->
+            if (msg.isSaved) return@filter false
             if (effectivePinnedIds.contains(msg.id)) return@filter false
             if (unreadProtectedIds.contains(msg.id) || sessionProtectedIds.contains(msg.id)) return@filter false
             val canDelete = isAdmin ||
@@ -1038,6 +1030,7 @@ class DirectChatViewModel(
         )
         val isOfficial = effectiveThread.voxOfficial
         val expiredDeletable = messages.filter { msg ->
+            if (msg.isSaved) return@filter false
             if (effectivePinnedIds.contains(msg.id)) return@filter false
             if (stillUnreadProtectedIds.contains(msg.id)) return@filter false
             val canDelete = isAdmin ||
@@ -1065,6 +1058,7 @@ class DirectChatViewModel(
         val pinnedIds = thread.allPinnedMessageIds()
         val consumedMine = messages.filter { msg ->
             msg.id.isNotBlank() &&
+                !msg.isSaved &&
                 !pinnedIds.contains(msg.id) &&
                 msg.senderId == currentUserId &&
                 msg.isViewOnceConsumedForSender(isGroup) &&
@@ -1317,10 +1311,88 @@ class DirectChatViewModel(
                     }
                 }
             }
-            repository.consumeViewOnceSnap(
-                threadId = threadId,
-                messageId = message.id
+            if (!message.isSaved) {
+                repository.consumeViewOnceSnap(
+                    threadId = threadId,
+                    messageId = message.id
+                )
+            }
+        }
+    }
+
+    /**
+     * Toggles Save in Chat (`isSaved` / `savedBy`) for any participant in a DM or Group DM.
+     * - Free users: unlimited saved text messages, up to 15 saved photos/videos total.
+     *   Attempting to save a 16th photo/video triggers the theme-matched VOX Pro / VIP Pro upgrade prompt.
+     * - VOX Pro / VIP Pro / Business / Staff: unlimited saved messages, photos, and videos.
+     */
+    fun toggleSaveMessage(
+        message: DirectMessage,
+        userProfile: UserProfile,
+        staffTier: StaffTier,
+        allDirectThreads: List<DirectThread>
+    ) {
+        if (message.id.isBlank()) return
+        if (DirectThread.isGiftReceivedThreadId(threadId)) return
+        if (!message.isSaveableInChat()) return
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (thread.voxOfficial) return
+        if (currentUserId !in thread.participantIds) {
+            _snackbarEvents.tryEmit("Only chat participants can save or unsave messages.")
+            return
+        }
+
+        val targetSave = !message.isSaved
+        viewModelScope.launch {
+            if (targetSave && message.isSavedMediaItem()) {
+                val effectiveTier = userProfile.effectiveProTier(staffTier)
+                val isUnlimited = staffTier.isStaff() || effectiveTier != ProTier.FREE
+                if (!isUnlimited) {
+                    val currentMessages = (messagesState.value as? UiState.Success)?.data.orEmpty()
+                    val savedMediaTotal = repository.countUserSavedMediaTotal(
+                        threads = allDirectThreads,
+                        currentThreadId = threadId,
+                        currentThreadMessages = currentMessages
+                    )
+                    if (savedMediaTotal >= DirectMessage.FREE_SAVED_MEDIA_LIMIT) {
+                        UsageQuotaManager.recordAndPromptLimitHit(
+                            limitType = UsageLimitType.SAVED_MEDIA_TOTAL,
+                            showPopup = true,
+                            customUsed = savedMediaTotal.toLong(),
+                            customLimit = DirectMessage.FREE_SAVED_MEDIA_LIMIT.toLong()
+                        )
+                        return@launch
+                    }
+                }
+            }
+
+            val currentMessages = (messagesState.value as? UiState.Success)?.data.orEmpty()
+            val nowMs = System.currentTimeMillis()
+            val isPinned = thread.isMessagePinned(message.id)
+            val unreadProtectedIds = DirectMessage.computeUnreadProtectedTailIds(
+                messages = currentMessages,
+                thread = thread,
+                currentUserId = currentUserId,
+                nowMs = nowMs,
+                includeRemoteReadGrace = true
             )
+            val result = repository.setDirectMessageSaved(
+                threadId = threadId,
+                message = message,
+                save = targetSave,
+                isPinned = isPinned,
+                isUnreadProtected = unreadProtectedIds.contains(message.id)
+            )
+            result.onSuccess { cleanedExpired ->
+                val feedback = when {
+                    targetSave -> "Saved in chat — won't auto-expire."
+                    cleanedExpired -> "Unsaved — expired item removed."
+                    else -> "Removed from Saved."
+                }
+                _snackbarEvents.tryEmit(feedback)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update saved status")
+            }
         }
     }
 
@@ -1793,17 +1865,11 @@ class DirectChatViewModel(
             }
             LivePttSessionManager.markUserOptedInPttForThread(threadId)
             LivePttSessionManager.clearPendingDisableForThread(threadId)
-            // Uncheck PTT Voice-to-Text and Do Not Disturb on both the DM screen and lockscreen
+            // Uncheck Do Not Disturb on both the DM screen and lockscreen
             // immediately when connecting PTT Live.
-            LivePttSessionManager.setPttVoiceToTextForThread(
-                context = appContext,
-                threadId = threadId,
-                enabled = false
-            )
-            if (!LivePttSessionManager.isIncomingPttMutedToVtt.value &&
-                (LivePttSessionManager.isLockScreenDndEnabled.value ||
-                    LivePttSessionManager.threadDndActiveForMe.value ||
-                    thread.isPttDndEnabledFor(currentUserId))
+            if (LivePttSessionManager.isLockScreenDndEnabled.value ||
+                LivePttSessionManager.threadDndActiveForMe.value ||
+                thread.isPttDndEnabledFor(currentUserId)
             ) {
                 LivePttSessionManager.setLockScreenDndEnabled(
                     context = appContext,
@@ -1831,18 +1897,12 @@ class DirectChatViewModel(
                 .onSuccess {
                     if (enabled) {
                         val updatedPtt = (thread.pttEnabledUserIds + currentUserId).distinct()
-                        val updatedVtt = thread.pttVoiceToTextUserIds.filter { it != currentUserId }
                         val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != currentUserId }
-                        val updatedDnd = if (LivePttSessionManager.isIncomingPttMutedToVtt.value) {
-                            (thread.pttDndUserIds + currentUserId).distinct()
-                        } else {
-                            thread.pttDndUserIds.filter { it != currentUserId }
-                        }
+                        val updatedDnd = thread.pttDndUserIds.filter { it != currentUserId }
                         LivePttSessionManager.syncActiveThreadPttFlags(
                             context = appContext,
                             thread = thread.copy(
                                 pttEnabledUserIds = updatedPtt,
-                                pttVoiceToTextUserIds = updatedVtt,
                                 pttListenOnlyUserIds = updatedListenOnly,
                                 pttDndUserIds = updatedDnd
                             ),
@@ -1875,68 +1935,6 @@ class DirectChatViewModel(
                         LivePttSessionManager.clearPendingDisableForThread(threadId)
                     }
                     _snackbarEvents.tryEmit(err.message ?: "Could not update Push-to-Talk")
-                }
-        }
-    }
-
-    fun setPttVoiceToText(
-        enabled: Boolean,
-        peerName: String = "",
-        myDisplayName: String = ""
-    ) {
-        val thread = (threadState.value as? UiState.Success)?.data ?: return
-        if (enabled) {
-            LivePttSessionManager.setVolumeDownVoiceNoteEnabled(appContext, false)
-        }
-        LivePttSessionManager.setPttVoiceToTextForThread(
-            context = appContext,
-            threadId = threadId,
-            enabled = enabled
-        )
-        if (!enabled) {
-            LivePttSessionManager.clearVolumeDownVttTarget(
-                ifMatchesThreadId = threadId,
-                syncThreadVtt = false
-            )
-        } else if (LivePttSessionManager.isVolumeDownPttEnabled.value &&
-            !LivePttSessionManager.isAnyPttOrVoiceCallLive()
-        ) {
-            val resolvedPeer = peerName.ifBlank {
-                if (thread.isGroup) thread.displayTitle(currentUserId)
-                else thread.otherName(currentUserId)
-            }.ifBlank { "Private Chat" }
-            LivePttSessionManager.selectVolumeDownVttTarget(
-                context = appContext,
-                threadId = threadId,
-                peerName = resolvedPeer,
-                myUserId = currentUserId,
-                myDisplayName = myDisplayName,
-                syncThreadVtt = false
-            )
-        }
-        viewModelScope.launch {
-            repository.setDirectThreadPttVoiceToText(thread = thread, enabled = enabled)
-                .onSuccess {
-                    val updatedList = if (enabled) {
-                        (thread.pttVoiceToTextUserIds + currentUserId).distinct()
-                    } else {
-                        thread.pttVoiceToTextUserIds.filter { it != currentUserId }
-                    }
-                    LivePttSessionManager.syncActiveThreadPttFlags(
-                        context = appContext,
-                        thread = thread.copy(pttVoiceToTextUserIds = updatedList),
-                        currentUserId = currentUserId
-                    )
-                    _snackbarEvents.tryEmit(
-                        if (enabled) {
-                            "PTT Voice-to-Text ON — pressing PTT will send Voice-to-Text to this chat without broadcasting live audio."
-                        } else {
-                            "PTT Voice-to-Text turned off for this chat."
-                        }
-                    )
-                }
-                .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not update PTT Voice-to-Text")
                 }
         }
     }
@@ -1984,7 +1982,7 @@ class DirectChatViewModel(
                         if (enabled) {
                             "Live Audio ON — you can now hear live Push-to-Talk broadcasts in this chat."
                         } else {
-                            "Live Audio turned off — incoming PTT will arrive as Voice-to-Text unless your Live PTT is on."
+                            "Live Audio turned off."
                         }
                     )
                 }
@@ -2004,9 +2002,7 @@ class DirectChatViewModel(
     fun clearStalePttEnrollmentIfNeeded() {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (LivePttSessionManager.isUserOptedInPttForThread(threadId)) return
-        if (LivePttSessionManager.isThreadActiveOrConnected(threadId) &&
-            !LivePttSessionManager.isVoiceToTextOnlyTransmitting.value
-        ) {
+        if (LivePttSessionManager.isThreadActiveOrConnected(threadId)) {
             LivePttSessionManager.disconnectThread(appContext, threadId)
         }
         val hasStalePtt = thread.isPttEnabledFor(currentUserId)
@@ -2043,7 +2039,7 @@ class DirectChatViewModel(
                     )
                     _snackbarEvents.tryEmit(
                         if (enabled) {
-                            "Do Not Disturb ON — incoming PTT audio is muted and delivered as Voice-to-Text."
+                            "Do Not Disturb ON — incoming PTT audio is muted."
                         } else {
                             "Do Not Disturb turned off — incoming PTT voice audio resumed."
                         }
@@ -2917,10 +2913,20 @@ class DirectChatViewModel(
         }
     }
 
-    fun setGroupMemberMuted(targetUserId: String, targetName: String, mute: Boolean) {
-        val thread = (threadState.value as? UiState.Success)?.data ?: return
+    fun setGroupMemberMuted(
+        targetUserId: String,
+        targetName: String,
+        mute: Boolean,
+        activeThreadId: String = threadId,
+        isGroupDm: Boolean = false
+    ) {
+        val currentThread = (threadState.value as? UiState.Success)?.data ?: return
+        val effectiveThread = currentThread.copy(
+            id = activeThreadId.ifBlank { currentThread.id },
+            isGroup = currentThread.isGroup || isGroupDm || currentThread.isGroupConversation()
+        )
         viewModelScope.launch {
-            repository.setGroupDmUserMuted(thread, targetUserId, targetName, mute)
+            repository.setGroupDmUserMuted(effectiveThread, targetUserId, targetName, mute)
                 .onSuccess {
                     _snackbarEvents.tryEmit(
                         if (mute) "$targetName has been muted in this group DM."

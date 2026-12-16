@@ -1662,7 +1662,7 @@ class MainViewModel(
             ).onSuccess {
                 val hasOtherListener = thread.hasAnyLiveAudioListenerOtherThan(currentUserId) ||
                     thread.isOtherPttEnabled(currentUserId)
-                if (hasOtherListener && !thread.isPttVoiceToTextEnabledFor(currentUserId)) {
+                if (hasOtherListener) {
                     com.example.media.LivePttSessionManager.ensureConnected(
                         context = context,
                         threadId = thread.id,

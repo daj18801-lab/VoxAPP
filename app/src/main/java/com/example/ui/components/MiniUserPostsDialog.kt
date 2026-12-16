@@ -71,6 +71,7 @@ import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -278,17 +279,20 @@ fun MiniUserPostsDialog(
             selectedPostId = null
         }
 
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 14.dp,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            border = popup.borderStroke(vox),
+            shadowElevation = popup.shadowElevation,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 540.dp)
                 .heightIn(max = 680.dp)
                 .testTag("mini_user_posts_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header: either List Header or Selected Post Header with Back arrow
                 Row(
@@ -559,6 +563,7 @@ fun MiniUserPostsDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

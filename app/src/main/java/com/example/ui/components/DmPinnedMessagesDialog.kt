@@ -42,6 +42,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.ui.theme.LiveCoral
+import com.example.ui.theme.VoxTheme
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -64,18 +65,21 @@ fun DmPinnedMessagesDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
             tonalElevation = 6.dp,
-            shadowElevation = 12.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 460.dp)
                 .heightIn(max = 560.dp)
                 .testTag("dm_pinned_messages_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -310,6 +314,7 @@ fun DmPinnedMessagesDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

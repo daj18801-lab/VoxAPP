@@ -79,7 +79,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.media.LivePttSessionManager
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.SafetyEmerald
-import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 
 /**
  * First-login Quick Setup menu that lets new users enable Floating Window (Display over other apps),
@@ -209,8 +209,9 @@ fun NewUserPermissionsSetupDialog(
         targetValue = readyCount / 3f,
         label = "setup_progress"
     )
+    val primaryAccent = MaterialTheme.colorScheme.primary
     val progressTint by animateColorAsState(
-        targetValue = if (allReady) SafetyEmerald else SnapBlue,
+        targetValue = if (allReady) SafetyEmerald else primaryAccent,
         label = "setup_progress_color"
     )
 
@@ -254,17 +255,20 @@ fun NewUserPermissionsSetupDialog(
         onDismissRequest = ::safeDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
             tonalElevation = 8.dp,
-            shadowElevation = 14.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth(0.93f)
                 .widthIn(max = 440.dp)
                 .testTag("new_user_permissions_setup_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = progressTint) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -277,9 +281,9 @@ fun NewUserPermissionsSetupDialog(
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
-                                    SnapBlue.copy(alpha = 0.18f),
-                                    SafetyEmerald.copy(alpha = 0.14f),
-                                    LiveCoral.copy(alpha = 0.12f)
+                                    primaryAccent.copy(alpha = 0.16f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)
                                 )
                             )
                         )
@@ -377,7 +381,7 @@ fun NewUserPermissionsSetupDialog(
                 ) {
                     SetupPermissionRow(
                         icon = Icons.Rounded.Layers,
-                        accent = SnapBlue,
+                        accent = primaryAccent,
                         title = "Floating Window",
                         subtitle = if (canDrawOverlays) {
                             "Keep Push-to-Talk & video floating over other apps."
@@ -484,6 +488,7 @@ fun NewUserPermissionsSetupDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

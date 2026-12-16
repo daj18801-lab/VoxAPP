@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -299,6 +300,7 @@ fun VoxTailedChatBubble(
     isTransparent: Boolean = false,
     highlightBorderColor: Color? = null,
     highlightContainerColor: Color? = null,
+    leftAccentBorderColor: Color? = null,
     bubbleColors: VoxChatBubbleColors = rememberVoxChatBubbleColors(),
     contentPadding: PaddingValues = PaddingValues(horizontal = 15.dp, vertical = 10.dp),
     onClick: (() -> Unit)? = null,
@@ -347,18 +349,34 @@ fun VoxTailedChatBubble(
         Modifier
     }
 
+    val leftAccentMod = if (leftAccentBorderColor != null && !isTransparent) {
+        Modifier.drawWithContent {
+            drawContent()
+            val startOffsetPx = if (!isMine) tailWidth.toPx() else 0f
+            val barWidthPx = 3.5.dp.toPx()
+            drawRect(
+                color = leftAccentBorderColor,
+                topLeft = androidx.compose.ui.geometry.Offset(startOffsetPx, 0f),
+                size = androidx.compose.ui.geometry.Size(barWidthPx, size.height)
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .then(shadowMod)
             .clip(shape)
             .then(bgModifier)
             .then(if (borderStroke != null) Modifier.border(borderStroke, shape) else Modifier)
+            .then(leftAccentMod)
             .then(interactionMod)
     ) {
         Column(
             modifier = Modifier
                 .padding(
-                    start = if (!isMine) tailWidth else 0.dp,
+                    start = (if (!isMine) tailWidth else 0.dp) + (if (leftAccentBorderColor != null && !isTransparent) 4.dp else 0.dp),
                     end = if (isMine) tailWidth else 0.dp
                 )
                 .padding(contentPadding),

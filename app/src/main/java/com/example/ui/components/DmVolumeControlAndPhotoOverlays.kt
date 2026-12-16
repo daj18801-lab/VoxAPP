@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -335,6 +337,8 @@ fun DmQuickVolumeControlCard(
 fun DmPhotoLongPressDialog(
     senderName: String,
     isOwnPhoto: Boolean,
+    isSaved: Boolean = false,
+    onToggleSaveInChat: (() -> Unit)? = null,
     onSavePhoto: () -> Unit,
     onSharePhoto: () -> Unit,
     onReportPhoto: (() -> Unit)?,
@@ -358,6 +362,35 @@ fun DmPhotoLongPressDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (onToggleSaveInChat != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onToggleSaveInChat()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSaved) ModAmber else VoiceCyan,
+                            contentColor = Color(0xFF04121C)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dm_photo_save_in_chat_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.BookmarkRemove else Icons.Rounded.Bookmark,
+                            contentDescription = if (isSaved) "Unsave from Chat" else "Save in Chat",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isSaved) "Unsave from Chat" else "Save in Chat",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
                 Button(
                     onClick = {

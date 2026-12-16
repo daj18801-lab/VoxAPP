@@ -1709,27 +1709,14 @@ private fun ReelCommentsSheetContent(
 ) {
     val comments by commentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var commentDraft by remember { mutableStateOf("") }
-    val reelCommentVttKey = "${com.example.media.LivePttSessionManager.CUSTOM_VTT_KEY_PREFIX}reel_comment_${reel.id}"
+    val commentsListState = androidx.compose.foundation.lazy.rememberLazyListState()
     com.example.ui.components.EnableVolumeDownPttInDialog()
-    com.example.ui.components.RegisterVolumeDownVttWindowTarget(
-        targetKey = reelCommentVttKey,
-        enabled = true,
-        onTranscriptReady = { spoken ->
-            val combined = if (commentDraft.isBlank()) {
-                spoken.trim()
-            } else {
-                "${commentDraft.trim()} ${spoken.trim()}"
-            }.take(400).trim()
-            if (combined.isNotEmpty()) {
-                onAddComment(combined) { commentDraft = "" }
-            }
-        }
-    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Row(
@@ -1764,6 +1751,7 @@ private fun ReelCommentsSheetContent(
             }
         } else {
             LazyColumn(
+                state = commentsListState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),
@@ -1829,11 +1817,6 @@ private fun ReelCommentsSheetContent(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        com.example.ui.components.InlineVolumeDownVttListeningBar(
-            targetKey = reelCommentVttKey,
-            destinationLabel = "reel comment",
-            modifier = Modifier.padding(bottom = 6.dp)
-        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

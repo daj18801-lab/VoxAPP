@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,11 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
@@ -52,11 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -98,6 +99,16 @@ fun AuthScreen(
     var testerUsernameInput by remember { mutableStateOf("") }
     var selectedStartTier by remember { mutableStateOf(TesterTier.FREE) }
     var testerError by remember { mutableStateOf<String?>(null) }
+    var isTesterUsernameFocused by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
+
+    LaunchedEffect(isTesterUsernameFocused, imeBottomPx) {
+        if (isTesterUsernameFocused && imeBottomPx > 0) {
+            kotlinx.coroutines.delay(80L)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     val isLocallyDeviceBanned = remember(context) {
         runCatching { DeviceBanManager.isLocallyDeviceBanned(context) }.getOrDefault(false)
@@ -170,7 +181,8 @@ fun AuthScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .widthIn(max = 520.dp)
                 .align(Alignment.Center),
@@ -386,29 +398,6 @@ fun AuthScreen(
                     }
                 }
 
-                FeatureHighlightRow(
-                    icon = Icons.Rounded.Mic,
-                    accent = MaterialTheme.colorScheme.primary,
-                    title = stringResource(R.string.auth_feature_voice),
-                    subtitle = "PTT with friends & groups, floating PTT buttons, custom lock screen interface, plus DND & mute modes."
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                FeatureHighlightRow(
-                    icon = Icons.Rounded.Videocam,
-                    accent = MaterialTheme.colorScheme.secondary,
-                    title = stringResource(R.string.auth_feature_video),
-                    subtitle = "Phone calling & live video with friends and new people, plus live action 24/7."
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                FeatureHighlightRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    accent = ModAmber,
-                    title = stringResource(R.string.auth_feature_safety),
-                    subtitle = "Real-time messaging, stories & posts to meet new people, and custom themes & layouts."
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
                 PolicyAgreementCheckboxRow(
                     checked = hasAcceptedPolicies,
                     onCheckedChange = { hasAcceptedPolicies = it },
@@ -574,6 +563,9 @@ fun AuthScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .onFocusChanged { focusState ->
+                                                isTesterUsernameFocused = focusState.isFocused
+                                            }
                                             .testTag("tester_username_input")
                                     )
                                     Text(
@@ -671,58 +663,5 @@ fun AuthScreen(
             onSwitchPolicy = { activeLegalPolicySheet = it },
             onDismiss = { activeLegalPolicySheet = null }
         )
-    }
-}
-
-@Composable
-private fun FeatureHighlightRow(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
-    subtitle: String
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = accent.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
     }
 }

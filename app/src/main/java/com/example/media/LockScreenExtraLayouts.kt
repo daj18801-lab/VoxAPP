@@ -140,17 +140,6 @@ internal fun CommandConsoleLockScreenStage(
             ) {
                 ExtraLayoutTargetReadoutRow(state = state)
 
-                if (state.livePttTranscript.isNotBlank() || !state.lastPttTranscriptFeedback.isNullOrBlank()) {
-                    Text(
-                        text = state.livePttTranscript.ifBlank { state.lastPttTranscriptFeedback.orEmpty() },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.accent,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
                 // Wide Studio Thumb Transmit Bar
                 LockScreenPttTouchTarget(
                     context = context,

@@ -21,11 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
@@ -371,9 +375,10 @@ fun TesterProfileAndPerksTab(
             }
         }
 
-        // 4. VIP Pro Username Color Picker
+        // 4. VIP Pro Username Color Picker (collapsible, collapsed by default)
         item(key = "tester_vip_name_color_card") {
             val colorUnlocked = sandbox.tier == TesterTier.VIP_PRO
+            var isTesterColorExpanded by remember { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -381,52 +386,71 @@ fun TesterProfileAndPerksTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTesterColorExpanded) 10.dp else 0.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { isTesterColorExpanded = !isTesterColorExpanded }
+                    ) {
                         Icon(
                             imageVector = if (colorUnlocked) Icons.Rounded.AutoAwesome else Icons.Rounded.Lock,
                             contentDescription = "VIP Pro Username Colors",
-                            tint = ModAmber
+                            tint = MaterialTheme.colorScheme.primary
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("VIP Pro Username Color", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                             Text(
-                                text = if (colorUnlocked) "Pick any swatch to style your tester name live across sandbox chats & posts."
-                                else "Toggle to VIP Pro above to unlock custom username colors.",
+                                text = if (isTesterColorExpanded) {
+                                    if (colorUnlocked) "Pick any swatch to style your tester name live across sandbox chats & posts."
+                                    else "Toggle to VIP Pro above to unlock custom username colors."
+                                } else {
+                                    "Tap to expand username color swatches"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Icon(
+                            imageVector = if (isTesterColorExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (isTesterColorExpanded) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VipProNameColorPalette.forEach { swatch ->
-                            val swatchColor = parseHexColor(swatch.hex)
-                            val selected = sandbox.effectiveNameColorHex.equals(swatch.hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(swatchColor)
-                                    .border(
-                                        width = if (selected) 3.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
-                                        shape = CircleShape
-                                    )
-                                    .alpha(if (colorUnlocked) 1f else 0.45f)
-                                    .clickable {
-                                        TesterSandboxStore.selectNameColor(swatch.hex)
-                                            .onSuccess { onShowMessage("Name color set to ${swatch.label}") }
-                                            .onFailure { err -> onShowMessage(err.message ?: "Requires VIP Pro") }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = swatch.label, tint = Color.Black, modifier = Modifier.size(16.dp))
+                    AnimatedVisibility(visible = isTesterColorExpanded) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VipProNameColorPalette.forEach { swatch ->
+                                val swatchColor = parseHexColor(swatch.hex)
+                                val selected = sandbox.effectiveNameColorHex.equals(swatch.hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                        .border(
+                                            width = if (selected) 3.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
+                                            shape = CircleShape
+                                        )
+                                        .alpha(if (colorUnlocked) 1f else 0.45f)
+                                        .clickable {
+                                            TesterSandboxStore.selectNameColor(swatch.hex)
+                                                .onSuccess { onShowMessage("Name color set to ${swatch.label}") }
+                                                .onFailure { err -> onShowMessage(err.message ?: "Requires VIP Pro") }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = swatch.label, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }

@@ -84,14 +84,10 @@ fun VolVttIncomingMessageBanner(
             .fillMaxWidth()
     ) {
         val current = event ?: return@AnimatedVisibility
-        val accentColor = if (current.isVoiceNoteTarget) LiveCoral else SnapBlue
+        val accentColor = LiveCoral
         val activeBorderAccent = if (isVoiceNotePlaying) SafetyEmerald else accentColor
-        val badgeText = if (current.isVoiceNoteTarget) "VOL- VOICE NOTE" else "VOL- VTT"
-        val hintText = if (current.isVoiceNoteTarget) {
-            "Tap to open DM · Hold Vol- to send voice note"
-        } else {
-            "Tap to open DM · Hold Vol- to reply"
-        }
+        val badgeText = "VOL- VOICE NOTE"
+        val hintText = "Tap to open DM · Hold Vol- to send voice note"
         val showVoiceNotePlayer = current.isVoiceNoteMessage || current.hasPlayableVoiceNote()
 
         Surface(

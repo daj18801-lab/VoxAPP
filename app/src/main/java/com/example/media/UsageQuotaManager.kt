@@ -209,6 +209,7 @@ object UsageQuotaManager {
         UsageLimitType.VIDEO_DAILY, UsageLimitType.VIDEO_MONTHLY -> "VIDEO"
         UsageLimitType.STORIES_WEEKLY -> "STORIES"
         UsageLimitType.CUSTOM_THEME -> "THEME"
+        UsageLimitType.SAVED_MEDIA_TOTAL -> "SAVED_MEDIA"
     }
 
     fun isSuppressedUntil(untilMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -567,6 +568,7 @@ object UsageQuotaManager {
         UsageLimitType.VIDEO_MONTHLY -> snap.videoMonthUsedMin.toLong()
         UsageLimitType.STORIES_WEEKLY -> 3L
         UsageLimitType.CUSTOM_THEME -> 0L
+        UsageLimitType.SAVED_MEDIA_TOTAL -> 15L
     }
 
     private fun defaultLimitValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
@@ -578,6 +580,7 @@ object UsageQuotaManager {
         UsageLimitType.VIDEO_MONTHLY -> (snap.videoMonthlyLimitMin ?: 120).toLong()
         UsageLimitType.STORIES_WEEKLY -> 3L
         UsageLimitType.CUSTOM_THEME -> 0L
+        UsageLimitType.SAVED_MEDIA_TOTAL -> 15L
     }
 
     private fun buildLimitHitPrompt(
@@ -787,6 +790,21 @@ object UsageQuotaManager {
                 ),
                 usageBadgeText = "VOX Pro Feature",
                 limitLabel = "VOX Pro Feature"
+            )
+            UsageLimitType.SAVED_MEDIA_TOTAL -> UsageLimitHitPrompt(
+                limitType = limitType,
+                currentTier = tier,
+                recommendedTier = ProTier.PRO,
+                title = "Saved Photo & Video Limit Reached",
+                explanation = "Free accounts can save up to $limit photos and videos across chats (saved text messages are always unlimited). Upgrade to VOX Pro or VIP Pro to save unlimited photos and videos in chat forever.",
+                upgradeBenefits = listOf(
+                    "Unlimited saved photos, videos & messages in every DM",
+                    "Unlimited PTT Live walkie-talkie minutes",
+                    "600 min/month voice calls + 120 min/month video",
+                    "Or go VIP Pro for 500 min/month HD video & unlimited voice"
+                ),
+                usageBadgeText = "$used / $limit saved media",
+                limitLabel = "$limit saved photos/videos"
             )
         }
     }

@@ -540,11 +540,6 @@ class MainActivity : ComponentActivity() {
         if (PrivateCallForegroundService.isRunning) {
             runCatching { PrivateCallForegroundService.refreshOverlayVisibility(applicationContext) }
         }
-        if (DirectMessageNotificationPrefs.isVolumeDownPttEnabled(applicationContext) &&
-            !LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
-        ) {
-            runCatching { LivePttSessionManager.warmUpPttSpeechRecognizer(applicationContext) }
-        }
     }
 
     override fun onPause() {

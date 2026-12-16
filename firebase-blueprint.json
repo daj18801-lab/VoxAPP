@@ -442,6 +442,8 @@
         "messageType": { "type": "string", "enum": ["TEXT", "SCREENSHOT", "SUPPORT_HANDOFF", "PRIORITY_CHIRP"], "description": "Optional message type for normal text/media, screenshot alert notices, admin-to-support handoffs, or Priority Break-In Chirps." },
         "reactionsByUserId": { "type": "object", "description": "Map of participant UID to emoji reaction ('❤️', '👍', '😂', '😮', '😢', '🔥')." },
         "hiddenByUserIds": { "type": "array", "description": "Optional list of participant UIDs who deleted/hid this message on their own end only." },
+        "isSaved": { "type": "boolean", "description": "Whether this message or media item is saved in chat and protected from 12-hour auto-expiration." },
+        "savedBy": { "type": "string", "description": "Optional UID of the participant who saved this message in chat (null when unsaved)." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["threadId", "participantIds", "senderId", "senderName", "senderTier", "text", "createdAt"]

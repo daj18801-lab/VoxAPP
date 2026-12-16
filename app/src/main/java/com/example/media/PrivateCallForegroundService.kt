@@ -564,11 +564,6 @@ class PrivateCallForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val isLockScreenStandbyOnly = currentThreadId.isBlank()
-            val isVttStandby = isLockScreenStandbyOnly ||
-                !LivePttSessionManager.activeThreadHasLiveListener.value ||
-                LivePttSessionManager.activeThreadSenderSelfVttOn.value ||
-                LivePttSessionManager.isPttVoiceToTextEnabled.value ||
-                LivePttSessionManager.isPttSilentMode.value
             if (lockScreenEnabled) {
                 notificationBuilder.setContentIntent(lockScreenPendingIntent)
             }
@@ -577,18 +572,14 @@ class PrivateCallForegroundService : Service() {
                 .setContentTitle(
                     when {
                         isLockScreenStandbyOnly -> "VOX Lock Screen Active"
-                        pttTransmitting && isVttStandby -> "PTT Voice-to-Text Listening · $currentPeerName"
                         pttTransmitting -> "LIVE PTT Transmitting · $currentPeerName"
-                        isVttStandby -> "Lock-Screen PTT (Voice-to-Text) · $currentPeerName"
                         else -> "Live Push-to-Talk Ready · $currentPeerName"
                     }
                 )
                 .setContentText(
                     when {
-                        isLockScreenStandbyOnly -> "Lock screen ready for quick Voice-to-Text on recent DMs"
-                        pttTransmitting && isVttStandby -> "Transcribing Voice-to-Text — no live audio sent"
+                        isLockScreenStandbyOnly -> "Lock screen ready for quick replies on recent DMs"
                         pttTransmitting -> "Streaming live audio — release button or tap Mute"
-                        isVttStandby && lockScreenEnabled -> "Peer PTT off or VTT mode — tap to open Lock-Screen PTT"
                         lockScreenEnabled -> "Tap to open Lock-Screen PTT or hold floating button"
                         else -> "Hold floating button or tap Talk Live to stream live audio"
                     }
@@ -3070,8 +3061,7 @@ class PrivateCallForegroundService : Service() {
                                     context = this@PrivateCallForegroundService,
                                     transmitting = true,
                                     threadId = tid,
-                                    peerName = peer,
-                                    keepListeningIfNotReady = false
+                                    peerName = peer
                                 )
                             }
                         }
@@ -3114,8 +3104,7 @@ class PrivateCallForegroundService : Service() {
                             context = this@PrivateCallForegroundService,
                             transmitting = false,
                             threadId = tid,
-                            peerName = peer,
-                            keepListeningIfNotReady = true
+                            peerName = peer
                         )
                     } else if (!isDragging && event.actionMasked == MotionEvent.ACTION_UP) {
                         val tid = LivePttSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() }
@@ -3485,7 +3474,7 @@ class PrivateCallForegroundService : Service() {
                         !state.secondarySpeakerLabel.isNullOrBlank() -> state.secondarySpeakerLabel
                         state.isSoloAlwaysPtt -> "Always PTT · Standby (alone) · Vol- released"
                         state.silent ->
-                            "Muted · Voice-to-Text only · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
+                            "Muted · ${if (!state.volumeDownEnabled && !state.listenOnly) "Hold to talk" else "Tap to open"}"
                         state.listenOnly -> "Listening live · Tap to open"
                         state.multiPttCount > 1 -> "Multi-PTT (${state.multiPttCount} live) · Tap to open"
                         !state.volumeDownEnabled -> "PTT Live · Hold to talk · Tap to open"
@@ -3556,7 +3545,7 @@ class PrivateCallForegroundService : Service() {
         val isSoloAlwaysPtt: Boolean = false,
         val isKeyboardOpen: Boolean = false,
         val isReconnectingAudio: Boolean = false,
-        val appTheme: AppThemeOption = AppThemeOption.CLASSIC_LIGHT,
+        val appTheme: AppThemeOption = AppThemeOption.PURE_WHITE_BLUE,
         val appLayout: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
         val multiPttCount: Int = 1,
         val secondarySpeakerLabel: String? = null

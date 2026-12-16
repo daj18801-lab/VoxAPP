@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.ui.theme.VoxTheme
 
 object LegalPolicyConfig {
     const val CURRENT_POLICY_VERSION = "1.0"
@@ -167,7 +168,7 @@ private val privacyPolicySections = listOf(
     ),
     PolicySection(
         heading = "2. Live Voice, Video & Push-to-Talk",
-        body = "VOX requests Microphone and Camera permissions only when you use Push-to-Talk, voice notes, voice-to-text dictation, voice calls, or live video rooms. Audio and video streams are transmitted in real time so participants in your session can hear or see you."
+        body = "VOX requests Microphone and Camera permissions only when you use Push-to-Talk, voice notes, voice calls, or live video rooms. Audio and video streams are transmitted in real time so participants in your session can hear or see you."
     ),
     PolicySection(
         heading = "3. How We Use Information",
@@ -324,10 +325,13 @@ fun LegalPolicyModalSheet(
     }
     val sections = if (isTerms) termsOfServiceSections else privacyPolicySections
 
+    val vox = VoxTheme.colors
+    val popup = VoxTheme.popupStyle
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        shape = popup.sheetShape,
+        containerColor = popup.surfaceColor(vox),
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("legal_policy_modal_sheet")
     ) {
@@ -337,6 +341,7 @@ fun LegalPolicyModalSheet(
                 .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
         ) {
+            VoxLayoutTopAccentStrip()
             // Header
             Row(
                 modifier = Modifier
@@ -712,16 +717,20 @@ fun MandatoryPolicyAgreementDialog(
             usePlatformDefaultWidth = false
         )
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
             tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = popup.shadowElevation,
+            border = popup.borderStroke(vox),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("mandatory_policy_agreement_dialog")
         ) {
+            VoxLayoutAccentFrame {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -809,6 +818,7 @@ fun MandatoryPolicyAgreementDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

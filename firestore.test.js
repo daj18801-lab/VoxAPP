@@ -11065,6 +11065,112 @@ test("User Notification Bell subcollection (/users/{uid}/notifications): owner C
   );
 });
 
+test("DM & Group DM Save in Chat: any participant can save/unsave, non-participants blocked, saved messages skip 12h expiry delete, SAVED_MEDIA limit hit valid", async () => {
+  const threadId = "group_save_in_chat_test";
+  const oldMsgId = "msg_old_13h";
+  const freshMsgId = "msg_fresh";
+  const thirteenHoursAgo = new Date(Date.now() - 13 * 60 * 60 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await admin.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      isGroup: true,
+      groupName: "Save Test Group",
+      lastMessageText: "Hello",
+      lastMessageSenderId: ALICE_UID,
+      updatedAt: pastDate(5000),
+    });
+    await admin.collection("directThreads").doc(threadId).collection("messages").doc(oldMsgId).set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Important photo caption",
+      imageBase64: "dGVzdGltYWdl",
+      isSaved: false,
+      savedBy: null,
+      createdAt: thirteenHoursAgo,
+    });
+    await admin.collection("directThreads").doc(threadId).collection("messages").doc(freshMsgId).set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Fresh message",
+      createdAt: pastDate(2000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_outsider_uid").firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const bobOldRef = bobDb.collection("directThreads").doc(threadId).collection("messages").doc(oldMsgId);
+  const aliceOldRef = aliceDb.collection("directThreads").doc(threadId).collection("messages").doc(oldMsgId);
+  const charlieOldRef = charlieDb.collection("directThreads").doc(threadId).collection("messages").doc(oldMsgId);
+  const unauthOldRef = unauthDb.collection("directThreads").doc(threadId).collection("messages").doc(oldMsgId);
+
+  // Any participant (Bob, even though Alice sent it) can save the message
+  await assertSucceeds(bobOldRef.update({ isSaved: true, savedBy: BOB_UID }));
+
+  // Non-participant & unauthenticated cannot save/unsave
+  await assertFails(charlieOldRef.update({ isSaved: false, savedBy: null }));
+  await assertFails(unauthOldRef.update({ isSaved: false, savedBy: null }));
+
+  // Participant cannot spoof savedBy as someone else
+  await assertFails(
+    bobDb.collection("directThreads").doc(threadId).collection("messages").doc(freshMsgId).update({
+      isSaved: true,
+      savedBy: ALICE_UID,
+    })
+  );
+
+  // Saved message older than 12 hours CANNOT be auto-deleted by another participant's 12h expiry cleanup
+  await assertFails(bobOldRef.delete());
+
+  // Any participant (Alice or Bob) can unsave the message
+  await assertSucceeds(aliceOldRef.update({ isSaved: false, savedBy: null }));
+
+  // Once unsaved (and > 12h old), normal 12h expiration cleanup is allowed again
+  await assertSucceeds(bobOldRef.delete());
+
+  // Creating a new message with default isSaved=false & savedBy=null succeeds
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(threadId).collection("messages").doc("msg_new_with_save_fields").set({
+      threadId,
+      participantIds: [ALICE_UID, BOB_UID],
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderTier: "USER",
+      text: "Hello with save defaults",
+      isSaved: false,
+      savedBy: null,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // SAVED_MEDIA_TOTAL usage limit hit is accepted by usageLimitHits rules
+  const todayKey = "2026-12-16";
+  await assertSucceeds(
+    aliceDb.collection("usageLimitHits").doc(`${ALICE_UID}_SAVED_MEDIA_TOTAL_${todayKey}`).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      proTier: "FREE",
+      limitType: "SAVED_MEDIA_TOTAL",
+      dateKey: todayKey,
+      limitLabel: "15 saved photos/videos",
+      usedMinutes: 15,
+      limitMinutes: 15,
+      createdAt: pastDate(500),
+    })
+  );
+});
+
 
 
 

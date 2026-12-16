@@ -89,16 +89,12 @@ fun DirectThreadLongPressDialog(
     directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
     isVoiceCallActiveOnThread: Boolean = false,
     isAnyPttOrVoiceCallLive: Boolean = false,
-    isSelectedForVolumeDownVtt: Boolean = false,
-    isVolVttBannerHidden: Boolean = false,
     isSelectedForVolumeDownVoiceNote: Boolean = false,
     isVolVoiceNoteBannerHidden: Boolean = false,
     isAlwaysPttSelected: Boolean = false,
     alwaysPttCount: Int = 0,
     alwaysPttMaxLimit: Int = 1,
     onStartVoiceCall: () -> Unit = {},
-    onToggleVolumeDownVttTarget: () -> Unit = {},
-    onToggleVolVttBannerHidden: () -> Unit = {},
     onToggleVolumeDownVoiceNoteTarget: () -> Unit = {},
     onToggleVolVoiceNoteBannerHidden: () -> Unit = {},
     onToggleAlwaysPtt: () -> Unit = {},
@@ -568,60 +564,8 @@ fun DirectThreadLongPressDialog(
                                 onClick = onToggleAlwaysPtt
                             )
 
-                            // 3. Vol-Voice-To-Text (hidden while any PTT or Voice Call session is active)
+                            // 3. Voice Notes (hidden while any PTT or Voice Call session is active; pins Volume Down presses to send voice notes to this DM)
                             if (canReplyInThread && !isAnyPttOrVoiceCallLive) {
-                                LongPressOptionRow(
-                                    icon = Icons.Rounded.KeyboardVoice,
-                                    title = "Vol-Voice-To-Text",
-                                    subtitle = if (isSelectedForVolumeDownVtt) {
-                                        "Active · Tap to unselect"
-                                    } else {
-                                        "Hold Volume Down to dictate into this DM"
-                                    },
-                                    tint = if (isSelectedForVolumeDownVtt) SafetyEmerald else SnapBlue,
-                                    badge = if (isSelectedForVolumeDownVtt) null else "VOL-",
-                                    highlighted = isSelectedForVolumeDownVtt,
-                                    tag = "dm_longpress_volume_vtt_target",
-                                    trailingAction = if (isSelectedForVolumeDownVtt) {
-                                        {
-                                            Surface(
-                                                onClick = onToggleVolVttBannerHidden,
-                                                shape = RoundedCornerShape(7.dp),
-                                                color = SnapBlue.copy(alpha = 0.14f),
-                                                border = BorderStroke(1.dp, SnapBlue.copy(alpha = 0.38f)),
-                                                modifier = Modifier.testTag("dm_longpress_toggle_vol_vtt_banner")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isVolVttBannerHidden) {
-                                                            Icons.Rounded.Visibility
-                                                        } else {
-                                                            Icons.Rounded.VisibilityOff
-                                                        },
-                                                        contentDescription = if (isVolVttBannerHidden) "Show banner" else "Hide banner",
-                                                        tint = SnapBlue,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                    Text(
-                                                        text = if (isVolVttBannerHidden) "Show" else "Hide",
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = SnapBlue
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else null,
-                                    onClick = onToggleVolumeDownVttTarget
-                                )
-
-                                // 3b. Voice Notes (directly below Vol-Voice-To-Text; pins all Volume Down presses to create voice notes for this DM)
                                 LongPressOptionRow(
                                     icon = Icons.Rounded.Mic,
                                     title = "Voice Notes",

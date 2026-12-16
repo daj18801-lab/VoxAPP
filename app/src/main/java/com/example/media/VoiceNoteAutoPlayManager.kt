@@ -553,7 +553,6 @@ object VoiceNoteAutoPlayManager {
         // or recording a voice note.
         val pttOrMicBusy = LivePttSessionManager.isTransmitting.value ||
             LivePttSessionManager.isRecordingVolVoiceNote.value ||
-            LivePttSessionManager.isSpeechCaptureActive() ||
             LivePttSessionManager.isForegroundKeyVolumeDownHeld ||
             _isUiRecordingVoiceNote.value
         if (pttOrMicBusy) return ConflictState.DEFER_PTT_ACTIVE

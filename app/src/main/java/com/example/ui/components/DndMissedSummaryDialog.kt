@@ -46,7 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.notifications.DndMissedItem
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
-import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.VoxTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,16 +77,21 @@ fun DndMissedSummaryDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val vox = VoxTheme.colors
+        val popup = VoxTheme.popupStyle
+        val primaryAccent = MaterialTheme.colorScheme.primary
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = popup.dialogShape,
+            color = popup.surfaceColor(vox),
+            border = popup.borderStroke(vox),
             tonalElevation = 8.dp,
+            shadowElevation = popup.shadowElevation,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("dnd_missed_summary_dialog")
         ) {
+            VoxLayoutAccentFrame(accentColor = primaryAccent) {
             Column(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -105,13 +110,13 @@ fun DndMissedSummaryDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(SnapBlue.copy(alpha = 0.16f)),
+                                .background(primaryAccent.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DoNotDisturbOff,
                                 contentDescription = "Do Not Disturb turned off",
-                                tint = SnapBlue,
+                                tint = primaryAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -127,7 +132,7 @@ fun DndMissedSummaryDialog(
                                 Text(
                                     text = summaryLine,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = SnapBlue,
+                                    color = primaryAccent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -166,7 +171,7 @@ fun DndMissedSummaryDialog(
                             )
                             else -> Triple(
                                 Icons.Rounded.ChatBubble,
-                                SnapBlue,
+                                primaryAccent,
                                 "Message"
                             )
                         }
@@ -273,6 +278,7 @@ fun DndMissedSummaryDialog(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
             }
         }
     }
