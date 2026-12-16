@@ -1,6 +1,9 @@
 package com.example.media
 
 import android.Manifest
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.app.KeyguardManager
@@ -52,6 +55,7 @@ import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -108,6 +112,9 @@ class PrivateCallForegroundService : Service() {
     private var floatingRootView: View? = null
     private var floatingLayoutParams: WindowManager.LayoutParams? = null
     private var floatingButtonCircle: TextView? = null
+    private var floatingPulseRingView: View? = null
+    private var floatingPulseAnimator: AnimatorSet? = null
+    private var floatingSnapAnimator: ValueAnimator? = null
     private var floatingPeerPill: TextView? = null
     private var closeConfirmOverlayView: View? = null
     private var overlayStateJob: Job? = null
@@ -339,6 +346,79 @@ class PrivateCallForegroundService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_WIDGET_PTT_TAP -> {
+                val widgetId = intent.getIntExtra(
+                    EXTRA_APPWIDGET_ID,
+                    android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID
+                )
+                val hasMicPermission = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasMicPermission) {
+                    Log.w(TAG, "Widget PTT tap missing RECORD_AUDIO; launching VOX cleanly")
+                    com.example.widget.VoxPttWidgetActionHandler.launchVoxForMicPermission(this, threadId)
+                    if (!isRunning) {
+                        runCatching { stopSelf() }
+                    }
+                    return START_NOT_STICKY
+                }
+                if (!isRunning) {
+                    ensureCallChannel(this)
+                    val openIntent = Intent(this, MainActivity::class.java).apply {
+                        this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+                        if (threadId.isNotBlank()) {
+                            putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, threadId)
+                        }
+                    }
+                    val openPi = PendingIntent.getActivity(
+                        this,
+                        NOTIFICATION_ID + 10,
+                        openIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val widgetNotif = NotificationCompat.Builder(this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_message)
+                        .setColor(0xFF0088FF.toInt())
+                        .setOngoing(true)
+                        .setSilent(true)
+                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .setContentTitle("VOX PTT Widget · ${peerName.ifBlank { "Active" }}")
+                        .setContentText("Microphone active for VOX home-screen capsule")
+                        .setContentIntent(openPi)
+                        .build()
+                    val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    } else {
+                        0
+                    }
+                    runCatching {
+                        ServiceCompat.startForeground(this, NOTIFICATION_ID, widgetNotif, serviceType)
+                        isRunning = true
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed promoting widget microphone foreground service", err)
+                        runCatching { stopSelf() }
+                        return START_NOT_STICKY
+                    }
+                }
+                com.example.widget.VoxPttWidgetActionHandler.handleWidgetTap(
+                    context = this,
+                    appWidgetId = widgetId,
+                    onWidgetIdleCleanup = {
+                        val hasLiveCallOrPtt = PrivateVoiceCallSessionManager.isVoiceCallActive.value ||
+                            LivePttSessionManager.isConnected.value ||
+                            LivePttSessionManager.isConnecting.value ||
+                            LivePttSessionManager.isTransmitting.value ||
+                            com.example.widget.VoxPttWidgetActionHandler.isWidgetVoiceNoteRecording
+                        if (!hasLiveCallOrPtt && !isPttMode) {
+                            cleanupAndStopForTimeoutOrReset()
+                        }
+                    }
+                )
+                return START_NOT_STICKY
+            }
+
             ACTION_HIDE_FLOATING_PTT -> {
                 runCatching {
                     overlayDismissedByUserForBackgroundCycle = false
@@ -366,9 +446,6 @@ class PrivateCallForegroundService : Service() {
                     }
                     isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
                     syncOverlaysNow()
-                    if (LivePttSessionManager.isAppInBackground.value && !isDeviceLockedOrOffFlow.value) {
-                        showOrUpdateFloatingOverlay()
-                    }
                 }
                 return START_NOT_STICKY
             }
@@ -2009,11 +2086,14 @@ class PrivateCallForegroundService : Service() {
             val pttControlFlow = combine(
                 LivePttSessionManager.activeThreadId,
                 LivePttSessionManager.isVolumeDownPttEnabled,
-                LivePttSessionManager.isFloatingPttEnabled,
+                combine(
+                    LivePttSessionManager.isFloatingPttEnabled,
+                    LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled
+                ) { inAppFloating, bgBubbleFloating -> inAppFloating to bgBubbleFloating },
                 LivePttSessionManager.floatingButtonDockedThreadId,
                 LivePttSessionManager.isListenOnlyMode
-            ) { tid, volDown, floatingEnabled, dockedTid, listenOnly ->
-                listOf(tid, volDown, floatingEnabled, dockedTid, listenOnly)
+            ) { tid, volDown, floatingPair, dockedTid, listenOnly ->
+                listOf(tid, volDown, floatingPair, dockedTid, listenOnly)
             }
             val voiceCallFlow = combine(
                 PrivateVoiceCallSessionManager.isVoiceCallActive,
@@ -2061,9 +2141,11 @@ class PrivateCallForegroundService : Service() {
             LivePttSessionManager.syncBackgroundStateIfUnlockedAndNotForeground()
         }
 
-        val isInBackgroundNow = LivePttSessionManager.isAppInBackground.value
+        val isInBackgroundNow = LivePttSessionManager.isAppInBackground.value &&
+            !VoxStageNotificationState.isMainActivityForeground
         if (!isInBackgroundNow) {
             overlayDismissedByUserForBackgroundCycle = false
+            removeCloseConfirmOverlay()
         }
 
         val activeVoiceTid = PrivateVoiceCallSessionManager.activeThreadId.value.orEmpty()
@@ -2093,20 +2175,21 @@ class PrivateCallForegroundService : Service() {
             removeFloatingBannerOverlay()
         }
 
-        val showCircle = isPttModeFlow.value &&
-            hasLiveThread &&
-            !overlayDismissedByUserForBackgroundCycle &&
-            canDraw &&
-            LivePttSessionManager.shouldShowFloatingCircleButton(
-                threadId = tid,
-                isVolumeDownPttEnabled = LivePttSessionManager.isVolumeDownPttEnabled.value,
-                isListenOnlyMode = LivePttSessionManager.isListenOnlyMode.value,
-                isFloatingPttEnabled = LivePttSessionManager.isFloatingPttEnabled.value,
-                floatingButtonDockedThreadId = LivePttSessionManager.floatingButtonDockedThreadId.value,
-                isLockScreenOpen = LivePttSessionManager.isLockScreenOpen.value,
-                isAppInBackground = isInBackgroundNow,
-                isKeyguardOrScreenLocked = isLocked
-            )
+        val bgFloatingBubbleEnabled =
+            LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled.value &&
+                DirectMessageNotificationPrefs.isBackgroundFloatingPttBubbleEnabled(this)
+        val showCircle = LivePttSessionManager.shouldShowSystemBackgroundFloatingPttBubble(
+            isBackgroundFloatingBubbleEnabled = bgFloatingBubbleEnabled,
+            canDrawOverlays = canDraw,
+            isPttMode = isPttModeFlow.value,
+            threadId = tid,
+            isConnectedOrConnecting = hasLiveThread,
+            isListenOnlyMode = LivePttSessionManager.isListenOnlyMode.value,
+            isAppInBackground = isInBackgroundNow,
+            isLockScreenOpen = LivePttSessionManager.isLockScreenOpen.value,
+            isKeyguardOrScreenLocked = isLocked,
+            isDismissedForCurrentBackgroundCycle = overlayDismissedByUserForBackgroundCycle
+        )
         if (showCircle) {
             showOrUpdateFloatingOverlay()
         } else {
@@ -2167,7 +2250,22 @@ class PrivateCallForegroundService : Service() {
         }
         bannerCardBorderBg = cardBorderBg
 
-        val root = LinearLayout(this).apply {
+        val maxCompactCardHeightPx = dp(84)
+        val maxExpandedBannerRootHeightPx = dp(280)
+        val root = object : LinearLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val capPx = if (isBannerVolumePanelOpen) maxExpandedBannerRootHeightPx else dp(92)
+                val boundedH = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    MeasureSpec.makeMeasureSpec(capPx, MeasureSpec.AT_MOST)
+                } else {
+                    MeasureSpec.makeMeasureSpec(
+                        minOf(MeasureSpec.getSize(heightMeasureSpec), capPx),
+                        MeasureSpec.AT_MOST
+                    )
+                }
+                super.onMeasure(widthMeasureSpec, boundedH)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             // Strictly non-focusable so this overlay never steals window focus or closes
@@ -2176,8 +2274,9 @@ class PrivateCallForegroundService : Service() {
             isFocusableInTouchMode = false
         }
 
-        val cardFrame = FrameLayout(this).apply {
+        val cardFrame = CompactBannerCardFrameLayout(this, maxCompactCardHeightPx).apply {
             background = cardBg
+            foreground = cardBorderBg
             elevation = dpF(initialPopup.shadowElevation.value)
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -2267,19 +2366,6 @@ class PrivateCallForegroundService : Service() {
                 railWidthPx,
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END
-            )
-        )
-
-        val borderOverlay = View(this).apply {
-            background = cardBorderBg
-            isClickable = false
-            isFocusable = false
-        }
-        cardFrame.addView(
-            borderOverlay,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
 
@@ -3520,6 +3606,65 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
+    /**
+     * Bounded compact FrameLayout for WindowManager overlay banners.
+     * Prevents Android's FrameLayout + View(MATCH_PARENT) + WindowManager(WRAP_CONTENT) layout
+     * inflation bug where decorative children (accent rails/borders) receive AT_MOST(screenHeight)
+     * and measure to full screen height via View.getDefaultSize(), causing the banner overlay to
+     * expand across the entire screen and block touches.
+     */
+    private class CompactBannerCardFrameLayout(
+        context: Context,
+        private val maxHeightPx: Int
+    ) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val contentChild = if (childCount > 0) getChildAt(0) else null
+            if (contentChild == null) {
+                setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), 0)
+                return
+            }
+            val availWidth = MeasureSpec.getSize(widthMeasureSpec)
+            val rawHeightMode = MeasureSpec.getMode(heightMeasureSpec)
+            val rawHeightSize = MeasureSpec.getSize(heightMeasureSpec)
+            val boundedMaxHeight = if (rawHeightMode == MeasureSpec.UNSPECIFIED) {
+                maxHeightPx
+            } else {
+                minOf(rawHeightSize, maxHeightPx)
+            }
+            val contentHeightSpec = MeasureSpec.makeMeasureSpec(boundedMaxHeight, MeasureSpec.AT_MOST)
+            measureChildWithMargins(contentChild, widthMeasureSpec, 0, contentHeightSpec, 0)
+            val finalHeight = (contentChild.measuredHeight + paddingTop + paddingBottom)
+                .coerceAtMost(boundedMaxHeight)
+            val finalWidth = when (MeasureSpec.getMode(widthMeasureSpec)) {
+                MeasureSpec.EXACTLY -> availWidth
+                MeasureSpec.AT_MOST -> minOf(
+                    (contentChild.measuredWidth + paddingLeft + paddingRight).coerceAtLeast(suggestedMinimumWidth),
+                    availWidth
+                )
+                else -> (contentChild.measuredWidth + paddingLeft + paddingRight).coerceAtLeast(suggestedMinimumWidth)
+            }
+            val exactWidthSpec = MeasureSpec.makeMeasureSpec(finalWidth, MeasureSpec.EXACTLY)
+            val exactHeightSpec = MeasureSpec.makeMeasureSpec(finalHeight, MeasureSpec.EXACTLY)
+            for (i in 1 until childCount) {
+                val child = getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                val lp = child.layoutParams as LayoutParams
+                val childWSpec = when (lp.width) {
+                    LayoutParams.MATCH_PARENT -> exactWidthSpec
+                    LayoutParams.WRAP_CONTENT -> MeasureSpec.makeMeasureSpec(finalWidth, MeasureSpec.AT_MOST)
+                    else -> MeasureSpec.makeMeasureSpec(lp.width.coerceAtLeast(0), MeasureSpec.EXACTLY)
+                }
+                val childHSpec = when (lp.height) {
+                    LayoutParams.MATCH_PARENT -> exactHeightSpec
+                    LayoutParams.WRAP_CONTENT -> MeasureSpec.makeMeasureSpec(finalHeight, MeasureSpec.AT_MOST)
+                    else -> MeasureSpec.makeMeasureSpec(lp.height.coerceIn(0, finalHeight), MeasureSpec.EXACTLY)
+                }
+                child.measure(childWSpec, childHSpec)
+            }
+            setMeasuredDimension(finalWidth, finalHeight)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun showOrUpdateFloatingVoiceCallBannerOverlay() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
@@ -3565,8 +3710,9 @@ class PrivateCallForegroundService : Service() {
         }
         voiceBannerCardBorderBg = cardBorderBg
 
-        val root = FrameLayout(this).apply {
+        val root = CompactBannerCardFrameLayout(this, dp(84)).apply {
             background = cardBg
+            foreground = cardBorderBg
             elevation = dpF(initialPopup.shadowElevation.value)
             isFocusable = false
             isFocusableInTouchMode = false
@@ -3650,18 +3796,6 @@ class PrivateCallForegroundService : Service() {
         root.addView(
             rightAccentRail,
             FrameLayout.LayoutParams(railWidthPx, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END)
-        )
-
-        root.addView(
-            View(this).apply {
-                background = cardBorderBg
-                isClickable = false
-                isFocusable = false
-            },
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
         )
 
         val bodyContainer = LinearLayout(this).apply {
@@ -4142,7 +4276,11 @@ class PrivateCallForegroundService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showOrUpdateFloatingOverlay() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+        val bgOptIn = LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled.value &&
+            DirectMessageNotificationPrefs.isBackgroundFloatingPttBubbleEnabled(this)
+        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+        if (!bgOptIn || !canDraw || !LivePttSessionManager.isAppInBackground.value) {
+            removeFloatingOverlay()
             return
         }
         val wm = windowManager ?: (getSystemService(WINDOW_SERVICE) as? WindowManager).also {
@@ -4158,13 +4296,49 @@ class PrivateCallForegroundService : Service() {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
 
+        fun openVoxToActiveThread() {
+            val openIntent = Intent(this@PrivateCallForegroundService, MainActivity::class.java).apply {
+                this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (currentThreadId.isNotBlank()) {
+                    putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, currentThreadId)
+                }
+            }
+            runCatching { startActivity(openIntent) }
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(4), dp(4), dp(4), dp(4))
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
 
         val circleSize = dp(68)
+        val haloContainerSize = dp(82)
+        val circleFrame = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        val pulseRing = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(3).coerceAtLeast(3), COLOR_LIVE_CORAL)
+            }
+            visibility = View.INVISIBLE
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+        }
+        val pulseParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
+        circleFrame.addView(pulseRing, pulseParams)
+
         val circleView = TextView(this).apply {
             text = "PTT"
             setTextColor(Color.WHITE)
@@ -4172,13 +4346,15 @@ class PrivateCallForegroundService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             elevation = dp(8).toFloat()
-            contentDescription = "Hold to stream live push to talk audio to $currentPeerName"
+            contentDescription = "Hold to stream live push to talk audio to $currentPeerName. Double-tap to return to VOX."
             background = createCircleBackground(COLOR_STANDBY_EMERALD, COLOR_WHITE_BORDER)
         }
-        val circleParams = LinearLayout.LayoutParams(circleSize, circleSize)
-        root.addView(circleView, circleParams)
+        val circleParams = FrameLayout.LayoutParams(circleSize, circleSize, Gravity.CENTER)
+        circleFrame.addView(circleView, circleParams)
 
-        // Compact companion bar: peer name (tap to open chat) + tiny close X
+        root.addView(circleFrame, LinearLayout.LayoutParams(haloContainerSize, haloContainerSize))
+
+        // Compact companion pill: peer name (tap to return to VOX) + close (X) to dismiss for this session
         val pillRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -4197,15 +4373,8 @@ class PrivateCallForegroundService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, dp(6), 0)
-            setOnClickListener {
-                val openIntent = Intent(this@PrivateCallForegroundService, MainActivity::class.java).apply {
-                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    if (currentThreadId.isNotBlank()) {
-                        putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, currentThreadId)
-                    }
-                }
-                startActivity(openIntent)
-            }
+            contentDescription = "Return to VOX chat with $currentPeerName"
+            setOnClickListener { openVoxToActiveThread() }
         }
         val closeLabel = TextView(this).apply {
             text = "✕"
@@ -4213,20 +4382,15 @@ class PrivateCallForegroundService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(4), 0, dp(2), 0)
-            contentDescription = "Close floating push to talk button"
+            contentDescription = "Dismiss floating push to talk bubble for this session"
             setOnClickListener {
                 triggerShortHaptic()
-                if (LivePttSessionManager.isAppInBackground.value) {
-                    overlayDismissedByUserForBackgroundCycle = true
-                    if (LivePttSessionManager.isTransmitting.value) {
-                        LivePttSessionManager.setTransmitting(this@PrivateCallForegroundService, false)
-                    }
-                    removeFloatingOverlay()
-                    syncOverlaysNow()
-                } else {
-                    overlayDismissedByUserForBackgroundCycle = false
-                    LivePttSessionManager.closeFloatingPttAndReenableVolumeDown(this@PrivateCallForegroundService)
+                overlayDismissedByUserForBackgroundCycle = true
+                if (LivePttSessionManager.isTransmitting.value) {
+                    LivePttSessionManager.setTransmitting(this@PrivateCallForegroundService, false)
                 }
+                removeFloatingOverlay()
+                syncOverlaysNow()
             }
         }
         pillRow.addView(peerLabel)
@@ -4236,7 +4400,7 @@ class PrivateCallForegroundService : Service() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            topMargin = dp(4)
+            topMargin = dp(2)
         }
         root.addView(pillRow, pillParams)
 
@@ -4247,6 +4411,7 @@ class PrivateCallForegroundService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        val edgeMarginPx = dp(8)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -4257,25 +4422,63 @@ class PrivateCallForegroundService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dp(12)
+            x = edgeMarginPx
             y = dp(180)
         }
 
-        val dragThresholdPx = dp(16)
+        val dragThresholdPx = dp(14)
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
         var initialTouchY = 0f
         var isDragging = false
         var startedTxOnDown = false
+        var downTimeMs = 0L
+        var lastQuickTapUpMs = 0L
+
+        fun snapBubbleToNearestEdge() {
+            val screenWidth = resources.displayMetrics.widthPixels
+            val screenHeight = resources.displayMetrics.heightPixels
+            val bubbleWidth = root.width.takeIf { it > 0 } ?: haloContainerSize
+            val bubbleHeight = root.height.takeIf { it > 0 } ?: (haloContainerSize + dp(28))
+            val maxX = (screenWidth - bubbleWidth - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+            val minY = dp(48)
+            val maxY = (screenHeight - bubbleHeight - dp(96)).coerceAtLeast(minY)
+            params.y = params.y.coerceIn(minY, maxY)
+            val bubbleCenterFromRight = params.x + (bubbleWidth / 2)
+            val targetX = if (bubbleCenterFromRight < screenWidth / 2) {
+                edgeMarginPx
+            } else {
+                maxX
+            }
+            floatingSnapAnimator?.cancel()
+            val startX = params.x
+            if (startX == targetX) {
+                runCatching { wm.updateViewLayout(root, params) }
+                return
+            }
+            floatingSnapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+                duration = 200L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    if (floatingRootView === root && root.isAttachedToWindow) {
+                        params.x = anim.animatedValue as Int
+                        runCatching { wm.updateViewLayout(root, params) }
+                    }
+                }
+                start()
+            }
+        }
 
         circleView.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    floatingSnapAnimator?.cancel()
                     initialX = params.x
                     initialY = params.y
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
+                    downTimeMs = SystemClock.elapsedRealtime()
                     isDragging = false
                     startedTxOnDown = true
                     triggerShortHaptic()
@@ -4288,14 +4491,22 @@ class PrivateCallForegroundService : Service() {
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (!isDragging && (abs(dx) > dragThresholdPx || abs(dy) > dragThresholdPx)) {
                         isDragging = true
+                        lastQuickTapUpMs = 0L
                         if (startedTxOnDown) {
                             startedTxOnDown = false
                             LivePttSessionManager.setTransmitting(this@PrivateCallForegroundService, false)
                         }
                     }
                     if (isDragging) {
-                        params.x = (initialX + dx).coerceAtLeast(0)
-                        params.y = (initialY + dy).coerceAtLeast(dp(32))
+                        val screenWidth = resources.displayMetrics.widthPixels
+                        val screenHeight = resources.displayMetrics.heightPixels
+                        val bubbleWidth = root.width.takeIf { it > 0 } ?: haloContainerSize
+                        val bubbleHeight = root.height.takeIf { it > 0 } ?: (haloContainerSize + dp(28))
+                        val maxX = (screenWidth - bubbleWidth).coerceAtLeast(0)
+                        val minY = dp(40)
+                        val maxY = (screenHeight - bubbleHeight - dp(64)).coerceAtLeast(minY)
+                        params.x = (initialX + dx).coerceIn(0, maxX)
+                        params.y = (initialY + dy).coerceIn(minY, maxY)
                         runCatching { wm.updateViewLayout(root, params) }
                     }
                     true
@@ -4306,7 +4517,26 @@ class PrivateCallForegroundService : Service() {
                         startedTxOnDown = false
                         LivePttSessionManager.setTransmitting(this@PrivateCallForegroundService, false)
                     }
+                    val wasDragging = isDragging
                     isDragging = false
+                    if (wasDragging) {
+                        snapBubbleToNearestEdge()
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val pressDurationMs = nowMs - downTimeMs
+                        if (pressDurationMs in 0L..260L) {
+                            val gapSinceLastTap = nowMs - lastQuickTapUpMs
+                            if (gapSinceLastTap in 40L..340L) {
+                                lastQuickTapUpMs = 0L
+                                triggerShortHaptic()
+                                openVoxToActiveThread()
+                            } else {
+                                lastQuickTapUpMs = nowMs
+                            }
+                        } else {
+                            lastQuickTapUpMs = 0L
+                        }
+                    }
                     true
                 }
 
@@ -4319,12 +4549,57 @@ class PrivateCallForegroundService : Service() {
             floatingRootView = root
             floatingLayoutParams = params
             floatingButtonCircle = circleView
+            floatingPulseRingView = pulseRing
             floatingPeerPill = peerLabel
             startObservingOverlayVisualState()
             ensureBackgroundVolumePttArmedForFloatingWindow()
         } catch (err: Exception) {
             Log.w(TAG, "Unable to attach floating PTT button overlay", err)
         }
+    }
+
+    private fun startFloatingPulseAnimation(glowColor: Int) {
+        val ring = floatingPulseRingView ?: return
+        val circle = floatingButtonCircle
+        val strokePx = (3f * resources.displayMetrics.density).toInt().coerceAtLeast(3)
+        ring.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(64, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)))
+            setStroke(strokePx, glowColor)
+        }
+        ring.visibility = View.VISIBLE
+        circle?.animate()?.scaleX(1.06f)?.scaleY(1.06f)?.setDuration(110L)?.start()
+        if (floatingPulseAnimator?.isRunning == true) return
+        val scaleX = ObjectAnimator.ofFloat(ring, View.SCALE_X, 0.96f, 1.24f).apply {
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+        }
+        val scaleY = ObjectAnimator.ofFloat(ring, View.SCALE_Y, 0.96f, 1.24f).apply {
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+        }
+        val alpha = ObjectAnimator.ofFloat(ring, View.ALPHA, 0.85f, 0f).apply {
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+        }
+        floatingPulseAnimator = AnimatorSet().apply {
+            duration = 880L
+            interpolator = DecelerateInterpolator()
+            playTogether(scaleX, scaleY, alpha)
+            start()
+        }
+    }
+
+    private fun stopFloatingPulseAnimation() {
+        floatingPulseAnimator?.cancel()
+        floatingPulseAnimator = null
+        floatingPulseRingView?.apply {
+            visibility = View.INVISIBLE
+            scaleX = 1f
+            scaleY = 1f
+            alpha = 0f
+        }
+        floatingButtonCircle?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(110L)?.start()
     }
 
     private fun startObservingOverlayVisualState() {
@@ -4352,16 +4627,20 @@ class PrivateCallForegroundService : Service() {
                     transmitting -> {
                         circle.text = "LIVE"
                         circle.background = createCircleBackground(liveColor, glowStroke)
+                        startFloatingPulseAnimation(liveColor)
                     }
                     !remoteSpeaker.isNullOrBlank() -> {
+                        stopFloatingPulseAnimation()
                         circle.text = "HEAR"
                         circle.background = createCircleBackground(COLOR_INCOMING_BLUE, glowStroke)
                     }
                     connected -> {
+                        stopFloatingPulseAnimation()
                         circle.text = "PTT"
                         circle.background = createCircleBackground(standbyColor, glowStroke)
                     }
                     else -> {
+                        stopFloatingPulseAnimation()
                         circle.text = "..."
                         circle.background = createCircleBackground(COLOR_CONNECTING_SLATE, glowStroke)
                     }
@@ -4565,9 +4844,13 @@ class PrivateCallForegroundService : Service() {
     private fun removeFloatingOverlay() {
         overlayStateJob?.cancel()
         overlayStateJob = null
+        floatingSnapAnimator?.cancel()
+        floatingSnapAnimator = null
+        stopFloatingPulseAnimation()
         val root = floatingRootView
         floatingRootView = null
         floatingButtonCircle = null
+        floatingPulseRingView = null
         floatingPeerPill = null
         floatingLayoutParams = null
         if (root != null) {
@@ -4632,6 +4915,7 @@ class PrivateCallForegroundService : Service() {
         private const val ACTION_START_CALL = "com.example.media.ACTION_START_PRIVATE_CALL"
         private const val ACTION_START_PTT = "com.example.media.ACTION_START_LIVE_PTT"
         private const val ACTION_TOGGLE_PTT = "com.example.media.ACTION_TOGGLE_LIVE_PTT"
+        const val ACTION_WIDGET_PTT_TAP = "com.example.media.ACTION_WIDGET_PTT_TAP"
         private const val ACTION_HIDE_FLOATING_PTT = "com.example.media.ACTION_HIDE_FLOATING_PTT"
         private const val ACTION_FORCE_SHOW_FLOATING_PTT = "com.example.media.ACTION_FORCE_SHOW_FLOATING_PTT"
         private const val ACTION_REFRESH_OVERLAY_VISIBILITY = "com.example.media.ACTION_REFRESH_OVERLAY_VISIBILITY"
@@ -4639,6 +4923,7 @@ class PrivateCallForegroundService : Service() {
         private const val ACTION_END_CALL = "com.example.media.ACTION_END_PRIVATE_CALL"
         private const val EXTRA_THREAD_ID = "extra_call_thread_id"
         private const val EXTRA_PEER_NAME = "extra_call_peer_name"
+        const val EXTRA_APPWIDGET_ID = "extra_vox_ptt_appwidget_id"
         private const val EXTRA_IS_PTT_MODE = "extra_is_ptt_mode"
         private const val EXTRA_PTT_TRANSMITTING = "extra_ptt_transmitting"
         private const val EXTRA_SHOW_FLOATING_OVERLAY = "extra_show_floating_overlay"
@@ -4887,6 +5172,19 @@ class PrivateCallForegroundService : Service() {
                 Log.w(TAG, "Failed to refresh keep-awake lock", err)
                 if (err is IllegalStateException) isRunning = false
             }
+        }
+
+        fun buildWidgetPttTapIntent(
+            context: Context,
+            appWidgetId: Int,
+            threadId: String,
+            peerName: String
+        ): Intent = Intent(context.applicationContext, PrivateCallForegroundService::class.java).apply {
+            action = ACTION_WIDGET_PTT_TAP
+            data = android.net.Uri.parse("vox://widget/$appWidgetId/ptt_tap")
+            putExtra(EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(EXTRA_THREAD_ID, threadId)
+            putExtra(EXTRA_PEER_NAME, peerName)
         }
 
         fun stop(context: Context) {

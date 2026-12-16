@@ -481,6 +481,14 @@ fun ProfileScreen(
             }.getOrDefault(false)
         )
     }
+    val backgroundFloatingPttBubbleEnabled by LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled.collectAsStateWithLifecycle()
+    var canDrawOverlayPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        )
+    }
+    var pendingEnableBgFloatingPttAfterOverlay by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -490,6 +498,15 @@ fun ProfileScreen(
                     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     pm?.isIgnoringBatteryOptimizations(context.packageName) == true
                 }.getOrDefault(false)
+                val overlayNow = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                    runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+                canDrawOverlayPermission = overlayNow
+                if (pendingEnableBgFloatingPttAfterOverlay) {
+                    pendingEnableBgFloatingPttAfterOverlay = false
+                    LivePttSessionManager.setBackgroundFloatingPttBubbleEnabled(context, overlayNow)
+                } else if (LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled.value && !overlayNow) {
+                    LivePttSessionManager.setBackgroundFloatingPttBubbleEnabled(context, false)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2698,6 +2715,52 @@ fun ProfileScreen(
                                         subtitle = "Hold button to transmit voice on stage",
                                         checked = pushToTalkPreferred,
                                         onCheckedChange = { pushToTalkPreferred = it }
+                                    )
+
+                                    ToggleSettingRow(
+                                        title = "Floating PTT Bubble in Background",
+                                        subtitle = when {
+                                            backgroundFloatingPttBubbleEnabled && canDrawOverlayPermission ->
+                                                "Compact draggable PTT bubble shows over other apps only while a live PTT session is active in the background"
+                                            canDrawOverlayPermission ->
+                                                "Off — enable to show a compact edge-snapped PTT bubble over other apps during background PTT"
+                                            else ->
+                                                "Off — optional; prompts for 'Display over other apps' permission when turned on"
+                                        },
+                                        checked = backgroundFloatingPttBubbleEnabled && canDrawOverlayPermission,
+                                        switchTestTag = "setting_floating_ptt_bubble_bg_toggle",
+                                        onCheckedChange = { wantEnabled ->
+                                            if (!wantEnabled) {
+                                                pendingEnableBgFloatingPttAfterOverlay = false
+                                                LivePttSessionManager.setBackgroundFloatingPttBubbleEnabled(context, false)
+                                            } else {
+                                                val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                                    runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+                                                canDrawOverlayPermission = granted
+                                                if (granted) {
+                                                    pendingEnableBgFloatingPttAfterOverlay = false
+                                                    LivePttSessionManager.setBackgroundFloatingPttBubbleEnabled(context, true)
+                                                } else {
+                                                    pendingEnableBgFloatingPttAfterOverlay = true
+                                                    val overlayIntent = Intent(
+                                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                        Uri.parse("package:${context.packageName}")
+                                                    ).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    runCatching {
+                                                        context.startActivity(overlayIntent)
+                                                    }.onFailure {
+                                                        pendingEnableBgFloatingPttAfterOverlay = false
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Open Android Settings > Display over other apps to enable",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        }
                                     )
 
                                     ToggleSettingRow(

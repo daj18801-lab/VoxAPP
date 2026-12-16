@@ -60,6 +60,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,14 +84,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ProfilePost
 import kotlinx.coroutines.launch
 import com.example.data.StaffTier
+import com.example.ui.theme.AdminNameRedDark
+import com.example.ui.theme.AdminNameRedLight
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
+import com.example.ui.theme.SupportNameGreenDark
+import com.example.ui.theme.SupportNameGreenLight
 import com.example.ui.theme.VoxInkPrimary
 import com.example.ui.theme.VoxTheme
 import com.google.firebase.Timestamp
@@ -287,9 +293,15 @@ fun ProfilePostCard(
     onReportPost: ((ProfilePost) -> Unit)? = null,
     onReportPhoto: ((ProfilePost) -> Unit)? = null,
     edgeToEdge: Boolean = false,
+    compactFeed: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val tier = post.authorTierEnum()
+    val effectiveTier = if (post.authorId.isNotBlank() && post.authorId in LocalDisguisedAdminUserIds.current) {
+        LocalEffectiveStaffTiersByUserId.current[post.authorId] ?: StaffTier.USER
+    } else {
+        tier
+    }
     val isBoosted = post.isCurrentlyBoosted()
     val effectiveAvatarPhoto = latestAuthorPhotoBase64?.ifBlank { post.authorPhotoBase64 } ?: post.authorPhotoBase64
     val postImageBitmap = rememberBase64ImageBitmap(post.imageBase64)
@@ -342,33 +354,51 @@ fun ProfilePostCard(
         Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(
-                horizontal = if (edgeToEdge) 14.dp else 15.dp,
-                vertical = if (edgeToEdge) 12.dp else 15.dp
+                horizontal = when {
+                    compactFeed -> 12.dp
+                    edgeToEdge -> 14.dp
+                    else -> 15.dp
+                },
+                vertical = when {
+                    compactFeed -> 5.dp
+                    edgeToEdge -> 12.dp
+                    else -> 15.dp
+                }
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compactFeed) 4.dp else 10.dp)
         ) {
             // Boosted Top-of-Discovery Banner
             if (isBoosted) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = ModAmber.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.45f)),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, ModAmber.copy(alpha = 0.42f)),
                     modifier = Modifier.testTag("boosted_post_badge_${post.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(
+                            horizontal = if (compactFeed) 7.dp else 10.dp,
+                            vertical = if (compactFeed) 2.dp else 4.dp
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.RocketLaunch,
                             contentDescription = "Boosted to top of Discovery",
                             tint = ModAmber,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(if (compactFeed) 11.dp else 14.dp)
                         )
                         Text(
-                            text = "Top of Discovery · Boosted (${post.boostRemainingLabel()})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            text = if (compactFeed) {
+                                "Boosted · ${post.boostRemainingLabel()}"
+                            } else {
+                                "Top of Discovery · Boosted (${post.boostRemainingLabel()})"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compactFeed) 10.sp else 11.sp
+                            ),
                             color = ModAmber
                         )
                     }
@@ -420,7 +450,7 @@ fun ProfilePostCard(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .then(
                             if (onAuthorClick != null) {
                                 Modifier.clickable(
@@ -431,7 +461,7 @@ fun ProfilePostCard(
                                 Modifier
                             }
                         )
-                        .padding(vertical = 2.dp)
+                        .padding(vertical = if (compactFeed) 1.dp else 2.dp)
                         .testTag("post_author_header_${post.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -440,68 +470,103 @@ fun ProfilePostCard(
                         colorHex = post.authorColorHex,
                         speakingLevel = 0f,
                         micActive = false,
-                        size = 42.dp,
+                        size = if (compactFeed) 30.dp else 42.dp,
                         photoBase64 = effectiveAvatarPhoto,
                         userId = post.authorId
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Spacer(modifier = Modifier.width(if (compactFeed) 8.dp else 10.dp))
+                    if (compactFeed) {
+                        val inlineAuthorLabel = when (effectiveTier) {
+                            StaffTier.ADMIN -> "@$liveAuthorName • ADMIN"
+                            StaffTier.SUPPORT -> "@$liveAuthorName • SUPPORT"
+                            else -> liveAuthorName
+                        }
+                        val inlineAuthorColor = when (effectiveTier) {
+                            StaffTier.ADMIN -> if (vox.isDark) AdminNameRedDark else AdminNameRedLight
+                            StaffTier.SUPPORT -> if (vox.isDark) SupportNameGreenDark else SupportNameGreenLight
+                            else -> usernameColor(tier, userId = post.authorId)
+                        }
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = liveAuthorName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = usernameColor(tier, userId = post.authorId),
+                                text = inlineAuthorLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                ),
+                                color = inlineAuthorColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .testTag("post_author_name_${post.id}")
                             )
-                            StaffTierBadge(tier = tier, userId = post.authorId)
+                            Text(
+                                text = "· ${formatPostDateTime(post.createdAt)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
-                        Text(
-                            text = if (tier == StaffTier.ADMIN) {
-                                formatPostDateTime(post.createdAt)
-                            } else {
-                                "@${post.authorHandle} · ${formatPostDateTime(post.createdAt)}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = liveAuthorName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = usernameColor(tier, userId = post.authorId),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("post_author_name_${post.id}")
+                                )
+                                StaffTierBadge(tier = tier, userId = post.authorId)
+                            }
+                            Text(
+                                text = if (tier == StaffTier.ADMIN) {
+                                    formatPostDateTime(post.createdAt)
+                                } else {
+                                    "@${post.authorHandle} · ${formatPostDateTime(post.createdAt)}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 if (canEdit && onEdit != null) {
                     IconButton(
                         onClick = onEdit,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("edit_post_${post.id}")
+                        modifier = Modifier.testTag("edit_post_${post.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = "Edit post",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(if (compactFeed) 17.dp else 19.dp)
                         )
                     }
                 }
                 if (canDelete) {
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("delete_post_${post.id}")
+                        modifier = Modifier.testTag("delete_post_${post.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete post",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(if (compactFeed) 17.dp else 20.dp)
                         )
                     }
                 }
@@ -516,7 +581,7 @@ fun ProfilePostCard(
                     val resolvedTextColor = postTextColor ?: contrastTextColorForBg(postBgColor)
                     val isFeatureTextCard = postImageBitmap == null && postDisplayText.length <= 240
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(if (compactFeed) 12.dp else 16.dp),
                         color = postBgColor,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -524,25 +589,40 @@ fun ProfilePostCard(
                     ) {
                         Text(
                             text = postDisplayText,
-                            style = if (isFeatureTextCard) {
-                                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            } else {
-                                MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                            style = when {
+                                compactFeed -> MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 18.sp
+                                )
+                                isFeatureTextCard -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                             },
                             color = resolvedTextColor,
                             textAlign = if (isFeatureTextCard) TextAlign.Center else TextAlign.Start,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
-                                    horizontal = 16.dp,
-                                    vertical = if (isFeatureTextCard) 22.dp else 14.dp
+                                    horizontal = if (compactFeed) 12.dp else 16.dp,
+                                    vertical = when {
+                                        compactFeed -> 10.dp
+                                        isFeatureTextCard -> 22.dp
+                                        else -> 14.dp
+                                    }
                                 )
                         )
                     }
                 } else {
                     Text(
                         text = postDisplayText,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = if (compactFeed) {
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp
+                            )
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
                         color = postTextColor ?: MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -747,157 +827,318 @@ fun ProfilePostCard(
                 }
             }
 
-            // Action Footer: React · Comment · Share · Boost to Top
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Quick Emoji React Pill (includes ❤️, 👍, 😂, 😮, 😢, 🔥)
-                if (onToggleReaction != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (showReactionPicker) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { showReactionPicker = !showReactionPicker }
-                            .testTag("react_post_${post.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddReaction,
-                                contentDescription = "React to post",
-                                tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = "React",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (showReactionPicker) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Comment Pill
-                if (onOpenComments != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onOpenComments)
-                            .testTag("comment_post_${post.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChatBubbleOutline,
-                                contentDescription = "Comment on post",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (post.commentCount <= 0L) "Comment" else "${post.commentCount}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Share Pill
-                if (onSharePost != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onSharePost)
-                            .testTag("share_post_${post.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = "Share post",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (post.shareCount <= 0L) "Share" else "${post.shareCount}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                // Boost to Top of Discovery Pill (Author only · 5 pts / FREE for Staff)
-                if (post.authorId == currentUserId && onBoostPost != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !isProcessingUnlock, onClick = onBoostPost)
-                            .testTag("boost_post_${post.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RocketLaunch,
-                                contentDescription = "Boost to top of Discovery",
-                                tint = ModAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = when {
-                                    isStaffFreePerks && isBoosted -> "Re-boost · FREE (Staff)"
-                                    isStaffFreePerks -> "Boost to Top · FREE (Staff)"
-                                    isBoosted -> "Re-boost · 5 pts (\$5)"
-                                    else -> "Boost to Top · 5 pts (\$5)"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ModAmber
-                            )
-                        }
-                    }
-                }
-
-                // Public View Count Pill (visible to all users on every post & photo)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.testTag("post_views_pill_${post.id}")
+            // Action Footer: single-line tight row for Discover compactFeed, or pill FlowRow otherwise
+            if (compactFeed) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    if (onToggleReaction != null) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showReactionPicker = !showReactionPicker }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("react_post_${post.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddReaction,
+                                    contentDescription = "React to post",
+                                    tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "React",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if (onOpenComments != null) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenComments)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("comment_post_${post.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = "Comment on post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (post.commentCount <= 0L) "Comment" else "${post.commentCount}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if (onSharePost != null) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onSharePost)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("share_post_${post.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Share post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (post.shareCount <= 0L) "Share" else "${post.shareCount}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if (post.authorId == currentUserId && onBoostPost != null) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isProcessingUnlock, onClick = onBoostPost)
+                                .padding(horizontal = 5.dp, vertical = 4.dp)
+                                .testTag("boost_post_${post.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RocketLaunch,
+                                    contentDescription = "Boost to top of Discovery",
+                                    tint = ModAmber.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isStaffFreePerks -> "Boost (Staff)"
+                                        isBoosted -> "Re-boost"
+                                        else -> "Boost · 5p"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = ModAmber.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
                     ViewCountInlineRow(
                         viewCount = post.viewCount,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        iconSize = 15.dp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        iconSize = 13.dp,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .testTag("post_views_pill_${post.id}")
                     )
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Quick Emoji React Pill (includes ❤️, 👍, 😂, 😮, 😢, 🔥)
+                    if (onToggleReaction != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (showReactionPicker) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showReactionPicker = !showReactionPicker }
+                                .testTag("react_post_${post.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddReaction,
+                                    contentDescription = "React to post",
+                                    tint = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "React",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (showReactionPicker) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Comment Pill
+                    if (onOpenComments != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenComments)
+                                .testTag("comment_post_${post.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = "Comment on post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = if (post.commentCount <= 0L) "Comment" else "${post.commentCount}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Share Pill
+                    if (onSharePost != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onSharePost)
+                                .testTag("share_post_${post.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Share post",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = if (post.shareCount <= 0L) "Share" else "${post.shareCount}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Boost to Top of Discovery Pill (Author only · 5 pts / FREE for Staff)
+                    if (post.authorId == currentUserId && onBoostPost != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isProcessingUnlock, onClick = onBoostPost)
+                                .testTag("boost_post_${post.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RocketLaunch,
+                                    contentDescription = "Boost to top of Discovery",
+                                    tint = ModAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isStaffFreePerks && isBoosted -> "Re-boost · FREE (Staff)"
+                                        isStaffFreePerks -> "Boost to Top · FREE (Staff)"
+                                        isBoosted -> "Re-boost · 5 pts (\$5)"
+                                        else -> "Boost to Top · 5 pts (\$5)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ModAmber
+                                )
+                            }
+                        }
+                    }
+
+                    // Public View Count Pill (visible to all users on every post & photo)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.testTag("post_views_pill_${post.id}")
+                    ) {
+                        ViewCountInlineRow(
+                            viewCount = post.viewCount,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            iconSize = 15.dp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }

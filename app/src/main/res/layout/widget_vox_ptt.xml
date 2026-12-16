@@ -1,59 +1,151 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/ptt_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="4dp">
+    android:padding="2dp">
 
+    <!-- Dynamic theme-matched capsule card background (surface, gradient & border) -->
+    <ImageView
+        android:id="@+id/ptt_widget_card_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
+
+    <!-- Compact single-row horizontal capsule content -->
     <LinearLayout
-        android:id="@+id/ptt_widget_button"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:background="@drawable/bg_ptt_widget_idle"
-        android:clickable="true"
-        android:contentDescription="@string/ptt_widget_toggle_desc"
-        android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="6dp">
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="5dp">
 
-        <ImageView
-            android:id="@+id/ptt_widget_icon"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+        <!-- Left clickable contact area: opens VOX directly to this DM thread -->
+        <LinearLayout
+            android:id="@+id/ptt_widget_contact_area"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:contentDescription="@string/ptt_widget_open_chat_desc"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingEnd="4dp">
+
+            <!-- Circular contact avatar / initials with online/offline status dot -->
+            <ImageView
+                android:id="@+id/ptt_widget_avatar"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter" />
+
+            <!-- Display name + subtle VOX badge + smart routing status line -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/ptt_widget_name"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/ptt_widget_idle_label"
+                        android:textColor="#1B1C2E"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp">
+
+                        <ImageView
+                            android:id="@+id/ptt_widget_badge_bg"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="@null"
+                            android:importantForAccessibility="no"
+                            android:scaleType="fitXY" />
+
+                        <TextView
+                            android:id="@+id/ptt_widget_vox_badge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:letterSpacing="0.06"
+                            android:maxLines="1"
+                            android:paddingStart="5dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="5dp"
+                            android:paddingBottom="2dp"
+                            android:text="@string/app_name"
+                            android:textColor="#6D4AFF"
+                            android:textSize="8sp"
+                            android:textStyle="bold" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/ptt_widget_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/ptt_widget_ready_label"
+                    android:textColor="#5D6078"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Right compact circular PTT Mic button (48dp touch target) -->
+        <FrameLayout
+            android:id="@+id/ptt_widget_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:clickable="true"
             android:contentDescription="@string/ptt_widget_toggle_desc"
-            android:src="@drawable/ic_ptt_widget_mic" />
+            android:focusable="true">
 
-        <TextView
-            android:id="@+id/ptt_widget_status"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="@string/ptt_widget_idle_label"
-            android:textColor="#FFFFFF"
-            android:textSize="9sp"
-            android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ptt_widget_mic_bg"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter" />
+
+            <ImageView
+                android:id="@+id/ptt_widget_mic_icon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_ptt_widget_mic" />
+        </FrameLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/ptt_widget_peer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:background="#AA0A1628"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:paddingStart="6dp"
-        android:paddingTop="1dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="1dp"
-        android:text="@string/ptt_widget_ready_label"
-        android:textColor="#E2F1FF"
-        android:textSize="9sp"
-        android:textStyle="bold" />
-
-</LinearLayout>
+</FrameLayout>

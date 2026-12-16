@@ -23,15 +23,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -184,23 +186,34 @@ fun PersistentActiveSessionPill(
         }
     }
 
+    val hostView = LocalView.current
+    val density = LocalDensity.current
+    var pillWidthPx by remember { mutableIntStateOf(0) }
+    var pillHeightPx by remember { mutableIntStateOf(0) }
+    val hostWidthPx = hostView.width.toFloat()
+        .takeIf { it > 0f }
+        ?: with(density) { 360.dp.toPx() }
+    val hostHeightPx = hostView.height.toFloat()
+        .takeIf { it > 0f }
+        ?: with(density) { 640.dp.toPx() }
+
+    val clampOffsets: (Float, Float) -> Pair<Float, Float> = { rawX, rawY ->
+        val maxHorizontalOffset = ((hostWidthPx - pillWidthPx.toFloat()) / 2f).coerceAtLeast(0f)
+        val maxDownwardOffset = (hostHeightPx - pillHeightPx.toFloat() - with(density) { 64.dp.toPx() })
+            .coerceAtLeast(0f)
+        rawX.coerceIn(-maxHorizontalOffset, maxHorizontalOffset) to rawY.coerceIn(0f, maxDownwardOffset)
+    }
+
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxWidth()
+            .wrapContentHeight()
+            .offset {
+                val (clampedX, clampedY) = clampOffsets(dragOffsetX, dragOffsetY)
+                IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+            },
         contentAlignment = Alignment.TopCenter
     ) {
-        val density = LocalDensity.current
-        val containerWidthPx = with(density) { maxWidth.toPx() }
-        val containerHeightPx = with(density) { maxHeight.toPx() }
-        var pillWidthPx by remember { mutableIntStateOf(0) }
-        var pillHeightPx by remember { mutableIntStateOf(0) }
-
-        val clampOffsets: (Float, Float) -> Pair<Float, Float> = { rawX, rawY ->
-            val maxHorizontalOffset = ((containerWidthPx - pillWidthPx.toFloat()) / 2f).coerceAtLeast(0f)
-            val maxDownwardOffset = (containerHeightPx - pillHeightPx.toFloat() - with(density) { 64.dp.toPx() })
-                .coerceAtLeast(0f)
-            rawX.coerceIn(-maxHorizontalOffset, maxHorizontalOffset) to rawY.coerceIn(0f, maxDownwardOffset)
-        }
-
         val pillPopup = VoxTheme.popupStyle
         AnimatedVisibility(
             visible = state != null,
@@ -213,10 +226,6 @@ fun PersistentActiveSessionPill(
                     horizontal = pillPopup.bannerHorizontalPadding,
                     vertical = if (pillPopup.isCompact) 4.dp else 6.dp
                 )
-                .offset {
-                    val (clampedX, clampedY) = clampOffsets(dragOffsetX, dragOffsetY)
-                    IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
-                }
         ) {
             val current = state ?: return@AnimatedVisibility
             var nowMs by remember(current.startedAtMillis) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -309,6 +318,8 @@ fun PersistentActiveSessionPill(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .wrapContentHeight()
+                    .heightIn(max = 84.dp)
                     .testTag("persistent_active_session_pill")
             ) {
                 VoxLayoutAccentFrame(accentColor = accentColor) {

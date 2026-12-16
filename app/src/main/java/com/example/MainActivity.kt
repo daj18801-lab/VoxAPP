@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.PendingIntent
@@ -24,6 +25,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -75,9 +77,16 @@ class MainActivity : ComponentActivity() {
     private var screenOffReceiverRegistered = false
     private var pipActionReceiverRegistered = false
 
+    private val widgetMicPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        runCatching { com.example.widget.VoxPttWidgetProvider.requestUpdate(this) }
+    }
+
     companion object {
         private const val ACTION_PIP_FLIP_CAMERA = "com.example.ACTION_PIP_FLIP_CAMERA"
         private const val ACTION_PIP_CLOSE_VIDEO = "com.example.ACTION_PIP_CLOSE_VIDEO"
+        const val EXTRA_REQUEST_MIC_PERMISSION = "com.example.EXTRA_REQUEST_MIC_PERMISSION"
     }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -512,6 +521,9 @@ class MainActivity : ComponentActivity() {
             .onFailure { Log.e("MainActivity", "onAppOpened failed", it) }
         runCatching { LivePttSessionManager.onAppForegrounded(applicationContext) }
             .onFailure { Log.e("MainActivity", "onAppForegrounded failed", it) }
+        if (PrivateCallForegroundService.isRunning) {
+            runCatching { PrivateCallForegroundService.refreshOverlayVisibility(applicationContext) }
+        }
     }
 
     override fun onResume() {
@@ -521,6 +533,12 @@ class MainActivity : ComponentActivity() {
         com.example.notifications.VoxStageNotificationState.isAppInForeground = true
         if (LivePttSessionManager.isLockScreenOpen.value || com.example.notifications.VoxStageNotificationState.isLockScreenOpen) {
             runCatching { LivePttSessionManager.setLockScreenOpen(applicationContext, false) }
+        }
+        if (LivePttSessionManager.isAppInBackground.value) {
+            runCatching { LivePttSessionManager.onAppForegrounded(applicationContext) }
+        }
+        if (PrivateCallForegroundService.isRunning) {
+            runCatching { PrivateCallForegroundService.refreshOverlayVisibility(applicationContext) }
         }
         if (DirectMessageNotificationPrefs.isVolumeDownPttEnabled(applicationContext) &&
             !LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
@@ -592,6 +610,19 @@ class MainActivity : ComponentActivity() {
         if (!acceptVoiceCallThreadId.isNullOrBlank()) {
             _pendingAcceptVoiceCallThreadId.value = acceptVoiceCallThreadId
             intent.removeExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_VOICE_CALL_THREAD_ID)
+        }
+        val requestMicFromWidget = intent?.getBooleanExtra(EXTRA_REQUEST_MIC_PERMISSION, false) == true
+        if (requestMicFromWidget) {
+            intent?.removeExtra(EXTRA_REQUEST_MIC_PERMISSION)
+            val hasMic = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
+                runCatching { widgetMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+            } else {
+                runCatching { com.example.widget.VoxPttWidgetProvider.requestUpdate(this) }
+            }
         }
     }
 }

@@ -1,0 +1,602 @@
+package com.example.widget
+
+import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.DirectChatFastCache
+import com.example.data.DirectThread
+import com.example.data.DirectoryEntry
+import com.example.data.LiveDisplayNameRegistry
+import com.example.data.PresenceStatus
+import com.example.data.StaffTier
+import com.example.data.UserProfile
+import com.example.data.VoxStageRepository
+import com.example.media.LivePttSessionManager
+import com.example.media.PttChirpSoundEngine
+import com.example.media.UsageQuotaManager
+import com.example.media.VoiceNoteRecorder
+import com.example.media.formatVoiceDuration
+import com.example.notifications.DirectMessageNotificationHelper
+import com.example.notifications.FriendCustomizationPrefs
+import com.example.notifications.LockScreenRecentDm
+import com.example.resolveFirestoreInstance
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Coordinates smart routing for home-screen VOX PTT widgets:
+ * - Case A (Recipient has Always PTT enabled): instant LiveKit PTT transmission via VOX's foreground
+ *   PTT service with a 30-second safety cap; tapping again stops cleanly.
+ * - Case B (Recipient does NOT have Always PTT enabled): background audio Voice Note capture via
+ *   [VoiceNoteRecorder]; tapping again stops, sends the audio clip into the DM thread as a standard
+ *   Voice Clip message, plays a subtle confirmation chime, and briefly shows "Sent!" on the widget.
+ */
+object VoxPttWidgetActionHandler {
+    private const val TAG = "VoxWidgetAction"
+    const val WIDGET_LIVE_PTT_SAFETY_LIMIT_SEC = 30
+    private const val WIDGET_VOICE_NOTE_DEFAULT_MAX_SEC = 30
+    private const val SENT_CONFIRMATION_HOLD_MS = 2_600L
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Suppressed widget action error: ${throwable.message}", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
+
+    @Volatile
+    private var activeRecordingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
+
+    @Volatile
+    private var activeRecordingConfig: VoxPttWidgetConfig? = null
+
+    @Volatile
+    private var activeRecorder: VoiceNoteRecorder? = null
+
+    @Volatile
+    private var activeRecordingStartMs: Long = 0L
+
+    private var recordingTickerJob: Job? = null
+    private var activeRouteJob: Job? = null
+    private var clearBannerJob: Job? = null
+
+    val isWidgetVoiceNoteRecording: Boolean
+        get() = activeRecorder?.isRecording == true
+
+    fun handleWidgetTap(
+        context: Context,
+        appWidgetId: Int,
+        onWidgetIdleCleanup: () -> Unit
+    ) {
+        val appContext = context.applicationContext
+
+        val config = VoxPttWidgetStore.getConfig(appContext, appWidgetId)
+        if (config == null || config.threadId.isBlank()) {
+            launchWidgetConfig(appContext, appWidgetId)
+            onWidgetIdleCleanup()
+            return
+        }
+
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            launchVoxForMicPermission(appContext, config.threadId)
+            onWidgetIdleCleanup()
+            return
+        }
+
+        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (currentUid.isBlank()) {
+            launchVoxMain(appContext, config.threadId)
+            onWidgetIdleCleanup()
+            return
+        }
+
+        // 1) If THIS widget is currently recording a background Voice Note -> stop and send!
+        if (activeRecordingWidgetId == appWidgetId && activeRecorder?.isRecording == true) {
+            stopAndSendWidgetVoiceNote(appContext, onWidgetIdleCleanup)
+            return
+        }
+
+        // 2) If THIS widget's thread is currently transmitting Live PTT -> stop cleanly!
+        val isThisThreadTransmitting = LivePttSessionManager.isTransmitting.value &&
+            LivePttSessionManager.activeThreadId.value == config.threadId
+        val currentTransient = VoxPttWidgetStore.getTransientState(appWidgetId)
+        if (isThisThreadTransmitting ||
+            currentTransient.mode == VoxWidgetModeState.LIVE_TRANSMITTING ||
+            currentTransient.mode == VoxWidgetModeState.CONNECTING_LIVE
+        ) {
+            activeRouteJob?.cancel()
+            activeRouteJob = null
+            LivePttSessionManager.stopWidgetLivePttTransmission(appContext, config.threadId)
+            VoxPttWidgetStore.setTransientState(appWidgetId, VoxWidgetTransientState(VoxWidgetModeState.IDLE))
+            VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+            return
+        }
+
+        // 3) If another widget was recording a voice note, stop & deliver it first cleanly
+        if (activeRecorder?.isRecording == true && activeRecordingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            stopAndSendWidgetVoiceNote(appContext, onWidgetIdleCleanup = {})
+        }
+        // If another thread is actively transmitting live PTT, stop that transmission cleanly
+        if (LivePttSessionManager.isTransmitting.value) {
+            LivePttSessionManager.stopWidgetLivePttTransmission(appContext, LivePttSessionManager.activeThreadId.value)
+        }
+
+        // 4) Smart-route based on synced recipient Always PTT flag (fast Firestore check + cached fallback)
+        activeRouteJob?.cancel()
+        activeRouteJob = scope.launch {
+            val freshConfig = refreshConfigFromFirestoreFast(appContext, currentUid, config)
+            if (freshConfig != config) {
+                VoxPttWidgetStore.saveConfig(appContext, freshConfig)
+                VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+            }
+
+            if (freshConfig.alwaysPttEnabled) {
+                startCaseALivePtt(appContext, freshConfig, onWidgetIdleCleanup)
+            } else {
+                startCaseBVoiceNote(appContext, freshConfig, onWidgetIdleCleanup)
+            }
+        }
+    }
+
+    private suspend fun refreshConfigFromFirestoreFast(
+        appContext: Context,
+        myUid: String,
+        cached: VoxPttWidgetConfig
+    ): VoxPttWidgetConfig {
+        return withTimeoutOrNull(1_600L) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val dbId = appContext.getString(R.string.firestore_database_id)
+                    val db = resolveFirestoreInstance(appContext, dbId)
+                    val threadSnap = db.collection("directThreads").document(cached.threadId).get().await()
+                    val thread = threadSnap.toObject(DirectThread::class.java)
+                    val peerUid = if (cached.isGroup) "" else cached.targetUserId.ifBlank {
+                        thread?.otherUserId(myUid).orEmpty()
+                    }
+                    val dirEntry = if (peerUid.isNotBlank()) {
+                        runCatching {
+                            db.collection("userDirectory").document(peerUid).get().await()
+                                .toObject(DirectoryEntry::class.java)
+                        }.getOrNull()
+                    } else null
+
+                    val alwaysPtt = VoxPttWidgetStore.resolveRecipientAlwaysPtt(
+                        thread = thread,
+                        directoryEntry = dirEntry,
+                        myUserId = myUid,
+                        targetUserId = peerUid
+                    )
+                    val isOnline = if (dirEntry != null) {
+                        dirEntry.displayedStatusFor(false, System.currentTimeMillis()) == PresenceStatus.ONLINE
+                    } else cached.isOnline
+                    val photoUrl = if (!cached.isGroup && dirEntry != null) {
+                        val b64 = dirEntry.effectivePhotoBase64()
+                        if (b64.isNotBlank()) {
+                            VoxPttWidgetStore.cacheAvatarBase64IfPresent(appContext, peerUid, b64)
+                        } else ""
+                    } else cached.targetAvatarUrl
+
+                    cached.copy(
+                        targetUserId = peerUid,
+                        targetAvatarUrl = photoUrl,
+                        alwaysPttEnabled = alwaysPtt,
+                        isOnline = isOnline,
+                        lastUpdatedMs = System.currentTimeMillis()
+                    )
+                }.getOrDefault(cached)
+            }
+        } ?: cached
+    }
+
+    private fun startCaseALivePtt(
+        appContext: Context,
+        config: VoxPttWidgetConfig,
+        onWidgetIdleCleanup: () -> Unit
+    ) {
+        val widgetId = config.appWidgetId
+        clearBannerJob?.cancel()
+        VoxPttWidgetStore.setTransientState(
+            widgetId,
+            VoxWidgetTransientState(mode = VoxWidgetModeState.CONNECTING_LIVE)
+        )
+        VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+        LivePttSessionManager.triggerPttHaptic(appContext)
+
+        LivePttSessionManager.startWidgetLivePttTransmission(
+            context = appContext,
+            threadId = config.threadId,
+            peerName = config.targetDisplayName,
+            maxDurationSec = WIDGET_LIVE_PTT_SAFETY_LIMIT_SEC,
+            onStarted = {
+                VoxPttWidgetStore.setTransientState(
+                    widgetId,
+                    VoxWidgetTransientState(mode = VoxWidgetModeState.LIVE_TRANSMITTING, elapsedSec = 0)
+                )
+                VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+            },
+            onTick = { elapsedSec ->
+                VoxPttWidgetStore.setTransientState(
+                    widgetId,
+                    VoxWidgetTransientState(mode = VoxWidgetModeState.LIVE_TRANSMITTING, elapsedSec = elapsedSec)
+                )
+                VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+            },
+            onStopped = {
+                VoxPttWidgetStore.setTransientState(
+                    widgetId,
+                    VoxWidgetTransientState(mode = VoxWidgetModeState.IDLE)
+                )
+                VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+            },
+            onFailed = { reason ->
+                showBriefWidgetStatus(
+                    appContext = appContext,
+                    appWidgetId = widgetId,
+                    mode = VoxWidgetModeState.ERROR,
+                    message = reason.ifBlank { "Tap to retry" },
+                    onDone = onWidgetIdleCleanup
+                )
+            }
+        )
+    }
+
+    private fun startCaseBVoiceNote(
+        appContext: Context,
+        config: VoxPttWidgetConfig,
+        onWidgetIdleCleanup: () -> Unit
+    ) {
+        val widgetId = config.appWidgetId
+        clearBannerJob?.cancel()
+
+        val (canSendVn, vnReason) = UsageQuotaManager.canSendVoiceNote(triggerPrompt = false)
+        if (!canSendVn) {
+            showBriefWidgetStatus(
+                appContext = appContext,
+                appWidgetId = widgetId,
+                mode = VoxWidgetModeState.ERROR,
+                message = vnReason?.take(22) ?: "Limit reached",
+                onDone = onWidgetIdleCleanup
+            )
+            return
+        }
+
+        val tierMaxSec = UsageQuotaManager.snapshot.value.voiceNoteMaxDurationSec
+        val maxDurationSec = if (tierMaxSec != null && tierMaxSec > 0) {
+            minOf(tierMaxSec, WIDGET_VOICE_NOTE_DEFAULT_MAX_SEC)
+        } else {
+            WIDGET_VOICE_NOTE_DEFAULT_MAX_SEC
+        }
+
+        val recorder = VoiceNoteRecorder(appContext)
+        val started = runCatching {
+            recorder.startRecording(
+                maxDurationSeconds = maxDurationSec,
+                onMaxLimitReached = {
+                    scope.launch {
+                        if (activeRecorder === recorder) {
+                            stopAndSendWidgetVoiceNote(appContext, onWidgetIdleCleanup)
+                        }
+                    }
+                }
+            )
+        }.getOrDefault(false)
+
+        if (!started) {
+            runCatching { recorder.cancel() }
+            showBriefWidgetStatus(
+                appContext = appContext,
+                appWidgetId = widgetId,
+                mode = VoxWidgetModeState.ERROR,
+                message = "Mic busy",
+                onDone = onWidgetIdleCleanup
+            )
+            return
+        }
+
+        activeRecorder = recorder
+        activeRecordingWidgetId = widgetId
+        activeRecordingConfig = config
+        activeRecordingStartMs = SystemClock.elapsedRealtime()
+        LivePttSessionManager.triggerPttHaptic(appContext)
+
+        VoxPttWidgetStore.setTransientState(
+            widgetId,
+            VoxWidgetTransientState(mode = VoxWidgetModeState.RECORDING_VOICE_NOTE, elapsedSec = 0)
+        )
+        VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+
+        recordingTickerJob?.cancel()
+        recordingTickerJob = scope.launch {
+            var sec = 0
+            while (isActive && activeRecorder === recorder && sec < maxDurationSec) {
+                delay(1_000L)
+                if (activeRecorder !== recorder) break
+                sec += 1
+                VoxPttWidgetStore.setTransientState(
+                    widgetId,
+                    VoxWidgetTransientState(mode = VoxWidgetModeState.RECORDING_VOICE_NOTE, elapsedSec = sec)
+                )
+                VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+            }
+            if (isActive && activeRecorder === recorder) {
+                stopAndSendWidgetVoiceNote(appContext, onWidgetIdleCleanup)
+            }
+        }
+    }
+
+    private fun stopAndSendWidgetVoiceNote(
+        appContext: Context,
+        onWidgetIdleCleanup: () -> Unit
+    ) {
+        val recorder = activeRecorder ?: return
+        val widgetId = activeRecordingWidgetId
+        val config = activeRecordingConfig
+        val elapsedMs = SystemClock.elapsedRealtime() - activeRecordingStartMs
+
+        recordingTickerJob?.cancel()
+        recordingTickerJob = null
+        activeRecorder = null
+        activeRecordingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        activeRecordingConfig = null
+        activeRecordingStartMs = 0L
+
+        if (config == null || widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            runCatching { recorder.cancel() }
+            onWidgetIdleCleanup()
+            return
+        }
+
+        if (elapsedMs < 350L) {
+            runCatching { recorder.cancel() }
+            showBriefWidgetStatus(
+                appContext = appContext,
+                appWidgetId = widgetId,
+                mode = VoxWidgetModeState.ERROR,
+                message = "Too short",
+                onDone = onWidgetIdleCleanup
+            )
+            return
+        }
+
+        VoxPttWidgetStore.setTransientState(
+            widgetId,
+            VoxWidgetTransientState(mode = VoxWidgetModeState.SENDING_VOICE_NOTE)
+        )
+        VoxPttWidgetProvider.updateSingleWidget(appContext, widgetId)
+
+        scope.launch {
+            val recorded = runCatching { recorder.stopAndEncode() }.getOrNull()
+            if (recorded == null || recorded.audioBase64.isBlank()) {
+                showBriefWidgetStatus(
+                    appContext = appContext,
+                    appWidgetId = widgetId,
+                    mode = VoxWidgetModeState.ERROR,
+                    message = "Could not save",
+                    onDone = onWidgetIdleCleanup
+                )
+                return@launch
+            }
+
+            val sentOk = sendVoiceClipToDmThread(
+                appContext = appContext,
+                config = config,
+                audioBase64 = recorded.audioBase64,
+                durationSec = recorded.durationSec
+            )
+
+            if (sentOk) {
+                PttChirpSoundEngine.playWidgetVoiceNoteSentChime()
+                LivePttSessionManager.triggerPttHaptic(appContext)
+                showBriefWidgetStatus(
+                    appContext = appContext,
+                    appWidgetId = widgetId,
+                    mode = VoxWidgetModeState.SENT_CONFIRMATION,
+                    message = appContext.getString(R.string.ptt_widget_status_sent),
+                    onDone = onWidgetIdleCleanup
+                )
+            } else {
+                showBriefWidgetStatus(
+                    appContext = appContext,
+                    appWidgetId = widgetId,
+                    mode = VoxWidgetModeState.ERROR,
+                    message = "Send failed",
+                    onDone = onWidgetIdleCleanup
+                )
+            }
+        }
+    }
+
+    private suspend fun sendVoiceClipToDmThread(
+        appContext: Context,
+        config: VoxPttWidgetConfig,
+        audioBase64: String,
+        durationSec: Long
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val uid = Firebase.auth.currentUser?.uid ?: return@withContext false
+            val dbId = appContext.getString(R.string.firestore_database_id)
+            val db = resolveFirestoreInstance(appContext, dbId)
+            val threadRef = db.collection("directThreads").document(config.threadId)
+            val thread = runCatching {
+                threadRef.get().await().toObject(
+                    DirectThread::class.java,
+                    com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }.getOrNull() ?: DirectChatFastCache.getThread(uid, config.threadId)
+                ?: return@withContext false
+
+            if (thread.voxOfficial || !thread.participantIds.contains(uid)) {
+                return@withContext false
+            }
+
+            val profileSnap = runCatching { db.collection("users").document(uid).get().await() }.getOrNull()
+            val staffSnap = runCatching { db.collection("staffRoles").document(uid).get().await() }.getOrNull()
+            val realTier = StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+            val senderName = profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: "Member"
+            val senderTier = when (profileSnap?.getString("customMembershipTier")?.trim()?.uppercase()) {
+                "ADMIN" -> if (realTier == StaffTier.ADMIN) StaffTier.ADMIN else realTier
+                "SUPPORT" -> if (realTier.isStaff()) StaffTier.SUPPORT else StaffTier.USER
+                "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
+                else -> realTier
+            }
+
+            val profileObj = runCatching { profileSnap?.toObject(UserProfile::class.java) }.getOrNull() ?: UserProfile()
+            val maxAllowedSec = (profileObj.voiceNoteMaxDurationSeconds(realTier)
+                ?: VoiceNoteRecorder.STAFF_SAFETY_MAX_DURATION_SECONDS).toLong()
+            val safeDur = durationSec.coerceIn(1L, maxAllowedSec)
+
+            val repo = VoxStageRepository(db, Firebase.auth)
+            val sendResult = repo.sendDirectMessage(
+                thread = thread,
+                senderName = senderName,
+                senderTier = realTier,
+                text = "",
+                audioBase64 = audioBase64,
+                audioDurationSec = safeDur,
+                displayedSenderTier = senderTier
+            )
+            if (sendResult.isFailure) {
+                Log.w(TAG, "Widget voice note delivery failed", sendResult.exceptionOrNull())
+                return@withContext false
+            }
+
+            val isGroupThread = thread.isGroupConversation()
+            val peerUid = if (isGroupThread) "" else thread.otherUserId(uid)
+            val resolvedTitle = when {
+                isGroupThread -> thread.lockScreenGroupTitle(uid) { pid, name ->
+                    FriendCustomizationPrefs.resolveDisplayName(appContext, pid, name)
+                }.ifBlank { config.targetDisplayName }
+                else -> {
+                    val base = thread.otherName(uid).ifBlank { config.targetDisplayName }
+                    if (peerUid.isNotBlank()) {
+                        FriendCustomizationPrefs.resolveDisplayName(appContext, peerUid, base)
+                    } else base
+                }
+            }
+            val resolvedPeerTier = if (isGroupThread || peerUid.isBlank()) {
+                StaffTier.USER
+            } else {
+                LiveDisplayNameRegistry.resolveTier(peerUid, thread.otherTier(uid))
+            }
+            val previewLabel = "🎤 Voice note (${formatVoiceDuration(safeDur)})"
+            runCatching {
+                DirectMessageNotificationHelper.updateRecentDmWithSentMessage(
+                    appContext,
+                    LockScreenRecentDm(
+                        threadId = config.threadId,
+                        senderId = uid,
+                        senderName = "You",
+                        threadTitle = resolvedTitle,
+                        messageText = "You: $previewLabel",
+                        timestampMillis = System.currentTimeMillis(),
+                        isGroup = isGroupThread,
+                        voxOfficial = false,
+                        senderTier = senderTier.name,
+                        peerTier = resolvedPeerTier.name,
+                        peerUserId = peerUid,
+                        participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2)
+                    )
+                )
+            }
+            true
+        } catch (err: Exception) {
+            Log.w(TAG, "Error sending widget voice note", err)
+            false
+        }
+    }
+
+    private fun showBriefWidgetStatus(
+        appContext: Context,
+        appWidgetId: Int,
+        mode: VoxWidgetModeState,
+        message: String,
+        onDone: () -> Unit
+    ) {
+        VoxPttWidgetStore.setTransientState(
+            appWidgetId,
+            VoxWidgetTransientState(mode = mode, message = message)
+        )
+        VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+
+        clearBannerJob?.cancel()
+        clearBannerJob = scope.launch {
+            delay(SENT_CONFIRMATION_HOLD_MS)
+            val latest = VoxPttWidgetStore.getTransientState(appWidgetId)
+            if (latest.mode == mode) {
+                VoxPttWidgetStore.setTransientState(
+                    appWidgetId,
+                    VoxWidgetTransientState(mode = VoxWidgetModeState.IDLE)
+                )
+                VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+            }
+            onDone()
+        }
+    }
+
+    fun cancelAnyWidgetRecording(context: Context) {
+        recordingTickerJob?.cancel()
+        recordingTickerJob = null
+        val widgetId = activeRecordingWidgetId
+        runCatching { activeRecorder?.cancel() }
+        activeRecorder = null
+        activeRecordingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        activeRecordingConfig = null
+        activeRecordingStartMs = 0L
+        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            VoxPttWidgetStore.setTransientState(widgetId, VoxWidgetTransientState(VoxWidgetModeState.IDLE))
+            VoxPttWidgetProvider.updateSingleWidget(context.applicationContext, widgetId)
+        }
+    }
+
+    fun launchVoxForMicPermission(context: Context, threadId: String?) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_REQUEST_MIC_PERMISSION, true)
+            if (!threadId.isNullOrBlank()) {
+                putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, threadId)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun launchVoxMain(context: Context, threadId: String?) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (!threadId.isNullOrBlank()) {
+                putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, threadId)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun launchWidgetConfig(context: Context, appWidgetId: Int) {
+        val intent = Intent(context, VoxPttWidgetConfigActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+}

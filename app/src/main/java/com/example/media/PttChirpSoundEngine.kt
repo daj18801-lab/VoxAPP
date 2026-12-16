@@ -159,6 +159,18 @@ object PttChirpSoundEngine {
     }
 
     /**
+     * Subtle ascending confirmation chime played when a background widget voice note finishes sending.
+     */
+    fun playWidgetVoiceNoteSentChime() {
+        val segments = listOf(
+            ToneSegment(startFreqHz = 783.99, endFreqHz = 880.0, durationMs = 65, volume = 0.24),
+            ToneSegment(startFreqHz = 0.0, endFreqHz = 0.0, durationMs = 24, volume = 0.0),
+            ToneSegment(startFreqHz = 1174.66, endFreqHz = 1318.51, durationMs = 110, volume = 0.28)
+        )
+        playSegmentsAsync(segments, audioUsage = AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+    }
+
+    /**
      * Plays a distinct, short per-friend alert chime for incoming DMs or PTT key-ups so users
      * recognize who is messaging or keying up without looking at their screen.
      */

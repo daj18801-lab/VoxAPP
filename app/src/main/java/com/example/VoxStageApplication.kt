@@ -27,8 +27,13 @@ class VoxStageApplication : Application() {
             activity !is com.example.media.IncomingVoiceCallActivity
 
     private fun syncForegroundFlag() {
-        VoxStageNotificationState.isAppInForeground =
-            startedActivityIds.isNotEmpty() || resumedActivityIds.isNotEmpty()
+        val isFg = startedActivityIds.isNotEmpty() || resumedActivityIds.isNotEmpty()
+        VoxStageNotificationState.isAppInForeground = isFg
+        if (isFg && com.example.media.PrivateCallForegroundService.isRunning) {
+            runCatching {
+                com.example.media.PrivateCallForegroundService.refreshOverlayVisibility(this)
+            }
+        }
     }
 
     override fun onCreate() {

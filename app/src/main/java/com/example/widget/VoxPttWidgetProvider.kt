@@ -1,23 +1,38 @@
 package com.example.widget
 
+import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.media.LivePttSessionManager
+import com.example.media.PrivateCallForegroundService
+import com.example.notifications.DirectMessageNotificationHelper
+import com.example.ui.theme.AppThemePreferences
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 /**
- * Persistent Home Screen Push-to-Talk Widget for VOX.
+ * Compact 2x1 (single-row height, horizontally resizable) Android Home-Screen PTT Widget for VOX.
  *
- * Allows users to run VOX in the background and tap the widget icon directly on their home screen:
- * - First tap: activates Push-to-Talk transmission and lights up the widget with a glowing ON AIR halo.
- * - Second tap: stops transmitting and returns the widget to its sleek dark idle state.
+ * Features:
+ * - Supports multiple independent home-screen capsules, each bound to its own friend DM or group channel.
+ * - Automatically matches the user's active VOX app theme (surface, border tint, text, VOX badge, accent).
+ * - Tapping the left contact area opens VOX directly to that user's DM thread.
+ * - Tapping the right circular PTT button smart-routes:
+ *   - Recipient HAS Always PTT enabled -> instant LiveKit PTT transmission via VOX's foreground PTT service.
+ *   - Recipient does NOT have Always PTT enabled -> background audio Voice Note capture & delivery with chime.
+ * - Cleanly launches VOX to prompt for RECORD_AUDIO if microphone permission is not yet granted.
  */
 class VoxPttWidgetProvider : AppWidgetProvider() {
 
@@ -29,17 +44,56 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, appWidgetManager, appWidgetIds)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        VoxPttWidgetStore.deleteConfigs(context, appWidgetIds)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
-            ACTION_TOGGLE_PTT -> {
-                val handled = LivePttSessionManager.toggleFromWidget(context)
-                if (!handled) {
-                    // No saved PTT session yet or missing mic permission — open VOX to connect PTT
-                    val launchIntent = Intent(context, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            ACTION_WIDGET_PTT_TAP, ACTION_TOGGLE_PTT -> {
+                val widgetId = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID
+                )
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context.applicationContext,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val cfg = VoxPttWidgetStore.getConfig(context, widgetId)
+                if (cfg == null) {
+                    val configIntent = Intent(context, VoxPttWidgetConfigActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                     }
-                    runCatching { context.startActivity(launchIntent) }
+                    runCatching { context.startActivity(configIntent) }
+                    return
+                }
+                if (!hasMic) {
+                    VoxPttWidgetActionHandler.launchVoxForMicPermission(context, cfg.threadId)
+                    return
+                }
+                val serviceIntent = PrivateCallForegroundService.buildWidgetPttTapIntent(
+                    context = context.applicationContext,
+                    appWidgetId = widgetId,
+                    threadId = cfg.threadId,
+                    peerName = cfg.targetDisplayName
+                )
+                runCatching {
+                    ContextCompat.startForegroundService(context.applicationContext, serviceIntent)
+                }.onFailure {
+                    VoxPttWidgetActionHandler.handleWidgetTap(context.applicationContext, widgetId) {}
                 }
                 requestUpdate(context)
             }
@@ -51,6 +105,7 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_TOGGLE_PTT = "com.example.widget.ACTION_TOGGLE_PTT"
+        const val ACTION_WIDGET_PTT_TAP = "com.example.widget.ACTION_WIDGET_PTT_TAP"
         const val ACTION_REFRESH_WIDGET = "com.example.widget.ACTION_REFRESH_WIDGET"
 
         fun requestUpdate(context: Context) {
@@ -65,55 +120,257 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        fun updateSingleWidget(context: Context, appWidgetId: Int) {
+            if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+            runCatching {
+                val appContext = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appContext)
+                updateWidgets(appContext, manager, intArrayOf(appWidgetId))
+            }
+        }
+
         private fun updateWidgets(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray
         ) {
-            val isTransmitting = LivePttSessionManager.isTransmitting.value
-            val isConnected = LivePttSessionManager.isConnected.value
-            val isConnecting = LivePttSessionManager.isConnecting.value
-            val peerName = LivePttSessionManager.activePeerName.value
-                .ifBlank { LivePttSessionManager.getSavedLastPeerName(context) }
+            val appContext = context.applicationContext
+            val activeTheme = AppThemePreferences.getLastResolvedTheme(appContext)
+            val palette = VoxPttWidgetRenderer.resolvePalette(activeTheme)
+            val hasMicPermission = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val isSignedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
 
-            val toggleIntent = Intent(context, VoxPttWidgetProvider::class.java).apply {
-                action = ACTION_TOGGLE_PTT
-            }
-            val togglePendingIntent = PendingIntent.getBroadcast(
-                context,
-                9901,
-                toggleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val liveActiveThreadId = LivePttSessionManager.activeThreadId.value
+            val isLiveTransmittingGlobal = LivePttSessionManager.isTransmitting.value
+            val isLiveConnectingGlobal = LivePttSessionManager.isConnecting.value
+            val liveElapsedSec = LivePttSessionManager.transmittingElapsedSec.value
+
+            val badgeBitmap = VoxPttWidgetRenderer.renderVoxBadgeBitmap(appContext, palette)
 
             appWidgetIds.forEach { widgetId ->
-                val views = RemoteViews(context.packageName, R.layout.widget_vox_ptt)
-                views.setInt(
-                    R.id.ptt_widget_button,
-                    "setBackgroundResource",
-                    if (isTransmitting) R.drawable.bg_ptt_widget_lit else R.drawable.bg_ptt_widget_idle
+                val config = VoxPttWidgetStore.getConfig(appContext, widgetId)
+                val transient = VoxPttWidgetStore.getTransientState(widgetId)
+
+                // Derive effective visual mode for this specific widget instance
+                val effectiveMode = when {
+                    config == null -> VoxWidgetModeState.IDLE
+                    transient.mode == VoxWidgetModeState.RECORDING_VOICE_NOTE -> VoxWidgetModeState.RECORDING_VOICE_NOTE
+                    transient.mode == VoxWidgetModeState.SENDING_VOICE_NOTE -> VoxWidgetModeState.SENDING_VOICE_NOTE
+                    transient.mode == VoxWidgetModeState.SENT_CONFIRMATION -> VoxWidgetModeState.SENT_CONFIRMATION
+                    transient.mode == VoxWidgetModeState.ERROR -> VoxWidgetModeState.ERROR
+                    isLiveTransmittingGlobal && liveActiveThreadId == config.threadId -> VoxWidgetModeState.LIVE_TRANSMITTING
+                    transient.mode == VoxWidgetModeState.LIVE_TRANSMITTING -> VoxWidgetModeState.LIVE_TRANSMITTING
+                    (isLiveConnectingGlobal && liveActiveThreadId == config.threadId) ||
+                        transient.mode == VoxWidgetModeState.CONNECTING_LIVE -> VoxWidgetModeState.CONNECTING_LIVE
+                    else -> VoxWidgetModeState.IDLE
+                }
+
+                val isLiveOrRecording = effectiveMode == VoxWidgetModeState.LIVE_TRANSMITTING ||
+                    effectiveMode == VoxWidgetModeState.RECORDING_VOICE_NOTE
+                val isSent = effectiveMode == VoxWidgetModeState.SENT_CONFIRMATION
+
+                val options = runCatching { appWidgetManager.getAppWidgetOptions(widgetId) }.getOrNull()
+                val widthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+                    ?.takeIf { it > 0 } ?: 180
+                val heightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64)
+                    ?.takeIf { it > 0 } ?: 64
+
+                val views = RemoteViews(appContext.packageName, R.layout.widget_vox_ptt)
+
+                // 1) Dynamic theme-matched capsule card background
+                val cardBitmap = VoxPttWidgetRenderer.renderCapsuleCardBitmap(
+                    context = appContext,
+                    palette = palette,
+                    widthDp = widthDp,
+                    heightDp = heightDp,
+                    isLiveOrRecording = isLiveOrRecording,
+                    isSent = isSent
                 )
-                views.setTextViewText(
-                    R.id.ptt_widget_status,
-                    when {
-                        isTransmitting -> "ON AIR"
-                        isConnecting -> "SYNC…"
-                        else -> "VOX PTT"
+                views.setImageViewBitmap(R.id.ptt_widget_card_bg, cardBitmap)
+
+                // 2) Subtle VOX badge pill
+                views.setImageViewBitmap(R.id.ptt_widget_badge_bg, badgeBitmap)
+                views.setTextColor(R.id.ptt_widget_vox_badge, palette.badgeTextColor)
+
+                // 3) Contact avatar / initials + online/offline presence dot
+                val displayName = config?.targetDisplayName?.ifBlank { "VOX Chat" }
+                    ?: appContext.getString(R.string.ptt_widget_idle_label)
+                val avatarBitmap = VoxPttWidgetRenderer.renderAvatarWithPresenceBitmap(
+                    context = appContext,
+                    displayName = displayName,
+                    avatarSource = config?.targetAvatarUrl.orEmpty(),
+                    avatarColorHex = config?.avatarColorHex ?: "#6D4AFF",
+                    isGroup = config?.isGroup == true,
+                    isOnline = config?.isOnline == true,
+                    showPresenceDot = config != null,
+                    palette = palette
+                )
+                views.setImageViewBitmap(R.id.ptt_widget_avatar, avatarBitmap)
+
+                // 4) Contact display name & smart status line
+                views.setTextViewText(R.id.ptt_widget_name, displayName)
+                views.setTextColor(R.id.ptt_widget_name, palette.primaryTextColor)
+
+                val (statusText, statusColor) = when {
+                    config == null -> appContext.getString(R.string.ptt_widget_ready_label) to palette.secondaryTextColor
+                    effectiveMode == VoxWidgetModeState.LIVE_TRANSMITTING -> {
+                        val secs = maxOf(liveElapsedSec, transient.elapsedSec)
+                        val label = if (secs > 0) "LIVE ${secs}s • Tap to Stop" else appContext.getString(R.string.ptt_widget_status_live_active)
+                        label to palette.activeRedTextColor
                     }
-                )
-                views.setTextViewText(
-                    R.id.ptt_widget_peer,
-                    when {
-                        isTransmitting && peerName.isNotBlank() -> "LIVE · ${peerName.take(12)}"
-                        isTransmitting -> "TRANSMITTING"
-                        isConnected && peerName.isNotBlank() -> peerName.take(14)
-                        peerName.isNotBlank() -> "Tap · ${peerName.take(10)}"
-                        else -> "Tap to Talk"
+                    effectiveMode == VoxWidgetModeState.CONNECTING_LIVE ->
+                        appContext.getString(R.string.ptt_widget_status_syncing) to palette.livePttStatusColor
+                    effectiveMode == VoxWidgetModeState.RECORDING_VOICE_NOTE -> {
+                        val label = if (transient.elapsedSec > 0) "Recording… ${transient.elapsedSec}s" else appContext.getString(R.string.ptt_widget_status_recording)
+                        label to palette.activeRedTextColor
                     }
+                    effectiveMode == VoxWidgetModeState.SENDING_VOICE_NOTE ->
+                        appContext.getString(R.string.ptt_widget_status_sending) to palette.livePttStatusColor
+                    effectiveMode == VoxWidgetModeState.SENT_CONFIRMATION ->
+                        appContext.getString(R.string.ptt_widget_status_sent) to palette.sentGreenTextColor
+                    effectiveMode == VoxWidgetModeState.ERROR ->
+                        transient.message.ifBlank { "Tap to retry" } to palette.activeRedTextColor
+                    config.alwaysPttEnabled ->
+                        appContext.getString(R.string.ptt_widget_status_live_ptt) to palette.livePttStatusColor
+                    else ->
+                        appContext.getString(R.string.ptt_widget_status_voice_note) to palette.secondaryTextColor
+                }
+                views.setTextViewText(R.id.ptt_widget_status, statusText)
+                views.setTextColor(R.id.ptt_widget_status, statusColor)
+
+                // 5) Right compact circular PTT Microphone button
+                val btnBitmap = VoxPttWidgetRenderer.renderPttButtonBitmap(
+                    context = appContext,
+                    palette = palette,
+                    mode = effectiveMode
                 )
-                views.setOnClickPendingIntent(R.id.ptt_widget_button, togglePendingIntent)
-                views.setOnClickPendingIntent(R.id.ptt_widget_root, togglePendingIntent)
+                views.setImageViewBitmap(R.id.ptt_widget_mic_bg, btnBitmap)
+                val iconRes = when (effectiveMode) {
+                    VoxWidgetModeState.LIVE_TRANSMITTING,
+                    VoxWidgetModeState.RECORDING_VOICE_NOTE -> R.drawable.ic_ptt_widget_stop
+                    VoxWidgetModeState.SENT_CONFIRMATION -> R.drawable.ic_ptt_widget_check
+                    else -> R.drawable.ic_ptt_widget_mic
+                }
+                views.setImageViewResource(R.id.ptt_widget_mic_icon, iconRes)
+                val iconTint = if (isLiveOrRecording || isSent) android.graphics.Color.WHITE else palette.pttBtnIconColor
+                views.setInt(R.id.ptt_widget_mic_icon, "setColorFilter", iconTint)
+
+                // 6) Per-widget independent PendingIntents (unique request codes + unique data URIs)
+                val contactPendingIntent = buildContactAreaPendingIntent(appContext, widgetId, config)
+                val pttPendingIntent = buildPttButtonPendingIntent(
+                    context = appContext,
+                    widgetId = widgetId,
+                    config = config,
+                    hasMicPermission = hasMicPermission,
+                    isSignedIn = isSignedIn
+                )
+                views.setOnClickPendingIntent(R.id.ptt_widget_contact_area, contactPendingIntent)
+                views.setOnClickPendingIntent(R.id.ptt_widget_button, pttPendingIntent)
+
                 appWidgetManager.updateAppWidget(widgetId, views)
+            }
+        }
+
+        private fun buildContactAreaPendingIntent(
+            context: Context,
+            widgetId: Int,
+            config: VoxPttWidgetConfig?
+        ): PendingIntent {
+            val intent = if (config == null || config.threadId.isBlank()) {
+                Intent(context, VoxPttWidgetConfigActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    data = Uri.parse("vox://widget/$widgetId/config")
+                }
+            } else {
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, config.threadId)
+                    data = Uri.parse("vox://widget/$widgetId/open/${config.threadId}")
+                }
+            }
+            return PendingIntent.getActivity(
+                context,
+                widgetId * 10 + 1,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun buildPttButtonPendingIntent(
+            context: Context,
+            widgetId: Int,
+            config: VoxPttWidgetConfig?,
+            hasMicPermission: Boolean,
+            isSignedIn: Boolean
+        ): PendingIntent {
+            if (config == null || config.threadId.isBlank()) {
+                val configIntent = Intent(context, VoxPttWidgetConfigActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    data = Uri.parse("vox://widget/$widgetId/config_btn")
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    widgetId * 10 + 2,
+                    configIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            if (!hasMicPermission) {
+                val micIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(MainActivity.EXTRA_REQUEST_MIC_PERMISSION, true)
+                    putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, config.threadId)
+                    data = Uri.parse("vox://widget/$widgetId/mic_perm")
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    widgetId * 10 + 2,
+                    micIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            if (!isSignedIn) {
+                val authIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    data = Uri.parse("vox://widget/$widgetId/sign_in")
+                }
+                return PendingIntent.getActivity(
+                    context,
+                    widgetId * 10 + 2,
+                    authIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
+            // Send PendingIntent directly to VOX's microphone foreground PTT service for instant routing
+            val serviceIntent = PrivateCallForegroundService.buildWidgetPttTapIntent(
+                context = context,
+                appWidgetId = widgetId,
+                threadId = config.threadId,
+                peerName = config.targetDisplayName
+            )
+            val requestCode = widgetId * 10 + 2
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    context,
+                    requestCode,
+                    serviceIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    context,
+                    requestCode,
+                    serviceIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
         }
     }
@@ -121,8 +378,8 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
 
 object VoxPttWidgetHelper {
     /**
-     * Prompts the Android launcher to pin the VOX PTT widget directly to the user's home screen.
-     * Returns a user-friendly status message explaining the result.
+     * Prompts the Android launcher to pin the compact 2x1 VOX PTT widget directly to the user's home screen.
+     * Android automatically launches [VoxPttWidgetConfigActivity] so the user can choose a contact or group.
      */
     fun requestPinPttWidget(context: Context): String {
         return runCatching {
@@ -131,7 +388,7 @@ object VoxPttWidgetHelper {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
                 val requested = manager.requestPinAppWidget(provider, null, null)
                 if (requested) {
-                    "Confirm on your home screen to add the VOX PTT widget!"
+                    "Confirm on your home screen to pick a contact for your VOX PTT widget!"
                 } else {
                     "Long-press your home screen -> Widgets -> VOX PTT to add it."
                 }

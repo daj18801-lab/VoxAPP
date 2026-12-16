@@ -1260,6 +1260,29 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
     }
 
     LaunchedEffect(
+        currentUserId,
+        state.directThreadsState,
+        state.directoryEntries,
+        alwaysPttThreadIds
+    ) {
+        val threads = (state.directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (currentUserId.isBlank()) return@LaunchedEffect
+        val changed = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                com.example.widget.VoxPttWidgetStore.syncFromLiveData(
+                    context = context.applicationContext,
+                    myUserId = currentUserId,
+                    threads = threads,
+                    directoryEntries = state.directoryEntries
+                )
+            }.getOrDefault(false)
+        }
+        if (changed) {
+            com.example.widget.VoxPttWidgetProvider.requestUpdate(context.applicationContext)
+        }
+    }
+
+    LaunchedEffect(
         state.userProfile?.proMember,
         state.userProfile?.proTier,
         state.userProfile?.proExpiresAtMillis,

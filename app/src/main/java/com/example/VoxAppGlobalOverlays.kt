@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1187,7 +1188,10 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
                 }
             }
         } else null,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .wrapContentHeight()
     )
 
     val ownerInvisibleMonitor by LivePttSessionManager.ownerInvisibleMonitorState.collectAsStateWithLifecycle()
@@ -1397,8 +1401,7 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
         isLockScreenOpen = isLockScreenOpen
     )
 
-    val showInAppFloatingBubble = !state.canDrawSystemOverlay &&
-        !pttVolumeDownEnabled &&
+    val showInAppFloatingBubble = !pttVolumeDownEnabled &&
         !isLockScreenOpen &&
         pttFloatingEnabled &&
         !pttIsListenOnly &&

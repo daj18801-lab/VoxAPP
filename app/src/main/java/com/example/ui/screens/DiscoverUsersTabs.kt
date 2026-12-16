@@ -119,6 +119,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiscoverUsersHeaderBar(
     data: DiscoverUsersData,
@@ -127,27 +128,58 @@ internal fun DiscoverUsersHeaderBar(
     derived: DiscoverUsersDerived
 ) {
     val vox = VoxTheme.colors
+    val activeCategoryLabel = when (uiState.selectedTab) {
+        0 -> "People"
+        1 -> "Photos"
+        2 -> "Posts"
+        3 -> "Suggested"
+        4 -> "Friends"
+        5 -> "Support"
+        6 -> "Top 10"
+        7 -> "Stories"
+        8 -> "Top Reels"
+        else -> "Posts"
+    }
+    val hasCategoryAlert = derived.unviewedDiscoveryStoriesCount > 0 || derived.incomingRequests.isNotEmpty()
+
     Surface(
         color = vox.cardSurface,
-        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
+        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Discover",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Discover",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (uiState.selectedTab != 2) {
+                            Text(
+                                text = "· $activeCategoryLabel",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     Text(
                         text = when (uiState.selectedTab) {
                             0 -> "${derived.browseUsers.size} members"
@@ -156,47 +188,106 @@ internal fun DiscoverUsersHeaderBar(
                             3 -> "${derived.suggestedFriends.size} mutual suggestions"
                             4 -> "${derived.acceptedFriends.size} friends"
                             7 -> "${derived.discoveryStoryGroups.size} active stories"
-                            8 -> "Top ${derived.top10DiscoverReels.size} trending & promoted Reels"
+                            8 -> "Top ${derived.top10DiscoverReels.size} Reels"
                             else -> when (uiState.selectedTop10Mode) {
-                                1 -> "Top 10 PTT minutes used"
-                                2 -> "Top 10 newest users"
+                                1 -> "Top 10 PTT minutes"
+                                2 -> "Top 10 newest"
                                 else -> "Top 10 most followed"
                             }
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (uiState.searchOpen) vox.activePillStart else vox.iconCircleContainer,
-                        border = BorderStroke(1.dp, if (uiState.searchOpen) vox.activePillStart else vox.cardBorder),
-                        modifier = Modifier.size(44.dp)
+                    // Compact blue "Categories ▾" toggle pill next to Search and Shield
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable { uiState.showCategoriesMenu = !uiState.showCategoriesMenu }
+                            .testTag("discover_categories_toggle"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        IconButton(
-                            onClick = {
-                                uiState.searchOpen = !uiState.searchOpen
-                                if (!uiState.searchOpen) uiState.searchQuery = ""
-                            },
-                            modifier = Modifier.testTag("discover_search_toggle")
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = if (uiState.showCategoriesMenu) 2.dp else 0.dp
                         ) {
-                            Icon(
-                                imageVector = if (uiState.searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = if (uiState.searchOpen) "Close search" else "Search discover",
-                                tint = if (uiState.searchOpen) vox.activePillContent else vox.iconCircleContent,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Categories",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                if (hasCategoryAlert && !uiState.showCategoriesMenu) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(LiveCoral)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (uiState.showCategoriesMenu) {
+                                        Icons.Rounded.KeyboardArrowUp
+                                    } else {
+                                        Icons.Rounded.KeyboardArrowDown
+                                    },
+                                    contentDescription = if (uiState.showCategoriesMenu) {
+                                        "Hide categories"
+                                    } else {
+                                        "Show categories"
+                                    },
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            uiState.searchOpen = !uiState.searchOpen
+                            if (!uiState.searchOpen) uiState.searchQuery = ""
+                        },
+                        modifier = Modifier.testTag("discover_search_toggle")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (uiState.searchOpen) vox.activePillStart else vox.iconCircleContainer,
+                            border = BorderStroke(1.dp, if (uiState.searchOpen) vox.activePillStart else vox.cardBorder),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (uiState.searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = if (uiState.searchOpen) "Close search" else "Search discover",
+                                    tint = if (uiState.searchOpen) vox.activePillContent else vox.iconCircleContent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                     TopBarSafetyShieldButton(
                         badgeCount = data.safetyBadgeCount,
-                        onClick = actions.onOpenSafety
+                        onClick = actions.onOpenSafety,
+                        circleSize = 36.dp,
+                        iconSize = 18.dp
                     )
                 }
             }
@@ -234,113 +325,142 @@ internal fun DiscoverUsersHeaderBar(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 10.dp)
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 8.dp)
                         .testTag("discover_search_input")
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Collapsible Category Dropdown Drawer (collapsed by default to maximize post feed space)
+            AnimatedVisibility(
+                visible = uiState.showCategoriesMenu,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(vox.subtleCardSurface.copy(alpha = 0.65f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("discover_categories_drawer"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    DiscoverChatStylePill(
-                        label = "Posts",
-                        selected = uiState.selectedTab == 2,
-                        icon = Icons.Rounded.DynamicFeed,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(2) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_2")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Top Reels",
-                        selected = uiState.selectedTab == 8,
-                        icon = Icons.Rounded.LocalFireDepartment,
-                        selectedColor = LiveCoral,
-                        badgeText = if (derived.top10DiscoverReels.isNotEmpty()) derived.top10DiscoverReels.size.toString() else null,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(8) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_top_reels")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Stories",
-                        selected = uiState.selectedTab == 7,
-                        icon = Icons.Rounded.AutoAwesome,
-                        selectedColor = LiveCoral,
-                        accentAlert = derived.unviewedDiscoveryStoriesCount > 0,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(7) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_stories")
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DiscoverChatStylePill(
-                        label = "People",
-                        selected = uiState.selectedTab == 0,
-                        icon = Icons.Rounded.People,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(0) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_0")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Suggested",
-                        selected = uiState.selectedTab == 3,
-                        icon = Icons.Rounded.PersonSearch,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(3) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_3")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Friends",
-                        selected = uiState.selectedTab == 4,
-                        icon = Icons.Rounded.Group,
-                        badgeText = if (derived.incomingRequests.isNotEmpty()) {
-                            "+${derived.incomingRequests.size}"
-                        } else if (derived.acceptedFriends.isNotEmpty()) {
-                            derived.acceptedFriends.size.toString()
-                        } else null,
-                        accentAlert = derived.incomingRequests.isNotEmpty(),
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(4) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_4")
-                    )
-                    DiscoverChatStylePill(
-                        label = "Top 10",
-                        selected = uiState.selectedTab == 6,
-                        icon = Icons.Rounded.EmojiEvents,
-                        selectedColor = ModAmber,
-                        compact = true,
-                        onClick = { uiState.selectDiscoverTab(6) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("discover_tab_top10")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DiscoverChatStylePill(
+                            label = "Posts",
+                            selected = uiState.selectedTab == 2,
+                            icon = Icons.Rounded.DynamicFeed,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(2)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_2")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Top Reels",
+                            selected = uiState.selectedTab == 8,
+                            icon = Icons.Rounded.LocalFireDepartment,
+                            selectedColor = LiveCoral,
+                            badgeText = if (derived.top10DiscoverReels.isNotEmpty()) derived.top10DiscoverReels.size.toString() else null,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(8)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_top_reels")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Stories",
+                            selected = uiState.selectedTab == 7,
+                            icon = Icons.Rounded.AutoAwesome,
+                            selectedColor = LiveCoral,
+                            accentAlert = derived.unviewedDiscoveryStoriesCount > 0,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(7)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_stories")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DiscoverChatStylePill(
+                            label = "People",
+                            selected = uiState.selectedTab == 0,
+                            icon = Icons.Rounded.People,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(0)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_0")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Suggested",
+                            selected = uiState.selectedTab == 3,
+                            icon = Icons.Rounded.PersonSearch,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(3)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_3")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Friends",
+                            selected = uiState.selectedTab == 4,
+                            icon = Icons.Rounded.Group,
+                            badgeText = if (derived.incomingRequests.isNotEmpty()) {
+                                "+${derived.incomingRequests.size}"
+                            } else if (derived.acceptedFriends.isNotEmpty()) {
+                                derived.acceptedFriends.size.toString()
+                            } else null,
+                            accentAlert = derived.incomingRequests.isNotEmpty(),
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(4)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_4")
+                        )
+                        DiscoverChatStylePill(
+                            label = "Top 10",
+                            selected = uiState.selectedTab == 6,
+                            icon = Icons.Rounded.EmojiEvents,
+                            selectedColor = ModAmber,
+                            compact = true,
+                            onClick = {
+                                uiState.selectDiscoverTab(6)
+                                uiState.showCategoriesMenu = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("discover_tab_top10")
+                        )
+                    }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         }
     }
 }
@@ -680,6 +800,7 @@ internal fun LazyListScope.discoverPostsTabItems(
 ) {
     item(key = "discover_posts_filters") {
         val vox = VoxTheme.colors
+        val hasExtraSexFilter = uiState.postsSexFilter != null
         Surface(
             shape = RectangleShape,
             color = vox.cardSurface,
@@ -688,55 +809,126 @@ internal fun LazyListScope.discoverPostsTabItems(
                 .testTag("discover_posts_filters_bar")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Browse Posts",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${derived.filteredPosts.size} ${if (derived.filteredPosts.size == 1) "post" else "posts"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DiscoverChatStylePill(
-                            label = "All",
-                            selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == null,
-                            onClick = {
+                    Text(
+                        text = "Browse Posts • ${derived.filteredPosts.size} ${if (derived.filteredPosts.size == 1) "post" else "posts"}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    val allSelected = !uiState.postsFriendsOnly && uiState.postsSexFilter == null
+                    val friendsSelected = uiState.postsFriendsOnly && uiState.postsSexFilter == null
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable {
                                 uiState.postsFriendsOnly = false
                                 uiState.postsSexFilter = null
-                            },
-                            modifier = Modifier.testTag("discover_posts_filter_all")
-                        )
-                        DiscoverChatStylePill(
-                            label = "Friends",
-                            selected = uiState.postsFriendsOnly && uiState.postsSexFilter == null,
-                            onClick = {
+                            }
+                            .testTag("discover_posts_filter_all"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (allSelected) MaterialTheme.colorScheme.primary else vox.subtleCardSurface,
+                            border = if (allSelected) null else BorderStroke(0.9.dp, vox.cardBorder)
+                        ) {
+                            Text(
+                                text = "All",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp
+                                ),
+                                color = if (allSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable {
                                 uiState.postsFriendsOnly = true
                                 uiState.postsSexFilter = null
-                            },
-                            modifier = Modifier.testTag("discover_posts_filter_friends")
-                        )
+                            }
+                            .testTag("discover_posts_filter_friends"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (friendsSelected) MaterialTheme.colorScheme.primary else vox.subtleCardSurface,
+                            border = if (friendsSelected) null else BorderStroke(0.9.dp, vox.cardBorder)
+                        ) {
+                            Text(
+                                text = "Friends",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (friendsSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp
+                                ),
+                                color = if (friendsSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { uiState.showMorePostFilters = !uiState.showMorePostFilters },
+                        modifier = Modifier.testTag("discover_posts_more_filters_toggle")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (uiState.showMorePostFilters) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = if (uiState.showMorePostFilters) {
+                                    "Hide extra post filters"
+                                } else {
+                                    "More post filters"
+                                },
+                                tint = if (hasExtraSexFilter || uiState.showMorePostFilters) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = uiState.showMorePostFilters || hasExtraSexFilter,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         DiscoverChatStylePill(
                             label = "Male",
                             selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.MALE,
                             onClick = {
                                 uiState.postsFriendsOnly = false
-                                uiState.postsSexFilter = UserSex.MALE
+                                uiState.postsSexFilter = if (uiState.postsSexFilter == UserSex.MALE) null else UserSex.MALE
                             },
                             modifier = Modifier.testTag("discover_posts_filter_male")
                         )
@@ -745,7 +937,7 @@ internal fun LazyListScope.discoverPostsTabItems(
                             selected = !uiState.postsFriendsOnly && uiState.postsSexFilter == UserSex.FEMALE,
                             onClick = {
                                 uiState.postsFriendsOnly = false
-                                uiState.postsSexFilter = UserSex.FEMALE
+                                uiState.postsSexFilter = if (uiState.postsSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
                             },
                             modifier = Modifier.testTag("discover_posts_filter_female")
                         )
@@ -834,6 +1026,7 @@ internal fun LazyListScope.discoverPostsTabItems(
                         currentUserId = data.currentUserId,
                         canDelete = post.authorId == data.currentUserId || data.staffCapabilities.isStaff,
                         edgeToEdge = true,
+                        compactFeed = true,
                         latestAuthorPhotoBase64 = derived.directoryByUid[post.authorId]?.photoBase64,
                         isUnlocked = unlocked,
                         viewerIsAdultVerified = data.viewerIsAdultVerified,

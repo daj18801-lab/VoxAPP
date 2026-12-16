@@ -1055,6 +1055,7 @@ object AppThemePreferences {
 
     fun setTheme(context: Context, option: AppThemeOption) {
         loaded = true
+        val changed = _selectedTheme.value != option || _resolvedTheme.value != option
         _selectedTheme.value = option
         _resolvedTheme.value = option
         runCatching {
@@ -1065,16 +1066,25 @@ object AppThemePreferences {
                 .putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
                 .apply()
         }
+        if (changed) {
+            runCatching { com.example.widget.VoxPttWidgetProvider.requestUpdate(context.applicationContext) }
+        }
     }
 
     fun setResolvedThemeCache(context: Context, option: AppThemeOption) {
+        val prefs = runCatching {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }.getOrNull()
+        val prevId = prefs?.getString(KEY_LAST_RESOLVED_THEME_ID, null)
+        val changed = _resolvedTheme.value != option || prevId != option.id
         _resolvedTheme.value = option
         runCatching {
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
-                .apply()
+            prefs?.edit()
+                ?.putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
+                ?.apply()
+        }
+        if (changed) {
+            runCatching { com.example.widget.VoxPttWidgetProvider.requestUpdate(context.applicationContext) }
         }
     }
 

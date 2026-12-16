@@ -15,21 +15,53 @@ object PttOverlayPolicy {
         floatingButtonDockedThreadId: String?,
         isLockScreenOpen: Boolean,
         isAppInBackground: Boolean = false,
-        isKeyguardOrScreenLocked: Boolean = false
+        isKeyguardOrScreenLocked: Boolean = false,
+        isBackgroundFloatingBubbleEnabled: Boolean = false
     ): Boolean {
         if (isListenOnlyMode || isLockScreenOpen || isKeyguardOrScreenLocked) {
             return false
         }
-        // When in an active PTT session and the app is placed in the background while unlocked,
-        // automatically open the floating PTT button (even if Volume Down PTT is enabled or
-        // Floating PTT was not manually toggled on) so hardware volume keys stay free to control volume.
-        if (isAppInBackground && !threadId.isNullOrBlank()) {
-            return true
+        // In the background, the system floating PTT bubble is strictly opt-in via the
+        // "Floating PTT Bubble in Background" setting (default OFF).
+        if (isAppInBackground) {
+            return isBackgroundFloatingBubbleEnabled && !threadId.isNullOrBlank()
         }
         if (isVolumeDownPttEnabled || !isFloatingPttEnabled) {
             return false
         }
         return threadId.isNullOrBlank() || floatingButtonDockedThreadId != threadId
+    }
+
+    /**
+     * Strict visibility gate for the SYSTEM_ALERT_WINDOW floating PTT bubble.
+     * Shows ONLY when ALL three conditions hold:
+     * A. "Floating PTT Bubble in Background" opt-in setting is enabled (default OFF),
+     * B. Settings.canDrawOverlays(context) is true, AND
+     * C. A live PTT session is currently active while VOX is in the background (not foreground,
+     *    not lock screen, not listen-only, and not dismissed for this background cycle).
+     */
+    fun shouldShowSystemBackgroundFloatingPttBubble(
+        isBackgroundFloatingBubbleEnabled: Boolean,
+        canDrawOverlays: Boolean,
+        isPttMode: Boolean,
+        threadId: String?,
+        isConnectedOrConnecting: Boolean,
+        isListenOnlyMode: Boolean,
+        isAppInBackground: Boolean,
+        isLockScreenOpen: Boolean,
+        isKeyguardOrScreenLocked: Boolean,
+        isDismissedForCurrentBackgroundCycle: Boolean = false
+    ): Boolean {
+        return isBackgroundFloatingBubbleEnabled &&
+            canDrawOverlays &&
+            isPttMode &&
+            !threadId.isNullOrBlank() &&
+            isConnectedOrConnecting &&
+            !isListenOnlyMode &&
+            isAppInBackground &&
+            !isLockScreenOpen &&
+            !isKeyguardOrScreenLocked &&
+            !isDismissedForCurrentBackgroundCycle
     }
 
     /**

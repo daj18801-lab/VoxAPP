@@ -402,6 +402,7 @@ object DirectMessageNotificationPrefs {
     private const val KEY_INCOMING_PTT_MUTED_TO_VTT = "incoming_ptt_muted_to_vtt"
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
     private const val KEY_FLOATING_PTT_ENABLED = "ptt_floating_overlay_enabled"
+    private const val KEY_BACKGROUND_FLOATING_PTT_BUBBLE_ENABLED = "ptt_background_floating_bubble_enabled"
     private const val KEY_PTT_VOICE_TO_TEXT_ENABLED = "ptt_voice_to_text_enabled"
     private const val KEY_VOL_VTT_BANNER_HIDDEN = "vol_vtt_banner_hidden"
     private const val KEY_VOLUME_DOWN_VOICE_NOTE_ENABLED = "ptt_volume_down_voice_note_enabled"
@@ -579,6 +580,17 @@ object DirectMessageNotificationPrefs {
 
     fun setFloatingPttEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FLOATING_PTT_ENABLED, enabled).apply()
+    }
+
+    /**
+     * Opt-in preference for showing the compact draggable SYSTEM_ALERT_WINDOW floating PTT bubble
+     * over other apps when VOX is in the background during an active PTT session. Defaults to OFF.
+     */
+    fun isBackgroundFloatingPttBubbleEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BACKGROUND_FLOATING_PTT_BUBBLE_ENABLED, false)
+
+    fun setBackgroundFloatingPttBubbleEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BACKGROUND_FLOATING_PTT_BUBBLE_ENABLED, enabled).apply()
     }
 
     fun isPttVoiceToTextEnabled(context: Context): Boolean =
@@ -4296,6 +4308,22 @@ class DirectMessageNotificationMonitor(
                         return@addSnapshotListener
                     }
                     runCatching {
+
+                    // Sync placed home-screen PTT widgets whenever a recipient toggles Always PTT
+                    runCatching {
+                        val snapshotThreads = snapshot.documents.mapNotNull { doc ->
+                            runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
+                        }
+                        if (snapshotThreads.isNotEmpty() &&
+                            com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                                context = appContext,
+                                myUserId = uid,
+                                threads = snapshotThreads
+                            )
+                        ) {
+                            com.example.widget.VoxPttWidgetProvider.requestUpdate(appContext)
+                        }
+                    }
 
                     val wasBaselineSeeded = DirectMessageNotificationPrefs.isBaselineSeeded(appContext, uid)
                     val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)

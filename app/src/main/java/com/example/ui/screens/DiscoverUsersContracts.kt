@@ -197,9 +197,11 @@ internal class DiscoverUsersUiState {
     var peoplePresenceFilter by mutableStateOf("ALL")
     var showPeopleFilters by mutableStateOf(false)
 
-    // Posts tab filters
+    // Top collapsible category drawer & Posts tab filters
+    var showCategoriesMenu by mutableStateOf(false)
     var postsFriendsOnly by mutableStateOf(false)
     var postsSexFilter by mutableStateOf<UserSex?>(null)
+    var showMorePostFilters by mutableStateOf(false)
 
     // Recent Photos tab filters
     var photosSexFilter by mutableStateOf<UserSex?>(null)
@@ -241,6 +243,8 @@ internal class DiscoverUsersUiState {
             showCreateTicketDialog ||
             showPeopleFilters ||
             showPhotosFilters ||
+            showCategoriesMenu ||
+            showMorePostFilters ||
             searchOpen ||
             searchQuery.isNotEmpty()
 
@@ -273,6 +277,8 @@ internal class DiscoverUsersUiState {
             }
             showPeopleFilters -> showPeopleFilters = false
             showPhotosFilters -> showPhotosFilters = false
+            showCategoriesMenu -> showCategoriesMenu = false
+            showMorePostFilters -> showMorePostFilters = false
             searchOpen || searchQuery.isNotEmpty() -> {
                 searchOpen = false
                 searchQuery = ""

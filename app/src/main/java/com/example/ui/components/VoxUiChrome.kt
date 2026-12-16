@@ -148,12 +148,12 @@ object VoxQuickStartPrefs {
     }
 
     fun isFriendsStoriesCollapsed(context: Context, userId: String): Boolean {
-        if (userId.isBlank()) return false
+        if (userId.isBlank()) return true
         return runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("friends_stories_collapsed_$userId", false)
-        }.getOrDefault(false)
+                .getBoolean("friends_stories_collapsed_v2_$userId", true)
+        }.getOrDefault(true)
     }
 
     fun setFriendsStoriesCollapsed(context: Context, userId: String, collapsed: Boolean) {
@@ -162,7 +162,7 @@ object VoxQuickStartPrefs {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putBoolean("friends_stories_collapsed_$userId", collapsed)
+                .putBoolean("friends_stories_collapsed_v2_$userId", collapsed)
                 .apply()
         }
     }

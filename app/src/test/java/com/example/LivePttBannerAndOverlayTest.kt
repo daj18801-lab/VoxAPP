@@ -106,7 +106,20 @@ class LivePttBannerAndOverlayTest {
     }
 
     @Test
-    fun backgroundLivePtt_autoOpensFloatingButtonEvenWhenVolumeDownEnabledOrFloatingPrefOff() {
+    fun backgroundLivePtt_requiresOptInSettingToShowFloatingBubble() {
+        assertFalse(
+            PttOverlayPolicy.shouldShowFloatingCircleButton(
+                threadId = "dm_123",
+                isVolumeDownPttEnabled = true,
+                isListenOnlyMode = false,
+                isFloatingPttEnabled = false,
+                floatingButtonDockedThreadId = "dm_123",
+                isLockScreenOpen = false,
+                isAppInBackground = true,
+                isKeyguardOrScreenLocked = false,
+                isBackgroundFloatingBubbleEnabled = false
+            )
+        )
         assertTrue(
             PttOverlayPolicy.shouldShowFloatingCircleButton(
                 threadId = "dm_123",
@@ -116,7 +129,98 @@ class LivePttBannerAndOverlayTest {
                 floatingButtonDockedThreadId = "dm_123",
                 isLockScreenOpen = false,
                 isAppInBackground = true,
+                isKeyguardOrScreenLocked = false,
+                isBackgroundFloatingBubbleEnabled = true
+            )
+        )
+    }
+
+    @Test
+    fun systemBackgroundFloatingBubble_requiresAllThreeConditionsAndHidesInForegroundOrWhenEnded() {
+        // All 3 conditions met: opt-in enabled, overlay granted, active PTT in background -> show
+        assertTrue(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = true,
+                canDrawOverlays = true,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false,
+                isDismissedForCurrentBackgroundCycle = false
+            )
+        )
+        // Setting OFF -> hide
+        assertFalse(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = false,
+                canDrawOverlays = true,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
                 isKeyguardOrScreenLocked = false
+            )
+        )
+        // Overlay permission denied -> hide
+        assertFalse(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = true,
+                canDrawOverlays = false,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false
+            )
+        )
+        // VOX returned to foreground -> hide immediately
+        assertFalse(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = true,
+                canDrawOverlays = true,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isAppInBackground = false,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false
+            )
+        )
+        // PTT session ended -> hide immediately
+        assertFalse(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = true,
+                canDrawOverlays = true,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = false,
+                isListenOnlyMode = false,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false
+            )
+        )
+        // Dismissed via X for current session -> hide
+        assertFalse(
+            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+                isBackgroundFloatingBubbleEnabled = true,
+                canDrawOverlays = true,
+                isPttMode = true,
+                threadId = "dm_123",
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isAppInBackground = true,
+                isLockScreenOpen = false,
+                isKeyguardOrScreenLocked = false,
+                isDismissedForCurrentBackgroundCycle = true
             )
         )
     }
@@ -132,7 +236,8 @@ class LivePttBannerAndOverlayTest {
                 floatingButtonDockedThreadId = null,
                 isLockScreenOpen = false,
                 isAppInBackground = true,
-                isKeyguardOrScreenLocked = true
+                isKeyguardOrScreenLocked = true,
+                isBackgroundFloatingBubbleEnabled = true
             )
         )
         assertFalse(
@@ -144,7 +249,8 @@ class LivePttBannerAndOverlayTest {
                 floatingButtonDockedThreadId = null,
                 isLockScreenOpen = false,
                 isAppInBackground = true,
-                isKeyguardOrScreenLocked = false
+                isKeyguardOrScreenLocked = false,
+                isBackgroundFloatingBubbleEnabled = true
             )
         )
     }

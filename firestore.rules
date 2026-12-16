@@ -752,7 +752,7 @@ service cloud.firestore {
                'bio', 'photoBase64', 'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
                'customDisplayName', 'customNameColorHex', 'customMembershipTier',
                'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
-               'companySubAccount', 'parentCompanyOwnerId', 'doNotDisturb',
+               'companySubAccount', 'parentCompanyOwnerId', 'doNotDisturb', 'alwaysPttEnabled',
                'priorityChirpOptIn', 'profileBoostedUntilMillis',
                'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'referralCode',
                'postCount', 'profileViewCount', 'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
@@ -770,6 +770,7 @@ service cloud.firestore {
              isOptStr0(d, 'photoBase64', 140000) &&
              d.staffTier in ['USER', 'SUPPORT', 'ADMIN'] &&
              d.get('online', false) is bool &&
+             isOptBool(d, 'alwaysPttEnabled') &&
              d.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'] &&
              d.get('autoIdle', false) is bool &&
              d.get('disableMessaging', false) is bool &&
@@ -904,7 +905,7 @@ service cloud.firestore {
                'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
                'kickedUserIds', 'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
                'bannedUserIds', 'bannedNamesByUserId',
-               'blockedByUserIds', 'pttEnabledUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'disappearingDurationSec',
+               'blockedByUserIds', 'pttEnabledUserIds', 'alwaysPttUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'disappearingDurationSec',
                'readReceiptsDisabledByUserIds', 'readTimestampsByUserId',
                'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId',
                'voxOfficial', 'lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'typingByUserId',
@@ -1731,11 +1732,12 @@ service cloud.firestore {
 
     function canToggleDirectThreadSelfList(n, o, dk, wasGroup) {
       let f = 'readReceiptsDisabledByUserIds' in dk ? 'readReceiptsDisabledByUserIds'
+        : ('alwaysPttUserIds' in dk ? 'alwaysPttUserIds'
         : ('pttVoiceToTextUserIds' in dk ? 'pttVoiceToTextUserIds'
         : ('pttDndUserIds' in dk ? 'pttDndUserIds'
         : ('pttListenOnlyUserIds' in dk ? 'pttListenOnlyUserIds'
         : ('videoBroadcasterIds' in dk ? 'videoBroadcasterIds'
-        : (!wasGroup && 'priorityChirpOptInUserIds' in dk ? 'priorityChirpOptInUserIds' : '')))));
+        : (!wasGroup && 'priorityChirpOptInUserIds' in dk ? 'priorityChirpOptInUserIds' : ''))))));
       return f != '' && dk.hasOnly([f, 'updatedAt']) && isSelfListToggle(n, o, f);
     }
 

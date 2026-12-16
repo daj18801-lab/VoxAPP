@@ -933,6 +933,14 @@ object LivePttSessionManager {
     private val _isFloatingPttEnabled = MutableStateFlow(true)
     val isFloatingPttEnabled: StateFlow<Boolean> = _isFloatingPttEnabled.asStateFlow()
 
+    /**
+     * Opt-in toggle (default OFF) for displaying the compact SYSTEM_ALERT_WINDOW floating PTT
+     * bubble when VOX is in the background during an active PTT session.
+     */
+    private val _isBackgroundFloatingPttBubbleEnabled = MutableStateFlow(false)
+    val isBackgroundFloatingPttBubbleEnabled: StateFlow<Boolean> =
+        _isBackgroundFloatingPttBubbleEnabled.asStateFlow()
+
     data class FloatingClosePrompt(
         val threadId: String,
         val peerName: String
@@ -1151,11 +1159,14 @@ object LivePttSessionManager {
             _alwaysPttThreadIds.value = emptySet()
             return
         }
-        _alwaysPttThreadIds.value = DirectMessageNotificationPrefs.getAlwaysPttThreadIds(
-            context.applicationContext,
+        val appContext = context.applicationContext
+        val loaded = DirectMessageNotificationPrefs.getAlwaysPttThreadIds(
+            appContext,
             userId
         )
-        recomputeSoloPttState(context.applicationContext)
+        _alwaysPttThreadIds.value = loaded
+        recomputeSoloPttState(appContext)
+        syncAlwaysPttSummaryAndThreadsToFirestore(appContext, userId, loaded)
     }
 
     fun isThreadAlwaysPtt(threadId: String?): Boolean {
@@ -1250,8 +1261,16 @@ object LivePttSessionManager {
         _alwaysPttThreadIds.value = updated
         if (userId.isNotBlank()) {
             DirectMessageNotificationPrefs.setAlwaysPttThreadIds(appContext, userId, updated)
+            syncAlwaysPttToFirestore(
+                appContext = appContext,
+                uid = userId,
+                threadId = tid,
+                enabled = enabled,
+                hasAnyAlwaysPtt = updated.isNotEmpty()
+            )
         }
         recomputeSoloPttState(appContext)
+        VoxPttWidgetProvider.requestUpdate(appContext)
         if (!enabled &&
             _activeThreadId.value == tid &&
             (_isConnected.value || _isConnecting.value) &&
@@ -1266,6 +1285,95 @@ object LivePttSessionManager {
             activeCount = updated.size,
             maxAllowed = effectiveMax
         )
+    }
+
+    private fun syncAlwaysPttToFirestore(
+        appContext: Context,
+        uid: String,
+        threadId: String?,
+        enabled: Boolean?,
+        hasAnyAlwaysPtt: Boolean
+    ) {
+        if (uid.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                if (!threadId.isNullOrBlank() && enabled != null) {
+                    val ref = db.collection("directThreads").document(threadId)
+                    val snap = ref.get().await()
+                    val thread = snap.toObject(DirectThread::class.java)
+                    if (thread != null &&
+                        thread.participantIds.contains(uid) &&
+                        !thread.hasAnyBlock() &&
+                        !thread.isUserKicked(uid)
+                    ) {
+                        val currentList = thread.alwaysPttUserIds
+                        val nextList = if (enabled) {
+                            (currentList + uid).distinct()
+                        } else {
+                            currentList.filter { it != uid }
+                        }
+                        if (nextList != currentList) {
+                            ref.update(
+                                mapOf(
+                                    "alwaysPttUserIds" to nextList,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+                runCatching {
+                    db.collection("userDirectory").document(uid).update(
+                        mapOf(
+                            "alwaysPttEnabled" to hasAnyAlwaysPtt,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+        }
+    }
+
+    private fun syncAlwaysPttSummaryAndThreadsToFirestore(
+        appContext: Context,
+        uid: String,
+        enabledThreadIds: Set<String>
+    ) {
+        if (uid.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                runCatching {
+                    db.collection("userDirectory").document(uid).update(
+                        mapOf(
+                            "alwaysPttEnabled" to enabledThreadIds.isNotEmpty(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                enabledThreadIds.take(6).forEach { tid ->
+                    runCatching {
+                        val ref = db.collection("directThreads").document(tid)
+                        val thread = ref.get().await().toObject(DirectThread::class.java) ?: return@runCatching
+                        if (thread.participantIds.contains(uid) &&
+                            !thread.hasAnyBlock() &&
+                            !thread.isUserKicked(uid) &&
+                            !thread.alwaysPttUserIds.contains(uid)
+                        ) {
+                            ref.update(
+                                mapOf(
+                                    "alwaysPttUserIds" to (thread.alwaysPttUserIds + uid).distinct(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -2271,6 +2379,8 @@ object LivePttSessionManager {
         val incomingMutedToVtt = DirectMessageNotificationPrefs.isIncomingPttMutedToVttEnabled(appContext)
         val beepSilent = DirectMessageNotificationPrefs.isPttBeepSilenced(appContext)
         val floatingEnabled = DirectMessageNotificationPrefs.isFloatingPttEnabled(appContext)
+        val bgFloatingBubbleEnabled =
+            DirectMessageNotificationPrefs.isBackgroundFloatingPttBubbleEnabled(appContext)
         val vttEnabled = DirectMessageNotificationPrefs.isPttVoiceToTextEnabled(appContext)
         val lockDndEnabled = DirectMessageNotificationPrefs.isLockScreenDndEnabled(appContext)
         val lockScreenPttEnabled = DirectMessageNotificationPrefs.isLockScreenPttEnabled(appContext)
@@ -2284,6 +2394,7 @@ object LivePttSessionManager {
         _isIncomingPttMutedToVtt.value = incomingMutedToVtt
         _isBeepSilenced.value = beepSilent
         _isFloatingPttEnabled.value = floatingEnabled
+        _isBackgroundFloatingPttBubbleEnabled.value = bgFloatingBubbleEnabled
         _isPttVoiceToTextEnabled.value = vttEnabled
         _isLockScreenDndEnabled.value = lockDndEnabled
         _isLockScreenPttEnabled.value = lockScreenPttEnabled
@@ -4185,7 +4296,8 @@ object LivePttSessionManager {
             floatingButtonDockedThreadId = _floatingButtonDockedThreadId.value,
             isLockScreenOpen = _isLockScreenOpen.value,
             isAppInBackground = _isAppInBackground.value,
-            isKeyguardOrScreenLocked = false
+            isKeyguardOrScreenLocked = false,
+            isBackgroundFloatingBubbleEnabled = _isBackgroundFloatingPttBubbleEnabled.value
         )
     }
 
@@ -4197,7 +4309,8 @@ object LivePttSessionManager {
         floatingButtonDockedThreadId: String?,
         isLockScreenOpen: Boolean,
         isAppInBackground: Boolean = false,
-        isKeyguardOrScreenLocked: Boolean = false
+        isKeyguardOrScreenLocked: Boolean = false,
+        isBackgroundFloatingBubbleEnabled: Boolean = _isBackgroundFloatingPttBubbleEnabled.value
     ): Boolean = PttOverlayPolicy.shouldShowFloatingCircleButton(
         threadId = threadId,
         isVolumeDownPttEnabled = isVolumeDownPttEnabled,
@@ -4206,7 +4319,32 @@ object LivePttSessionManager {
         floatingButtonDockedThreadId = floatingButtonDockedThreadId,
         isLockScreenOpen = isLockScreenOpen,
         isAppInBackground = isAppInBackground,
-        isKeyguardOrScreenLocked = isKeyguardOrScreenLocked
+        isKeyguardOrScreenLocked = isKeyguardOrScreenLocked,
+        isBackgroundFloatingBubbleEnabled = isBackgroundFloatingBubbleEnabled
+    )
+
+    internal fun shouldShowSystemBackgroundFloatingPttBubble(
+        isBackgroundFloatingBubbleEnabled: Boolean,
+        canDrawOverlays: Boolean,
+        isPttMode: Boolean,
+        threadId: String?,
+        isConnectedOrConnecting: Boolean,
+        isListenOnlyMode: Boolean,
+        isAppInBackground: Boolean,
+        isLockScreenOpen: Boolean,
+        isKeyguardOrScreenLocked: Boolean,
+        isDismissedForCurrentBackgroundCycle: Boolean
+    ): Boolean = PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
+        isBackgroundFloatingBubbleEnabled = isBackgroundFloatingBubbleEnabled,
+        canDrawOverlays = canDrawOverlays,
+        isPttMode = isPttMode,
+        threadId = threadId,
+        isConnectedOrConnecting = isConnectedOrConnecting,
+        isListenOnlyMode = isListenOnlyMode,
+        isAppInBackground = isAppInBackground,
+        isLockScreenOpen = isLockScreenOpen,
+        isKeyguardOrScreenLocked = isKeyguardOrScreenLocked,
+        isDismissedForCurrentBackgroundCycle = isDismissedForCurrentBackgroundCycle
     )
 
     internal fun shouldShowBackgroundLivePttBanner(
@@ -4226,6 +4364,17 @@ object LivePttSessionManager {
         isKeyguardOrScreenLocked = isKeyguardOrScreenLocked,
         canDrawOverlays = canDrawOverlays
     )
+
+    fun setBackgroundFloatingPttBubbleEnabled(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        _isBackgroundFloatingPttBubbleEnabled.value = enabled
+        DirectMessageNotificationPrefs.setBackgroundFloatingPttBubbleEnabled(appContext, enabled)
+        if (!enabled) {
+            PrivateCallForegroundService.hideFloatingPttOverlay(appContext)
+        } else if (PrivateCallForegroundService.isRunning) {
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
+        }
+    }
 
     fun setFloatingPttEnabled(context: Context, enabled: Boolean) {
         val appContext = context.applicationContext
@@ -7266,6 +7415,236 @@ object LivePttSessionManager {
                 myDisplayName = displayName
             )
         }
+    }
+
+    @Volatile
+    private var widgetLivePttOnStopped: (() -> Unit)? = null
+    private var widgetLivePttJob: Job? = null
+
+    /**
+     * Starts an instant live LiveKit PTT transmission triggered from a home-screen VOX PTT widget
+     * (Case A: recipient has Always PTT enabled). Connects to the target DM's LiveKit channel if not
+     * already connected, opens the microphone immediately, and enforces a [maxDurationSec] safety
+     * cap (default 30s) so transmission always stops cleanly.
+     */
+    fun startWidgetLivePttTransmission(
+        context: Context,
+        threadId: String,
+        peerName: String,
+        maxDurationSec: Int = 30,
+        onStarted: () -> Unit = {},
+        onTick: (Int) -> Unit = {},
+        onStopped: () -> Unit = {},
+        onFailed: (String) -> Unit = {}
+    ) {
+        val appContext = context.applicationContext
+        val cleanThreadId = threadId.trim()
+        if (cleanThreadId.isBlank()) {
+            onFailed("Select a chat")
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            onFailed("Allow microphone")
+            return
+        }
+        val uid = Firebase.auth.currentUser?.uid
+            ?: cachedMyUserId.takeIf { it.isNotBlank() }
+        if (uid.isNullOrBlank()) {
+            onFailed("Sign in to VOX")
+            return
+        }
+        val displayName = cachedMyDisplayName.ifBlank {
+            Firebase.auth.currentUser?.displayName.orEmpty().ifBlank { "Member" }
+        }
+        val cleanPeer = peerName.trim().ifBlank { "Private Chat" }
+
+        if (getActivePttSuspensionUntilMillis(appContext, uid) > 0L) {
+            onFailed("PTT paused")
+            return
+        }
+        val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = false)
+        if (!pttAllowed) {
+            onFailed(pttLimitReason?.take(22) ?: "PTT limit reached")
+            return
+        }
+
+        // Clear pending disable and switch target thread into active Live PTT mode
+        val currentPolicy = threadPttPolicyById[cleanThreadId]
+        _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - cleanThreadId
+        _isListenOnlyMode.value = false
+        _activeThreadSenderSelfVttOn.value = false
+        if (_isLockScreenDndEnabled.value || _threadDndActiveForMe.value) {
+            _isLockScreenDndEnabled.value = false
+            _threadDndActiveForMe.value = false
+            DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, false)
+            recomputeRemoteAudioMute()
+        }
+        threadPttPolicyById[cleanThreadId] = if (currentPolicy != null) {
+            currentPolicy.copy(
+                senderSelfVttOn = false,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true,
+                anyNeedsVtt = !currentPolicy.hasAnyLiveListener || currentPolicy.allOthersInDnd
+            )
+        } else {
+            ThreadPttPolicy(
+                senderSelfVttOn = false,
+                hasAnyLiveListener = true,
+                anyNeedsVtt = false,
+                allOthersInDnd = false,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true
+            )
+        }
+
+        markThreadConnectGraceWindow(cleanThreadId)
+        markUserOptedInPttForThread(cleanThreadId)
+        saveLastSession(appContext, cleanThreadId, cleanPeer, uid, displayName)
+        enablePttLiveInThreadFirestore(
+            appContext = appContext,
+            threadId = cleanThreadId,
+            uid = uid,
+            reSignalIfAlreadyEnabled = true
+        )
+
+        widgetLivePttJob?.cancel()
+        transmitLimitJob?.cancel()
+        transmitLimitJob = null
+        widgetLivePttOnStopped = onStopped
+
+        val safeMaxSec = maxDurationSec.coerceIn(5, 60)
+        widgetLivePttJob = scope.launch {
+            try {
+                if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(cleanThreadId)) {
+                    disconnectInternal(appContext, stopService = false, keepSecondarySessions = false)
+                }
+
+                val ready = if (liveKitManager?.isConnected?.value == true && _activeThreadId.value == cleanThreadId) {
+                    true
+                } else {
+                    connectInternal(
+                        appContext = appContext,
+                        threadId = cleanThreadId,
+                        peerName = cleanPeer,
+                        myUserId = uid,
+                        myDisplayName = displayName,
+                        listenOnly = false
+                    )
+                }
+
+                if (!ready || !isActive) {
+                    widgetLivePttOnStopped = null
+                    onFailed("Unable to connect")
+                    return@launch
+                }
+
+                if (AudioOutputRouteManager.currentRoute.value == AudioOutputRoute.BLUETOOTH) {
+                    AudioOutputRouteManager.activateBluetoothMicIfSelected(appContext)
+                }
+
+                val micEnabled = liveKitManager?.setMicEnabled(true) == true
+                if (!micEnabled || !isActive) {
+                    widgetLivePttOnStopped = null
+                    onFailed("Mic unavailable")
+                    return@launch
+                }
+
+                if (!_isTransmitting.value) {
+                    PttChirpSoundEngine.playKeyDown(_activePttChirp.value)
+                }
+                UsageQuotaManager.startMetering(appContext)
+                _isVoiceToTextOnlyTransmitting.value = false
+                _isTransmitting.value = true
+                _transmittingElapsedSec.value = 0
+                onTransmittingStateChanged?.invoke(cleanThreadId, true)
+
+                PrivateCallForegroundService.startPtt(
+                    context = appContext,
+                    threadId = cleanThreadId,
+                    peerName = cleanPeer,
+                    isTransmitting = true,
+                    showFloatingOverlay = shouldShowFloatingOverlayFor(cleanThreadId)
+                )
+                onStarted()
+
+                for (elapsed in 1..safeMaxSec) {
+                    delay(1_000L)
+                    if (!isActive || !_isTransmitting.value || _activeThreadId.value != cleanThreadId) {
+                        return@launch
+                    }
+                    _transmittingElapsedSec.value = elapsed
+                    onTick(elapsed)
+                }
+
+                if (isActive && _isTransmitting.value && _activeThreadId.value == cleanThreadId) {
+                    stopWidgetLivePttTransmission(appContext, cleanThreadId)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Widget live PTT transmission error", e)
+                widgetLivePttOnStopped = null
+                onFailed("Connection lost")
+            }
+        }
+    }
+
+    /**
+     * Cleanly stops an active home-screen widget LiveKit PTT transmission, mutes the microphone,
+     * plays the key-up chirp, flushes usage metering, and updates the foreground notification & widget.
+     */
+    fun stopWidgetLivePttTransmission(
+        context: Context,
+        threadId: String? = null
+    ) {
+        val appContext = context.applicationContext
+        val targetTid = threadId?.trim()?.takeIf { it.isNotBlank() } ?: _activeThreadId.value
+        val wasTx = _isTransmitting.value
+        widgetLivePttJob?.cancel()
+        widgetLivePttJob = null
+        transmitLimitJob?.cancel()
+        transmitLimitJob = null
+
+        _isTransmitting.value = false
+        _isVoiceToTextOnlyTransmitting.value = false
+        _transmittingElapsedSec.value = 0
+        scope.launch {
+            runCatching { liveKitManager?.setMicEnabled(false) }
+        }
+
+        if (wasTx) {
+            if (!targetTid.isNullOrBlank()) {
+                onTransmittingStateChanged?.invoke(targetTid, false)
+            }
+            if (!_isPttSilentMode.value) {
+                PttChirpSoundEngine.playKeyUp(_activePttChirp.value)
+            }
+            UsageQuotaManager.flushNow()
+            if (!targetTid.isNullOrBlank()) {
+                _completedPttThreadEvents.tryEmit(targetTid)
+            }
+        }
+
+        if (_isConnected.value && !targetTid.isNullOrBlank()) {
+            PrivateCallForegroundService.startPtt(
+                context = appContext,
+                threadId = targetTid,
+                peerName = _activePeerName.value.ifBlank { "Private Chat" },
+                isTransmitting = false,
+                showFloatingOverlay = shouldShowFloatingOverlayFor(targetTid)
+            )
+        }
+
+        val stoppedCb = widgetLivePttOnStopped
+        widgetLivePttOnStopped = null
+        stoppedCb?.invoke()
+        VoxPttWidgetProvider.requestUpdate(appContext)
     }
 
     /**

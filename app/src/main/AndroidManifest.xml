@@ -115,6 +115,16 @@
             </intent-filter>
         </receiver>
 
+        <activity
+            android:name=".widget.VoxPttWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/ptt_widget_config_title"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".widget.VoxPttWidgetProvider"
             android:exported="true"
@@ -122,6 +132,8 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.example.widget.ACTION_TOGGLE_PTT" />
+                <action android:name="com.example.widget.ACTION_WIDGET_PTT_TAP" />
+                <action android:name="com.example.widget.ACTION_REFRESH_WIDGET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
