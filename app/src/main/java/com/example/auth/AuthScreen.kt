@@ -398,6 +398,10 @@ fun AuthScreen(
                     }
                 }
 
+                AuthFeatureHighlightsCard(
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
                 PolicyAgreementCheckboxRow(
                     checked = hasAcceptedPolicies,
                     onCheckedChange = { hasAcceptedPolicies = it },

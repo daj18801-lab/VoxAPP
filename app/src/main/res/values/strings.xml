@@ -86,4 +86,18 @@
     <string name="legal_section_title">Legal &amp; Policies</string>
     <string name="legal_gate_title">Review &amp; Accept Policies</string>
     <string name="legal_gate_subtitle">Before continuing on VOX, please confirm you are at least 13 years old and review our Terms of Service and Privacy Policy.</string>
+    <string name="auth_highlights_title">Explore VOX Features</string>
+    <string name="auth_highlights_badge">24/7 LIVE</string>
+    <string name="auth_highlight_ptt_title">Push-to-Talk</string>
+    <string name="auth_highlight_ptt_desc">Instant live PTT, voice notes &amp; floating overlay</string>
+    <string name="auth_highlight_rooms_title">Live Rooms</string>
+    <string name="auth_highlight_rooms_desc">Voice &amp; video stages with hosts &amp; live chat</string>
+    <string name="auth_highlight_chats_title">Chats &amp; Calls</string>
+    <string name="auth_highlight_chats_desc">Private DMs, group channels &amp; voice/video calls</string>
+    <string name="auth_highlight_discover_title">Discover</string>
+    <string name="auth_highlight_discover_desc">Share posts, stories &amp; reels and meet new people</string>
+    <string name="auth_highlight_themes_title">Themes</string>
+    <string name="auth_highlight_themes_desc">Custom themes, layouts, lock screen &amp; PTT widget</string>
+    <string name="auth_highlight_safety_title">Safety</string>
+    <string name="auth_highlight_safety_desc">DND &amp; mute modes, blocks &amp; active moderation</string>
 </resources>
