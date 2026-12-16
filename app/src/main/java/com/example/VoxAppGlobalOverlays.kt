@@ -2361,6 +2361,14 @@ private fun VoxAppGlobalDialogsAndViewers(
         val recentPostsState by mainViewModel.recentPostsState.collectAsStateWithLifecycle()
         val myPostsList = (myPostsState as? UiState.Success)?.data.orEmpty()
         val recentPostsList = (recentPostsState as? UiState.Success)?.data.orEmpty()
+        LaunchedEffect(targetPost.id) {
+            if (targetPost.id.isNotBlank()) {
+                val fetched = mainViewModel.fetchProfilePostById(targetPost.id)
+                if (fetched != null && state.notifViewerPost?.id == targetPost.id) {
+                    state.notifViewerPost = fetched
+                }
+            }
+        }
         val livePost = myPostsList.firstOrNull { it.id == targetPost.id }
             ?: recentPostsList.firstOrNull { it.id == targetPost.id }
             ?: targetPost

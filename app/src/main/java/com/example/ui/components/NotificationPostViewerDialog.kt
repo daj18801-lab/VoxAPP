@@ -90,14 +90,46 @@ fun NotificationPostViewerDialog(
     val directoryByUid = remember(directoryEntries) {
         directoryEntries.associateBy { it.userId }
     }
-    val latestAuthorPhoto = remember(post.authorId, userProfile?.photoBase64, directoryByUid) {
-        if (post.authorId == currentUserId && userProfile != null) {
-            userProfile.photoBase64
+    val authorEntry = remember(post.authorId, directoryByUid) {
+        if (post.authorId.isNotBlank()) directoryByUid[post.authorId] else null
+    }
+    val resolvedPost = remember(post, authorEntry, userProfile, currentUserId) {
+        val ownProfile = if (post.authorId == currentUserId) userProfile else null
+        val resolvedName = post.authorName.ifBlank {
+            authorEntry?.effectiveDisplayName()?.ifBlank { authorEntry.displayName }
+                ?: ownProfile?.effectiveDisplayName()?.ifBlank { ownProfile.displayName }
+                ?: "Member"
+        }
+        val resolvedHandle = post.authorHandle.ifBlank {
+            authorEntry?.effectiveHandle()?.ifBlank { authorEntry.handle }
+                ?: ownProfile?.handle
+                ?: ""
+        }
+        val resolvedColor = post.authorColorHex.ifBlank {
+            authorEntry?.avatarColorHex?.ifBlank { "#0088FF" }
+                ?: ownProfile?.avatarColorHex?.ifBlank { "#0088FF" }
+                ?: "#0088FF"
+        }
+        val resolvedPhoto = post.authorPhotoBase64.ifBlank {
+            ownProfile?.photoBase64
+                ?: authorEntry?.photoBase64
+                ?: ""
+        }
+        post.copy(
+            authorName = resolvedName,
+            authorHandle = resolvedHandle,
+            authorColorHex = resolvedColor,
+            authorPhotoBase64 = resolvedPhoto
+        )
+    }
+    val latestAuthorPhoto = remember(resolvedPost.authorId, userProfile?.photoBase64, authorEntry) {
+        if (resolvedPost.authorId == currentUserId && userProfile != null) {
+            userProfile.photoBase64.ifBlank { resolvedPost.authorPhotoBase64 }
         } else {
-            directoryByUid[post.authorId]?.photoBase64
+            authorEntry?.photoBase64?.ifBlank { resolvedPost.authorPhotoBase64 } ?: resolvedPost.authorPhotoBase64
         }
     }
-    val isPicturePost = post.imageBase64.isNotBlank()
+    val isPicturePost = resolvedPost.imageBase64.isNotBlank()
     val headerTitle = when {
         initialOpenComments && isPicturePost -> "Comment on Picture"
         initialOpenComments -> "Comment on Post"
@@ -172,35 +204,38 @@ fun NotificationPostViewerDialog(
                         .padding(14.dp)
                 ) {
                     ProfilePostCard(
-                        post = post,
+                        post = resolvedPost,
                         currentUserId = currentUserId,
-                        canDelete = post.authorId == currentUserId || staffCapabilities.isAdmin,
+                        canDelete = resolvedPost.authorId == currentUserId || staffCapabilities.isStaff,
                         latestAuthorPhotoBase64 = latestAuthorPhoto,
+                        isUnlocked = true,
                         viewerIsAdultVerified = userProfile?.isAdult18Plus() == true,
                         isProcessingUnlock = isProcessingWallet,
-                        onAuthorClick = if (post.authorId.isNotBlank()) {
+                        onAuthorClick = if (resolvedPost.authorId.isNotBlank()) {
                             {
                                 onDismiss()
-                                onOpenUserProfile(post.authorId)
+                                onOpenUserProfile(resolvedPost.authorId)
                             }
                         } else null,
                         onOriginalAuthorClick = { uid ->
-                            onDismiss()
-                            onOpenUserProfile(uid)
+                            if (uid.isNotBlank()) {
+                                onDismiss()
+                                onOpenUserProfile(uid)
+                            }
                         },
-                        onBoostPost = if (post.authorId == currentUserId) {
-                            { onBoostPost(post) { showNeedPointsDialog = true } }
+                        onBoostPost = if (resolvedPost.authorId == currentUserId) {
+                            { onBoostPost(resolvedPost) { showNeedPointsDialog = true } }
                         } else null,
                         onOpenComments = { showCommentsDialog = true },
-                        onSharePost = { sharePostTarget = post },
-                        onToggleReaction = { emoji -> onTogglePostReaction(post, emoji) },
+                        onSharePost = { sharePostTarget = resolvedPost },
+                        onToggleReaction = { emoji -> onTogglePostReaction(resolvedPost, emoji) },
                         onLongPressReaction = { emoji, uids -> reactionUsersTarget = emoji to uids },
                         isStaffFreePerks = staffCapabilities.isStaff,
-                        onToggleLike = { onToggleLikePost(post) },
-                        canEdit = post.authorId == currentUserId,
-                        onEdit = { editingPost = post },
+                        onToggleLike = { onToggleLikePost(resolvedPost) },
+                        canEdit = resolvedPost.authorId == currentUserId,
+                        onEdit = { editingPost = resolvedPost },
                         onDelete = {
-                            onDeletePost(post)
+                            onDeletePost(resolvedPost)
                             onDismiss()
                         },
                         onReportPost = { target ->
@@ -224,9 +259,9 @@ fun NotificationPostViewerDialog(
     }
 
     if (showCommentsDialog) {
-        val commentsFlow = remember(post.id) { onObservePostComments(post.id) }
+        val commentsFlow = remember(resolvedPost.id) { onObservePostComments(resolvedPost.id) }
         PostCommentsDialog(
-            post = post,
+            post = resolvedPost,
             commentsFlow = commentsFlow,
             currentUserId = currentUserId,
             isStaff = staffCapabilities.isStaff,

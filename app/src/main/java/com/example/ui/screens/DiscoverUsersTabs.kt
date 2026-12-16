@@ -1083,7 +1083,8 @@ internal fun LazyListScope.discoverPostsTabItems(
                                     contentTypeLabel = "Picture"
                                 )
                             }
-                        } else null
+                        } else null,
+                        onPostClick = actions.onOpenPost?.let { openPost -> { openPost(post) } }
                     )
                 }
                 if (visiblePosts.size < derived.filteredPosts.size) {

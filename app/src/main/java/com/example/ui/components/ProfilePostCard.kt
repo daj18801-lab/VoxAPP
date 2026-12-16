@@ -292,6 +292,7 @@ fun ProfilePostCard(
     onEdit: (() -> Unit)? = null,
     onReportPost: ((ProfilePost) -> Unit)? = null,
     onReportPhoto: ((ProfilePost) -> Unit)? = null,
+    onPostClick: (() -> Unit)? = null,
     edgeToEdge: Boolean = false,
     compactFeed: Boolean = false,
     modifier: Modifier = Modifier
@@ -337,16 +338,32 @@ fun ProfilePostCard(
             .fillMaxWidth()
             .then(if (edgeToEdge) Modifier else Modifier.clip(cardShape))
             .then(
-                if (!isOwnPost && onReportPost != null) {
-                    Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onReportPost(post)
-                        }
-                    )
-                } else {
-                    Modifier
+                when {
+                    onPostClick != null && !isOwnPost && onReportPost != null -> {
+                        Modifier.combinedClickable(
+                            onClick = onPostClick,
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onReportPost(post)
+                            }
+                        )
+                    }
+                    onPostClick != null -> {
+                        Modifier.clickable(
+                            onClickLabel = "Open post details",
+                            onClick = onPostClick
+                        )
+                    }
+                    !isOwnPost && onReportPost != null -> {
+                        Modifier.combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onReportPost(post)
+                            }
+                        )
+                    }
+                    else -> Modifier
                 }
             )
             .testTag("profile_post_card_${post.id}")
@@ -406,7 +423,7 @@ fun ProfilePostCard(
             }
 
             // Shared-From Attribution Pill (for reposted unlocked posts)
-            val liveAuthorName = resolveLiveDisplayName(post.authorId, post.authorName)
+            val liveAuthorName = resolveLiveDisplayName(post.authorId, post.authorName).ifBlank { "Member" }
             val liveSharedFromName = resolveLiveDisplayName(post.sharedFromAuthorId, post.sharedFromAuthorName)
             if (post.sharedFromPostId.isNotBlank() && liveSharedFromName.isNotBlank()) {
                 Row(
@@ -467,7 +484,7 @@ fun ProfilePostCard(
                 ) {
                     SpeakingAvatarCircle(
                         displayName = liveAuthorName,
-                        colorHex = post.authorColorHex,
+                        colorHex = post.authorColorHex.ifBlank { "#0088FF" },
                         speakingLevel = 0f,
                         micActive = false,
                         size = if (compactFeed) 30.dp else 42.dp,
@@ -530,11 +547,12 @@ fun ProfilePostCard(
                                 )
                                 StaffTierBadge(tier = tier, userId = post.authorId)
                             }
+                            val cleanAuthorHandle = post.authorHandle.trim().removePrefix("@")
                             Text(
-                                text = if (tier == StaffTier.ADMIN) {
+                                text = if (tier == StaffTier.ADMIN || cleanAuthorHandle.isBlank()) {
                                     formatPostDateTime(post.createdAt)
                                 } else {
-                                    "@${post.authorHandle} · ${formatPostDateTime(post.createdAt)}"
+                                    "@$cleanAuthorHandle · ${formatPostDateTime(post.createdAt)}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

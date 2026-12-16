@@ -2958,25 +2958,6 @@ fun ProfileScreen(
                             }
                         }
 
-                        // LEGAL & POLICIES CARD (Terms of Service, Privacy Policy, VOX Policy)
-                        item(key = "legal_policies_card") {
-                            VoxChatBlockRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_legal_policies_card")
-                            ) {
-                                com.example.ui.components.SettingsLegalPoliciesCard(
-                                    acceptedPolicyVersion = userProfile?.acceptedPolicyVersion.orEmpty(),
-                                    onOpenTerms = {
-                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.TERMS_OF_SERVICE
-                                    },
-                                    onOpenPrivacy = {
-                                        activeLegalPolicySheet = com.example.ui.components.LegalPolicyType.PRIVACY_POLICY
-                                    }
-                                )
-                            }
-                        }
-
                         // ACCOUNT ACTIONS CARD
                         item(key = "account_actions_card") {
                             VoxChatBlockRow(

@@ -49,17 +49,29 @@ private fun isDiscoveryStaffPost(
     effectiveStaffTiers: Map<String, StaffTier>,
     disguisedAdminIds: Set<String>
 ): Boolean {
-    fun isStaffUid(uid: String): Boolean {
+    fun isExplicitStaffUid(uid: String): Boolean {
         if (uid.isBlank()) return false
         if (uid in disguisedAdminIds) return true
-        val entry = directoryByUid[uid]
-        if (entry != null && (StaffTier.fromRaw(entry.staffTier).isStaff() || entry.tierEnum().isStaff())) return true
-        if (effectiveStaffTiers[uid]?.isStaff() == true) return true
+        val loadedEntry = directoryByUid[uid]
+        if (loadedEntry != null) {
+            val rawTier = StaffTier.fromRaw(loadedEntry.staffTier)
+            val resolvedTier = loadedEntry.tierEnum()
+            if (rawTier == StaffTier.ADMIN || rawTier == StaffTier.SUPPORT ||
+                resolvedTier == StaffTier.ADMIN || resolvedTier == StaffTier.SUPPORT
+            ) {
+                return true
+            }
+        }
+        val cachedTier = effectiveStaffTiers[uid]
+        if (cachedTier == StaffTier.ADMIN || cachedTier == StaffTier.SUPPORT) return true
         return false
     }
-    if (StaffTier.fromRaw(post.authorTier).isStaff() || post.authorTierEnum().isStaff()) return true
-    if (isStaffUid(post.authorId)) return true
-    if (post.sharedFromAuthorId.isNotBlank() && isStaffUid(post.sharedFromAuthorId)) return true
+    val rawPostTier = StaffTier.fromRaw(post.authorTier)
+    if (rawPostTier == StaffTier.ADMIN || rawPostTier == StaffTier.SUPPORT) return true
+    val resolvedPostTier = post.authorTierEnum()
+    if (resolvedPostTier == StaffTier.ADMIN || resolvedPostTier == StaffTier.SUPPORT) return true
+    if (isExplicitStaffUid(post.authorId)) return true
+    if (post.sharedFromAuthorId.isNotBlank() && isExplicitStaffUid(post.sharedFromAuthorId)) return true
     return false
 }
 

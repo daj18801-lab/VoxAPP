@@ -508,11 +508,17 @@ private fun DiscoverUsersRouteContent(state: VoxAppState) {
             onReportContent = mainViewModel::reportProfileContent,
             onLoadUserRecentPosts = mainViewModel::fetchRecentPostsForUser,
             onOpenPost = { post ->
-                val isStaffAuthor = StaffTier.fromRaw(post.authorTier).isStaff() ||
-                    post.authorTierEnum().isStaff() ||
-                    state.visibleDirectoryEntries.any {
-                        it.userId == post.authorId && (StaffTier.fromRaw(it.staffTier).isStaff() || it.tierEnum().isStaff())
-                    }
+                val loadedDirEntry = state.visibleDirectoryEntries.firstOrNull { it.userId == post.authorId }
+                val rawPostTier = StaffTier.fromRaw(post.authorTier)
+                val resolvedPostTier = post.authorTierEnum()
+                val isStaffAuthor = rawPostTier == StaffTier.ADMIN ||
+                    rawPostTier == StaffTier.SUPPORT ||
+                    resolvedPostTier == StaffTier.ADMIN ||
+                    resolvedPostTier == StaffTier.SUPPORT ||
+                    (loadedDirEntry != null && (
+                        StaffTier.fromRaw(loadedDirEntry.staffTier).isStaff() ||
+                            loadedDirEntry.tierEnum().isStaff()
+                        ))
                 if (!isStaffAuthor) {
                     state.openPostViewer(post, openComments = false)
                 }

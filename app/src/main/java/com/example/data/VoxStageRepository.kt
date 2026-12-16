@@ -164,6 +164,89 @@ class VoxStageRepository(
         }
         .getOrNull()
 
+    /**
+     * Resilient ProfilePost deserializer that never drops a post when optional or legacy fields
+     * are missing, null, or stored with mismatched numeric/collection types in Firestore.
+     */
+    private fun DocumentSnapshot.toSafeProfilePost(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): ProfilePost? {
+        if (!exists()) return null
+        val direct = runCatching { toObject(ProfilePost::class.java, behavior) }.getOrNull()
+        if (direct != null) {
+            return if (direct.id.isBlank()) direct.copy(id = id) else direct
+        }
+        val raw = data ?: return null
+        fun str(key: String, default: String = ""): String =
+            (raw[key] as? String)?.trim() ?: default
+        fun lng(key: String, default: Long = 0L): Long =
+            (raw[key] as? Number)?.toLong() ?: default
+        fun bool(key: String, default: Boolean = false): Boolean =
+            (raw[key] as? Boolean) ?: default
+        fun strList(key: String): List<String> =
+            (raw[key] as? List<*>)?.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }.orEmpty()
+        fun reactionMap(key: String): Map<String, List<String>> {
+            val map = raw[key] as? Map<*, *> ?: return emptyMap()
+            return buildMap {
+                map.forEach { (k, v) ->
+                    val emoji = (k as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                    val uids = (v as? List<*>)?.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }.orEmpty()
+                    if (uids.isNotEmpty()) put(emoji, uids)
+                }
+            }
+        }
+        fun ts(key: String): Timestamp? {
+            runCatching { getTimestamp(key, behavior) }.getOrNull()?.let { return it }
+            val value = raw[key]
+            return when (value) {
+                is Timestamp -> value
+                is Number -> {
+                    val millis = value.toLong()
+                    if (millis > 0L) Timestamp(millis / 1000L, ((millis % 1000L) * 1_000_000L).toInt()) else null
+                }
+                else -> null
+            }
+        }
+        android.util.Log.w("VoxStageRepository", "Used fallback parser for ProfilePost doc=$id")
+        return ProfilePost(
+            id = id,
+            authorId = str("authorId"),
+            authorName = str("authorName").ifBlank { "Member" },
+            authorHandle = str("authorHandle"),
+            authorColorHex = str("authorColorHex", "#0088FF").ifBlank { "#0088FF" },
+            authorPhotoBase64 = (raw["authorPhotoBase64"] as? String).orEmpty(),
+            authorTier = str("authorTier", StaffTier.USER.name).ifBlank { StaffTier.USER.name },
+            text = (raw["text"] as? String).orEmpty(),
+            imageBase64 = (raw["imageBase64"] as? String).orEmpty(),
+            locked = bool("locked", false),
+            unlockPricePoints = lng("unlockPricePoints", 2L),
+            unlockedByUserIds = strList("unlockedByUserIds"),
+            boostedAtMillis = lng("boostedAtMillis", 0L),
+            boostedUntilMillis = lng("boostedUntilMillis", 0L),
+            likedByUserIds = strList("likedByUserIds"),
+            reactionsByEmoji = reactionMap("reactionsByEmoji"),
+            commentCount = lng("commentCount", 0L),
+            shareCount = lng("shareCount", 0L),
+            viewCount = lng("viewCount", 0L),
+            sharedFromPostId = str("sharedFromPostId"),
+            sharedFromAuthorId = str("sharedFromAuthorId"),
+            sharedFromAuthorName = str("sharedFromAuthorName"),
+            sharedFromAuthorHandle = str("sharedFromAuthorHandle"),
+            createdAt = ts("createdAt"),
+            updatedAt = ts("updatedAt")
+        )
+    }
+
+    private fun com.google.firebase.firestore.QuerySnapshot.toSafeProfilePosts(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): List<ProfilePost> = documents.mapNotNull { doc ->
+        runCatching { doc.toSafeProfilePost(behavior) }
+            .onFailure { err ->
+                android.util.Log.w("VoxStageRepository", "Skipping unreadable ProfilePost doc=${doc.id}", err)
+            }
+            .getOrNull()
+    }
+
     fun isBootstrappedAdmin(email: String?, emailVerified: Boolean): Boolean =
         emailVerified && email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
 
@@ -954,13 +1037,7 @@ class VoxStageRepository(
         val path = "profilePosts/$postId"
         return try {
             val snap = db.collection("profilePosts").document(postId).get().await()
-            val post = if (snap.exists()) {
-                snap.toObject(ProfilePost::class.java)?.let { parsed ->
-                    if (parsed.id.isBlank()) parsed.copy(id = snap.id) else parsed
-                }
-            } else {
-                null
-            }
+            val post = snap.toSafeProfilePost(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             Result.success(post)
         } catch (e: CancellationException) {
             throw e
@@ -7942,12 +8019,11 @@ class VoxStageRepository(
                 .whereEqualTo("authorId", targetUserId)
                 .snapshots()
                 .map { snap ->
-                    snap.safeToObjects(
-                        ProfilePost::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    snap.toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filterNot { it.isStory() }
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .sortedByDescending {
+                            it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L
+                        }
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -7970,12 +8046,9 @@ class VoxStageRepository(
                 .whereEqualTo("authorId", cleanTarget)
                 .get()
                 .await()
-                .safeToObjects(
-                    ProfilePost::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+                .toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .filterNot { it.isStory() }
-                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
                 .take(limit.coerceIn(1, 10))
         }.getOrDefault(emptyList())
     }
@@ -7991,12 +8064,9 @@ class VoxStageRepository(
                 .whereEqualTo("authorId", cleanTarget)
                 .get()
                 .await()
-                .safeToObjects(
-                    ProfilePost::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
+                .toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .filter { !it.isStory() && it.imageBase64.isNotBlank() }
-                .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
                 .take(limit.coerceIn(1, 200))
         }.getOrDefault(emptyList())
     }
@@ -8009,17 +8079,14 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    snap.safeToObjects(
-                        ProfilePost::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    snap.toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filterNot { it.isStory() }
                         .distinctBy { it.id.ifBlank { "${it.authorId}_${it.createdAt?.seconds ?: 0L}_${it.hashCode()}" } }
                         .sortedWith(
                             compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMs) }
                                 .thenByDescending { if (it.isCurrentlyBoosted(nowMs)) it.boostedAtMillis else 0L }
-                                .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
-                        ).take(80)
+                                .thenByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
+                        ).take(200)
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -8045,10 +8112,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     val nowMs = System.currentTimeMillis()
-                    val allDocs = snap.safeToObjects(
-                        ProfilePost::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    val allDocs = snap.toSafeProfilePosts(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     // Auto-delete expired 24h stories authored by the current user
                     val myExpired = allDocs.filter { post ->
                         post.isExpiredStory(nowMs) &&
@@ -8072,7 +8136,7 @@ class VoxStageRepository(
                     }
                     allDocs
                         .filter { it.isActiveStory(nowMs) }
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: nowMs }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: nowMs }
                         .take(120)
                 }
                 .catch { error ->

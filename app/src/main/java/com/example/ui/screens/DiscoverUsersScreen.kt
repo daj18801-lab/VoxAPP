@@ -247,15 +247,35 @@ private fun rememberDiscoverUsersDerived(
     fun isAdminOrSupportUid(uid: String, entry: DirectoryEntry? = directoryByUid[uid]): Boolean {
         if (uid.isBlank()) return false
         if (uid in disguisedAdminIds) return true
-        if (entry != null && (StaffTier.fromRaw(entry.staffTier).isStaff() || entry.tierEnum().isStaff())) return true
-        if (effectiveStaffTiers[uid]?.isStaff() == true) return true
+        // Only exclude via cached directory profile if the profile IS loaded AND explicitly marked Admin or Support.
+        if (entry != null) {
+            val rawTier = StaffTier.fromRaw(entry.staffTier)
+            val resolvedTier = entry.tierEnum()
+            if (rawTier == StaffTier.ADMIN || rawTier == StaffTier.SUPPORT ||
+                resolvedTier == StaffTier.ADMIN || resolvedTier == StaffTier.SUPPORT
+            ) {
+                return true
+            }
+        }
+        val cachedTier = effectiveStaffTiers[uid]
+        if (cachedTier == StaffTier.ADMIN || cachedTier == StaffTier.SUPPORT) return true
         return false
     }
 
     fun isAdminOrSupportPost(post: ProfilePost): Boolean {
-        if (StaffTier.fromRaw(post.authorTier).isStaff() || post.authorTierEnum().isStaff()) return true
-        if (isAdminOrSupportUid(post.authorId)) return true
-        if (post.sharedFromAuthorId.isNotBlank() && isAdminOrSupportUid(post.sharedFromAuthorId)) return true
+        // 1. Exclude if the post document itself has an explicit Admin or Support staff flag.
+        val rawPostTier = StaffTier.fromRaw(post.authorTier)
+        if (rawPostTier == StaffTier.ADMIN || rawPostTier == StaffTier.SUPPORT) return true
+        val resolvedPostTier = post.authorTierEnum()
+        if (resolvedPostTier == StaffTier.ADMIN || resolvedPostTier == StaffTier.SUPPORT) return true
+        // 2. Only exclude via author cache when the author's profile is loaded AND explicitly Admin/Support
+        //    (never hide a post when the author's profile is null or hasn't loaded yet).
+        if (isAdminOrSupportUid(post.authorId, directoryByUid[post.authorId])) return true
+        if (post.sharedFromAuthorId.isNotBlank() &&
+            isAdminOrSupportUid(post.sharedFromAuthorId, directoryByUid[post.sharedFromAuthorId])
+        ) {
+            return true
+        }
         return false
     }
 
@@ -477,8 +497,14 @@ private fun rememberDiscoverUsersDerived(
     }
 
     val rawRecentPosts = (data.recentPostsState as? UiState.Success)?.data.orEmpty()
-    val allRecentPosts = remember(rawRecentPosts, directoryByUid, effectiveStaffTiers, disguisedAdminIds) {
-        rawRecentPosts.filter { post -> !isAdminOrSupportPost(post) }
+    val allRecentPosts = remember(rawRecentPosts, directoryByUid, effectiveStaffTiers, disguisedAdminIds, nowMillis) {
+        rawRecentPosts
+            .filter { post -> !post.isStory() && !isAdminOrSupportPost(post) }
+            .sortedWith(
+                compareByDescending<ProfilePost> { it.isCurrentlyBoosted(nowMillis) }
+                    .thenByDescending { if (it.isCurrentlyBoosted(nowMillis)) it.boostedAtMillis else 0L }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
+            )
     }
     val filteredPosts = remember(
         allRecentPosts,
@@ -492,7 +518,9 @@ private fun rememberDiscoverUsersDerived(
         val q = searchQuery.trim()
         allRecentPosts
             .filter { post ->
-                post.authorId == data.currentUserId || directoryByUid[post.authorId]?.hiddenFromDiscovery != true
+                // Never hide a post when the author's profile hasn't loaded yet (null).
+                val authorEntry = directoryByUid[post.authorId]
+                post.authorId == data.currentUserId || authorEntry == null || !authorEntry.hiddenFromDiscovery
             }
             .filter { post ->
                 q.isEmpty() ||
@@ -507,7 +535,7 @@ private fun rememberDiscoverUsersDerived(
     val allRecentPhotoPosts = remember(allRecentPosts) {
         allRecentPosts
             .filter { it.imageBase64.isNotBlank() }
-            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: it.updatedAt?.toDate()?.time ?: 0L }
     }
     val filteredRecentPhotoPosts = remember(
         allRecentPhotoPosts,
