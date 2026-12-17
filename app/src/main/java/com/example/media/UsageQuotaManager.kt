@@ -348,8 +348,8 @@ object UsageQuotaManager {
 
     /**
      * Checks whether the current user is within their monthly voice note send limit:
-     * - Free: max 500 voice notes/month (15s max)
-     * - VOX Pro: max 1,500 voice notes/month (1m max)
+     * - Free: max 1,000 voice notes/month (15s max)
+     * - VOX Pro: Unlimited voice notes (1m max)
      * - VIP Pro / Business: Unlimited voice notes (2m max)
      * - Staff & Admins: Unlimited
      */
@@ -367,7 +367,7 @@ object UsageQuotaManager {
                 )
             }
             val upgradeHint = if (snap.proTier == ProTier.FREE) {
-                "Upgrade to VOX Pro (\$7.99/mo) for 1-minute voice notes & 1,500/month, or VIP Pro (\$15.99/mo) for 2-minute unlimited voice notes!"
+                "Upgrade to VOX Pro (\$7.99/mo) for 1-minute unlimited voice notes, or VIP Pro (\$15.99/mo) for 2-minute unlimited voice notes!"
             } else {
                 "Upgrade to VIP Pro (\$15.99/mo) for 2-minute voice notes & unlimited monthly voice notes!"
             }
@@ -572,8 +572,8 @@ object UsageQuotaManager {
     }
 
     private fun defaultLimitValue(limitType: UsageLimitType, snap: UsageQuotaSnapshot): Long = when (limitType) {
-        UsageLimitType.PTT_MONTHLY -> (snap.pttMonthlyLimitMin ?: 500).toLong()
-        UsageLimitType.VOICE_NOTE_MONTHLY -> (snap.voiceNotesMonthlyLimit ?: 500).toLong()
+        UsageLimitType.PTT_MONTHLY -> (snap.pttMonthlyLimitMin ?: 1000).toLong()
+        UsageLimitType.VOICE_NOTE_MONTHLY -> (snap.voiceNotesMonthlyLimit ?: 1000).toLong()
         UsageLimitType.VOICE_DAILY -> (snap.voiceDailyLimitMin ?: 30).toLong()
         UsageLimitType.VOICE_MONTHLY -> (snap.voiceMonthlyLimitMin ?: 150).toLong()
         UsageLimitType.VIDEO_DAILY -> (snap.videoDailyLimitMin ?: 15).toLong()
@@ -617,23 +617,23 @@ object UsageQuotaManager {
                     "VOX Pro Voice Note Limit Reached"
                 }
                 val explanation = if (tier == ProTier.FREE) {
-                    "You've sent all $limit Free voice notes (15s max) this month. Upgrade to VOX Pro for 1-minute voice notes & 1,500/month, or VIP Pro for 2-minute unlimited voice notes."
+                    "You've sent all $limit Free voice notes (15s max) this month. Upgrade to VOX Pro for 1-minute unlimited voice notes, or VIP Pro for 2-minute unlimited voice notes."
                 } else {
-                    "You've sent all $limit VOX Pro voice notes (1 min max) this month. Upgrade to VIP Pro for 2-minute voice notes and unlimited monthly voice notes."
+                    "You've reached your monthly voice note limit. Upgrade to VIP Pro for 2-minute voice notes and unlimited monthly voice notes."
                 }
                 val benefits = if (upgradeTo == ProTier.PRO) {
                     listOf(
-                        "1-minute voice notes & 1,500 voice notes/month",
+                        "1-minute voice notes & Unlimited voice notes/month",
                         "Unlimited PTT Live walkie-talkie minutes",
                         "600 min/month voice calls + 120 min/month video",
-                        "Or go VIP Pro for 2-minute & unlimited voice notes"
+                        "Or go VIP Pro for 2-minute unlimited voice notes & purple VIP badge"
                     )
                 } else {
                     listOf(
                         "2-minute voice notes & Unlimited voice notes/month",
                         "Unlimited PTT Live & Phone Voice Calls",
                         "500 min/month video calls + HD video/audio priority",
-                        "Exclusive VIP Pro profile badge & 12 name colors"
+                        "Exclusive purple VIP username & VIP profile badge"
                     )
                 }
                 UsageLimitHitPrompt(

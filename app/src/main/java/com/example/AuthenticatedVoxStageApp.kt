@@ -54,6 +54,8 @@ import com.example.ui.components.LocalMinutePackGiftController
 import com.example.ui.components.LocalOpenReportedUserIds
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
 import com.example.ui.components.LocalProUserIds
+import com.example.ui.components.DirectoryEntryObserver
+import com.example.ui.components.LocalDirectoryEntryObserver
 import com.example.ui.components.LocalProfileViewRecorder
 import com.example.ui.components.LocalSpotlightFrameByUserId
 import com.example.ui.components.LocalStaffUserQuickActions
@@ -94,6 +96,8 @@ internal fun AuthenticatedVoxStageApp(
     onConsumePendingAddUserVoiceCallThread: () -> Unit = {},
     pendingAcceptVoiceCallThreadId: String? = null,
     onConsumePendingAcceptVoiceCallThread: () -> Unit = {},
+    pendingAcceptLivePttInviteThreadId: String? = null,
+    onConsumePendingAcceptLivePttInviteThread: () -> Unit = {},
     isInPipMode: Boolean = false,
     onEnterPipMode: () -> Unit = {},
     onRequestAdminRelogin: () -> Unit = {}
@@ -161,6 +165,8 @@ internal fun AuthenticatedVoxStageApp(
         onConsumePendingAddUserVoiceCallThread = onConsumePendingAddUserVoiceCallThread,
         pendingAcceptVoiceCallThreadId = pendingAcceptVoiceCallThreadId,
         onConsumePendingAcceptVoiceCallThread = onConsumePendingAcceptVoiceCallThread,
+        pendingAcceptLivePttInviteThreadId = pendingAcceptLivePttInviteThreadId,
+        onConsumePendingAcceptLivePttInviteThread = onConsumePendingAcceptLivePttInviteThread,
         isInPipMode = isInPipMode,
         onEnterPipMode = onEnterPipMode,
         onRequestAdminRelogin = onRequestAdminRelogin
@@ -227,7 +233,8 @@ internal fun AuthenticatedVoxStageApp(
         onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible,
         blockedUserIds = state.userProfile?.blockedUserIds.orEmpty(),
         onBlockUser = { uid, name -> mainViewModel.blockContact(uid, name) },
-        onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) }
+        onUnblockUser = { uid, name -> mainViewModel.unblockUser(uid, name) },
+        onAdminSetUserUsernameColor = mainViewModel::adminSetUserUsernameColor
     )
 
     val miniUserPostsController = remember(state) { MiniUserPostsController { target -> state.miniUserPostsTarget = target } }
@@ -247,6 +254,9 @@ internal fun AuthenticatedVoxStageApp(
     }
     val profileViewRecorder = remember(mainViewModel) {
         ProfileViewRecorder { targetUid -> mainViewModel.recordProfileViewIfNeeded(targetUid) }
+    }
+    val directoryEntryObserver = remember(mainViewModel) {
+        DirectoryEntryObserver { targetUid -> mainViewModel.observeDirectoryEntry(targetUid) }
     }
     val contentViewRecorder = remember(mainViewModel) {
         object : ContentViewRecorder {
@@ -275,6 +285,7 @@ internal fun AuthenticatedVoxStageApp(
         LocalMiniUserPostsController provides miniUserPostsController,
         LocalMiniUserPhotosController provides miniUserPhotosController,
         LocalProfileViewRecorder provides profileViewRecorder,
+        LocalDirectoryEntryObserver provides directoryEntryObserver,
         LocalContentViewRecorder provides contentViewRecorder,
         LocalStaffUserQuickActions provides staffUserQuickController,
         LocalGlobalChatNotice provides GlobalChatNoticeState(

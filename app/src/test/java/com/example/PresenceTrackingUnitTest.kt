@@ -100,4 +100,24 @@ class PresenceTrackingUnitTest {
         assertEquals(PresenceStatus.ONLINE, manualOffline.displayedStatusFor(viewerIsStaff = true, nowMillis = now))
         assertNull(manualOffline.idleLastSeenText(viewerIsStaff = false, nowMillis = now))
     }
+
+    @Test
+    fun formatLastSeenAgo_andOfflineLastSeenText_formatsRelativeTimesAndStaleOnlineFallback() {
+        val now = 1_700_000_000_000L
+        assertEquals("Last seen just now", com.example.data.formatLastSeenAgo(now - 20_000L, now))
+        assertEquals("Last seen 5m ago", com.example.data.formatLastSeenAgo(now - 5L * 60_000L, now))
+        assertEquals("Last seen 2h ago", com.example.data.formatLastSeenAgo(now - 2L * 3_600_000L, now))
+        assertEquals("Last seen Yesterday", com.example.data.formatLastSeenAgo(now - 26L * 3_600_000L, now))
+        assertEquals("Last seen 3d ago", com.example.data.formatLastSeenAgo(now - 3L * 24L * 3_600_000L, now))
+
+        val staleOnlineWithoutLastActive = DirectoryEntry(
+            userId = "u2",
+            online = true,
+            lastActiveAt = null,
+            updatedAt = Timestamp(Date(now - 2L * 3_600_000L))
+        )
+        assertFalse(staleOnlineWithoutLastActive.isCurrentlyOnline(now))
+        assertEquals(PresenceStatus.OFFLINE, staleOnlineWithoutLastActive.displayedStatusFor(false, now))
+        assertEquals("Last seen 2h ago", staleOnlineWithoutLastActive.lastSeenText(false, now))
+    }
 }

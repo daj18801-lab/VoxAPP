@@ -115,6 +115,7 @@ private data class WidgetContactCandidate(
     val alwaysPttEnabled: Boolean,
     val isOnline: Boolean,
     val otherTier: StaffTier,
+    val recentMessagePreview: String = "",
     val sortTimestampMs: Long
 )
 
@@ -310,7 +311,8 @@ private fun VoxPttWidgetConfigScreen(
                             thread = thread,
                             directoryEntry = null,
                             myUserId = myUid,
-                            targetUserId = ""
+                            targetUserId = "",
+                            context = context
                         )
                         list.add(
                             WidgetContactCandidate(
@@ -326,6 +328,7 @@ private fun VoxPttWidgetConfigScreen(
                                 alwaysPttEnabled = alwaysPtt,
                                 isOnline = anyOnline,
                                 otherTier = StaffTier.USER,
+                                recentMessagePreview = VoxPttWidgetStore.formatRecentMessagePreview(thread, myUid),
                                 sortTimestampMs = ts
                             )
                         )
@@ -341,7 +344,8 @@ private fun VoxPttWidgetConfigScreen(
                             thread = thread,
                             directoryEntry = dir,
                             myUserId = myUid,
-                            targetUserId = peerUid
+                            targetUserId = peerUid,
+                            context = context
                         )
                         val handle = dir?.effectiveHandle()?.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
                         list.add(
@@ -359,6 +363,7 @@ private fun VoxPttWidgetConfigScreen(
                                 alwaysPttEnabled = alwaysPtt,
                                 isOnline = isOnline,
                                 otherTier = dir?.tierEnum() ?: thread.otherTier(myUid),
+                                recentMessagePreview = VoxPttWidgetStore.formatRecentMessagePreview(thread, myUid),
                                 sortTimestampMs = ts
                             )
                         )
@@ -530,6 +535,8 @@ private fun VoxPttWidgetConfigScreen(
                                         isGroup = chosen.isGroup,
                                         alwaysPttEnabled = chosen.alwaysPttEnabled,
                                         isOnline = chosen.isOnline,
+                                        targetStaffTier = if (chosen.isGroup) StaffTier.USER.name else chosen.otherTier.name,
+                                        recentMessagePreview = chosen.recentMessagePreview,
                                         lastUpdatedMs = System.currentTimeMillis()
                                     )
                                     onConfirmSelection(config)
@@ -765,20 +772,20 @@ private fun WidgetCapsuleLivePreview(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "2×1 Home Widget Preview • ${activeTheme.label}",
+            text = "Home Widget Preview • ${activeTheme.label}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Box(
             modifier = Modifier
-                .widthIn(min = 210.dp, max = 280.dp)
-                .fillMaxWidth(0.84f)
+                .widthIn(min = 240.dp, max = 320.dp)
+                .fillMaxWidth(0.92f)
                 .height(64.dp)
                 .clip(RoundedCornerShape(32.dp))
                 .background(cardBrush)
                 .border(1.5.dp, Color(palette.cardBorderColor), RoundedCornerShape(32.dp))
-                .padding(start = 10.dp, end = 8.dp),
+                .padding(start = 10.dp, end = 6.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Row(
@@ -796,6 +803,15 @@ private fun WidgetCapsuleLivePreview(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val staffTier = if (selected?.isGroup == true) StaffTier.USER else (selected?.otherTier ?: StaffTier.USER)
+                        if (staffTier == StaffTier.ADMIN || staffTier == StaffTier.SUPPORT) {
+                            Text(
+                                text = "@",
+                                color = if (staffTier == StaffTier.ADMIN) Color(0xFFEF4444) else Color(0xFF22C55E),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
                         Text(
                             text = selected?.displayName ?: "Choose Contact",
                             color = Color(palette.primaryTextColor),
@@ -805,45 +821,46 @@ private fun WidgetCapsuleLivePreview(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(Modifier.width(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(palette.badgeBgColor))
-                                .border(0.8.dp, Color(palette.badgeBorderColor), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "VOX",
-                                color = Color(palette.badgeTextColor),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 8.sp,
-                                letterSpacing = 0.5.sp
-                            )
-                        }
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = when {
                             selected == null -> "Tap to select below"
-                            selected.alwaysPttEnabled -> "Live PTT"
+                            selected.recentMessagePreview.isNotBlank() -> selected.recentMessagePreview
+                            selected.alwaysPttEnabled -> "Always PTT • Ready"
                             else -> "Voice Note"
                         },
-                        color = if (selected?.alwaysPttEnabled == true) {
+                        color = if (selected?.recentMessagePreview.isNullOrBlank() && selected?.alwaysPttEnabled == true) {
                             Color(palette.livePttStatusColor)
                         } else {
                             Color(palette.secondaryTextColor)
                         },
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(palette.badgeBgColor))
+                        .border(1.2.dp, Color(palette.badgeBorderColor), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = Color(palette.badgeTextColor),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(pttBrush),
                     contentAlignment = Alignment.Center
@@ -852,7 +869,7 @@ private fun WidgetCapsuleLivePreview(
                         imageVector = Icons.Rounded.Mic,
                         contentDescription = null,
                         tint = Color(palette.pttBtnIconColor),
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

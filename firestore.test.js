@@ -11171,6 +11171,131 @@ test("DM & Group DM Save in Chat: any participant can save/unsave, non-participa
   );
 });
 
+test("Group DM Always PTT: only creator/admin can toggle groupAlwaysPttEnabled, while every member can self-toggle groupAlwaysPttDisabledByUserIds", async () => {
+  const threadId = "group_always_ptt_rules_test";
+  const charlieUid = "charlie_member_uid";
+  const outsiderUid = "dana_outsider_uid";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await admin.collection("directThreads").doc(threadId).set({
+      participantIds: [ALICE_UID, BOB_UID, charlieUid],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob", [charlieUid]: "Charlie" },
+      isGroup: true,
+      groupName: "Always PTT Squad",
+      createdByUid: ALICE_UID,
+      hostId: ALICE_UID,
+      groupAdminId: ALICE_UID,
+      groupSupportIds: [BOB_UID],
+      groupAlwaysPttEnabled: false,
+      groupAlwaysPttDisabledByUserIds: [],
+      lastMessageText: "Group created",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: pastDate(6000),
+      updatedAt: pastDate(6000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(charlieUid).firestore();
+  const outsiderDb = testEnv.authenticatedContext(outsiderUid).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const aliceRef = aliceDb.collection("directThreads").doc(threadId);
+  const bobRef = bobDb.collection("directThreads").doc(threadId);
+  const charlieRef = charlieDb.collection("directThreads").doc(threadId);
+  const outsiderRef = outsiderDb.collection("directThreads").doc(threadId);
+  const unauthRef = unauthDb.collection("directThreads").doc(threadId);
+
+  // Non-creator Group Support (Bob), regular member (Charlie), outsider, and unauthenticated CANNOT toggle groupAlwaysPttEnabled
+  await assertFails(
+    bobRef.update({ groupAlwaysPttEnabled: true, updatedAt: pastDate(5000) })
+  );
+  await assertFails(
+    charlieRef.update({ groupAlwaysPttEnabled: true, updatedAt: pastDate(5000) })
+  );
+  await assertFails(
+    outsiderRef.update({ groupAlwaysPttEnabled: true, updatedAt: pastDate(5000) })
+  );
+  await assertFails(
+    unauthRef.update({ groupAlwaysPttEnabled: true, updatedAt: pastDate(5000) })
+  );
+
+  // Creator/Owner (Alice) CAN enable groupAlwaysPttEnabled
+  await assertSucceeds(
+    aliceRef.update({
+      groupAlwaysPttEnabled: true,
+      lastMessageText: "Alice enabled Group Always PTT",
+      lastMessageSenderId: ALICE_UID,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Regular member (Charlie) CAN self-disable their own Always PTT for this group
+  await assertSucceeds(
+    charlieRef.update({
+      groupAlwaysPttDisabledByUserIds: [charlieUid],
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Charlie CANNOT add or remove another member (Bob) in groupAlwaysPttDisabledByUserIds
+  await assertFails(
+    charlieRef.update({
+      groupAlwaysPttDisabledByUserIds: [charlieUid, BOB_UID],
+      updatedAt: pastDate(3400),
+    })
+  );
+
+  // Outsider and unauthenticated CANNOT modify groupAlwaysPttDisabledByUserIds
+  await assertFails(
+    outsiderRef.update({
+      groupAlwaysPttDisabledByUserIds: [charlieUid, outsiderUid],
+      updatedAt: pastDate(3300),
+    })
+  );
+  await assertFails(
+    unauthRef.update({
+      groupAlwaysPttDisabledByUserIds: [],
+      updatedAt: pastDate(3300),
+    })
+  );
+
+  // Bob CAN also self-disable while preserving Charlie's entry, and Charlie CAN re-enable (remove self only)
+  await assertSucceeds(
+    bobRef.update({
+      groupAlwaysPttDisabledByUserIds: [charlieUid, BOB_UID],
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    charlieRef.update({
+      groupAlwaysPttDisabledByUserIds: [BOB_UID],
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Charlie CANNOT remove Bob's entry from groupAlwaysPttDisabledByUserIds
+  await assertFails(
+    charlieRef.update({
+      groupAlwaysPttDisabledByUserIds: [],
+      updatedAt: pastDate(2400),
+    })
+  );
+
+  // Creator/Owner (Alice) CAN turn groupAlwaysPttEnabled back OFF
+  await assertSucceeds(
+    aliceRef.update({
+      groupAlwaysPttEnabled: false,
+      lastMessageText: "Alice turned off Group Always PTT",
+      lastMessageSenderId: ALICE_UID,
+      updatedAt: pastDate(2000),
+    })
+  );
+});
+
 
 
 

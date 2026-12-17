@@ -355,12 +355,34 @@ service cloud.firestore {
                arr[0] == oldData.discoveryPhotoTimestamps[0]));
     }
 
+    function canUpdateRollingRateTimestamps(newData, oldData, fieldName, maxLen, windowMs) {
+      let arr = newData[fieldName];
+      return arr is list &&
+             arr.size() <= maxLen &&
+             (arr.size() == 0 || (arr[0] is int && arr[0] > 0 && arr[0] <= request.time.toMillis() + 60000)) &&
+             (!(fieldName in oldData) ||
+              oldData[fieldName].size() == 0 ||
+              oldData[fieldName][0] <= request.time.toMillis() - windowMs ||
+              (arr.size() >= oldData[fieldName].size() &&
+               arr[0] == oldData[fieldName][0]) ||
+              (oldData[fieldName].size() >= maxLen &&
+               arr.size() == maxLen &&
+               arr[0] >= oldData[fieldName][0]));
+    }
+
     function isProProfileData(p) {
       return !p.get('companySubAccount', false) && (
         p.get('proLifetime', false) == true ||
         (p.get('proMember', false) == true &&
          p.get('proExpiresAtMillis', 0) > request.time.toMillis())
       );
+    }
+
+    function isInviteTrialActive(p) {
+      let exp = p.get('inviteTrialExpiresAt', 0);
+      return !p.get('companySubAccount', false) &&
+             exp is int &&
+             exp > request.time.toMillis();
     }
 
     function isBusinessProfile(d) {
@@ -384,8 +406,9 @@ service cloud.firestore {
 
     function ownProTier(p) {
       let t = p.get('proTier', 'PRO');
-      return !isProProfileData(p) ? 'FREE'
-        : (t in ['PRO', 'VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'] ? t : 'PRO');
+      return isProProfileData(p)
+        ? (t in ['PRO', 'VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'] ? t : 'PRO')
+        : (isInviteTrialActive(p) ? 'PRO' : 'FREE');
     }
 
     function effectiveProTier(p) {
@@ -454,10 +477,11 @@ service cloud.firestore {
 
     function profilePrivateRoomMax(p) {
       let t = p.get('proTier', 'PRO');
-      return !isProProfileData(p)
-        ? (isGlobalVipProEventActive() && !p.get('companySubAccount', false) ? 75 : 25)
-        : (t in ['ELITE_PRO', 'ELITE', 'BUSINESS'] ? 100
-          : (t == 'VIP_PRO' || isGlobalVipProEventActive() ? 75 : 50));
+      return isProProfileData(p)
+        ? (t in ['ELITE_PRO', 'ELITE', 'BUSINESS'] ? 100
+          : (t == 'VIP_PRO' || isGlobalVipProEventActive() ? 75 : 50))
+        : (isGlobalVipProEventActive() && !p.get('companySubAccount', false) ? 75
+          : (isInviteTrialActive(p) ? 50 : 25));
     }
 
     function groupMaxMembersForUid(uid) {
@@ -479,6 +503,18 @@ service cloud.firestore {
              room.participantCount < hostPrivateRoomMax(room.hostId);
     }
 
+    function claimWithinUser(data, cur, aft, k) {
+      let v = data.get(k, 0);
+      return v == 0 || cur.get(k, 0) >= v || aft.get(k, 0) >= v;
+    }
+
+    function intClaimWithinUser(data, cur, aft, k) {
+      let v = data.get(k, 0) is int ? data.get(k, 0) : 0;
+      let c = cur.get(k, 0) is int ? cur.get(k, 0) : 0;
+      let a = aft.get(k, 0) is int ? aft.get(k, 0) : 0;
+      return v == 0 || c >= v || a >= v;
+    }
+
     function isAllowedDirectoryClaims(data, staff) {
       let up = /databases/$(database)/documents/users/$(me());
       let cur = exists(up) ? get(up).data : {};
@@ -486,20 +522,17 @@ service cloud.firestore {
       let curPro = isProProfileData(cur);
       let aftPro = isProProfileData(aft);
       let pt = data.get('proTier', 'FREE');
-      let pb = data.get('profileBoostedUntilMillis', 0);
-      let sf = data.get('spotlightFrameUntilMillis', 0);
-      let tc = data.get('tempNameColorUntilMillis', 0);
-      let tv = data.get('tempVipBadgeUntilMillis', 0);
       return staff || (
              (!data.get('proMember', false) || curPro || aftPro) &&
              (!data.get('proLifetime', false) || cur.get('proLifetime', false)) &&
              (pt == 'FREE' ||
               (curPro && cur.get('proTier', 'PRO') == pt) ||
               (aftPro && aft.get('proTier', 'PRO') == pt)) &&
-             (pb == 0 || cur.get('profileBoostedUntilMillis', 0) >= pb || aft.get('profileBoostedUntilMillis', 0) >= pb) &&
-             (sf == 0 || cur.get('spotlightFrameUntilMillis', 0) >= sf || aft.get('spotlightFrameUntilMillis', 0) >= sf) &&
-             (tc == 0 || cur.get('tempNameColorUntilMillis', 0) >= tc || aft.get('tempNameColorUntilMillis', 0) >= tc) &&
-             (tv == 0 || cur.get('tempVipBadgeUntilMillis', 0) >= tv || aft.get('tempVipBadgeUntilMillis', 0) >= tv));
+             intClaimWithinUser(data, cur, aft, 'inviteTrialExpiresAt') &&
+             claimWithinUser(data, cur, aft, 'profileBoostedUntilMillis') &&
+             claimWithinUser(data, cur, aft, 'spotlightFrameUntilMillis') &&
+             claimWithinUser(data, cur, aft, 'tempNameColorUntilMillis') &&
+             claimWithinUser(data, cur, aft, 'tempVipBadgeUntilMillis'));
     }
 
     function isValidUserProfile(d) {
@@ -507,13 +540,16 @@ service cloud.firestore {
                'userId', 'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
                'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled', 'invisibleModePreferred',
                'globallyBanned', 'disableCreateRoom', 'disableEnterRoom',
-               'disableMic', 'disableVideo', 'disableMessaging', 'lastDeviceId',
-               'addPeopleTimestamps', 'spamViolationTimestamps',
+               'disableMic', 'disableVideo', 'disableMessaging', 'lastDeviceId', 'deviceId',
+               'addPeopleTimestamps', 'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps', 'spamViolationTimestamps',
                'suspendedUntilMillis', 'suspensionReason',
-               'pointsBalance', 'creatorEarningsCents', 'totalSpentCents',
-               'proMember', 'proExpiresAtMillis', 'proTier',
-               'doNotDisturb', 'priorityChirpOptIn', 'spotlightFrameColorHex',
-               'referralCode', 'selectedPttTheme', 'selectedPttChirp',
+               'pointsBalance', 'frozenPointsBalance', 'walletFrozen',
+               'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
+               'creatorEarningsCents', 'totalSpentCents',
+               'proMember', 'proExpiresAtMillis', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
+               'doNotDisturb', 'priorityChirpOptIn', 'spotlightFrameColorHex', 'adminUsernameColor',
+               'referralCode', 'referredByUid', 'hasClaimedInviteTrial', 'inviteTrialExpiresAt',
+               'selectedPttTheme', 'selectedPttChirp',
                'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'hiddenNavTabs', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
                'totalTimeSpentSec', 'appearanceStatus', 'usageQuota',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
@@ -534,10 +570,26 @@ service cloud.firestore {
              isOptBool(d, 'nightModeEnabled') &&
              isOptBool(d, 'invisibleModePreferred') &&
              isOptStr0(d, 'lastDeviceId', 128) &&
+             isOptStr0(d, 'deviceId', 128) &&
+             isOptNonNeg(d, 'frozenPointsBalance') &&
+             isOptBool(d, 'walletFrozen') &&
+             isOptBool(d, 'refundAbuseFlagged') &&
+             isOptStr0(d, 'refundAbuseReason', 300) &&
+             isOptNonNeg(d, 'refundAbuseFlaggedAtMillis') &&
+             isOptNonNeg(d, 'refundAbuseCount') &&
+             isOptStr0(d, 'lastPlaySubOrderId', 128) &&
+             isOptStr0(d, 'lastPlaySubProductId', 64) &&
+             isOptBool(d, 'hasClaimedInviteTrial') &&
+             (!('inviteTrialExpiresAt' in d) || d.inviteTrialExpiresAt == null || isNonNeg(d.inviteTrialExpiresAt)) &&
+             (!('referredByUid' in d) || d.referredByUid == null || isStr0(d.referredByUid, 128)) &&
              isOptList(d, 'addPeopleTimestamps', 30) &&
+             isOptList(d, 'dmRequestTimestamps', 30) &&
+             isOptList(d, 'discoveryReplyTimestamps', 50) &&
+             isOptList(d, 'roomCreateTimestamps', 15) &&
              isOptList(d, 'spamViolationTimestamps', 20) &&
              isOptBool(d, 'priorityChirpOptIn') &&
              (!('spotlightFrameColorHex' in d) || isValidHexColor(d.spotlightFrameColorHex)) &&
+             (!('adminUsernameColor' in d) || d.adminUsernameColor == '') &&
              (!('referralCode' in d) || isValidReferralCode(d.referralCode)) &&
              d.get('dmPolicy', 'OPEN') in ['OPEN', 'FRIENDS_ONLY', 'PAID', 'DISABLED'] &&
              (!d.get('age13Verified', false) || isAge13VerifiedProfile(d)) &&
@@ -564,11 +616,18 @@ service cloud.firestore {
              d.get('suspendedUntilMillis', 0) == 0 &&
              d.get('suspensionReason', '') == '' &&
              d.get('pointsBalance', 0) == 0 &&
+             d.get('frozenPointsBalance', 0) == 0 &&
+             !d.get('walletFrozen', false) &&
+             !d.get('refundAbuseFlagged', false) &&
+             d.get('refundAbuseCount', 0) == 0 &&
              d.get('creatorEarningsCents', 0) == 0 &&
              d.get('totalSpentCents', 0) == 0 &&
              !d.get('proMember', false) &&
              d.get('proExpiresAtMillis', 0) == 0 &&
              d.get('proTier', 'FREE') == 'FREE' &&
+             !d.get('hasClaimedInviteTrial', false) &&
+             (!('inviteTrialExpiresAt' in d) || d.inviteTrialExpiresAt == null) &&
+             (!('referredByUid' in d) || d.referredByUid == null || d.referredByUid == '') &&
              d.get('selectedPttTheme', 'CLASSIC') == 'CLASSIC' &&
              d.get('selectedPttChirp', 'STANDARD') == 'STANDARD' &&
              d.get('totalTimeSpentSec', 0) == 0;
@@ -745,6 +804,7 @@ service cloud.firestore {
 
     function isValidDirectoryEntry(d, adm) {
       let cHex = d.get('customNameColorHex', '');
+      let aHex = d.get('adminUsernameColor', '');
       let sfHex = d.get('spotlightFrameColorHex', '');
       let ageV = d.get('age', 0);
       let pt = d.get('proTier', 'FREE');
@@ -754,17 +814,20 @@ service cloud.firestore {
       return d.keys().hasOnly([
                'userId', 'displayName', 'handle', 'avatarColorHex', 'staffTier', 'updatedAt',
                'bio', 'photoBase64', 'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
-               'customDisplayName', 'customNameColorHex', 'customMembershipTier',
+               'customDisplayName', 'customNameColorHex', 'adminUsernameColor', 'customMembershipTier',
                'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
                'companySubAccount', 'parentCompanyOwnerId', 'doNotDisturb', 'alwaysPttEnabled',
                'priorityChirpOptIn', 'profileBoostedUntilMillis',
                'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'referralCode',
+               'hasClaimedInviteTrial', 'inviteTrialExpiresAt',
                'postCount', 'profileViewCount', 'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'disableMessaging', 'sex', 'age', 'online', 'appearanceStatus',
                'autoIdle', 'idleSinceMillis',
                'totalTimeSpentSec', 'lastActiveAt', 'acceptedFriendIds',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis'
              ]) &&
              isOptNonNeg(d, 'profileViewCount') &&
+             isOptBool(d, 'hasClaimedInviteTrial') &&
+             (!('inviteTrialExpiresAt' in d) || d.inviteTrialExpiresAt == null || isNonNeg(d.inviteTrialExpiresAt)) &&
              isNm(d.displayName) && isHdl(d.handle) &&
              isOptStr0(d, 'previousDisplayName', 40) &&
              isOptNonNeg(d, 'displayNameChangedAtMillis') &&
@@ -795,6 +858,7 @@ service cloud.firestore {
                   pt in ['VIP_PRO', 'ELITE_PRO', 'BUSINESS'] ||
                   d.get('tempNameColorUntilMillis', 0) > request.time.toMillis() ||
                   (!isSub && isGlobalVipProEventActive())))))) &&
+             (aHex == '' || isValidHexColor(aHex)) &&
              (sfHex == '' || isValidHexColor(sfHex)) &&
              isValidReferralCode(d.get('referralCode', '')) &&
              isOptList(d, 'acceptedFriendIds', 200) &&
@@ -901,14 +965,17 @@ service cloud.firestore {
                'userBId', 'userBName', 'userBColorHex', 'userBTier',
                'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds',
                'createdAt', 'updatedAt',
-               'isGroup', 'groupName', 'creatorId', 'hostId', 'groupAdminId', 'groupAdminTalking',
-               'groupSupportIds', 'companyOwnerId', 'groupSupervisorIds', 'pttAllowedUserIds', 'participantNamesById',
+               'isGroup', 'groupName', 'creatorId', 'hostId', 'groupAdminId', 'adminId', 'groupAdminTalking',
+               'groupSupportIds', 'modIds', 'companyOwnerId', 'groupSupervisorIds', 'pttAllowedUserIds', 'participantNamesById',
                'invitedByUserId', 'lastInvitedUserId', 'lastRemovedUserId',
                'staffHelpRequested', 'staffHelpRequestedAtMillis', 'staffHelpReason', 'staffHelpJoinedIds',
                'reportStaffAccessOpen', 'lastReportedAtMillis', 'lastReportSummary',
                'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
                'kickedUserIds', 'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
                'bannedUserIds', 'bannedNamesByUserId',
+               'pttRestrictedUserIds', 'voiceNoteRestrictedUserIds', 'typingRestrictedUserIds', 'callingRestrictedUserIds',
+               'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
+               'lastGroupAlertId', 'lastGroupAlertTargetUserIds',
                'blockedByUserIds', 'pttEnabledUserIds', 'alwaysPttUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'disappearingDurationSec',
                'readReceiptsDisabledByUserIds', 'readTimestampsByUserId',
                'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId',
@@ -916,17 +983,32 @@ service cloud.firestore {
                'voiceCallState', 'voiceCallId', 'voiceCallCallerId', 'voiceCallCallerName',
                'voiceCallStartedAtMillis', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds',
                'pttMicOverrideAtMillis', 'pttMicOverrideByName',
-               'pinnedMessageIds', 'pinnedMessagePreviewsById'
+               'pinnedMessageIds', 'pinnedMessagePreviewsById',
+               'anonymousModeDisabled', 'isBroadcastOnly', 'groupAlwaysPttEnabled', 'groupAlwaysPttDisabledByUserIds'
              ]) &&
              d.participantIds is list &&
              d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
              isOptBool(d, 'voxOfficial') && isOptBool(d, 'isGroup') &&
+             isOptBool(d, 'anonymousModeDisabled') && isOptBool(d, 'isBroadcastOnly') &&
+             isOptBool(d, 'groupAlwaysPttEnabled') && isOptList(d, 'groupAlwaysPttDisabledByUserIds', 51) &&
              isOptStr0(d, 'creatorId', 128) &&
              isOptStr0(d, 'hostId', 128) &&
              isOptStr0(d, 'groupAdminId', 128) &&
-             isOptList(d, 'groupSupportIds', 50) && isOptStr0(d, 'companyOwnerId', 128) &&
+             isOptStr0(d, 'adminId', 128) &&
+             isOptList(d, 'groupSupportIds', 50) &&
+             isOptList(d, 'modIds', 50) &&
+             isOptStr0(d, 'companyOwnerId', 128) &&
              isOptList(d, 'groupSupervisorIds', 50) &&
              isOptList(d, 'pttAllowedUserIds', 51) &&
+             isOptList(d, 'pttRestrictedUserIds', 51) &&
+             isOptList(d, 'voiceNoteRestrictedUserIds', 51) &&
+             isOptList(d, 'typingRestrictedUserIds', 51) &&
+             isOptList(d, 'callingRestrictedUserIds', 51) &&
+             isOptBool(d, 'targetedPttActive') &&
+             isOptStr0(d, 'targetedPttHostId', 128) &&
+             isOptList(d, 'targetedPttUserIds', 51) &&
+             isOptStr0(d, 'lastGroupAlertId', 128) &&
+             isOptList(d, 'lastGroupAlertTargetUserIds', 51) &&
              isOptMap(d, 'invitedByUserId', 51) &&
              isOptStr0(d, 'lastInvitedUserId', 128) &&
              isOptStr0(d, 'lastRemovedUserId', 128) &&
@@ -1054,7 +1136,8 @@ service cloud.firestore {
                'threadId', 'participantIds', 'senderId', 'senderName', 'senderTier', 'text', 'createdAt',
                'companyOwnerId', 'imageBase64', 'audioBase64', 'audioDurationSec', 'expiresAtMillis',
                'messageType', 'reactionsByUserId', 'hideSenderName', 'hiddenByUserIds', 'edited',
-               'isSaved', 'savedBy'
+               'isSaved', 'savedBy', 'isUrgent', 'targetUserIds',
+               'acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId', 'seenBy', 'listenedBy'
              ]) &&
              isS260(d.threadId) &&
              d.participantIds is list && d.participantIds.size() >= 1 && d.participantIds.size() <= 51 &&
@@ -1078,6 +1161,13 @@ service cloud.firestore {
              isOptBool(d, 'edited') &&
              isOptBool(d, 'isSaved') &&
              (!('savedBy' in d) || d.savedBy == null || isStr0(d.savedBy, 128)) &&
+             isOptBool(d, 'isUrgent') &&
+             isOptList(d, 'targetUserIds', 51) &&
+             isOptList(d, 'acknowledgedBy', 51) &&
+             isOptMap(d, 'acknowledgedAtByUserId', 51) &&
+             isOptMap(d, 'alertRepliesByUserId', 51) &&
+             isOptList(d, 'seenBy', 51) &&
+             isOptList(d, 'listenedBy', 51) &&
              (d.text.size() >= 1 ||
               d.get('imageBase64', '').size() >= 1 ||
               d.get('audioBase64', '').size() >= 1) &&
@@ -1103,6 +1193,47 @@ service cloud.firestore {
              (me() in oldList
                ? newList.size() == oldList.size()
                : newList.size() == oldList.size() + 1);
+    }
+
+    function canAcknowledgeUrgentDirectMessage(newData, oldData) {
+      let oldList = oldData.get('acknowledgedBy', []);
+      let newList = newData.get('acknowledgedBy', []);
+      let dk = newData.diff(oldData).affectedKeys();
+      let newAckAt = newData.get('acknowledgedAtByUserId', {});
+      let newReplies = newData.get('alertRepliesByUserId', {});
+      return (oldData.get('isUrgent', false) == true || oldData.get('messageType', 'TEXT') == 'GROUP_URGENT_ALERT') &&
+             dk.hasOnly(['acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId']) &&
+             newList is list &&
+             newList.size() <= 51 &&
+             me() in newList &&
+             newList.hasAll(oldList) &&
+             (me() in oldList
+               ? newList.size() == oldList.size()
+               : newList.size() == oldList.size() + 1) &&
+             (!('acknowledgedAtByUserId' in dk) ||
+              (newAckAt is map && newAckAt.size() <= 51 &&
+               newAckAt.diff(oldData.get('acknowledgedAtByUserId', {})).affectedKeys().hasOnly([me()]) &&
+               newAckAt[me()] is int && newAckAt[me()] > 0)) &&
+             (!('alertRepliesByUserId' in dk) ||
+              (newReplies is map && newReplies.size() <= 51 &&
+               newReplies.diff(oldData.get('alertRepliesByUserId', {})).affectedKeys().hasOnly([me()]) &&
+               isStr0(newReplies[me()], 300)));
+    }
+
+    function isSelfAppendUidList(oldList, newList) {
+      return newList is list &&
+             newList.size() <= 51 &&
+             me() in newList &&
+             newList.hasAll(oldList) &&
+             (me() in oldList
+               ? newList.size() == oldList.size()
+               : newList.size() == oldList.size() + 1);
+    }
+
+    function canRecordDmReceipt(newData, oldData) {
+      let dk = newData.diff(oldData).affectedKeys();
+      return (!('seenBy' in dk) || isSelfAppendUidList(oldData.get('seenBy', []), newData.get('seenBy', []))) &&
+             (!('listenedBy' in dk) || isSelfAppendUidList(oldData.get('listenedBy', []), newData.get('listenedBy', [])));
     }
 
     function isValidSupportTicket(data) {
@@ -1189,12 +1320,14 @@ service cloud.firestore {
     }
 
     function effectiveGroupAdminId(threadData) {
+      let a = threadData.get('adminId', '');
       let g = threadData.get('groupAdminId', '');
       let h = threadData.get('hostId', '');
       let c = threadData.get('creatorId', '');
-      return (g is string && g.size() > 0) ? g
+      return (a is string && a.size() > 0) ? a
+        : ((g is string && g.size() > 0) ? g
         : ((h is string && h.size() > 0) ? h
-        : ((c is string && c.size() > 0) ? c : threadData.userAId));
+        : ((c is string && c.size() > 0) ? c : threadData.userAId)));
     }
 
     function isDirectThreadHost(threadData) {
@@ -1211,6 +1344,7 @@ service cloud.firestore {
 
     function isGroupDmSupport(threadData) {
       return isThreadGroup(threadData) && (
+        (('modIds' in threadData) && (me() in threadData.modIds)) ||
         (('groupSupportIds' in threadData) && (me() in threadData.groupSupportIds)) ||
         (('groupSupervisorIds' in threadData) && (me() in threadData.groupSupervisorIds))
       );
@@ -1285,7 +1419,8 @@ service cloud.firestore {
                'type', 'buyerId', 'buyerName', 'creatorId', 'creatorName', 'postId',
                'pointsDelta', 'grossCents', 'creatorShareCents', 'platformShareCents', 'createdAt',
                'playOrderId', 'playProductId',
-               'refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason'
+               'refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason',
+               'frozen', 'frozenReason'
              ]) &&
              isValidId(d.buyerId) && isNm(d.buyerName) &&
              isId0(d.creatorId) && isNm0(d.creatorName) &&
@@ -1295,6 +1430,8 @@ service cloud.firestore {
              isOptStr0(d, 'playOrderId', 128) &&
              isOptStr0(d, 'playProductId', 128) &&
              isOptBool(d, 'refunded') &&
+             isOptBool(d, 'frozen') &&
+             isOptStr0(d, 'frozenReason', 300) &&
              isTs(d.createdAt) && (
                (d.type == 'BUY_POINTS' && d.pointsDelta >= 2 && d.pointsDelta <= 500 && d.grossCents == d.pointsDelta * 100 && d.platformShareCents == 0 && d.creatorId == '' && noPost) ||
                (platAll && noCreator && noPost && (
@@ -1388,14 +1525,18 @@ service cloud.firestore {
       let dPtt = newData.get('bonusPttSeconds', 0) - oldData.get('bonusPttSeconds', 0);
       let dVoice = newData.get('bonusVoiceSeconds', 0) - oldData.get('bonusVoiceSeconds', 0);
       let reqMinPts = (dPtt + dVoice) == 6000 ? 3 : ((dPtt + dVoice) == 12000 ? 5 : 10);
-      return diffKeys.hasOnly([
+      return (staff || !oldData.get('walletFrozen', false)) &&
+             diffKeys.hasOnly([
                'pointsBalance', 'totalSpentCents', 'proMember', 'proExpiresAtMillis', 'proTier',
+               'lastPlaySubOrderId', 'lastPlaySubProductId',
                'profileBoostedUntilMillis', 'ownedPttThemes', 'selectedPttTheme',
                'ownedPttChirps', 'selectedPttChirp',
                'bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
                'pictureUploadTimestamps', 'discoveryPhotoTimestamps', 'updatedAt'
              ]) &&
              newPts is int && newPts >= 0 &&
+             isOptStr0(newData, 'lastPlaySubOrderId', 128) &&
+             isOptStr0(newData, 'lastPlaySubProductId', 64) &&
              (!('pictureUploadTimestamps' in diffKeys) || canUpdatePictureUploadTimestamps(newData, oldData)) &&
              (!('discoveryPhotoTimestamps' in diffKeys) || canUpdateDiscoveryPhotoTimestamps(newData, oldData)) && (
         (!touchingPro && !('profileBoostedUntilMillis' in diffKeys) && !touchingPttShop && !touchingMinutes && (
@@ -1568,15 +1709,19 @@ service cloud.firestore {
                (adm || (isValidId(remUid) && !(remUid in n.participantIds) && n.participantIds.size() == o.participantIds.size() - 1 && !isTargetAdmin(remUid) && !isTargetAppOwner(remUid))))) && (
                ((gAdm || adm || openStaff) &&
                 dk.hasOnly([
-                  'groupName', 'groupAdminTalking', 'anonymousModeDisabled',
-                  'lastGroupAlertTitle', 'lastGroupAlertMessage', 'lastGroupAlertSenderId',
-                  'lastGroupAlertSenderName', 'lastGroupAlertAtMillis', 'unreadByUserIds',
+                  'groupName', 'groupAdminTalking', 'anonymousModeDisabled', 'isBroadcastOnly',
+                  'groupAlwaysPttEnabled', 'adminId', 'modIds',
+                  'pttRestrictedUserIds', 'voiceNoteRestrictedUserIds', 'typingRestrictedUserIds', 'callingRestrictedUserIds',
+                  'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
+                  'lastGroupAlertId', 'lastGroupAlertTitle', 'lastGroupAlertMessage', 'lastGroupAlertSenderId',
+                  'lastGroupAlertSenderName', 'lastGroupAlertAtMillis', 'lastGroupAlertTargetUserIds', 'unreadByUserIds',
                   'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'pttEnabledUserIds',
                   'participantIds', 'participantNamesById', 'invitedByUserId', 'lastRemovedUserId',
                   'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
                   'bannedUserIds', 'bannedNamesByUserId',
                   'groupDisabled', 'groupDisabledReason', 'groupDisabledByName',
-                  'lastMessageText', 'lastMessageSenderId', 'updatedAt'
+                  'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName',
+                  'typingByUserId', 'updatedAt'
                 ]) &&
                 isOptList(n, 'mutedUserIds', 50) &&
                 isOptMap(n, 'bouncedUntilByUserId', 50) &&
@@ -1584,25 +1729,53 @@ service cloud.firestore {
                 isOptStr0(n, 'groupName', 60) &&
                 isOptBool(n, 'groupAdminTalking') &&
                 isOptBool(n, 'anonymousModeDisabled') &&
+                isOptBool(n, 'isBroadcastOnly') &&
+                isOptBool(n, 'groupAlwaysPttEnabled') &&
+                (!('groupAlwaysPttEnabled' in dk) || (isThreadGroup(o) && (gAdm || adm))) &&
+                (!('isBroadcastOnly' in dk) ||
+                  st in ['ADMIN', 'SUPPORT'] ||
+                  (exists(/databases/$(database)/documents/users/$(me())) &&
+                   effectiveProTier(get(/databases/$(database)/documents/users/$(me())).data) in ['VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'])) &&
                 (!('lastGroupAlertAtMillis' in dk) || (
                   n.lastGroupAlertAtMillis is int && n.lastGroupAlertAtMillis > 0 &&
                   n.lastGroupAlertSenderId == me() &&
-                  isStr0(n.lastGroupAlertTitle, 80) && isStr(n.lastGroupAlertMessage, 1, 300) && isNm0(n.lastGroupAlertSenderName)
+                  isStr0(n.lastGroupAlertTitle, 80) && isStr(n.lastGroupAlertMessage, 1, 300) && isNm0(n.lastGroupAlertSenderName) &&
+                  isOptStr0(n, 'lastGroupAlertId', 128) && isOptList(n, 'lastGroupAlertTargetUserIds', 51)
                 )) &&
                 isOptList(n, 'groupSupportIds', 50) &&
+                isOptList(n, 'modIds', 50) &&
                 isOptList(n, 'groupSupervisorIds', 50) &&
                 isOptList(n, 'pttAllowedUserIds', 50) &&
                 isOptList(n, 'pttEnabledUserIds', 50) &&
+                isOptList(n, 'pttRestrictedUserIds', 51) &&
+                isOptList(n, 'voiceNoteRestrictedUserIds', 51) &&
+                isOptList(n, 'typingRestrictedUserIds', 51) &&
+                isOptList(n, 'callingRestrictedUserIds', 51) &&
+                isOptBool(n, 'targetedPttActive') &&
+                isOptStr0(n, 'targetedPttHostId', 128) &&
+                isOptList(n, 'targetedPttUserIds', 51) &&
                 isOptList(n, 'bannedUserIds', 50) &&
                 isOptMap(n, 'bannedNamesByUserId', 50) &&
                 (!('groupDisabled' in dk) || ((adm || openStaff) && n.groupDisabled is bool)) &&
                 isOptStr0(n, 'groupDisabledReason', 240) &&
                 isOptStr0(n, 'groupDisabledByName', 40)) ||
                (isGroupDmSupport(o) &&
-                dk.hasOnly(['mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'lastMessageText', 'lastMessageSenderId', 'updatedAt']) &&
+                dk.hasOnly([
+                  'mutedUserIds', 'bouncedUntilByUserId', 'bouncedNamesByUserId',
+                  'bannedUserIds', 'bannedNamesByUserId',
+                  'pttRestrictedUserIds', 'voiceNoteRestrictedUserIds', 'typingRestrictedUserIds', 'callingRestrictedUserIds',
+                  'pttEnabledUserIds', 'lastMessageText', 'lastMessageSenderId', 'updatedAt'
+                ]) &&
                 isOptList(n, 'mutedUserIds', 50) && !(effectiveGroupAdminId(o) in n.get('mutedUserIds', [])) &&
                 isOptMap(n, 'bouncedUntilByUserId', 50) && !(effectiveGroupAdminId(o) in n.get('bouncedUntilByUserId', {})) &&
-                isOptMap(n, 'bouncedNamesByUserId', 50))
+                isOptMap(n, 'bouncedNamesByUserId', 50) &&
+                isOptList(n, 'bannedUserIds', 50) && !(effectiveGroupAdminId(o) in n.get('bannedUserIds', [])) &&
+                isOptMap(n, 'bannedNamesByUserId', 50) &&
+                isOptList(n, 'pttRestrictedUserIds', 51) && !(effectiveGroupAdminId(o) in n.get('pttRestrictedUserIds', [])) &&
+                isOptList(n, 'voiceNoteRestrictedUserIds', 51) && !(effectiveGroupAdminId(o) in n.get('voiceNoteRestrictedUserIds', [])) &&
+                isOptList(n, 'typingRestrictedUserIds', 51) && !(effectiveGroupAdminId(o) in n.get('typingRestrictedUserIds', [])) &&
+                isOptList(n, 'callingRestrictedUserIds', 51) && !(effectiveGroupAdminId(o) in n.get('callingRestrictedUserIds', [])) &&
+                isOptList(n, 'pttEnabledUserIds', 51))
              );
     }
 
@@ -1664,6 +1837,7 @@ service cloud.firestore {
              dk.hasOnly([
                'participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId',
                'pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
+               'groupAlwaysPttDisabledByUserIds',
                'videoBroadcasterIds', 'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds',
                'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt'
              ]) &&
@@ -1740,11 +1914,12 @@ service cloud.firestore {
     function canToggleDirectThreadSelfList(n, o, dk, wasGroup) {
       let f = 'readReceiptsDisabledByUserIds' in dk ? 'readReceiptsDisabledByUserIds'
         : ('alwaysPttUserIds' in dk ? 'alwaysPttUserIds'
+        : (wasGroup && 'groupAlwaysPttDisabledByUserIds' in dk ? 'groupAlwaysPttDisabledByUserIds'
         : ('pttVoiceToTextUserIds' in dk ? 'pttVoiceToTextUserIds'
         : ('pttDndUserIds' in dk ? 'pttDndUserIds'
         : ('pttListenOnlyUserIds' in dk ? 'pttListenOnlyUserIds'
         : ('videoBroadcasterIds' in dk ? 'videoBroadcasterIds'
-        : (!wasGroup && 'priorityChirpOptInUserIds' in dk ? 'priorityChirpOptInUserIds' : ''))))));
+        : (!wasGroup && 'priorityChirpOptInUserIds' in dk ? 'priorityChirpOptInUserIds' : '')))))));
       return f != '' && dk.hasOnly([f, 'updatedAt']) && isSelfListToggle(n, o, f);
     }
 
@@ -1799,11 +1974,20 @@ service cloud.firestore {
                      canUpdateGiftThread(threadId, n, o, dk, st) ||
                      (inPart && dk.hasOnly(['unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'updatedAt']))
                    ))
-                 : ((samePart
+                 : ((samePart && isGrp && ('groupAlwaysPttEnabled' in dk) &&
+                     (inPart || st == 'ADMIN') && (gAdm || st == 'ADMIN') &&
+                     dk.hasOnly(['groupAlwaysPttEnabled', 'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt']) &&
+                     n.groupAlwaysPttEnabled is bool) ||
+                    (samePart && isGrp && ('groupAlwaysPttDisabledByUserIds' in dk) &&
+                     inPart && !hasAnyThreadBlock(o) && !isKickedFromThread(o, me()) &&
+                     dk.hasOnly(['groupAlwaysPttDisabledByUserIds', 'updatedAt']) &&
+                     isSelfListToggle(n, o, 'groupAlwaysPttDisabledByUserIds')) ||
+                    (samePart
                      ? (canUpdateDirectThreadMessaging(n, o, dk, st, staff, isGrp, inPart) ||
                         (dk.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
                          canUpdateDirectThreadPinOrBanner(n, o, dk, staff, isGrp, featActor && !hasAnyThreadBlock(o) && !isKickedFromThread(o, me()))) ||
-                        canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor) ||
+                        (dk.hasAny(['pttMicOverrideAtMillis', 'voiceCallState', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds', 'disappearingDurationSec', 'lastBeepAtMillis', 'readReceiptsDisabledByUserIds', 'alwaysPttUserIds', 'groupAlwaysPttDisabledByUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'priorityChirpOptInUserIds']) &&
+                         canUpdateDirectThreadTogglesOrCall(n, o, dk, staff, isGrp, inPart, featActor)) ||
                         (dk.hasAny(['pttEnabledUserIds', 'lastAlertAtMillis', 'blockedByUserIds', 'kickedUserIds', 'groupName', 'participantNamesById']) &&
                          canUpdateDirectThreadControlsOrMembership(threadId, n, o, dk, st, isGrp, featActor)))
                      : canUpdateDirectThreadMembershipChange(threadId, n, o, dk, st, featActor, gAdm)) ||
@@ -1820,9 +2004,15 @@ service cloud.firestore {
              me() in threadData.participantIds &&
              !isKickedFromThread(threadData, me()) &&
              (!('hideSenderName' in msgData) || msgData.hideSenderName == false || (isGroup && threadData.get('anonymousModeDisabled', false) != true)) &&
-             (!('messageType' in msgData) || msgData.messageType != 'GROUP_URGENT_ALERT' || (isGroup && isGroupDmAdmin(threadData))) &&
+             (!('messageType' in msgData) || msgData.messageType != 'GROUP_URGENT_ALERT' || (isGroup && (isGroupDmAdmin(threadData) || adm))) &&
+             (!('isUrgent' in msgData) || msgData.isUrgent == false || (isGroup && (isGroupDmAdmin(threadData) || adm))) &&
              (isGroup
                ? (threadData.get('groupDisabled', false) != true &&
+                  (threadData.get('isBroadcastOnly', false) != true ||
+                   isGroupDmAdmin(threadData) ||
+                   isGroupDmSupport(threadData) ||
+                   adm ||
+                   myTier() == 'SUPPORT') &&
                   !isMutedInGroupDm(threadData, me()) &&
                   !isBannedFromGroupDm(threadData, me()) &&
                   !isBouncedInGroupDm(threadData, me()) &&
@@ -1852,11 +2042,20 @@ service cloud.firestore {
              (!('acceptedPolicyAt' in diffKeys) || isTs(data.acceptedPolicyAt)) &&
              isOptBool(data, 'storyFriendsOnly') &&
              isOptBool(data, 'hiddenFromDiscovery') &&
-             isOptList(data, 'hiddenNavTabs', 3);
+             isOptList(data, 'hiddenNavTabs', 3) &&
+             isOptStr0(data, 'deviceId', 128);
     }
 
     function isValidUserEconomyFieldDiff(data, diffKeys) {
       return (!('pointsBalance' in diffKeys) || (isNonNeg(data.pointsBalance) && data.pointsBalance <= 1000000)) &&
+             (!('frozenPointsBalance' in diffKeys) || (isNonNeg(data.frozenPointsBalance) && data.frozenPointsBalance <= 1000000)) &&
+             isOptBool(data, 'walletFrozen') &&
+             isOptBool(data, 'refundAbuseFlagged') &&
+             isOptStr0(data, 'refundAbuseReason', 300) &&
+             isOptNonNeg(data, 'refundAbuseFlaggedAtMillis') &&
+             isOptNonNeg(data, 'refundAbuseCount') &&
+             isOptStr0(data, 'lastPlaySubOrderId', 128) &&
+             isOptStr0(data, 'lastPlaySubProductId', 64) &&
              (!('proTier' in diffKeys) || data.proTier in ['FREE', 'PRO', 'VIP_PRO', 'ELITE_PRO', 'BUSINESS']);
     }
 
@@ -1893,7 +2092,8 @@ service cloud.firestore {
                'invisibleModePreferred', 'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'hiddenNavTabs', 'age13Verified', 'adultVerified', 'birthYear',
                'sex', 'age', 'totalTimeSpentSec', 'appearanceStatus', 'priorityChirpOptIn',
                'doNotDisturb', 'customNameColorHex',
-               'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId', 'addPeopleTimestamps',
+               'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId', 'deviceId', 'addPeopleTimestamps',
+               'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps',
                'blockedUserIds', 'pictureUploadTimestamps',
                'discoveryPhotoTimestamps', 'usageQuota', 'bonusPttSeconds', 'bonusVoiceSeconds',
                'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
@@ -1923,6 +2123,9 @@ service cloud.firestore {
              (!('selectedPttChirp' in dk) || n.selectedPttChirp == 'STANDARD' || staff || (n.selectedPttChirp in o.get('ownedPttChirps', []))) &&
              (!('pictureUploadTimestamps' in dk) || canUpdatePictureUploadTimestamps(n, o)) &&
              (!('discoveryPhotoTimestamps' in dk) || canUpdateDiscoveryPhotoTimestamps(n, o)) &&
+             (!('dmRequestTimestamps' in dk) || canUpdateRollingRateTimestamps(n, o, 'dmRequestTimestamps', 30, 86400000)) &&
+             (!('discoveryReplyTimestamps' in dk) || canUpdateRollingRateTimestamps(n, o, 'discoveryReplyTimestamps', 50, 86400000)) &&
+             (!('roomCreateTimestamps' in dk) || canUpdateRollingRateTimestamps(n, o, 'roomCreateTimestamps', 15, 86400000)) &&
              (!('photoBase64' in dk) || n.photoBase64.size() == 0 || isUnderPicLimit(o)) &&
              (!('totalTimeSpentSec' in dk) ||
               (n.totalTimeSpentSec >= prevSec &&
@@ -1935,9 +2138,10 @@ service cloud.firestore {
                'invisibleModePreferred', 'globallyBanned',
                'disableCreateRoom', 'disableEnterRoom',
                'disableMic', 'disableVideo', 'disableMessaging', 'disabledFeatures', 'featureSuspensions', 'lastDeviceId',
-               'addPeopleTimestamps', 'spamViolationTimestamps', 'pointsBalance',
-               'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
-               'customDisplayName', 'customNameColorHex', 'customMembershipTier',
+               'addPeopleTimestamps', 'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps', 'spamViolationTimestamps', 'pointsBalance',
+               'frozenPointsBalance', 'walletFrozen', 'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
+               'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
+               'customDisplayName', 'customNameColorHex', 'adminUsernameColor', 'customMembershipTier',
                'bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
                'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId', 'subAccountId', 'doNotDisturb',
                'hiddenFromDiscovery', 'hiddenNavTabs',
@@ -1956,6 +2160,7 @@ service cloud.firestore {
              (!('handle' in dk) || isHdl(n.handle)) &&
              (!('bio' in dk) || isS0_200(n.bio)) &&
              (!('avatarColorHex' in dk) || isValidHexColor(n.avatarColorHex)) &&
+             (!('adminUsernameColor' in dk) || n.adminUsernameColor == '' || isValidHexColor(n.adminUsernameColor)) &&
              n.get('appearanceStatus', 'ONLINE') in ['ONLINE', 'IDLE', 'OFFLINE'];
     }
 
@@ -1972,7 +2177,8 @@ service cloud.firestore {
         (!isBusinessProfile(oldData) && (
           (notAdm && dk.hasOnly(['suspendedUntilMillis', 'suspensionReason', 'featureSuspensions', 'disableMessaging', 'disabledFeatures', 'updatedAt'])) ||
           dk.hasOnly([
-            'pointsBalance', 'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier',
+            'pointsBalance', 'frozenPointsBalance', 'walletFrozen', 'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
+            'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
             'customNameColorHex',
             'bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
             'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
@@ -2038,14 +2244,22 @@ service cloud.firestore {
         let ptsDelta = existingInt(newData, 'pointsBalance') - existingInt(oldData, 'pointsBalance');
         let rp = /databases/$(database)/documents/referrals/$(me());
         let okRef = !('referredByUserId' in diffKeys) || (oldData.get('referredByUserId', '') == '' && newData.referredByUserId != uid);
-        return (diffKeys.hasOnly(['referralCode', 'referredByUserId', 'updatedAt']) &&
+        let oldRefUid = oldData.get('referredByUid', null);
+        let okRefUid = !('referredByUid' in diffKeys) ||
+                       ((oldRefUid == null || oldRefUid == '') &&
+                        oldData.get('referredByUserId', '') == '' &&
+                        isValidId(newData.referredByUid) &&
+                        newData.referredByUid != uid &&
+                        exists(/databases/$(database)/documents/userDirectory/$(newData.referredByUid)));
+        return (diffKeys.hasOnly(['referralCode', 'referredByUserId', 'referredByUid', 'deviceId', 'updatedAt']) &&
                 (!('referralCode' in diffKeys) || oldData.get('referralCode', '') == '') &&
-                okRef) ||
-               (diffKeys.hasOnly(['pointsBalance', 'referralBonusClaimed', 'referredByUserId', 'updatedAt']) &&
+                (!('deviceId' in diffKeys) || isStr0(newData.deviceId, 128)) &&
+                okRef && okRefUid) ||
+               (diffKeys.hasOnly(['pointsBalance', 'referralBonusClaimed', 'referredByUserId', 'referredByUid', 'updatedAt']) &&
                 hasVerifiedEmail() &&
                 !oldData.get('referralBonusClaimed', false) &&
                 newData.referralBonusClaimed == true &&
-                ptsDelta == 1 && okRef &&
+                ptsDelta == 1 && okRef && okRefUid &&
                 (!exists(rp) || get(rp).data.bonusClaimed == false) &&
                 existsAfter(rp) && getAfter(rp).data.bonusClaimed == true);
       }
@@ -2098,11 +2312,43 @@ service cloud.firestore {
                getAfter(rp).data.bonusClaimed == true;
       }
 
+      function isValidInviterOneTimeTrialGrant(inviterUid, n, o, dk) {
+        let nowMs = request.time.toMillis();
+        let invDevId = o.get('deviceId', '');
+        let claimPath = /databases/$(database)/documents/referralTrialClaims/$(invDevId);
+        let meUserPath = /databases/$(database)/documents/users/$(me());
+        let meUserBefore = exists(meUserPath) ? get(meUserPath).data : {};
+        let meUserAfter = existsAfter(meUserPath) ? getAfter(meUserPath).data : {};
+        let myDevId = meUserAfter.get('deviceId', meUserBefore.get('deviceId', ''));
+        let oldPtt = existingInt(o, 'bonusPttSeconds');
+        let newPtt = existingInt(n, 'bonusPttSeconds');
+        let beforeRefUid = meUserBefore.get('referredByUid', null);
+        return dk.hasOnly(['hasClaimedInviteTrial', 'inviteTrialExpiresAt', 'bonusPttSeconds', 'updatedAt']) &&
+               o.get('companySubAccount', false) == false &&
+               o.get('hasClaimedInviteTrial', false) == false &&
+               n.hasClaimedInviteTrial == true &&
+               n.inviteTrialExpiresAt is int &&
+               n.inviteTrialExpiresAt > nowMs &&
+               n.inviteTrialExpiresAt <= nowMs + 176400000 &&
+               newPtt == oldPtt + 6000 &&
+               !isProProfileData(o) &&
+               !isTargetStaff(inviterUid) &&
+               isStr(invDevId, 4, 128) &&
+               isStr(myDevId, 4, 128) &&
+               invDevId != myDevId &&
+               (beforeRefUid == null || beforeRefUid == '') &&
+               meUserAfter.get('referredByUid', '') == inviterUid &&
+               !exists(claimPath) &&
+               existsAfter(claimPath) &&
+               getAfter(claimPath).data.claimedByUid == inviterUid &&
+               getAfter(claimPath).data.invitedUid == me();
+      }
+
       function canSelfUpdateUserGrowth(uid, newData, oldData, diffKeys) {
         return (('lastLoginDayKey' in diffKeys) && isValidOwnerDailyLoginStreakUpdate(newData, oldData, diffKeys)) ||
                (('dmStreakRewardThreadId' in diffKeys || 'lastDmStreakRewardDayKey' in diffKeys) &&
                 isValidOwnerDmStreakRewardUpdate(uid, newData, oldData, diffKeys)) ||
-               (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referralBonusClaimed']) &&
+               (diffKeys.hasAny(['referralCode', 'referredByUserId', 'referredByUid', 'referralBonusClaimed']) &&
                 isValidOwnerReferralUpdate(uid, newData, oldData, diffKeys)) ||
                (diffKeys.hasAny(['referralMilestone10Claimed', 'referralMilestone25Claimed']) &&
                 isValidOwnerReferralProMilestone(newData, oldData, diffKeys));
@@ -2143,6 +2389,7 @@ service cloud.firestore {
         let reqMinPts = (dPtt + dVoice) == 6000 ? 3 : ((dPtt + dVoice) == 12000 ? 5 : 10);
         return ('creatorEarnedPoints' in dk && isValidCreatorEarningsCredit(n, o, dk)) ||
                ('referralEarnedPoints' in dk && isValidInviterReferralCredit(uid, n, o, dk)) ||
+               ('hasClaimedInviteTrial' in dk && isValidInviterOneTimeTrialGrant(uid, n, o, dk)) ||
                isValidProPassGiftUpdate(n, o, dk, staff) ||
                (dk.hasOnly(['bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis', 'updatedAt']) &&
                 isValidMinutePackGrant(n, o, dk, dPtt, dVoice) &&
@@ -2157,6 +2404,7 @@ service cloud.firestore {
         let ptsDelta = n.get('pointsBalance', 0) - o.get('pointsBalance', 0);
         return dk.hasOnly([
                  'proMember', 'proTier', 'proExpiresAtMillis', 'proLifetime',
+                 'lastPlaySubOrderId', 'lastPlaySubProductId',
                  'customNameColorHex', 'lastMembershipCancelAtMillis',
                  'membershipCancelTimestamps', 'pointsBalance', 'updatedAt'
                ]) &&
@@ -2178,6 +2426,33 @@ service cloud.firestore {
                 (ptsDelta > 0 && ptsDelta <= 20 && o.get('proTier', '') == 'VIP_PRO'));
       }
 
+      function isValidOwnerPlayRevocationSelfFreeze(n, o, dk) {
+        let oldPts = existingInt(o, 'pointsBalance');
+        let newPts = existingInt(n, 'pointsBalance');
+        let oldFrozen = existingInt(o, 'frozenPointsBalance');
+        let newFrozen = existingInt(n, 'frozenPointsBalance');
+        let oldCount = existingInt(o, 'refundAbuseCount');
+        return dk.hasOnly([
+                 'proMember', 'proTier', 'proExpiresAtMillis', 'proLifetime',
+                 'customNameColorHex', 'lastPlaySubOrderId', 'lastPlaySubProductId',
+                 'pointsBalance', 'frozenPointsBalance', 'walletFrozen',
+                 'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
+                 'updatedAt'
+               ]) &&
+               !n.get('proMember', false) &&
+               n.get('proTier', 'FREE') == 'FREE' &&
+               existingInt(n, 'proExpiresAtMillis') == 0 &&
+               !n.get('proLifetime', false) &&
+               n.get('lastPlaySubOrderId', '') == '' &&
+               n.get('lastPlaySubProductId', '') == '' &&
+               n.get('walletFrozen', false) == true &&
+               n.get('refundAbuseFlagged', false) == true &&
+               newPts <= oldPts &&
+               newFrozen >= oldFrozen &&
+               existingInt(n, 'refundAbuseCount') >= oldCount &&
+               existingInt(n, 'refundAbuseCount') <= oldCount + 1;
+      }
+
       function canUpdateUserRule(uid, n, o) {
         let dk = n.diff(o).affectedKeys();
         let st = myTier();
@@ -2191,18 +2466,21 @@ service cloud.firestore {
           (isValidUserEconomyFieldDiff(n, dk) && (
             (isSelf && (
               ('lastMembershipCancelAtMillis' in dk && isValidOwnerMembershipSelfCancel(n, o, dk)) ||
+              ('refundAbuseFlagged' in dk && isValidOwnerPlayRevocationSelfFreeze(n, o, dk)) ||
               canSelfUpdateUserGrowth(uid, n, o, dk) ||
               isValidOwnerSmallPerksUpdate(n, o, dk, staff) ||
               isValidOwnerWalletUpdate(n, o, dk, staff, st == 'ADMIN')
             )) ||
             (!isSelf &&
-             dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
+             dk.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'hasClaimedInviteTrial', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
              canOtherUserCreditOrGift(uid, n, o, dk, staff)) ||
             (staff &&
              isValidUserRestrictionDiff(n) && (
                st == 'ADMIN'
                  ? canAdminUpdateUserDoc(uid, n, dk)
-                 : (!isSelf && canSupportUpdateOtherUser(uid, o, dk))
+                 : (!isSelf && canSupportUpdateOtherUser(uid, o, dk) &&
+                    (!('walletFrozen' in dk) || n.walletFrozen == true) &&
+                    (!('refundAbuseFlagged' in dk) || n.refundAbuseFlagged == true))
              ))
           ))
         );
@@ -2789,8 +3067,9 @@ service cloud.firestore {
                   (nt == 'USER' || (nt == 'SUPPORT' && staff) || (nt == 'ADMIN' && adm)) &&
                   (adm ||
                    (resource == null
-                     ? newData.get('profileViewCount', 0) == 0
-                     : newData.get('profileViewCount', 0) == existingInt(existing(), 'profileViewCount'))) &&
+                     ? newData.get('profileViewCount', 0) == 0 && newData.get('adminUsernameColor', '') == ''
+                     : newData.get('profileViewCount', 0) == existingInt(existing(), 'profileViewCount') &&
+                       newData.get('adminUsernameColor', '') == existing().get('adminUsernameColor', ''))) &&
                   isAllowedDirectoryClaims(newData, staff)) ||
                  (adm && (boot || !isTargetAppOwner(uid)))
                );
@@ -2819,7 +3098,13 @@ service cloud.firestore {
                   isValidTemp7d(newData, oldData, dk, 'tempVipBadgeUntilMillis') &&
                   (staff ||
                    (get(u).data.get('pointsBalance', 0) - getAfter(u).data.get('pointsBalance', 0)) == 10 ||
-                   (getAfter(u).data.get('totalSpentCents', 0) - get(u).data.get('totalSpentCents', 0)) == 1000))
+                   (getAfter(u).data.get('totalSpentCents', 0) - get(u).data.get('totalSpentCents', 0)) == 1000)) ||
+                 (dk.hasOnly(['hasClaimedInviteTrial', 'inviteTrialExpiresAt', 'updatedAt']) &&
+                  newData.hasClaimedInviteTrial == true &&
+                  newData.inviteTrialExpiresAt is int &&
+                  existsAfter(/databases/$(database)/documents/users/$(userId)) &&
+                  getAfter(/databases/$(database)/documents/users/$(userId)).data.get('hasClaimedInviteTrial', false) == true &&
+                  getAfter(/databases/$(database)/documents/users/$(userId)).data.get('inviteTrialExpiresAt', 0) == newData.inviteTrialExpiresAt)
                );
       }
 
@@ -2957,6 +3242,11 @@ service cloud.firestore {
                  (!('imageBase64' in m) || m.imageBase64.size() == 0 || !hasU || isUnderPicLimit(u)) &&
                  (!('audioBase64' in m) || m.audioBase64.size() == 0 || isDmQuickVideoMessage(m) ||
                   canSendVoiceNoteAudio(u, staff, m.get('audioDurationSec', 0))) &&
+                 (!('isUrgent' in m) || m.isUrgent == false || staff ||
+                  (hasU && effectiveProTier(u) in ['VIP_PRO', 'ELITE_PRO', 'ELITE', 'BUSINESS'])) &&
+                 (!('acknowledgedBy' in m) || m.acknowledgedBy.size() == 0) &&
+                 (!('seenBy' in m) || (m.seenBy is list && m.seenBy.size() <= 1 && (m.seenBy.size() == 0 || m.seenBy[0] == me()))) &&
+                 (!('listenedBy' in m) || m.listenedBy.size() == 0) &&
                  isValidDirectMessage(m, staff) &&
                  exists(tp) &&
                  canPostDmToThread(tId, get(tp).data, m, adm, staff);
@@ -3007,6 +3297,12 @@ service cloud.firestore {
                             incoming().isSaved is bool &&
                             ((incoming().isSaved == true && incoming().savedBy == me()) ||
                              (incoming().isSaved == false && (!('savedBy' in incoming()) || incoming().savedBy == null || incoming().savedBy == '')))) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId']) &&
+                            !isGiftId(threadId) &&
+                            canAcknowledgeUrgentDirectMessage(incoming(), existing())) ||
+                           ((changedOnly(['seenBy']) || changedOnly(['listenedBy']) || changedOnly(['seenBy', 'listenedBy'])) &&
+                            !isGiftId(threadId) &&
+                            canRecordDmReceipt(incoming(), existing())) ||
                            (existing().senderId == me() &&
                             existing().get('messageType', 'TEXT') == 'TEXT' &&
                             incoming().edited == true &&
@@ -3029,7 +3325,7 @@ service cloud.firestore {
                   inc.active == false &&
                   inc.kicked == true &&
                   changedOnly(['active', 'kicked', 'updatedAt'])) ||
-                 ((st in ['ADMIN', 'SUPPORT']) &&
+                 ((st in ['ADMIN', 'SUPPORT'] || old.senderId == me()) &&
                   inc.active == false &&
                   changedOnly(['active', 'updatedAt']))
                );
@@ -3079,7 +3375,7 @@ service cloud.firestore {
                (!('locked' in d) || !d.locked || (hasU && isAdultVerifiedProfile(u))) &&
                (d.imageBase64.size() == 0 || !hasU || (isUnderPicLimit(u) && (
                  staff || existingInt(u, 'totalSpentCents') > 0 || existingInt(u, 'pointsBalance') > 0 ||
-                 isProProfileData(u) || !('discoveryPhotoTimestamps' in u) ||
+                 isProProfileData(u) || isInviteTrialActive(u) || !('discoveryPhotoTimestamps' in u) ||
                  u.discoveryPhotoTimestamps.size() < 3 ||
                  u.discoveryPhotoTimestamps[0] <= request.time.toMillis() - 604800000
                ))) &&
@@ -3216,14 +3512,19 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        (isStaff() ||
                         (existing().buyerId == me() &&
-                         existing().type in ['PRO_MEMBERSHIP', 'VIP_PRO_MEMBERSHIP', 'ELITE_PRO_MEMBERSHIP', 'BUSINESS_MEMBERSHIP'])) &&
+                         existing().type in [
+                           'PRO_MEMBERSHIP', 'VIP_PRO_MEMBERSHIP', 'ELITE_PRO_MEMBERSHIP', 'BUSINESS_MEMBERSHIP',
+                           'GIFT_PRO_PASS', 'GIFT_PTT_MINUTES', 'GIFT_VOICE_MINUTES', 'UNLOCK_DM', 'UNLOCK_PHOTO', 'SUBSCRIBE_CREATOR'
+                         ])) &&
                        !existing().get('refunded', false) &&
                        incoming().refunded == true &&
                        incoming().refundedById == me() &&
                        incoming().refundedAtMillis is int && incoming().refundedAtMillis > 0 &&
                        isNm(incoming().refundedByName) &&
                        isStr(incoming().refundReason, 1, 300) &&
-                       changedOnly(['refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason']);
+                       isOptBool(incoming(), 'frozen') &&
+                       isOptStr0(incoming(), 'frozenReason', 300) &&
+                       changedOnly(['refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason', 'frozen', 'frozenReason']);
 
     }
 
@@ -3425,6 +3726,57 @@ service cloud.firestore {
                        );
 
       allow delete: if isAdmin();
+    }
+
+    // --- 16a. ONE-TIME REFERRAL TRIAL DEVICE CLAIMS (/referralTrialClaims/{deviceId}) ---
+    match /referralTrialClaims/{deviceId} {
+      function isValidReferralTrialClaim(d) {
+        let nowMs = request.time.toMillis();
+        return hasKeysN(d, ['claimedByUid', 'claimedAt', 'invitedUid'], 3) &&
+               isValidId(d.claimedByUid) &&
+               isValidId(d.invitedUid) &&
+               d.claimedByUid != d.invitedUid &&
+               d.claimedAt is int &&
+               d.claimedAt > 0 &&
+               d.claimedAt <= nowMs + 60000;
+      }
+
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isStr(deviceId, 4, 128) &&
+                       isValidReferralTrialClaim(incoming()) &&
+                       incoming().invitedUid == me() &&
+                       !exists(/databases/$(database)/documents/referralTrialClaims/$(deviceId)) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().claimedByUid)) &&
+                       get(/databases/$(database)/documents/users/$(incoming().claimedByUid)).data.get('deviceId', '') == deviceId &&
+                       get(/databases/$(database)/documents/users/$(incoming().claimedByUid)).data.get('hasClaimedInviteTrial', false) == false &&
+                       !isProProfileData(get(/databases/$(database)/documents/users/$(incoming().claimedByUid)).data) &&
+                       !isTargetStaff(incoming().claimedByUid) &&
+                       existsAfter(/databases/$(database)/documents/users/$(incoming().claimedByUid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(incoming().claimedByUid)).data.get('hasClaimedInviteTrial', false) == true &&
+                       existsAfter(/databases/$(database)/documents/users/$(me())) &&
+                       getAfter(/databases/$(database)/documents/users/$(me())).data.get('deviceId', '') != deviceId &&
+                       getAfter(/databases/$(database)/documents/users/$(me())).data.get('referredByUid', '') == incoming().claimedByUid;
+
+      allow update, delete: if false;
+    }
+
+    // --- 16b. SIGNED-IN REFERRAL DEVICE INDEX (/referralDeviceIndex/{userId}) ---
+    match /referralDeviceIndex/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+
+      allow create, update: if isSignedIn() &&
+                               me() == userId &&
+                               isOkPath(userId) &&
+                               hasKeysN(incoming(), ['userId', 'deviceId', 'updatedAt'], 3) &&
+                               incoming().userId == me() &&
+                               isStr(incoming().deviceId, 4, 128) &&
+                               isTs(incoming().updatedAt);
+
+      allow delete: if isSignedIn() && (me() == userId || isAdmin());
     }
 
     // --- 17. WHO VIEWED MY PROFILE (/profileViews/{targetUserId}_{viewerId}) ---
@@ -3701,13 +4053,20 @@ service cloud.firestore {
              ((d.issuedByTier == 'ADMIN' && st == 'ADMIN') ||
               (d.issuedByTier == 'SUPPORT' && st == 'SUPPORT') ||
               (d.issuedByTier == 'USER' && d.targetUserId == me() &&
-               d.refundType == 'VOX_PRO' && d.membershipRevoked == true &&
+               d.refundType in ['VOX_PRO', 'GOOGLE_PLAY_CHARGEBACK'] &&
+               d.membershipRevoked == true &&
                d.reportedToAdmins == true && d.acknowledgedByAdmin == false)) &&
-             d.size() == 17 && isValidId(d.targetUserId) &&
-             d.refundType in ['VOX_PRO', 'CREATOR_SUBSCRIPTION', 'PAID_DM', 'POINTS_TRANSACTION'] &&
+             d.size() >= 17 && d.size() <= 23 && isValidId(d.targetUserId) &&
+             d.refundType in ['VOX_PRO', 'CREATOR_SUBSCRIPTION', 'PAID_DM', 'POINTS_TRANSACTION', 'GOOGLE_PLAY_CHARGEBACK'] &&
              isNonNeg(d.amountCents) && d.amountCents <= 100000000 &&
              d.membershipRevoked is bool && isStr(d.reason, 1, 300) &&
              d.reportedToAdmins is bool && d.acknowledgedByAdmin is bool &&
+             isOptBool(d, 'clawbackExecuted') &&
+             isOptNonNeg(d, 'clawedBackPoints') &&
+             isOptNonNeg(d, 'frozenGiftsCount') &&
+             isOptNonNeg(d, 'frozenPaidDmsCount') &&
+             isOptBool(d, 'flaggedForAbuse') &&
+             isOptStr0(d, 'playOrderId', 128) &&
              isTs(d.createdAt) && isTs(d.updatedAt);
     }
 
@@ -3747,7 +4106,7 @@ service cloud.firestore {
               (d.type in [
                 'AUTOMOD_ROOM_FLOOD_SUSPENSION', 'DELETED_ACCOUNT_WITH_REPORTS',
                 'RETURNING_REPORTED_DEVICE', 'BOUNCE_EVASION_DEVICE_SUSPENSION',
-                'MEMBERSHIP_FREQUENT_CANCEL'
+                'MEMBERSHIP_FREQUENT_CANCEL', 'PLAY_REFUND_CHARGEBACK_CLAWBACK'
                ] && d.targetUserId == me())) &&
              d.size() == 12 && isStr(d.type, 1, 48) &&
              isStr(d.title, 1, 120) && isS500(d.message) &&

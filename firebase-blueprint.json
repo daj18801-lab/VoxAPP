@@ -23,6 +23,9 @@
         "disableMessaging": { "type": "boolean", "description": "Staff/Admin-controlled restriction disabling room chat and DM messaging." },
         "lastDeviceId": { "type": "string", "description": "Hashed app-scoped device identifier used to enforce device-level bans across alternate emails." },
         "addPeopleTimestamps": { "type": "array", "description": "Sliding 10-minute epoch ms timestamps enforcing max 25 people added per 10 minutes." },
+        "dmRequestTimestamps": { "type": "array", "description": "Sliding 24-hour epoch ms timestamps enforcing new-account (first 24-48h) and burst rate limits on DM & friend requests." },
+        "discoveryReplyTimestamps": { "type": "array", "description": "Sliding 24-hour epoch ms timestamps enforcing new-account (first 24-48h) and burst rate limits on Discovery post and reel replies." },
+        "roomCreateTimestamps": { "type": "array", "description": "Sliding 24-hour epoch ms timestamps enforcing new-account (first 24-48h) and burst rate limits on live room creation." },
         "spamViolationTimestamps": { "type": "array", "description": "Sliding 24-hour epoch ms timestamps tracking automated message spam violations (>20 msgs in 30s)." },
         "suspendedUntilMillis": { "type": "integer", "description": "Epoch milliseconds until which the user is suspended by Admin or Support (0 = not suspended)." },
         "suspensionReason": { "type": "string", "description": "Optional reason shown to suspended user (0-200 chars)." },
@@ -44,13 +47,25 @@
         "lastStreakRewardDayKey": { "type": "string", "description": "UTC date (YYYY-MM-DD) when the user last received a free-member 7-day +0.5 pt login streak reward." },
         "referralCode": { "type": "string", "description": "Unique shareable Invite-a-Friend code (e.g. VOX-A7K9P2)." },
         "referredByUserId": { "type": "string", "description": "UID of the inviter whose referral code this user redeemed (set once)." },
-        "referralBonusClaimed": { "type": "boolean", "description": "Whether this invited user has completed account verification + first PTT clip and claimed the +2 pt bonus for both users." },
-        "referralEarnedPoints": { "type": "integer", "description": "Cumulative usable points earned from inviting friends (+2 pts per completed referral)." },
+        "referredByUid": { "type": "string", "description": "Optional UID of the inviter who referred this brand-new user account (set once)." },
+        "hasClaimedInviteTrial": { "type": "boolean", "description": "Whether this user has already claimed the one-time 2-day Vox Pro + 100 PTT min invite trial." },
+        "inviteTrialExpiresAt": { "type": "integer", "description": "Optional epoch milliseconds when the inviter's one-time 2-day Vox Pro trial expires." },
+        "deviceId": { "type": "string", "description": "App-scoped ANDROID_ID recorded to prevent self-invite and logout-recreate trial abuse." },
+        "referralBonusClaimed": { "type": "boolean", "description": "Whether this invited user has completed account verification + first PTT clip and claimed the +1 pt bonus for both users." },
+        "referralEarnedPoints": { "type": "integer", "description": "Cumulative usable points earned from inviting friends (+1 pt per completed referral, max 3)." },
         "ownedPttThemes": { "type": "array", "description": "List of purchased custom floating PTT button theme IDs." },
         "selectedPttTheme": { "type": "string", "enum": ["CLASSIC", "NEON_MAGENTA", "TACTICAL_CYAN", "SOLAR_GOLD", "ROYAL_PURPLE", "INFERNO_CRIMSON"], "description": "Currently equipped floating PTT button color/glow ring theme." },
         "ownedPttChirps": { "type": "array", "description": "List of purchased custom walkie-talkie chirp sound IDs." },
         "selectedPttChirp": { "type": "string", "enum": ["STANDARD", "ROGER_BEEP", "TACTICAL_SQUAWK", "RETRO_POLICE", "SCIFI_PULSE"], "description": "Currently equipped PTT key-down/key-up radio chirp tone." },
         "totalSpentCents": { "type": "integer", "description": "Total USD cents spent on points, Pro membership, paid DMs, and creator subscriptions." },
+        "frozenPointsBalance": { "type": "integer", "description": "VOX Points currently frozen pending Admin review following a refunded or chargeback Google Play purchase." },
+        "walletFrozen": { "type": "boolean", "description": "When true, blocks Points spending, gifting, and paid unlocks pending Admin Billing review." },
+        "refundAbuseFlagged": { "type": "boolean", "description": "Flags the account in the Admin Billing tab due to a refunded/chargeback purchase clawback." },
+        "refundAbuseReason": { "type": "string", "description": "Audit reason describing why the account was flagged for refund/chargeback clawback." },
+        "refundAbuseFlaggedAtMillis": { "type": "integer", "description": "Epoch milliseconds when the account was last flagged for refund/chargeback abuse." },
+        "refundAbuseCount": { "type": "integer", "description": "Count of refund/chargeback clawback events recorded on this account." },
+        "lastPlaySubOrderId": { "type": "string", "description": "Last verified Google Play subscription order ID used for revocation detection." },
+        "lastPlaySubProductId": { "type": "string", "description": "Last verified Google Play subscription product SKU used for revocation detection." },
         "dmPolicy": { "type": "string", "enum": ["OPEN", "PAID", "DISABLED"], "description": "Private message privacy setting: OPEN (anyone), PAID ($5 lock — full $5 goes to app owner and recipient earns +1 usable in-app point), or DISABLED (no private messages)." },
         "adultVerified": { "type": "boolean", "description": "Whether the user has verified they are 18+ years old (required to lock photos or view/unlock locked photos)." },
         "birthYear": { "type": "integer", "description": "User's self-verified birth year (0 if unverified; must satisfy age >= 18 when adultVerified is true)." },
@@ -361,6 +376,9 @@
         "groupName": { "type": "string", "description": "Optional display name for a group private chat." },
         "groupAdminId": { "type": "string", "description": "UID of the Group DM creator/administrator who can mute, bounce, ban, appoint Group Support Staff, assign PTT speakers (>15 users), and talk over anyone." },
         "groupAdminTalking": { "type": "boolean", "description": "True while the Group DM Administrator holds priority talk-over mic access." },
+        "isBroadcastOnly": { "type": "boolean", "description": "Optional VIP Pro Group DM Announcement Mode toggle; when true, only Admins, Mods, and Staff can send text, voice notes, or PTT while members can listen and react." },
+        "groupAlwaysPttEnabled": { "type": "boolean", "description": "Optional Group DM Creator/Owner Always PTT toggle; when true, group members auto-connect on Live PTT unless they personally disable it." },
+        "groupAlwaysPttDisabledByUserIds": { "type": "array", "description": "UIDs of Group DM members who personally disabled Always PTT for this group (effective state = groupAlwaysPttEnabled && !memberSelfDisabledAlwaysPtt)." },
         "groupSupportIds": { "type": "array", "description": "UIDs appointed by the Group DM Administrator as Group DM Support Staff (can mute and 24h bounce regular members)." },
         "companyOwnerId": { "type": "string", "description": "UID of the VIP Pro / Business company owner when this Group DM is a Company Workspace thread." },
         "groupSupervisorIds": { "type": "array", "description": "UIDs appointed by the Company Owner as Group DM Supervisors (admins who can moderate and send work orders/notes)." },
@@ -444,6 +462,10 @@
         "hiddenByUserIds": { "type": "array", "description": "Optional list of participant UIDs who deleted/hid this message on their own end only." },
         "isSaved": { "type": "boolean", "description": "Whether this message or media item is saved in chat and protected from 12-hour auto-expiration." },
         "savedBy": { "type": "string", "description": "Optional UID of the participant who saved this message in chat (null when unsaved)." },
+        "isUrgent": { "type": "boolean", "description": "Optional flag set by a VIP Pro Group DM Admin (or Staff override) to send a high-priority Urgent Group Alert." },
+        "acknowledgedBy": { "type": "array", "description": "Optional list of group member UIDs who tapped Acknowledge on this urgent alert message." },
+        "seenBy": { "type": "array", "description": "Optional list of group member UIDs who viewed/opened this message in chat." },
+        "listenedBy": { "type": "array", "description": "Optional list of group member UIDs who played/listened to this voice note or PTT message." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["threadId", "participantIds", "senderId", "senderName", "senderTier", "text", "createdAt"]
@@ -572,6 +594,8 @@
         "platformShareCents": { "type": "integer" },
         "playOrderId": { "type": "string", "description": "Optional verified Google Play Billing order ID for BUY_POINTS purchases." },
         "playProductId": { "type": "string", "description": "Optional Google Play Billing product SKU ID for BUY_POINTS purchases." },
+        "frozen": { "type": "boolean", "description": "True if this gift or paid unlock transaction was frozen/clawed back due to a refunded purchase." },
+        "frozenReason": { "type": "string", "description": "Optional reason explaining why the transaction was frozen/clawed back." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -879,7 +903,7 @@
       "properties": {
         "targetUserId": { "type": "string" },
         "targetName": { "type": "string" },
-        "refundType": { "type": "string", "enum": ["VOX_PRO", "CREATOR_SUBSCRIPTION", "PAID_DM", "POINTS_TRANSACTION"] },
+        "refundType": { "type": "string", "enum": ["VOX_PRO", "CREATOR_SUBSCRIPTION", "PAID_DM", "POINTS_TRANSACTION", "GOOGLE_PLAY_CHARGEBACK"] },
         "itemLabel": { "type": "string" },
         "amountCents": { "type": "integer" },
         "transactionId": { "type": "string" },
@@ -888,10 +912,16 @@
         "reason": { "type": "string" },
         "issuedById": { "type": "string" },
         "issuedByName": { "type": "string" },
-        "issuedByTier": { "type": "string", "enum": ["ADMIN", "SUPPORT"] },
+        "issuedByTier": { "type": "string", "enum": ["ADMIN", "SUPPORT", "USER"] },
         "reportedToAdmins": { "type": "boolean" },
         "acknowledgedByAdmin": { "type": "boolean" },
         "acknowledgedByAdminName": { "type": "string" },
+        "clawbackExecuted": { "type": "boolean" },
+        "clawedBackPoints": { "type": "integer" },
+        "frozenGiftsCount": { "type": "integer" },
+        "frozenPaidDmsCount": { "type": "integer" },
+        "flaggedForAbuse": { "type": "boolean" },
+        "playOrderId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1339,6 +1369,32 @@
     "/userBlocks/{blockId}": {
       "schema": { "$ref": "#/entities/UserBlock" },
       "description": "Bidirectional user block records ({blockerId}_{blockedId}) readable only by the two participants so blocked users cannot see each other in Discovery or Chat Rooms."
+    },
+    "/referralTrialClaims/{deviceId}": {
+      "schema": {
+        "title": "ReferralTrialClaim",
+        "type": "object",
+        "properties": {
+          "claimedByUid": { "type": "string", "description": "UID of the inviter who unlocked the one-time 2-day Vox Pro trial + 100 PTT min on this device." },
+          "claimedAt": { "type": "integer", "description": "Epoch milliseconds when the one-time invite trial claim was recorded." },
+          "invitedUid": { "type": "string", "description": "UID of the new friend whose signup unlocked the one-time invite trial." }
+        },
+        "required": ["claimedByUid", "claimedAt", "invitedUid"]
+      },
+      "description": "Immutable per-device ANDROID_ID lock preventing logout-and-recreate abuse of the one-time 2-day Vox Pro + 100 PTT min invite trial."
+    },
+    "/referralDeviceIndex/{userId}": {
+      "schema": {
+        "title": "ReferralDeviceIndex",
+        "type": "object",
+        "properties": {
+          "userId": { "type": "string" },
+          "deviceId": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["userId", "deviceId", "updatedAt"]
+      },
+      "description": "Signed-in-only lookup mapping a user's UID to their ANDROID_ID for atomic anti-multi-account referral trial checks."
     }
   }
 }

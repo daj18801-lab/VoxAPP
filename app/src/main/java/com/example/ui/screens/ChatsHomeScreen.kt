@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -162,6 +163,7 @@ import com.example.data.PostComment
 import com.example.data.PresenceStatus
 import com.example.data.ProfilePost
 import com.example.data.ReelChunk
+import com.example.data.ReferralRecord
 import com.example.data.ReportCategory
 import com.example.data.ReportStatus
 import com.example.data.SafetyReport
@@ -211,12 +213,16 @@ import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.filterAndGroupStories
 import com.example.ui.components.rememberStoryRingBrush
+import com.example.ui.components.ChatsPartnerInviteCard
+import com.example.ui.components.ChatsTopInviteChip
+import com.example.ui.components.NewChatInviteShareRow
 import com.example.ui.components.TalkStreakBadge
 import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.navigation.NavigationBreadcrumbManager
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.openReportUsernameBorder
+import com.example.util.shareVoxInvite
 import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.resolveEffectiveStaffTier
 import com.example.ui.components.usernameColor
@@ -445,7 +451,10 @@ fun ChatsHomeScreen(
     onOpenPost: ((ProfilePost) -> Unit)? = null,
     canNavigateBackTab: Boolean = false,
     onNavigateBackTab: (() -> Unit)? = null,
-    suppressAutoWelcomeGuide: Boolean = false
+    suppressAutoWelcomeGuide: Boolean = false,
+    deviceTrialAlreadyClaimed: Boolean = false,
+    incomingReferral: ReferralRecord? = null,
+    onRedeemReferralCode: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -1106,7 +1115,7 @@ fun ChatsHomeScreen(
                                     bottom = 8.dp
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactTopBar) 6.dp else 8.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -1119,9 +1128,9 @@ fun ChatsHomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = if (isCompactTopBar) 10.dp else 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Search,
@@ -1135,7 +1144,7 @@ fun ChatsHomeScreen(
                                     ) {
                                         if (searchQuery.isEmpty()) {
                                             Text(
-                                                text = "Search chats, contacts...",
+                                                text = if (isCompactTopBar) "Search…" else "Search chats, contacts...",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -1170,6 +1179,11 @@ fun ChatsHomeScreen(
                                 }
                             }
 
+                            ChatsTopInviteChip(
+                                compact = isCompactTopBar,
+                                onClick = { shareVoxInvite(context, userProfile?.handle) }
+                            )
+
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -1177,7 +1191,7 @@ fun ChatsHomeScreen(
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(vox.primaryButtonBrush, RoundedCornerShape(999.dp))
                                     .clickable { modalState.showNewChatSheet = true }
-                                    .padding(horizontal = if (isNarrowPane) 11.dp else 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = if (isCompactTopBar) 10.dp else 13.dp, vertical = 8.dp)
                                     .testTag("fab_new_private_chat"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1291,6 +1305,19 @@ fun ChatsHomeScreen(
                             note = com.example.data.GlobalVipProEventState.currentNote(),
                             isOwnTierAlreadyVipOrStaff = staffCapabilities.isStaff || ownBaseTier == com.example.data.ProTier.VIP_PRO,
                             onExplorePerks = onOpenBuyPoints
+                        )
+                    }
+                }
+                if (!isSubAccount && selectedFilter == 0) {
+                    item(key = "chats_invite_referral_banner_item") {
+                        com.example.ui.components.ChatsInviteReferralBanner(
+                            currentUserId = currentUserId,
+                            userProfile = userProfile,
+                            staffTier = staffCapabilities.tier,
+                            deviceTrialAlreadyClaimed = deviceTrialAlreadyClaimed,
+                            nowMillis = nowMillis,
+                            incomingReferral = incomingReferral,
+                            onRedeemReferralCode = onRedeemReferralCode
                         )
                     }
                 }
@@ -2859,6 +2886,16 @@ fun ChatsHomeScreen(
                                 }
                             }
                         }
+
+                        if (!isSubAccount && searchQuery.isBlank() && allThreads.size <= 1) {
+                            item(key = "chats_partner_invite_card_item") {
+                                ChatsPartnerInviteCard(
+                                    onInviteClick = {
+                                        shareVoxInvite(context, userProfile?.handle)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
                 }
@@ -3439,7 +3476,7 @@ private fun SnapChatFeedRow(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (!isGroup && !isVoxOfficial) {
@@ -3461,118 +3498,133 @@ private fun SnapChatFeedRow(
                         ),
                         color = resolvedNameColor,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .weight(1f)
                             .openReportUsernameBorder(otherUid)
                     )
 
-                    if (isGroup) {
-                        Text(
-                            text = "· ${thread.participantIds.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    } else if (isVoxOfficial) {
-                        Text(
-                            text = if (isGiftReceived) "• Gift" else "• Official",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    if (!isGroup && !isVoxOfficial && talkStreak >= 3) {
-                        Text(
-                            text = "🔥$talkStreak",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (thread.isTalkStreakExpiringToday()) LiveCoral else ModAmber,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.testTag("chat_talk_streak_${thread.id}")
-                        )
-                    }
-                    if (isAlwaysPttSelected && !isVoxOfficial) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(1.dp),
-                            modifier = Modifier.testTag("chat_always_ptt_badge_${thread.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Always PTT enabled",
-                                tint = SafetyEmerald,
-                                modifier = Modifier.size(12.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.wrapContentWidth()
+                    ) {
+                        if (isGroup) {
                             Text(
-                                text = "PTT",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                ),
-                                color = SafetyEmerald,
+                                text = "· ${thread.participantIds.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                modifier = Modifier.wrapContentWidth()
+                            )
+                        } else if (isVoxOfficial) {
+                            Text(
+                                text = if (isGiftReceived) "• Gift" else "• Official",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.wrapContentWidth()
                             )
                         }
-                    }
-                    if (isAutoPlayVoiceNotesSelected && !isVoxOfficial) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayCircle,
-                            contentDescription = if (isMasterAutoPlayEnabled) {
-                                "Auto-Play Voice Notes active"
-                            } else {
-                                "Auto-Play Voice Notes selected"
-                            },
-                            tint = if (isMasterAutoPlayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .size(13.dp)
-                                .testTag("chat_autoplay_badge_${thread.id}")
-                        )
-                    }
-                    if (isVolumeDownVoiceNoteTarget && !isVoxOfficial) {
+
+                        if (!isGroup && !isVoxOfficial && talkStreak >= 3) {
+                            Text(
+                                text = "🔥$talkStreak",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (thread.isTalkStreakExpiringToday()) LiveCoral else ModAmber,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .wrapContentWidth()
+                                    .testTag("chat_talk_streak_${thread.id}")
+                            )
+                        }
+                        if (isAlwaysPttSelected && !isVoxOfficial) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                modifier = Modifier
+                                    .wrapContentWidth()
+                                    .testTag("chat_always_ptt_badge_${thread.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "Always PTT enabled",
+                                    tint = SafetyEmerald,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "PTT",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = SafetyEmerald,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.wrapContentWidth()
+                                )
+                            }
+                        }
+                        if (isAutoPlayVoiceNotesSelected && !isVoxOfficial) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayCircle,
+                                contentDescription = if (isMasterAutoPlayEnabled) {
+                                    "Auto-Play Voice Notes active"
+                                } else {
+                                    "Auto-Play Voice Notes selected"
+                                },
+                                tint = if (isMasterAutoPlayEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .testTag("chat_autoplay_badge_${thread.id}")
+                            )
+                        }
+                        if (isVolumeDownVoiceNoteTarget && !isVoxOfficial) {
+                            Text(
+                                text = "VN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = LiveCoral,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .wrapContentWidth()
+                                    .testTag("chat_vol_voice_note_badge_${thread.id}")
+                            )
+                        }
+                        if (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = "New chirp",
+                                tint = ModAmber,
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .testTag("chat_fresh_chirp_badge_${thread.id}")
+                            )
+                        }
+
                         Text(
-                            text = "VN",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = LiveCoral,
+                            text = formatTimestampShort(thread.updatedAt),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.testTag("chat_vol_voice_note_badge_${thread.id}")
+                            modifier = Modifier.wrapContentWidth()
                         )
                     }
-                    if (!isActiveVoiceCall && !isActiveVideo && hasFreshChirp) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = "New chirp",
-                            tint = ModAmber,
-                            modifier = Modifier
-                                .size(12.dp)
-                                .testTag("chat_fresh_chirp_badge_${thread.id}")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    Text(
-                        text = formatTimestampShort(thread.updatedAt),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
 
                 // Single-line compact subtitle: typing OR active call/video OR status + last message preview
@@ -3827,11 +3879,13 @@ internal fun NewPrivateChatSheetContent(
     directoryUsers: List<DirectoryEntry>,
     directoryByUid: Map<String, DirectoryEntry>,
     currentUserId: String,
+    currentUsername: String? = null,
     viewerIsStaff: Boolean,
     nowMillis: Long,
     onClose: () -> Unit = {},
     onSelectUser: (userId: String, name: String, colorHex: String, tier: StaffTier) -> Unit
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     val friendIds = remember(friends, currentUserId) {
         friends.map { it.otherUserId(currentUserId) }.toSet()
@@ -3908,6 +3962,11 @@ internal fun NewPrivateChatSheetContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("new_chat_search_input")
+        )
+
+        NewChatInviteShareRow(
+            username = currentUsername,
+            onClick = { shareVoxInvite(context, currentUsername) }
         )
 
         Column(

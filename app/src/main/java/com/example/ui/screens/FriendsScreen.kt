@@ -84,6 +84,7 @@ import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxChatBlockSectionHeader
 import com.example.ui.components.VoxEmptyStateCard
 import com.example.ui.components.VoxLayoutAccentFrame
+import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
@@ -646,7 +647,11 @@ fun FriendsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = resolvedReqName,
+                                        text = formatStaffPrefixedUsername(
+                                            name = resolvedReqName,
+                                            tier = tier,
+                                            userId = otherId
+                                        ),
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.5.sp
@@ -861,7 +866,11 @@ fun FriendsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(
-                                                text = resolvedFriendName,
+                                                text = formatStaffPrefixedUsername(
+                                                    name = resolvedFriendName,
+                                                    tier = tier,
+                                                    userId = otherId
+                                                ),
                                                 style = MaterialTheme.typography.titleSmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 13.5.sp
@@ -1002,7 +1011,11 @@ fun FriendsScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
-                                                    text = resolvedFriendName,
+                                                    text = formatStaffPrefixedUsername(
+                                                        name = resolvedFriendName,
+                                                        tier = tier,
+                                                        userId = otherId
+                                                    ),
                                                     style = MaterialTheme.typography.titleSmall.copy(
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 13.5.sp
@@ -1182,7 +1195,11 @@ fun FriendsScreen(
                                 verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Text(
-                                    text = name,
+                                    text = formatStaffPrefixedUsername(
+                                        name = name,
+                                        tier = tier,
+                                        userId = otherId
+                                    ),
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp
@@ -1304,7 +1321,11 @@ fun FriendsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = resolvedPersonName,
+                                        text = formatStaffPrefixedUsername(
+                                            name = resolvedPersonName,
+                                            tier = tier,
+                                            userId = person.userId
+                                        ),
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.5.sp
@@ -1538,7 +1559,11 @@ fun FriendsScreen(
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = resolvedName,
+                                                text = formatStaffPrefixedUsername(
+                                                    name = resolvedName,
+                                                    tier = tier,
+                                                    userId = person.userId
+                                                ),
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = usernameColor(tier, isPro = person.isProActive(), userId = person.userId),
                                                 maxLines = 1,

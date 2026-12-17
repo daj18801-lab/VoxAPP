@@ -83,6 +83,8 @@ import com.example.ui.theme.SupportNameGreenDark
 import com.example.ui.theme.SupportNameGreenLight
 import com.example.ui.theme.UserNameBlueDark
 import com.example.ui.theme.UserNameBlueLight
+import com.example.ui.theme.VipProNamePurpleDark
+import com.example.ui.theme.VipProNamePurpleLight
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.VoxBadgeTokens
 import com.example.ui.theme.VoxTheme
@@ -251,13 +253,10 @@ fun formatStaffPrefixedUsername(
 
 /**
  * Role & Membership-coded username colors across the entire app:
- * - Admin Custom Identity Color (if set for this userId)
- * - Administrators: Red
- * - Support Staff: Green
- * - Business Accounts (seen by App Admins & Support Staff): Bold Gold
- * - Room Creators / Room Admins / Room Co-Admins: Purple
- * - Pro Members ($9.99/mo): Blue
- * - Free Members: White in Dark Theme, Black in Light Theme
+ * a. Staff roles keep standard styling (Red for Admin, Green for Support).
+ * b. If an Admin has set a custom username color override (or Admin disguise color), display that color.
+ * c. Otherwise, if the user is VIP Pro, display their username in purple (alongside the VIP badge).
+ * d. Otherwise, use the default theme text color.
  */
 @Composable
 fun usernameColor(
@@ -267,23 +266,23 @@ fun usernameColor(
     userId: String? = null,
     isBusiness: Boolean = false
 ): Color {
+    val effectiveTier = resolveEffectiveStaffTier(tier = tier, userId = userId)
+    val isDark = LocalBadgeOnDarkSurface.current ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    if (effectiveTier == StaffTier.ADMIN) {
+        return if (isDark) AdminNameRedDark else AdminNameRedLight
+    }
+    if (effectiveTier == StaffTier.SUPPORT) {
+        return if (isDark) SupportNameGreenDark else SupportNameGreenLight
+    }
     val customHex = userId?.let { LocalCustomNameColors.current[it] }
     if (!customHex.isNullOrBlank()) {
         return parseHexColor(customHex).readableOnCurrentTheme()
     }
-    val effectiveTier = resolveEffectiveStaffTier(tier = tier, userId = userId)
-    val isDark = LocalBadgeOnDarkSurface.current ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-    val proIds = LocalProUserIds.current
-    val resolvedPro = isPro || (userId != null && userId in proIds)
-    val resolvedBusinessGold = isBusinessGoldForStaff(userId, isBusiness)
-    return when {
-        effectiveTier == StaffTier.ADMIN -> if (isDark) AdminNameRedDark else AdminNameRedLight
-        effectiveTier == StaffTier.SUPPORT -> if (isDark) SupportNameGreenDark else SupportNameGreenLight
-        resolvedBusinessGold -> if (isDark) BusinessNameGoldDark else BusinessNameGoldLight
-        isRoomLeader -> if (isDark) RoomLeaderPurpleDark else RoomLeaderPurpleLight
-        resolvedPro -> if (isDark) UserNameBlueDark else UserNameBlueLight
-        else -> if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface
+    val isVipPro = !userId.isNullOrBlank() && userId in LocalVipBadgeUserIds.current
+    if (isVipPro) {
+        return if (isDark) VipProNamePurpleDark else VipProNamePurpleLight
     }
+    return if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface
 }
 
 @Composable

@@ -307,10 +307,16 @@ class LockScreenPttActivity : ComponentActivity() {
             return pinnedId to pinnedName
         }
         val activeDm = resolveActiveDm(DirectMessageNotificationHelper.recentDmForLockScreen.value)
-        if (activeDm != null && !activeDm.voxOfficial && activeDm.threadId.isNotBlank()) {
+        if (activeDm != null &&
+            !activeDm.voxOfficial &&
+            !DirectThread.isGiftReceivedThreadId(activeDm.threadId) &&
+            activeDm.threadId.isNotBlank()
+        ) {
             return activeDm.threadId to resolveDmDisplayLabel(activeDm)
         }
-        val fallbackDm = recentDms.firstOrNull { !it.voxOfficial && it.threadId.isNotBlank() }
+        val fallbackDm = recentDms.firstOrNull {
+            !it.voxOfficial && !DirectThread.isGiftReceivedThreadId(it.threadId) && it.threadId.isNotBlank()
+        }
         if (fallbackDm != null) {
             return fallbackDm.threadId to resolveDmDisplayLabel(fallbackDm)
         }
@@ -3513,7 +3519,7 @@ private fun LockScreenPttContent(
         isPttSilentMode -> Color(0xFFFB923C)
         else -> parseHexOrFallback(activeTheme.ringGlowHex, Color(0xFF34D399))
     }
-    val isActiveAction = isTransmitting
+    val isActiveAction = isTransmitting || isRecordingVoiceNote
     val activeCoreColor = if (isActiveAction) liveColor else standbyColor
 
     val infiniteTransition = rememberInfiniteTransition(label = "lock_ptt_pulse")
@@ -4014,9 +4020,15 @@ private fun LockScreenPttContent(
             isVoiceCallActive -> "On Voice Call · ${activeVoiceCallPeerName.ifBlank { "Private Chat" }}"
             isOutgoingVoiceCallRinging -> "Calling ${outgoingVoiceCallPeerName.ifBlank { "Private Chat" }}…"
             isVoiceCallConnecting -> "Connecting voice call…"
+            isRecordingVoiceNote -> {
+                val m = voiceNoteElapsedSec / 60
+                val s = voiceNoteElapsedSec % 60
+                "Recording voice note · $m:${s.toString().padStart(2, '0')}"
+            }
+            isSendingVoiceNote -> "Sending voice note…"
             !hasLivePttConnection && recentDm?.let { DirectThread.isGiftReceivedThreadId(it.threadId) } == true -> "Gift Received · Read-only"
             !hasLivePttConnection && recentDm?.voxOfficial == true -> "Official VOX notice · Read-only"
-            !hasLivePttConnection -> "Tap Live PTT below to talk live"
+            !hasLivePttConnection -> "Hold to Talk for voice note · Tap Live PTT for live"
             isTransmitting -> "Talking · ${elapsedSec}s / ${maxSec}s"
             !remoteSpeakingName.isNullOrBlank() && !isPttSilentMode && !isDndEffectivelyOn ->
                 "🎙️ $remoteSpeakingName is talking…"
@@ -4753,11 +4765,10 @@ internal fun resolveLockScreenUsernameColor(
     val cleanUid = userId?.trim().orEmpty()
     val effectiveTier = resolveLockScreenEffectiveTier(tier, cleanUid)
     val hasCustomColor = cleanUid.isNotBlank() && !LocalCustomNameColors.current[cleanUid].isNullOrBlank()
-    val isPro = cleanUid.isNotBlank() && cleanUid in LocalProUserIds.current
-    return if (effectiveTier.isStaff() || hasCustomColor || isPro) {
+    val isVip = cleanUid.isNotBlank() && cleanUid in LocalVipBadgeUserIds.current
+    return if (effectiveTier.isStaff() || hasCustomColor || isVip) {
         usernameColor(
             tier = effectiveTier,
-            isPro = isPro,
             userId = cleanUid.ifBlank { null }
         )
     } else {

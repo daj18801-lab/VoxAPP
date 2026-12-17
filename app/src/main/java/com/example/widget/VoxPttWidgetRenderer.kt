@@ -16,6 +16,7 @@ import android.graphics.Typeface
 import android.util.Base64
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import com.example.data.StaffTier
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.contrastingForeground
 import java.io.File
@@ -145,8 +146,46 @@ object VoxPttWidgetRenderer {
     }
 
     /**
-     * Renders the rounded 2x1 capsule card background matching the active VOX theme
-     * (and shifting border tint to glowing red while LIVE / Recording, or emerald on Sent!).
+     * Formats the contact display name for the widget:
+     * - Admin -> red '@' prefix
+     * - Support -> green '@' prefix
+     * - Regular user or group -> plain display name only (no '@' and no extra badges)
+     */
+    fun formatWidgetDisplayName(
+        displayName: String,
+        staffTier: StaffTier,
+        isGroup: Boolean
+    ): CharSequence {
+        val cleanName = displayName.trim().ifBlank { "VOX Chat" }
+        if (isGroup) return cleanName
+        return when (staffTier) {
+            StaffTier.ADMIN -> {
+                android.text.SpannableString("@$cleanName").apply {
+                    setSpan(
+                        android.text.style.ForegroundColorSpan(0xFFEF4444.toInt()),
+                        0,
+                        1,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            StaffTier.SUPPORT -> {
+                android.text.SpannableString("@$cleanName").apply {
+                    setSpan(
+                        android.text.style.ForegroundColorSpan(0xFF22C55E.toInt()),
+                        0,
+                        1,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            StaffTier.USER -> cleanName
+        }
+    }
+
+    /**
+     * Renders the rounded capsule card background matching the active VOX theme
+     * (and shifting border tint cleanly while LIVE / Recording, Inviting, Connected, or Sent!).
      */
     fun renderCapsuleCardBitmap(
         context: Context,
@@ -154,10 +193,12 @@ object VoxPttWidgetRenderer {
         widthDp: Int,
         heightDp: Int,
         isLiveOrRecording: Boolean,
-        isSent: Boolean
+        isSent: Boolean,
+        isInviting: Boolean = false,
+        isLiveConnected: Boolean = false
     ): Bitmap {
         val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val w = (widthDp.coerceIn(148, 380) * density).toInt()
+        val w = (widthDp.coerceIn(180, 400) * density).toInt()
         val h = (heightDp.coerceIn(56, 84) * density).toInt()
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -181,9 +222,13 @@ object VoxPttWidgetRenderer {
         }
         canvas.drawRoundRect(rect, radius, radius, fillPaint)
 
-        // Subtle inner red/emerald wash when active
-        if (isLiveOrRecording || isSent) {
-            val washColor = if (isSent) 0x1810B981 else 0x1CFF3B30
+        // Subtle inner status wash when active
+        if (isLiveOrRecording || isSent || isInviting || isLiveConnected) {
+            val washColor = when {
+                isLiveOrRecording -> 0x1CFF3B30
+                isSent || isLiveConnected -> 0x1810B981
+                else -> 0x18F59E0B
+            }
             val washPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = washColor
@@ -193,12 +238,13 @@ object VoxPttWidgetRenderer {
 
         val borderColor = when {
             isLiveOrRecording -> 0xE6FF3B30.toInt()
-            isSent -> 0xCC10B981.toInt()
+            isSent || isLiveConnected -> 0xCC10B981.toInt()
+            isInviting -> 0xCCF59E0B.toInt()
             else -> palette.cardBorderColor
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = if (isLiveOrRecording) 2.0f * density else strokePx
+            strokeWidth = if (isLiveOrRecording || isInviting || isLiveConnected) 2.0f * density else strokePx
             color = borderColor
         }
         canvas.drawRoundRect(rect, radius, radius, borderPaint)
@@ -206,34 +252,79 @@ object VoxPttWidgetRenderer {
     }
 
     /**
-     * Renders the subtle pill background behind the "VOX" badge.
+     * Renders the compact dedicated Live PTT request button background matching the active VOX theme.
      */
-    fun renderVoxBadgeBitmap(
+    fun renderLivePttButtonBitmap(
         context: Context,
-        palette: VoxWidgetThemePalette
+        palette: VoxWidgetThemePalette,
+        mode: VoxWidgetModeState,
+        isLiveConnectedForThread: Boolean
     ): Bitmap {
         val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val w = (36 * density).toInt()
-        val h = (16 * density).toInt()
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val sizePx = (40 * density).toInt()
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val strokePx = 1f * density
-        val rect = RectF(strokePx, strokePx, w - strokePx, h - strokePx)
-        val radius = rect.height() / 2f
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val coreRadius = (sizePx / 2f) - (2.4f * density)
 
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = palette.badgeBgColor
+        when {
+            mode == VoxWidgetModeState.INVITING_LIVE_PTT -> {
+                val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x3DF59E0B
+                }
+                canvas.drawCircle(cx, cy, sizePx / 2f, haloPaint)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        cx - coreRadius, cy - coreRadius, cx + coreRadius, cy + coreRadius,
+                        intArrayOf(0xFFF59E0B.toInt(), 0xFFD97706.toInt()),
+                        null, Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawCircle(cx, cy, coreRadius, fillPaint)
+            }
+            mode == VoxWidgetModeState.LIVE_PTT_CONNECTED || isLiveConnectedForThread -> {
+                val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x3310B981
+                }
+                canvas.drawCircle(cx, cy, sizePx / 2f, haloPaint)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        cx - coreRadius, cy - coreRadius, cx + coreRadius, cy + coreRadius,
+                        intArrayOf(0xFF10B981.toInt(), 0xFF059669.toInt()),
+                        null, Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawCircle(cx, cy, coreRadius, fillPaint)
+            }
+            mode == VoxWidgetModeState.LIVE_PTT_DECLINED -> {
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = if (palette.isDark) 0x33EF4444 else 0x1FEF4444
+                }
+                canvas.drawCircle(cx, cy, coreRadius, fillPaint)
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * density
+                    color = 0xCCEF4444.toInt()
+                }
+                canvas.drawCircle(cx, cy, coreRadius - 0.7f * density, strokePaint)
+            }
+            else -> {
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = palette.badgeBgColor
+                }
+                canvas.drawCircle(cx, cy, coreRadius, fillPaint)
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * density
+                    color = palette.badgeBorderColor
+                }
+                canvas.drawCircle(cx, cy, coreRadius - 0.7f * density, strokePaint)
+            }
         }
-        canvas.drawRoundRect(rect, radius, radius, fillPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokePx
-            color = palette.badgeBorderColor
-        }
-        canvas.drawRoundRect(rect, radius, radius, borderPaint)
         return bmp
     }
 

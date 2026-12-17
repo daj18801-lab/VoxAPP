@@ -436,6 +436,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_BELL_NOTIF_HISTORY_PREFIX = "bell_notif_history_json_"
     private const val KEY_BELL_BACKFILL_DONE_PREFIX = "bell_backfill_done_"
     private const val KEY_ALWAYS_PTT_THREAD_IDS_PREFIX = "always_ptt_thread_ids_"
+    private const val KEY_GROUP_ALWAYS_PTT_ENABLED_IDS_PREFIX = "group_always_ptt_enabled_ids_"
+    private const val KEY_GROUP_ALWAYS_PTT_SELF_DISABLED_IDS_PREFIX = "group_always_ptt_self_disabled_ids_"
     private const val KEY_INSTALL_BASELINE_MS_PREFIX = "notif_install_baseline_ms_"
     private const val KEY_SEEDED_INVITE_IDS_PREFIX = "seeded_invite_ids_"
     private const val MAX_BELL_NOTIF_HISTORY = 500
@@ -1167,6 +1169,87 @@ object DirectMessageNotificationPrefs {
             .apply()
     }
 
+    fun getGroupAlwaysPttEnabledThreadIds(context: Context, uid: String): Set<String> {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return emptySet()
+        return prefs(context)
+            .getStringSet("${KEY_GROUP_ALWAYS_PTT_ENABLED_IDS_PREFIX}$cleanUid", emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun setGroupAlwaysPttEnabledThreadIds(context: Context, uid: String, threadIds: Set<String>) {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return
+        val clean = threadIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        prefs(context).edit()
+            .putStringSet("${KEY_GROUP_ALWAYS_PTT_ENABLED_IDS_PREFIX}$cleanUid", clean)
+            .apply()
+    }
+
+    fun setGroupAlwaysPttEnabledForThread(context: Context, uid: String, threadId: String, enabled: Boolean) {
+        val cleanUid = uid.trim()
+        val cleanTid = threadId.trim()
+        if (cleanUid.isBlank() || cleanTid.isBlank()) return
+        val current = getGroupAlwaysPttEnabledThreadIds(context, cleanUid)
+        val updated = if (enabled) current + cleanTid else current - cleanTid
+        setGroupAlwaysPttEnabledThreadIds(context, cleanUid, updated)
+    }
+
+    fun getGroupAlwaysPttSelfDisabledThreadIds(context: Context, uid: String): Set<String> {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return emptySet()
+        return prefs(context)
+            .getStringSet("${KEY_GROUP_ALWAYS_PTT_SELF_DISABLED_IDS_PREFIX}$cleanUid", emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun setGroupAlwaysPttSelfDisabledThreadIds(context: Context, uid: String, threadIds: Set<String>) {
+        val cleanUid = uid.trim()
+        if (cleanUid.isBlank()) return
+        val clean = threadIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        prefs(context).edit()
+            .putStringSet("${KEY_GROUP_ALWAYS_PTT_SELF_DISABLED_IDS_PREFIX}$cleanUid", clean)
+            .apply()
+    }
+
+    fun setGroupAlwaysPttSelfDisabledForThread(context: Context, uid: String, threadId: String, disabled: Boolean) {
+        val cleanUid = uid.trim()
+        val cleanTid = threadId.trim()
+        if (cleanUid.isBlank() || cleanTid.isBlank()) return
+        val current = getGroupAlwaysPttSelfDisabledThreadIds(context, cleanUid)
+        val updated = if (disabled) current + cleanTid else current - cleanTid
+        setGroupAlwaysPttSelfDisabledThreadIds(context, cleanUid, updated)
+    }
+
+    fun isGroupAlwaysPttEnabledLocal(context: Context, uid: String, threadId: String): Boolean {
+        val cleanTid = threadId.trim()
+        if (cleanTid.isBlank() || uid.isBlank()) return false
+        return cleanTid in getGroupAlwaysPttEnabledThreadIds(context, uid)
+    }
+
+    fun isGroupAlwaysPttSelfDisabledLocal(context: Context, uid: String, threadId: String): Boolean {
+        val cleanTid = threadId.trim()
+        if (cleanTid.isBlank() || uid.isBlank()) return false
+        return cleanTid in getGroupAlwaysPttSelfDisabledThreadIds(context, uid)
+    }
+
+    /**
+     * Effective Group DM Always PTT state from local synced prefs:
+     * `groupAlwaysPttEnabled && !memberSelfDisabledAlwaysPtt`.
+     */
+    fun isEffectiveGroupAlwaysPttLocal(context: Context, uid: String, threadId: String): Boolean {
+        val cleanTid = threadId.trim()
+        if (cleanTid.isBlank() || uid.isBlank()) return false
+        return isGroupAlwaysPttEnabledLocal(context, uid, cleanTid) &&
+            !isGroupAlwaysPttSelfDisabledLocal(context, uid, cleanTid)
+    }
+
     fun getBellNotificationHistory(context: Context, uid: String): List<PostActivityNotificationEvent> {
         if (uid.isBlank()) return emptyList()
         val raw = prefs(context).getString("${KEY_BELL_NOTIF_HISTORY_PREFIX}$uid", "").orEmpty()
@@ -1315,6 +1398,7 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_STANDARD = "voxstage_private_messages_standard"
     const val CHANNEL_ID_FRIEND_ALERT = "voxstage_friend_attention_alerts"
     const val CHANNEL_ID_GROUP_URGENT_ALERT = "voxstage_group_urgent_alerts"
+    const val CHANNEL_ID_URGENT_GROUP_ALERTS = "vox_urgent_group_alerts"
     const val CHANNEL_ID_URGENT_BANNER = "voxstage_urgent_dm_banners"
     const val CHANNEL_ID_FRIEND_ONLINE = "voxstage_friend_online_alerts"
     const val CHANNEL_ID_POST_ACTIVITY = "voxstage_post_activity_alerts"
@@ -1324,12 +1408,15 @@ object DirectMessageNotificationHelper {
     const val CHANNEL_ID_INVITES = "voxstage_invites"
     const val EXTRA_DM_THREAD_ID = "extra_dm_thread_id"
     const val EXTRA_ACCEPT_VOICE_CALL_THREAD_ID = "extra_accept_voice_call_thread_id"
+    const val EXTRA_ACCEPT_LIVE_PTT_INVITE_THREAD_ID = "extra_accept_live_ptt_invite_thread_id"
+    const val EXTRA_LIVE_PTT_INVITE_ID = "extra_live_ptt_invite_id"
     const val EXTRA_OPEN_USER_PROFILE_ID = "extra_open_user_profile_id"
     const val EXTRA_OPEN_ROOM_ID = "extra_open_room_id"
     const val EXTRA_QUICK_REPLY_THREAD_ID = "extra_quick_reply_thread_id"
     const val EXTRA_QUICK_REPLY_SENDER_NAME = "extra_quick_reply_sender_name"
     const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
     const val ACTION_REJECT_INCOMING_VOICE_CALL = "com.example.notifications.ACTION_REJECT_INCOMING_VOICE_CALL"
+    const val ACTION_REJECT_LIVE_PTT_INVITE = "com.example.notifications.ACTION_REJECT_LIVE_PTT_INVITE"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
     private const val GROUP_KEY_DM = "com.aistudio.voxstage.PRIVATE_MESSAGES"
     private const val NOTIFICATION_ID_BASE = 41_000
@@ -1343,15 +1430,20 @@ object DirectMessageNotificationHelper {
     private const val VIDEO_CALL_NOTIFICATION_ID_BASE = 53_000
     private const val LIVE_PTT_NOTIFICATION_ID_BASE = 53_600
     private const val INVITE_NOTIFICATION_ID_BASE = 54_200
+    private const val LIVE_PTT_INVITE_NOTIFICATION_ID_BASE = 54_800
+    private const val LIVE_PTT_INVITE_OUTCOME_NOTIF_BASE = 55_400
     private const val QUICK_REPLY_REQ_BASE = 51_000
     private const val DISMISS_REQ_BASE = 56_000
     private const val VOICE_CALL_ACCEPT_REQ_BASE = 57_000
     private const val VOICE_CALL_REJECT_REQ_BASE = 58_000
+    private const val LIVE_PTT_INVITE_ACCEPT_REQ_BASE = 59_000
+    private const val LIVE_PTT_INVITE_REJECT_REQ_BASE = 60_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
     private const val HISTORICAL_REINSTALL_GRACE_MS = 60_000L
 
     private val ALERT_VIBRATION_PATTERN = longArrayOf(0L, 420L, 180L, 420L, 180L, 620L)
+    private val URGENT_GROUP_ALERT_VIBRATION_PATTERN = longArrayOf(0L, 400L, 200L, 400L, 200L, 600L)
     private val BEEP_VIBRATION_PATTERN = longArrayOf(0L, 240L, 110L, 300L)
 
     private val _friendAlertEvents = MutableSharedFlow<DirectThread>(extraBufferCapacity = 8)
@@ -1378,9 +1470,13 @@ object DirectMessageNotificationHelper {
     private val _volVttIncomingDmBannerEvents = MutableSharedFlow<VolVttIncomingDmBannerEvent>(extraBufferCapacity = 8)
     val volVttIncomingDmBannerEvents: SharedFlow<VolVttIncomingDmBannerEvent> = _volVttIncomingDmBannerEvents.asSharedFlow()
 
+    private val _livePttInviteOutcomeEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val livePttInviteOutcomeEvents: SharedFlow<String> = _livePttInviteOutcomeEvents.asSharedFlow()
+
     private val lastShownVolVttBannerKeyByThread = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val notifiedFriendAddKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val notifiedVoiceCallIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val notifiedLivePttInviteIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val notifiedInviteKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun clearVolVttBannerDedupeForThread(context: Context, uid: String, threadId: String) {
@@ -2118,6 +2214,29 @@ object DirectMessageNotificationHelper {
                 }
                 manager.createNotificationChannel(urgentBannerChannel)
             }
+            if (manager.getNotificationChannel(CHANNEL_ID_URGENT_GROUP_ALERTS) == null) {
+                val urgentAlertSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val urgentAudioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val urgentGroupChannel = NotificationChannel(
+                    CHANNEL_ID_URGENT_GROUP_ALERTS,
+                    context.getString(R.string.notif_channel_group_urgent_alert_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.notif_channel_group_urgent_alert_desc)
+                    enableVibration(true)
+                    vibrationPattern = URGENT_GROUP_ALERT_VIBRATION_PATTERN
+                    enableLights(true)
+                    lightColor = android.graphics.Color.RED
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    setSound(urgentAlertSoundUri, urgentAudioAttrs)
+                    setShowBadge(true)
+                }
+                manager.createNotificationChannel(urgentGroupChannel)
+            }
             // Clean up legacy OS channels outside the phone notification allowlist
             runCatching { manager.deleteNotificationChannel(CHANNEL_ID_POST_ACTIVITY) }
             runCatching { manager.deleteNotificationChannel(CHANNEL_ID_FRIEND_ONLINE) }
@@ -2175,6 +2294,12 @@ object DirectMessageNotificationHelper {
     fun livePttNotificationIdForThread(threadId: String): Int =
         LIVE_PTT_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
 
+    fun livePttInviteNotificationIdForThread(threadId: String): Int =
+        LIVE_PTT_INVITE_NOTIFICATION_ID_BASE + (threadId.hashCode() and 0x0FFF)
+
+    fun livePttInviteOutcomeNotificationIdForThread(threadId: String): Int =
+        LIVE_PTT_INVITE_OUTCOME_NOTIF_BASE + (threadId.hashCode() and 0x0FFF)
+
     fun priorityChirpNotificationIdForThread(threadId: String): Int =
         8400 + (threadId.hashCode() and 0x0FFF)
 
@@ -2227,6 +2352,16 @@ object DirectMessageNotificationHelper {
         }
     }
 
+    fun cancelIncomingLivePttInvite(context: Context, threadId: String) {
+        if (threadId.isBlank()) return
+        notifiedLivePttInviteIdByThreadId.remove(threadId)
+        try {
+            NotificationManagerCompat.from(context).cancel(livePttInviteNotificationIdForThread(threadId))
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
     fun cancelInviteNotification(context: Context, inviteId: String) {
         if (inviteId.isBlank()) return
         try {
@@ -2261,6 +2396,7 @@ object DirectMessageNotificationHelper {
             NotificationManagerCompat.from(context).cancel(voiceCallNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(videoCallNotificationIdForThread(threadId))
             NotificationManagerCompat.from(context).cancel(livePttNotificationIdForThread(threadId))
+            NotificationManagerCompat.from(context).cancel(livePttInviteNotificationIdForThread(threadId))
         } catch (_: SecurityException) {
             // Ignored if permission was revoked
         }
@@ -2387,7 +2523,12 @@ object DirectMessageNotificationHelper {
         if (ageMs > GROUP_ALERT_FRESHNESS_WINDOW_MS) return
 
         val groupTitle = thread.displayTitle(currentUserId).ifBlank { "Group Chat" }
-        val senderName = thread.participantNamesById[thread.lastGroupAlertSenderId].orEmpty().ifBlank { "Group Member" }
+        val senderName = thread.lastGroupAlertSenderName.ifBlank {
+            thread.participantNamesById[thread.lastGroupAlertSenderId].orEmpty().ifBlank { "Group Admin" }
+        }
+        val alertBody = thread.lastGroupAlertMessage.trim().ifBlank {
+            "$senderName sent an urgent group alert — tap to open"
+        }
         recordBellNotification(
             context = context,
             currentUserId = currentUserId,
@@ -2397,7 +2538,7 @@ object DirectMessageNotificationHelper {
                 actorId = thread.lastGroupAlertSenderId,
                 actorName = senderName,
                 title = "Urgent Alert in $groupTitle",
-                body = "$senderName sent an urgent group alert — tap to open",
+                body = "$senderName: $alertBody",
                 badgeEmoji = "🚨",
                 isPicture = false,
                 timestampMillis = thread.lastGroupAlertAtMillis,
@@ -2405,9 +2546,59 @@ object DirectMessageNotificationHelper {
             )
         )
 
-        // Emit in-app urgent alert dialog when app is open (no OS phone notification)
+        val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isPhoneLocked = keyguardManager?.isKeyguardLocked == true
+        val isViewingSameDm = VoxStageNotificationState.isAppInForeground &&
+            VoxStageNotificationState.activeDmThreadId == thread.id &&
+            !isPhoneLocked
+
+        // Post high-priority heads-up notification on dedicated "vox_urgent_group_alerts" channel
+        if (hasNotificationPermission(context) && !isViewingSameDm) {
+            ensureChannel(context)
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_DM_THREAD_ID, thread.id)
+            }
+            val notifId = groupAlertNotificationIdForThread(thread.id)
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                notifId,
+                tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val urgentSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val notifTitle = "🚨 Urgent Alert · $groupTitle"
+            val notifContent = "$senderName: $alertBody"
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID_URGENT_GROUP_ALERTS)
+                .setSmallIcon(R.drawable.ic_stat_message)
+                .setColor(0xFFFF3B30.toInt())
+                .setContentTitle(notifTitle)
+                .setContentText(notifContent)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(notifTitle)
+                        .bigText(notifContent)
+                )
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVibrate(URGENT_GROUP_ALERT_VIBRATION_PATTERN)
+                .setLights(android.graphics.Color.RED, 600, 400)
+                .setSound(urgentSoundUri)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            try {
+                NotificationManagerCompat.from(context).notify(notifId, notification)
+            } catch (_: SecurityException) {
+                // Ignored if POST_NOTIFICATIONS permission was revoked
+            }
+        }
+
+        // Emit in-app urgent alert dialog + distinct multi-pulse vibration when app is open
         if (VoxStageNotificationState.isAppInForeground) {
-            vibrateAttentionPattern(context)
+            vibrateUrgentGroupAlertPattern(context)
             playShortRingSound(context)
             _groupUrgentAlertEvents.tryEmit(thread)
         }
@@ -2935,6 +3126,26 @@ object DirectMessageNotificationHelper {
                 } else {
                     @Suppress("DEPRECATION")
                     vibrator?.vibrate(ALERT_VIBRATION_PATTERN, -1)
+                }
+            }
+        }
+    }
+
+    private fun vibrateUrgentGroupAlertPattern(context: Context) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(
+                    VibrationEffect.createWaveform(URGENT_GROUP_ALERT_VIBRATION_PATTERN, -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createWaveform(URGENT_GROUP_ALERT_VIBRATION_PATTERN, -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(URGENT_GROUP_ALERT_VIBRATION_PATTERN, -1)
                 }
             }
         }
@@ -3980,6 +4191,144 @@ object DirectMessageNotificationHelper {
     }
 
     /**
+     * Posts a high-priority Live PTT request notification with Accept and Reject actions
+     * when a peer sends a Live PTT invite from the home-screen widget.
+     * Swiping/dismissing the notification also triggers a clean Reject so the sender is notified.
+     */
+    fun notifyIncomingLivePttInviteIfNew(
+        context: Context,
+        thread: DirectThread,
+        currentUserId: String
+    ) {
+        if (thread.id.isBlank() || !thread.isIncomingLivePttInviteFor(currentUserId)) return
+        if (thread.isPttDndEnabledFor(currentUserId) || DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) return
+
+        val inviteId = thread.voiceCallId.ifBlank { "${thread.id}_${thread.voiceCallStartedAtMillis}" }
+        val prevInviteId = notifiedLivePttInviteIdByThreadId[thread.id]
+        if (prevInviteId == inviteId) return
+        notifiedLivePttInviteIdByThreadId[thread.id] = inviteId
+
+        // When the app is open & unlocked, VoxAppGlobalOverlays shows the live Accept/Reject card
+        if (isAppOpenAndUnlocked(context)) return
+
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return
+        ensureChannel(appContext)
+
+        val callerUid = thread.voiceCallCallerId.ifBlank { thread.otherUserId(currentUserId) }
+        val baseCallerName = thread.voiceCallCallerName.ifBlank {
+            thread.otherName(currentUserId).ifBlank { "Friend" }
+        }
+        val callerName = FriendCustomizationPrefs.resolveDisplayName(appContext, callerUid, baseCallerName)
+        val body = if (thread.isGroup) {
+            "$callerName invited you to Live PTT in ${thread.displayTitle(currentUserId)}"
+        } else {
+            "$callerName wants to start Live Push-to-Talk"
+        }
+
+        val notifId = livePttInviteNotificationIdForThread(thread.id)
+        val reqOffset = thread.id.hashCode() and 0x0FFF
+
+        val acceptIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ACCEPT_LIVE_PTT_INVITE_THREAD_ID, thread.id)
+            putExtra(EXTRA_LIVE_PTT_INVITE_ID, inviteId)
+        }
+        val acceptPendingIntent = PendingIntent.getActivity(
+            appContext,
+            LIVE_PTT_INVITE_ACCEPT_REQ_BASE + reqOffset,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val rejectIntent = Intent(appContext, DirectMessageQuickReplyReceiver::class.java).apply {
+            action = ACTION_REJECT_LIVE_PTT_INVITE
+            putExtra(EXTRA_QUICK_REPLY_THREAD_ID, thread.id)
+            putExtra(EXTRA_LIVE_PTT_INVITE_ID, inviteId)
+        }
+        val rejectPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            LIVE_PTT_INVITE_REJECT_REQ_BASE + reqOffset,
+            rejectIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_FRIEND_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("Live PTT Request · $callerName")
+            .setContentText(body)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVibrate(BEEP_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setTimeoutAfter(DirectThread.VOICE_CALL_RING_TIMEOUT_MS)
+            .setContentIntent(acceptPendingIntent)
+            .setDeleteIntent(rejectPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_reject_live_ptt), rejectPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_accept_live_ptt), acceptPendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for live PTT invite notification", sec)
+        }
+    }
+
+    /**
+     * Notifies the sender cleanly when a recipient accepts or declines a Live PTT request
+     * (in-app snackbar event when foregrounded, or a concise notification when on the home screen).
+     */
+    fun notifyLivePttInviteOutcome(
+        context: Context,
+        threadId: String,
+        title: String,
+        message: String,
+        isAccepted: Boolean
+    ) {
+        if (message.isBlank()) return
+        _livePttInviteOutcomeEvents.tryEmit(message)
+
+        val appContext = context.applicationContext
+        if (isAppOpenAndUnlocked(appContext)) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureChannel(appContext)
+
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (threadId.isNotBlank()) {
+                putExtra(EXTRA_DM_THREAD_ID, threadId)
+            }
+        }
+        val notifId = livePttInviteOutcomeNotificationIdForThread(threadId.ifBlank { title })
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_STANDARD)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(if (isAccepted) 0xFF10B981.toInt() else 0xFFEF4444.toInt())
+            .setContentTitle(title)
+            .setContentText(message)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setTimeoutAfter(12_000L)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for live PTT invite outcome", sec)
+        }
+    }
+
+    /**
      * Routes DM Invites and Room Invites:
      * - App open & unlocked -> shows an in-app popup dialog.
      * - App in background or screen locked -> sends a phone OS notification.
@@ -4283,19 +4632,25 @@ class DirectMessageNotificationMonitor(
                     }
                     runCatching {
 
-                    // Sync placed home-screen PTT widgets whenever a recipient toggles Always PTT
+                    // Sync local Group Always PTT settings & placed home-screen PTT widgets whenever threads update
                     runCatching {
                         val snapshotThreads = snapshot.documents.mapNotNull { doc ->
-                            runCatching { doc.toObject(DirectThread::class.java) }.getOrNull()
+                            runCatching { doc.toObject(DirectThread::class.java)?.copy(id = doc.id) }.getOrNull()
                         }
-                        if (snapshotThreads.isNotEmpty() &&
-                            com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                        if (snapshotThreads.isNotEmpty()) {
+                            LivePttSessionManager.syncGroupAlwaysPttFromThreads(
                                 context = appContext,
-                                myUserId = uid,
+                                userId = uid,
                                 threads = snapshotThreads
                             )
-                        ) {
-                            com.example.widget.VoxPttWidgetProvider.requestUpdate(appContext)
+                            if (com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                                    context = appContext,
+                                    myUserId = uid,
+                                    threads = snapshotThreads
+                                )
+                            ) {
+                                com.example.widget.VoxPttWidgetProvider.requestUpdate(appContext)
+                            }
                         }
                     }
 
@@ -4341,6 +4696,19 @@ class DirectMessageNotificationMonitor(
                                     context = appContext,
                                     thread = thread,
                                     currentUserId = uid
+                                )
+                            }
+                            if (thread.isIncomingLivePttInviteFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingLivePttInviteIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            } else if (thread.isLivePttInviteSignal() && thread.voiceCallCallerId == uid) {
+                                com.example.widget.VoxPttWidgetActionHandler.onThreadSnapshotUpdatedForOutgoingInvite(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUid = uid
                                 )
                             }
                             if (thread.lastMessageSenderId.isNotBlank() &&
@@ -4506,6 +4874,7 @@ class DirectMessageNotificationMonitor(
                             DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, removedId)
                             DirectMessageNotificationHelper.cancelIncomingVideoCall(appContext, removedId)
                             DirectMessageNotificationHelper.cancelIncomingLivePtt(appContext, removedId)
+                            DirectMessageNotificationHelper.cancelIncomingLivePttInvite(appContext, removedId)
                             continue
                         }
                         if (change.type == DocumentChange.Type.ADDED ||
@@ -4536,6 +4905,24 @@ class DirectMessageNotificationMonitor(
                                 )
                             } else {
                                 DirectMessageNotificationHelper.cancelIncomingVoiceCall(appContext, thread.id)
+                            }
+
+                            // 1b. Incoming / Outgoing Live PTT Invite (Accept / Reject flow)
+                            if (thread.isIncomingLivePttInviteFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingLivePttInviteIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            } else {
+                                DirectMessageNotificationHelper.cancelIncomingLivePttInvite(appContext, thread.id)
+                                if (thread.isLivePttInviteSignal() && thread.voiceCallCallerId == uid) {
+                                    com.example.widget.VoxPttWidgetActionHandler.onThreadSnapshotUpdatedForOutgoingInvite(
+                                        context = appContext,
+                                        thread = thread,
+                                        currentUid = uid
+                                    )
+                                }
                             }
 
                             // 2. Incoming Video Call notification
@@ -5445,6 +5832,13 @@ class DirectMessageNotificationMonitor(
                             if (thread.hasAnyBlock() || thread.isUserKicked(uid)) continue
                             if (thread.isIncomingVoiceCallRingingFor(uid)) {
                                 DirectMessageNotificationHelper.notifyIncomingVoiceCallIfNew(
+                                    context = appContext,
+                                    thread = thread,
+                                    currentUserId = uid
+                                )
+                            }
+                            if (thread.isIncomingLivePttInviteFor(uid)) {
+                                DirectMessageNotificationHelper.notifyIncomingLivePttInviteIfNew(
                                     context = appContext,
                                     thread = thread,
                                     currentUserId = uid

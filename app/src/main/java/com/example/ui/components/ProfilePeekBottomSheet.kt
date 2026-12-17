@@ -75,8 +75,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +115,13 @@ fun interface ProfileViewRecorder {
 }
 
 val LocalProfileViewRecorder = compositionLocalOf<ProfileViewRecorder?> { null }
+
+@Stable
+fun interface DirectoryEntryObserver {
+    fun observeDirectoryEntry(targetUserId: String): Flow<DirectoryEntry?>
+}
+
+val LocalDirectoryEntryObserver = compositionLocalOf<DirectoryEntryObserver?> { null }
 
 /**
  * Builds a [UserStoryGroup] for a single target user from the active 24-hour stories list,
@@ -203,6 +212,31 @@ fun ProfilePeekBottomSheet(
 ) {
     val context = LocalContext.current
     val profileViewRecorder = LocalProfileViewRecorder.current
+    val directoryEntryObserver = LocalDirectoryEntryObserver.current
+    val liveDirectoryEntry by produceState<DirectoryEntry?>(
+        initialValue = null,
+        key1 = targetUserId,
+        key2 = directoryEntryObserver
+    ) {
+        value = null
+        if (targetUserId.isNotBlank() && directoryEntryObserver != null) {
+            directoryEntryObserver.observeDirectoryEntry(targetUserId).collect { fresh ->
+                value = fresh
+            }
+        }
+    }
+    val effectiveDirectoryEntry = remember(directoryEntry, liveDirectoryEntry) {
+        when {
+            liveDirectoryEntry != null && directoryEntry != null -> {
+                liveDirectoryEntry!!.copy(
+                    lastActiveAt = liveDirectoryEntry!!.lastActiveAt ?: directoryEntry.lastActiveAt,
+                    updatedAt = liveDirectoryEntry!!.updatedAt ?: directoryEntry.updatedAt
+                )
+            }
+            liveDirectoryEntry != null -> liveDirectoryEntry
+            else -> directoryEntry
+        }
+    }
     LaunchedEffect(currentUserId) {
         UserFavoritesPrefs.ensureLoaded(context, currentUserId)
     }
@@ -216,43 +250,43 @@ fun ProfilePeekBottomSheet(
 
     val isSelf = targetUserId == currentUserId
     val isDisguisedAdminForViewer = !isSelf && (
-        directoryEntry?.isAdminIdentityDisguised() == true ||
+        effectiveDirectoryEntry?.isAdminIdentityDisguised() == true ||
             targetUserId in LocalDisguisedAdminUserIds.current
         )
-    val resolvedName = directoryEntry?.effectiveDisplayName()?.ifBlank { null }
+    val resolvedName = effectiveDirectoryEntry?.effectiveDisplayName()?.ifBlank { null }
         ?: resolveLiveDisplayName(targetUserId, fallbackDisplayName).ifBlank { "Member" }
     val resolvedHandle = if (isDisguisedAdminForViewer) {
-        directoryEntry?.effectiveHandle()?.trim().orEmpty()
+        effectiveDirectoryEntry?.effectiveHandle()?.trim().orEmpty()
     } else {
-        directoryEntry?.handle?.trim().orEmpty()
+        effectiveDirectoryEntry?.handle?.trim().orEmpty()
     }
     val resolvedBio = if (isDisguisedAdminForViewer) {
         ""
     } else {
-        directoryEntry?.effectiveBio()?.trim().orEmpty()
+        effectiveDirectoryEntry?.effectiveBio()?.trim().orEmpty()
     }
     val resolvedAge = if (isDisguisedAdminForViewer) {
         0
     } else {
-        (directoryEntry?.effectiveAge() ?: 0).takeIf { it in 13..120 }
+        (effectiveDirectoryEntry?.effectiveAge() ?: 0).takeIf { it in 13..120 }
             ?: fallbackAge.takeIf { it in 13..120 }
             ?: 0
     }
     val resolvedSex = if (isDisguisedAdminForViewer) {
         UserSex.UNSPECIFIED
     } else {
-        directoryEntry?.sexEnum()?.takeIf { it != UserSex.UNSPECIFIED }
+        effectiveDirectoryEntry?.sexEnum()?.takeIf { it != UserSex.UNSPECIFIED }
             ?: fallbackSex
     }
-    val resolvedColorHex = directoryEntry?.avatarColorHex?.ifBlank { null }
+    val resolvedColorHex = effectiveDirectoryEntry?.avatarColorHex?.ifBlank { null }
         ?: fallbackColorHex.ifBlank { "#0088FF" }
     val resolvedPhoto = if (isDisguisedAdminForViewer) {
         ""
     } else {
-        directoryEntry?.effectivePhotoBase64()?.ifBlank { null }
+        effectiveDirectoryEntry?.effectivePhotoBase64()?.ifBlank { null }
             ?: fallbackPhotoBase64
     }
-    val rawResolvedTier = directoryEntry?.tierEnum() ?: fallbackTier
+    val rawResolvedTier = effectiveDirectoryEntry?.tierEnum() ?: fallbackTier
     val resolvedTier = if (isDisguisedAdminForViewer) {
         LocalEffectiveStaffTiersByUserId.current[targetUserId]
             ?.takeIf { it != StaffTier.ADMIN }
@@ -270,20 +304,20 @@ fun ProfilePeekBottomSheet(
     } else {
         roleSubtitle
     }
-    val isProActive = directoryEntry?.isProActive() == true
-    val effectiveProTier = directoryEntry?.effectiveProTier() ?: ProTier.FREE
-    val isBoosted = !isDisguisedAdminForViewer && directoryEntry?.isProfileBoosted() == true
+    val isProActive = effectiveDirectoryEntry?.isProActive() == true
+    val effectiveProTier = effectiveDirectoryEntry?.effectiveProTier() ?: ProTier.FREE
+    val isBoosted = !isDisguisedAdminForViewer && effectiveDirectoryEntry?.isProfileBoosted() == true
     val nowMillis = rememberPresenceClockMillis(intervalMs = 15_000L)
     val effectiveViewerStaffForPresence = isViewerStaff && !isDisguisedAdminForViewer
-    val presenceStatus = directoryEntry?.displayedStatusFor(
+    val presenceStatus = effectiveDirectoryEntry?.displayedStatusFor(
         viewerIsStaff = effectiveViewerStaffForPresence,
         nowMillis = nowMillis
     ) ?: PresenceStatus.OFFLINE
-    val lastSeenLabel = directoryEntry?.lastSeenText(
+    val lastSeenLabel = effectiveDirectoryEntry?.lastSeenText(
         viewerIsStaff = effectiveViewerStaffForPresence,
         nowMillis = nowMillis
     )
-    val isDnd = directoryEntry?.doNotDisturb == true
+    val isDnd = effectiveDirectoryEntry?.doNotDisturb == true
 
     val initialUserPosts = remember(targetUserId, recentPosts, isDisguisedAdminForViewer) {
         if (isDisguisedAdminForViewer) {
@@ -335,7 +369,7 @@ fun ProfilePeekBottomSheet(
     val storyGroup = remember(
         targetUserId,
         activeStories,
-        directoryEntry,
+        effectiveDirectoryEntry,
         currentUserId,
         isViewerStaff,
         friendAccepted,
@@ -351,7 +385,7 @@ fun ProfilePeekBottomSheet(
             buildStoryGroupForTargetUser(
                 targetUserId = targetUserId,
                 activeStories = activeStories,
-                directoryEntry = directoryEntry,
+                directoryEntry = effectiveDirectoryEntry,
                 currentUserId = currentUserId,
                 isViewerStaff = isViewerStaff,
                 isAcceptedFriend = friendAccepted,
@@ -472,46 +506,38 @@ fun ProfilePeekBottomSheet(
                         )
                         StaffTierBadge(tier = resolvedTier, userId = targetUserId)
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (resolvedHandle.isNotBlank()) {
-                            Text(
-                                text = "@$resolvedHandle",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "·",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    if (resolvedHandle.isNotBlank()) {
                         Text(
-                            text = when {
-                                isDnd && !lastSeenLabel.isNullOrBlank() -> "Do Not Disturb · $lastSeenLabel"
-                                isDnd -> "Do Not Disturb"
-                                effectiveViewerStaffForPresence && directoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !lastSeenLabel.isNullOrBlank() ->
-                                    "Online (Appearing ${directoryEntry.appearanceStatusEnum().label} · $lastSeenLabel)"
-                                presenceStatus != PresenceStatus.ONLINE && !lastSeenLabel.isNullOrBlank() ->
-                                    "${presenceStatus.label} · $lastSeenLabel"
-                                else -> presenceStatus.label
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = when {
-                                isDnd -> LiveCoral
-                                presenceStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
-                                presenceStatus == PresenceStatus.IDLE -> ModAmber
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("profile_peek_presence_label")
+                            text = "@$resolvedHandle",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Text(
+                        text = when {
+                            isDnd && !lastSeenLabel.isNullOrBlank() -> "Do Not Disturb · $lastSeenLabel"
+                            isDnd -> "Do Not Disturb"
+                            effectiveViewerStaffForPresence && effectiveDirectoryEntry?.isHidingTrueOnlineStatus(nowMillis) == true && !lastSeenLabel.isNullOrBlank() ->
+                                "Online (Appearing ${effectiveDirectoryEntry.appearanceStatusEnum().label} · $lastSeenLabel)"
+                            presenceStatus == PresenceStatus.ONLINE -> "Online"
+                            presenceStatus == PresenceStatus.IDLE && !lastSeenLabel.isNullOrBlank() ->
+                                "${presenceStatus.label} · $lastSeenLabel"
+                            !lastSeenLabel.isNullOrBlank() -> lastSeenLabel
+                            else -> presenceStatus.label
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = when {
+                            isDnd -> LiveCoral
+                            presenceStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
+                            presenceStatus == PresenceStatus.IDLE -> ModAmber
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("profile_peek_presence_label")
+                    )
                 }
 
                 if (!isSelf) {
@@ -545,7 +571,7 @@ fun ProfilePeekBottomSheet(
             }
 
             // Tier, Demographics & Status Badges Row
-            val hasTempVipBadge = !isDisguisedAdminForViewer && directoryEntry?.hasVipProfileBadge() == true
+            val hasTempVipBadge = !isDisguisedAdminForViewer && effectiveDirectoryEntry?.hasVipProfileBadge() == true
             val hasAgeOrGender = resolvedAge in 13..120 || resolvedSex != UserSex.UNSPECIFIED
             val showBadges = hasAgeOrGender || effectiveRoleSubtitle.isNotBlank() || isProActive || hasTempVipBadge || isBoosted || friendAccepted
             if (showBadges) {
@@ -629,27 +655,27 @@ fun ProfilePeekBottomSheet(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!isDisguisedAdminForViewer && directoryEntry != null) {
+                    if (!isDisguisedAdminForViewer && effectiveDirectoryEntry != null) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             ViewCountInlineRow(
-                                viewCount = directoryEntry.profileViewCount,
+                                viewCount = effectiveDirectoryEntry.profileViewCount,
                                 showLabel = true,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 iconSize = 13.dp,
                                 fontSize = 11.sp,
                                 testTagValue = "profile_peek_profile_views"
                             )
-                            if (directoryEntry.postCount > 0L) {
+                            if (effectiveDirectoryEntry.postCount > 0L) {
                                 Text(
-                                    text = "${directoryEntry.postCount} post${if (directoryEntry.postCount == 1L) "" else "s"}",
+                                    text = "${effectiveDirectoryEntry.postCount} post${if (effectiveDirectoryEntry.postCount == 1L) "" else "s"}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (directoryEntry.totalTimeSpentSec >= 60L) {
+                            if (effectiveDirectoryEntry.totalTimeSpentSec >= 60L) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -661,7 +687,7 @@ fun ProfilePeekBottomSheet(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "${directoryEntry.formattedTimeSpent()} on VOX",
+                                        text = "${effectiveDirectoryEntry.formattedTimeSpent()} on VOX",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -699,7 +725,7 @@ fun ProfilePeekBottomSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    val hasAnyPostsToView = !isDisguisedAdminForViewer && (loadedUserPosts.isNotEmpty() || (directoryEntry?.postCount ?: 0L) > 0L)
+                    val hasAnyPostsToView = !isDisguisedAdminForViewer && (loadedUserPosts.isNotEmpty() || (effectiveDirectoryEntry?.postCount ?: 0L) > 0L)
                     if (hasAnyPostsToView && (miniUserPostsController != null || onOpenFullProfile != null)) {
                         Text(
                             text = "View all posts",
@@ -1071,7 +1097,7 @@ fun ProfilePeekBottomSheet(
                                 if (friendIncoming && friendship != null) {
                                     onAcceptFriendRequest?.invoke(friendship)
                                 } else if (!friendAccepted && !friendOutgoing) {
-                                    val entry = directoryEntry ?: DirectoryEntry(
+                                    val entry = effectiveDirectoryEntry ?: DirectoryEntry(
                                         userId = targetUserId,
                                         displayName = resolvedName,
                                         avatarColorHex = resolvedColorHex,

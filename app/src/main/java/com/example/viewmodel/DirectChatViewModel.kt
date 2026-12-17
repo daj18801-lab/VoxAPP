@@ -652,6 +652,7 @@ class DirectChatViewModel(
     }
 
     private fun handleVoiceCallSignalUpdate(thread: DirectThread) {
+        if (thread.isLivePttInviteSignal()) return
         val pendingOutId = _outgoingCallId.value
         if (!pendingOutId.isNullOrBlank() && thread.voiceCallId == pendingOutId) {
             when (thread.voiceCallState) {
@@ -1080,7 +1081,8 @@ class DirectChatViewModel(
         audioBase64: String = "",
         audioDurationSec: Long = 0L,
         hideSenderName: Boolean = false,
-        displayedSenderTier: StaffTier = senderTier
+        displayedSenderTier: StaffTier = senderTier,
+        isUrgent: Boolean = false
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         val isOwnerMonitor = !thread.isGroup &&
@@ -1126,8 +1128,15 @@ class DirectChatViewModel(
                 audioBase64 = cleanAudio,
                 audioDurationSec = audioDurationSec,
                 hideSenderName = hideSenderName,
-                displayedSenderTier = displayedSenderTier
+                displayedSenderTier = displayedSenderTier,
+                isUrgent = isUrgent
             ).onSuccess {
+                if (isUrgent && thread.isGroupConversation()) {
+                    val recipientCount = (thread.participantIds.size - 1).coerceAtLeast(0)
+                    _snackbarEvents.tryEmit(
+                        "🚨 Urgent Group Alert sent to $recipientCount member${if (recipientCount == 1) "" else "s"}!"
+                    )
+                }
                 if (!thread.isGroup && !thread.voxOfficial) {
                     val peerUid = thread.otherUserId(currentUserId)
                     if (peerUid.isNotBlank()) {
@@ -3209,6 +3218,154 @@ class DirectChatViewModel(
         }
     }
 
+    fun setGroupBroadcastOnly(enabled: Boolean, actorName: String) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.setGroupDmBroadcastOnly(thread, enabled, actorName)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(
+                        if (enabled) "Broadcast-Only (Announcement Mode) turned ON."
+                        else "Broadcast-Only mode turned OFF."
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update Broadcast-Only setting")
+                }
+        }
+    }
+
+    fun setGroupAlwaysPttEnabled(context: Context, enabled: Boolean, actorName: String) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.isGroupConversation()) return
+        val appContext = context.applicationContext
+        val previous = thread.groupAlwaysPttEnabled
+        LivePttSessionManager.setLocalGroupAlwaysPttEnabled(
+            context = appContext,
+            userId = currentUserId,
+            threadId = thread.id,
+            enabled = enabled
+        )
+        viewModelScope.launch {
+            repository.setGroupDmAlwaysPttEnabled(thread, enabled, actorName)
+                .onSuccess {
+                    com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                        context = appContext,
+                        myUserId = currentUserId,
+                        threads = listOf(thread.copy(groupAlwaysPttEnabled = enabled))
+                    )
+                    com.example.widget.VoxPttWidgetProvider.requestUpdate(appContext)
+                    _snackbarEvents.tryEmit(
+                        if (enabled) "Group Always PTT turned ON — members auto-connect unless they opt out."
+                        else "Group Always PTT turned OFF."
+                    )
+                }
+                .onFailure { err ->
+                    LivePttSessionManager.setLocalGroupAlwaysPttEnabled(
+                        context = appContext,
+                        userId = currentUserId,
+                        threadId = thread.id,
+                        enabled = previous
+                    )
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update Group Always PTT setting")
+                }
+        }
+    }
+
+    fun setGroupMemberAlwaysPttDisabled(context: Context, disabled: Boolean) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.isGroupConversation()) return
+        val appContext = context.applicationContext
+        val previous = thread.isMemberSelfDisabledGroupAlwaysPtt(currentUserId)
+        LivePttSessionManager.setLocalGroupAlwaysPttSelfDisabled(
+            context = appContext,
+            userId = currentUserId,
+            threadId = thread.id,
+            disabled = disabled
+        )
+        viewModelScope.launch {
+            repository.setGroupDmMemberAlwaysPttDisabled(thread, disabled)
+                .onSuccess {
+                    val updatedDisabledIds = if (disabled) {
+                        (thread.groupAlwaysPttDisabledByUserIds + currentUserId).distinct()
+                    } else {
+                        thread.groupAlwaysPttDisabledByUserIds.filter { it != currentUserId }
+                    }
+                    com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                        context = appContext,
+                        myUserId = currentUserId,
+                        threads = listOf(thread.copy(groupAlwaysPttDisabledByUserIds = updatedDisabledIds))
+                    )
+                    com.example.widget.VoxPttWidgetProvider.requestUpdate(appContext)
+                    _snackbarEvents.tryEmit(
+                        when {
+                            disabled -> "Your Always PTT is OFF for this group — widget PTT will send voice notes."
+                            thread.groupAlwaysPttEnabled -> "Your Always PTT is ON for this group — auto-connect active."
+                            else -> "Personal opt-out cleared — will auto-connect if group owner turns Group Always PTT ON."
+                        }
+                    )
+                }
+                .onFailure { err ->
+                    LivePttSessionManager.setLocalGroupAlwaysPttSelfDisabled(
+                        context = appContext,
+                        userId = currentUserId,
+                        threadId = thread.id,
+                        disabled = previous
+                    )
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update your Always PTT override")
+                }
+        }
+    }
+
+    private val markedSeenMessageIds = mutableSetOf<String>()
+    private val markedListenedMessageIds = mutableSetOf<String>()
+
+    fun markMessagesSeenInGroup(messages: List<DirectMessage>) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.isGroupConversation() || thread.voxOfficial || currentUserId.isBlank()) return
+        if (currentUserId !in thread.participantIds) return
+        val pendingIds = messages.mapNotNull { msg ->
+            if (msg.id.isBlank() ||
+                msg.senderId == currentUserId ||
+                !msg.isReceiptEligible() ||
+                msg.seenBy.contains(currentUserId)
+            ) {
+                null
+            } else if (markedSeenMessageIds.add(msg.id)) {
+                msg.id
+            } else {
+                null
+            }
+        }
+        if (pendingIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.markDirectMessagesSeen(threadId, pendingIds)
+                .onFailure {
+                    markedSeenMessageIds.removeAll(pendingIds.toSet())
+                }
+        }
+    }
+
+    fun markMessageListenedInGroup(message: DirectMessage) {
+        val thread = (threadState.value as? UiState.Success)?.data ?: return
+        if (!thread.isGroupConversation() || thread.voxOfficial || currentUserId.isBlank()) return
+        if (currentUserId !in thread.participantIds) return
+        if (message.id.isBlank() ||
+            message.senderId == currentUserId ||
+            !message.isAudioReceiptMessage() ||
+            message.listenedBy.contains(currentUserId)
+        ) {
+            return
+        }
+        if (!markedListenedMessageIds.add(message.id)) return
+        markedSeenMessageIds.add(message.id)
+        viewModelScope.launch {
+            repository.markDirectMessageListened(threadId, message.id)
+                .onFailure {
+                    markedListenedMessageIds.remove(message.id)
+                }
+        }
+    }
+
     fun sendGroupUrgentAlert(
         senderName: String,
         senderTier: StaffTier,
@@ -3238,6 +3395,19 @@ class DirectChatViewModel(
                 _snackbarEvents.tryEmit(err.message ?: "Could not send urgent group alert")
             }
             _isSending.value = false
+        }
+    }
+
+    fun acknowledgeUrgentMessage(message: DirectMessage) {
+        if (message.id.isBlank()) return
+        if (message.isAcknowledgedBy(currentUserId)) return
+        viewModelScope.launch {
+            repository.acknowledgeUrgentDirectMessage(
+                threadId = threadId,
+                messageId = message.id
+            ).onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not acknowledge urgent alert")
+            }
         }
     }
 

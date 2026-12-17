@@ -242,7 +242,8 @@ fun AdminNotificationsCard(
                             notifType == AdminNotificationType.STAFF_BAN_REQUEST ||
                             notifType == AdminNotificationType.STAFF_DELETED_SUPPORT_TICKET ||
                             notifType == AdminNotificationType.DM_HELP_REQUEST ||
-                            notifType == AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
+                            notifType == AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL ||
+                            notifType == AdminNotificationType.PLAY_REFUND_CHARGEBACK_CLAWBACK
                         val accent = if (isUrgentAlert) LiveCoral else ModAmber
                         val isDmHelpNotif = notif.referenceId.isNotBlank() &&
                             (notifType == AdminNotificationType.DM_HELP_REQUEST ||
@@ -764,6 +765,28 @@ fun RefundsManagementSection(
                                                 text = "Reason: ${report.reason}",
                                                 style = MaterialTheme.typography.bodySmall
                                             )
+                                            if (report.clawbackExecuted || report.flaggedForAbuse) {
+                                                val clawbackSummary = buildList {
+                                                    if (report.flaggedForAbuse) add("ACCOUNT FLAGGED")
+                                                    if (report.clawedBackPoints > 0L) add("${report.clawedBackPoints} pts frozen")
+                                                    if (report.frozenGiftsCount > 0) add("${report.frozenGiftsCount} gift(s) frozen")
+                                                    if (report.frozenPaidDmsCount > 0) add("${report.frozenPaidDmsCount} paid DM(s) frozen")
+                                                }.joinToString(" • ").ifBlank { "Clawback Executed" }
+                                                Surface(
+                                                    color = LiveCoral.copy(alpha = 0.12f),
+                                                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = clawbackSummary + if (report.playOrderId.isNotBlank()) " • Order ${report.playOrderId}" else "",
+                                                        color = LiveCoral,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1597,6 +1620,7 @@ fun IssueRefundDialog(
                                         RefundType.CREATOR_SUBSCRIPTION -> "15.00"
                                         RefundType.PAID_DM -> "5.00"
                                         RefundType.POINTS_TRANSACTION -> "5.00"
+                                        RefundType.GOOGLE_PLAY_CHARGEBACK -> "7.99"
                                     }
                                 },
                                 label = { Text(type.label, style = MaterialTheme.typography.labelSmall) },

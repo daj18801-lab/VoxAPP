@@ -1,7 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +15,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,9 +33,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -49,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +73,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -69,12 +85,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.DirectMessage
 import com.example.data.DirectThread
 import com.example.data.DmBannerColor
 import com.example.data.StaffTier
+import com.example.media.DmPhotoActionsHelper
 import com.example.media.PttChirpSoundEngine
-import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -1110,69 +1127,307 @@ fun PriorityChirpMessageCard(
 }
 
 /**
- * High-visibility urgent alert card rendered inside Group DM chat history when a Group DM Admin
- * sends an Urgent Group Alert to everyone's phone.
+ * High-visibility urgent alert card rendered inside Group DM chat history when a VIP Pro
+ * Group DM Admin sends an Urgent Alert, with one-tap Acknowledge confirmation and
+ * expandable member acknowledgment list.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GroupUrgentAlertMessageCard(
     message: DirectMessage,
+    currentUserId: String = "",
+    participantNamesById: Map<String, String> = emptyMap(),
+    totalRecipientCount: Int = 0,
+    onAcknowledge: (() -> Unit)? = null,
+    onOpenPhoto: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val vox = VoxTheme.colors
+    val urgentOrange = Color(0xFFFF6D00)
+    val urgentGradient = remember { Brush.horizontalGradient(listOf(LiveCoral, urgentOrange)) }
+    val cardBackground = remember(vox.cardSurface, vox.isDark) {
+        LiveCoral.copy(alpha = if (vox.isDark) 0.20f else 0.10f).compositeOver(vox.cardSurface)
+    }
+
     val lines = message.text.split("\n", limit = 2)
-    val alertTitle = lines.firstOrNull()?.trim().orEmpty().ifBlank { "Urgent Group Alert" }
-    val alertBody = if (lines.size > 1) lines[1].trim() else alertTitle
-    val showSeparateTitle = lines.size > 1 && alertTitle.isNotBlank()
+    val hasLegacyTitleBodySplit = message.messageType == DirectMessage.TYPE_GROUP_URGENT_ALERT &&
+        lines.size > 1 && lines.first().isNotBlank()
+    val alertTitle = if (hasLegacyTitleBodySplit) lines.first().trim() else ""
+    val alertBody = if (hasLegacyTitleBodySplit) lines[1].trim() else message.text.trim()
+
+    val acknowledgedIds = remember(message.acknowledgedBy) {
+        message.acknowledgedBy.filter { it.isNotBlank() }.distinct()
+    }
+    val ackCount = acknowledgedIds.size
+    val hasAcknowledged = currentUserId.isNotBlank() && message.isAcknowledgedBy(currentUserId)
+    val canAcknowledge = currentUserId.isNotBlank() &&
+        message.senderId != currentUserId &&
+        onAcknowledge != null
+    val effectiveTotal = totalRecipientCount.coerceAtLeast(ackCount)
+    var showAckNames by remember(message.id) { mutableStateOf(false) }
+
+    val acknowledgedNames = remember(acknowledgedIds, participantNamesById, currentUserId) {
+        acknowledgedIds.map { uid ->
+            when {
+                uid == currentUserId -> "You"
+                !participantNamesById[uid].isNullOrBlank() -> participantNamesById[uid]!!
+                else -> "Member"
+            }
+        }
+    }
+
+    val attachedBitmap = remember(message.id, message.imageBase64) {
+        if (message.imageBase64.isNotBlank() && !message.isQuickVideo()) {
+            DmPhotoActionsHelper.decodeBase64PhotoBitmap(message.imageBase64)?.asImageBitmap()
+        } else {
+            null
+        }
+    }
+
+    val timeLabel = remember(message.createdAt) { formatTimestampShort(message.createdAt) }
+    val senderLabel = message.senderName.ifBlank { "Group Admin" }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = LiveCoral.copy(alpha = 0.16f),
-        border = BorderStroke(1.5.dp, LiveCoral),
+        shape = RoundedCornerShape(18.dp),
+        color = cardBackground,
+        border = BorderStroke(1.5.dp, LiveCoral.copy(alpha = 0.85f)),
+        shadowElevation = if (vox.isDark) 0.dp else 3.dp,
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = 4.dp)
             .testTag("group_urgent_alert_message_${message.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(LiveCoral),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsActive,
-                    contentDescription = "Urgent Group Alert",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = "🚨 URGENT GROUP ALERT · ${message.senderName.uppercase()}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = LiveCoral
-                )
-                if (showSeparateTitle) {
-                    Text(
-                        text = alertTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(urgentGradient),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = stringResource(R.string.urgent_alert_badge_title),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = LiveCoral
+                        ) {
+                            Text(
+                                text = stringResource(R.string.urgent_alert_badge_title),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (timeLabel.isNotBlank()) {
+                            Text(
+                                text = timeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        text = senderLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = LiveCoral,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (alertTitle.isNotBlank()) {
                 Text(
-                    text = alertBody,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    text = alertTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+
+            if (alertBody.isNotBlank()) {
+                Text(
+                    text = alertBody,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 20.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            if (attachedBitmap != null) {
+                Image(
+                    bitmap = attachedBitmap,
+                    contentDescription = "Urgent alert attachment",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = onOpenPhoto != null) {
+                            onOpenPhoto?.invoke(message.imageBase64)
+                        }
+                        .testTag("urgent_alert_photo_${message.id}")
+                )
+            }
+
+            HorizontalDivider(color = LiveCoral.copy(alpha = 0.22f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val ackSummaryText = if (effectiveTotal > 0) {
+                    "Acknowledged $ackCount / $effectiveTotal"
+                } else {
+                    "$ackCount acknowledged"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = ackCount > 0) { showAckNames = !showAckNames }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("urgent_alert_ack_summary_${message.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = if (ackCount > 0) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = ackSummaryText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (ackCount > 0) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1
+                    )
+                    if (ackCount > 0) {
+                        Icon(
+                            imageVector = if (showAckNames) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (showAckNames) "Hide acknowledged members" else "Show acknowledged members",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                if (canAcknowledge) {
+                    if (hasAcknowledged) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = SafetyEmerald.copy(alpha = if (vox.isDark) 0.22f else 0.14f),
+                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("acknowledged_urgent_badge_${message.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = stringResource(R.string.urgent_alert_acknowledged_badge),
+                                    tint = SafetyEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.urgent_alert_acknowledged_badge),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = SafetyEmerald
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { onAcknowledge?.invoke() },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LiveCoral,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("acknowledge_urgent_message_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.urgent_alert_acknowledge_button),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showAckNames && acknowledgedNames.isNotEmpty(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    acknowledgedNames.forEach { memberName ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = vox.cardSurface,
+                            border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "✓ $memberName",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

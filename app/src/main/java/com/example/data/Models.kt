@@ -13,6 +13,13 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+enum class GroupMemberPermission {
+    PTT,
+    VOICE_NOTE,
+    TYPING,
+    CALLING
+}
+
 /**
  * Global username rules:
  * - Maximum 10 characters long.
@@ -62,8 +69,11 @@ enum class StaffTier(val label: String) {
     fun isAdmin(): Boolean = this == ADMIN
 
     companion object {
-        fun fromRaw(raw: String?): StaffTier =
-            entries.firstOrNull { it.name == raw } ?: USER
+        fun fromRaw(raw: String?): StaffTier {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return USER
+            return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: USER
+        }
     }
 }
 
@@ -353,8 +363,15 @@ enum class UserSex(val label: String) {
     FEMALE("Female");
 
     companion object {
-        fun fromRaw(raw: String?): UserSex =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: UNSPECIFIED
+        fun fromRaw(raw: String?): UserSex {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty()) return UNSPECIFIED
+            return when (clean.lowercase()) {
+                "m", "male" -> MALE
+                "f", "female" -> FEMALE
+                else -> entries.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: UNSPECIFIED
+            }
+        }
     }
 }
 
@@ -414,20 +431,16 @@ fun formatLastSeenAgo(
     val diffMs = (nowMillis - sinceMillis).coerceAtLeast(0L)
     val minutes = diffMs / 60_000L
     return when {
-        minutes < 1L -> "last seen just now"
-        minutes < 60L -> {
-            val unit = if (minutes == 1L) "minute" else "minutes"
-            "last seen $minutes $unit ago"
-        }
+        minutes < 1L -> "Last seen just now"
+        minutes < 60L -> "Last seen ${minutes}m ago"
         minutes < 60L * 24L -> {
             val hours = minutes / 60L
-            val unit = if (hours == 1L) "hour" else "hours"
-            "last seen $hours $unit ago"
+            "Last seen ${hours}h ago"
         }
+        minutes < 60L * 48L -> "Last seen Yesterday"
         else -> {
             val days = minutes / (60L * 24L)
-            val unit = if (days == 1L) "day" else "days"
-            "last seen $days $unit ago"
+            "Last seen ${days}d ago"
         }
     }
 }
@@ -461,7 +474,7 @@ enum class ProTier(
         secondaryGroupDmMembers = 5,
         maxPrivateRoomUsers = 25,
         playProductId = "",
-        pttMonthlyLimitMinutes = 500,
+        pttMonthlyLimitMinutes = 1000,
         voiceDailyLimitMinutes = 30,
         voiceMonthlyLimitMinutes = 150,
         videoDailyLimitMinutes = 15,
@@ -472,7 +485,7 @@ enum class ProTier(
         hasVipProfileBadge = false,
         maxAlwaysPttDms = 1,
         voiceNoteMaxDurationSeconds = 15,
-        voiceNoteMonthlyLimit = 500
+        voiceNoteMonthlyLimit = 1000
     ),
     PRO(
         label = "VOX Pro",
@@ -493,7 +506,7 @@ enum class ProTier(
         hasVipProfileBadge = false,
         maxAlwaysPttDms = 3,
         voiceNoteMaxDurationSeconds = 60,
-        voiceNoteMonthlyLimit = 1500
+        voiceNoteMonthlyLimit = null
     ),
     VIP_PRO(
         label = "VIP Pro",
@@ -638,9 +651,16 @@ data class UserProfile(
     val disabledFeatures: List<String> = emptyList(),
     val featureSuspensions: Map<String, Long> = emptyMap(),
     val lastDeviceId: String = "",
+    val deviceId: String = "",
     val suspendedUntilMillis: Long = 0L,
     val suspensionReason: String = "",
     val pointsBalance: Long = 0L,
+    val frozenPointsBalance: Long = 0L,
+    val walletFrozen: Boolean = false,
+    val refundAbuseFlagged: Boolean = false,
+    val refundAbuseReason: String = "",
+    val refundAbuseFlaggedAtMillis: Long = 0L,
+    val refundAbuseCount: Int = 0,
     val halfPointsBalance: Int = 0,
     val creatorEarnedPoints: Long = 0L,
     val creatorEarningsCents: Long = 0L,
@@ -649,6 +669,8 @@ data class UserProfile(
     val proExpiresAtMillis: Long = 0L,
     val proLifetime: Boolean = false,
     val proTier: String = ProTier.FREE.name,
+    val lastPlaySubOrderId: String = "",
+    val lastPlaySubProductId: String = "",
     val lastMembershipCancelAtMillis: Long = 0L,
     val membershipCancelTimestamps: List<Long> = emptyList(),
     val profileViewersUnlockedUntilMillis: Long = 0L,
@@ -664,6 +686,9 @@ data class UserProfile(
     val lastDmStreakRewardMillis: Long = 0L,
     val referralCode: String = "",
     val referredByUserId: String = "",
+    val referredByUid: String? = null,
+    val hasClaimedInviteTrial: Boolean = false,
+    val inviteTrialExpiresAt: Long? = null,
     val referralBonusClaimed: Boolean = false,
     val referralEarnedPoints: Long = 0L,
     val referralMilestone10Claimed: Boolean = false,
@@ -687,9 +712,13 @@ data class UserProfile(
     val pictureUploadTimestamps: List<Long> = emptyList(),
     val discoveryPhotoTimestamps: List<Long> = emptyList(),
     val addPeopleTimestamps: List<Long> = emptyList(),
+    val dmRequestTimestamps: List<Long> = emptyList(),
+    val discoveryReplyTimestamps: List<Long> = emptyList(),
+    val roomCreateTimestamps: List<Long> = emptyList(),
     val spamViolationTimestamps: List<Long> = emptyList(),
     val customDisplayName: String = "",
     val customNameColorHex: String = "",
+    val adminUsernameColor: String = "",
     val customMembershipTier: String = "",
     val companySubAccount: Boolean = false,
     val parentCompanyOwnerId: String = "",
@@ -715,6 +744,9 @@ data class UserProfile(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun hasActiveRefundHold(): Boolean =
+        walletFrozen || refundAbuseFlagged || frozenPointsBalance > 0L
+
     fun hasCustomIdentityDisguise(): Boolean =
         customDisplayName.isNotBlank() || customNameColorHex.isNotBlank() || customMembershipTier.isNotBlank()
     fun isAdminIdentityDisguised(realTier: StaffTier): Boolean =
@@ -856,6 +888,29 @@ data class UserProfile(
         }
         return 0
     }
+    fun hasActiveInviteTrial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = inviteTrialExpiresAt ?: return false
+        return !companySubAccount && nowMs < exp
+    }
+
+    fun inviteTrialCountdownBadge(nowMs: Long = System.currentTimeMillis()): String {
+        val exp = inviteTrialExpiresAt ?: return ""
+        val remainingMs = (exp - nowMs).coerceAtLeast(0L)
+        if (remainingMs <= 0L) return ""
+        val hours = remainingMs / 3_600_000L
+        return if (hours >= 1L) {
+            "Vox Pro Trial • ${hours}h left"
+        } else {
+            val mins = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+            "Vox Pro Trial • ${mins}m left"
+        }
+    }
+
+    fun hasPermanentOrPaidPro(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = tier.isStaff() || isProSubscriberOnly(nowMs)
+
     fun isProActive(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
@@ -863,6 +918,7 @@ data class UserProfile(
         tier.isStaff() ||
             proLifetime ||
             (proMember && proExpiresAtMillis > nowMs) ||
+            hasActiveInviteTrial(nowMs) ||
             GlobalVipProEventState.isActive(nowMs)
         )
 
@@ -875,9 +931,12 @@ data class UserProfile(
     ): ProTier {
         if (companySubAccount) return ProTier.FREE
         if (tier.isStaff()) return ProTier.VIP_PRO
-        if (!isProSubscriberOnly(nowMs)) return ProTier.FREE
-        val parsed = ProTier.fromRaw(proTier)
-        return if (parsed == ProTier.FREE) ProTier.PRO else parsed
+        if (isProSubscriberOnly(nowMs)) {
+            val parsed = ProTier.fromRaw(proTier)
+            return if (parsed == ProTier.FREE) ProTier.PRO else parsed
+        }
+        if (hasActiveInviteTrial(nowMs)) return ProTier.PRO
+        return ProTier.FREE
     }
 
     fun effectiveProTier(
@@ -901,7 +960,8 @@ data class UserProfile(
         if (companySubAccount) return ChatRoom.FREE_MAX_PRIVATE_USERS
         if (tier.isStaff()) return ChatRoom.ELITE_MAX_PRIVATE_USERS
         val ownCap = if (!isProSubscriberOnly(nowMs)) {
-            ChatRoom.FREE_MAX_PRIVATE_USERS
+            if (hasActiveInviteTrial(nowMs)) ChatRoom.PRO_MAX_PRIVATE_USERS
+            else ChatRoom.FREE_MAX_PRIVATE_USERS
         } else {
             when (proTier.trim().uppercase()) {
                 "ELITE_PRO", "ELITE", "BUSINESS" -> ChatRoom.ELITE_MAX_PRIVATE_USERS
@@ -956,10 +1016,7 @@ data class UserProfile(
     fun canChooseVipProNameColor(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        val eff = effectiveProTier(tier, nowMs)
-        return tier.isStaff() || eff == ProTier.VIP_PRO || tempNameColorUntilMillis > nowMs
-    }
+    ): Boolean = tier == StaffTier.ADMIN
 
     fun bonusPttMinutesRemaining(): Long =
         ((bonusPttSeconds.coerceAtLeast(0L) + 59L) / 60L)
@@ -996,6 +1053,15 @@ data class UserProfile(
     }
 
     fun canHideTabsAndDiscovery(
+        tier: StaffTier = StaffTier.USER,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val eff = effectiveProTier(tier, nowMs)
+        return tier.isStaff() || eff == ProTier.VIP_PRO || eff == ProTier.BUSINESS
+    }
+
+    /** VIP Pro Group DM Admin "Urgent Alert" privilege (VIP Pro tier or Admin/Staff override). */
+    fun canSendGroupUrgentAlert(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
@@ -1078,16 +1144,15 @@ data class UserProfile(
     /**
      * Monthly voice note send quota per tier:
      * - Staff & Admins: null (Unlimited)
-     * - VIP Pro / Business: null (Unlimited)
-     * - VOX Pro / Company Sub-Accounts: 1,500 voice notes/month
-     * - Free: 500 voice notes/month
+     * - VIP Pro / VOX Pro / Business / Company Sub-Accounts: null (Unlimited)
+     * - Free: 1,000 voice notes/month
      */
     fun voiceNoteMonthlyLimit(
         tier: StaffTier = StaffTier.USER,
         nowMs: Long = System.currentTimeMillis()
     ): Int? = when {
         tier.isStaff() -> null
-        companySubAccount -> PRO_VOICE_NOTES_MONTHLY_LIMIT
+        companySubAccount -> null
         else -> effectiveProTier(tier, nowMs).voiceNoteMonthlyLimit
     }
 
@@ -1193,8 +1258,8 @@ data class UserProfile(
         const val FREE_VOICE_NOTE_MAX_SECONDS = 15
         const val PRO_VOICE_NOTE_MAX_SECONDS = 60
         const val VIP_PRO_VOICE_NOTE_MAX_SECONDS = 120
-        const val FREE_VOICE_NOTES_MONTHLY_LIMIT = 500
-        const val PRO_VOICE_NOTES_MONTHLY_LIMIT = 1500
+        const val FREE_VOICE_NOTES_MONTHLY_LIMIT = 1000
+        const val PRO_VOICE_NOTES_MONTHLY_LIMIT = 0
         const val PRO_PRICE_CENTS = 799L
         const val PRO_DURATION_MILLIS = 30L * 24L * 60L * 60L * 1000L
         const val MEMBERSHIP_CANCEL_COOLDOWN_MS = 30L * 24L * 60L * 60L * 1000L
@@ -1594,6 +1659,37 @@ fun isAllowedVipProNameColorHex(rawHex: String): Boolean {
     return clean.isEmpty() || clean in VipProAllowedNameColorHexSet
 }
 
+/**
+ * Curated Admin-only custom username color override palette.
+ * Admins may assign any valid 6-digit hex color or choose from these presets,
+ * or reset back to default (empty string).
+ */
+val AdminUsernameColorPalette: List<VipProNameColorOption> = listOf(
+    VipProNameColorOption("VIP Purple", "#A855F7"),
+    VipProNameColorOption("Electric Violet", "#7C3AED"),
+    VipProNameColorOption("Electric Blue", "#2563EB"),
+    VipProNameColorOption("Sky Blue", "#38BDF8"),
+    VipProNameColorOption("Neon Cyan", "#06B6D4"),
+    VipProNameColorOption("Teal", "#14B8A6"),
+    VipProNameColorOption("Emerald", "#10B981"),
+    VipProNameColorOption("Lime", "#84CC16"),
+    VipProNameColorOption("Gold", "#F59E0B"),
+    VipProNameColorOption("Sunshine", "#EAB308"),
+    VipProNameColorOption("Tangerine", "#F97316"),
+    VipProNameColorOption("Coral", "#FB7185"),
+    VipProNameColorOption("Hot Pink", "#EC4899"),
+    VipProNameColorOption("Magenta", "#D946EF"),
+    VipProNameColorOption("Crimson", "#EF4444"),
+    VipProNameColorOption("Silver", "#94A3B8")
+)
+
+private val ADMIN_USERNAME_HEX_REGEX = Regex("^#[0-9A-F]{6}$")
+
+fun isValidAdminUsernameColorHex(rawHex: String): Boolean {
+    val clean = rawHex.trim().uppercase()
+    return clean.isEmpty() || ADMIN_USERNAME_HEX_REGEX.matches(clean)
+}
+
 fun canonicalPairId(uid1: String, uid2: String): String =
     if (uid1 <= uid2) "${uid1}_${uid2}" else "${uid2}_${uid1}"
 
@@ -1678,6 +1774,7 @@ data class DirectoryEntry(
     val avatarColorHex: String = "#0088FF",
     val photoBase64: String = "",
     val staffTier: String = StaffTier.USER.name,
+    val role: String = "",
     val proMember: Boolean = false,
     val proExpiresAtMillis: Long = 0L,
     val proLifetime: Boolean = false,
@@ -1687,11 +1784,20 @@ data class DirectoryEntry(
     val spotlightFrameUntilMillis: Long = 0L,
     val spotlightFrameColorHex: String = SpotlightFrameColor.ELECTRIC_CYAN.primaryHex,
     val referralCode: String = "",
+    val hasClaimedInviteTrial: Boolean = false,
+    val inviteTrialExpiresAt: Long? = null,
     val postCount: Long = 0L,
     val profileViewCount: Long = 0L,
     val dmPolicy: String = DmPolicy.OPEN.name,
     val storyFriendsOnly: Boolean = false,
     val hiddenFromDiscovery: Boolean = false,
+    val isHidden: Boolean = false,
+    val discoverable: Boolean = true,
+    val globallyBanned: Boolean = false,
+    val isBanned: Boolean = false,
+    val isSuspended: Boolean = false,
+    val isDeleted: Boolean = false,
+    val deletedAccount: Boolean = false,
     val sex: String = UserSex.UNSPECIFIED.name,
     val age: Long = 0L,
     val online: Boolean = false,
@@ -1703,6 +1809,7 @@ data class DirectoryEntry(
     val disableMessaging: Boolean = false,
     val customDisplayName: String = "",
     val customNameColorHex: String = "",
+    val adminUsernameColor: String = "",
     val customMembershipTier: String = "",
     val tempNameColorUntilMillis: Long = 0L,
     val tempVipBadgeUntilMillis: Long = 0L,
@@ -1714,16 +1821,33 @@ data class DirectoryEntry(
     val displayNameChangedAtMillis: Long = 0L,
     val previousBio: String = "",
     val bioChangedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    /**
+     * Resolves the account's underlying staff role from either [staffTier] or legacy/alternate [role].
+     * Missing, null, blank, or `"user"` values safely resolve to [StaffTier.USER].
+     */
+    fun effectiveStaffRole(): StaffTier {
+        val fromTier = StaffTier.fromRaw(staffTier)
+        if (fromTier.isStaff()) return fromTier
+        return StaffTier.fromRaw(role)
+    }
+
+    fun isBannedOrDeleted(): Boolean =
+        isBanned || globallyBanned || isDeleted || deletedAccount
+
+    fun isHiddenFromPeopleDiscovery(): Boolean =
+        hiddenFromDiscovery || isHidden || !discoverable
+
     fun isAdminIdentityDisguised(): Boolean =
-        StaffTier.fromRaw(staffTier) == StaffTier.ADMIN && (
+        effectiveStaffRole() == StaffTier.ADMIN && (
             customDisplayName.isNotBlank() ||
                 customNameColorHex.isNotBlank() ||
                 (customMembershipTier.isNotBlank() && !customMembershipTier.equals("ADMIN", ignoreCase = true))
             )
-    fun effectiveDisplayName(): String = customDisplayName.trim().ifBlank { displayName }
+    fun effectiveDisplayName(): String = customDisplayName.trim().ifBlank { displayName.trim().ifBlank { handle.trim().ifBlank { "Member" } } }
     fun effectiveHandle(): String {
         if (!isAdminIdentityDisguised()) return handle
         val derived = effectiveDisplayName()
@@ -1748,8 +1872,12 @@ data class DirectoryEntry(
             "ADMIN" -> StaffTier.ADMIN
             "SUPPORT" -> StaffTier.SUPPORT
             "FREE", "PRO", "VIP_PRO", "BUSINESS" -> StaffTier.USER
-            else -> StaffTier.fromRaw(staffTier)
+            else -> effectiveStaffRole()
         }
+    }
+    fun hasActiveInviteTrial(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = inviteTrialExpiresAt ?: return false
+        return !companySubAccount && nowMs < exp
     }
     fun isProActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (isAdminIdentityDisguised()) {
@@ -1764,6 +1892,7 @@ data class DirectoryEntry(
             else -> tierEnum().isStaff() ||
                 proLifetime ||
                 (proMember && proExpiresAtMillis > nowMs) ||
+                hasActiveInviteTrial(nowMs) ||
                 (!companySubAccount && GlobalVipProEventState.isActive(nowMs))
         }
     }
@@ -1781,11 +1910,13 @@ data class DirectoryEntry(
             "VIP_PRO", "ELITE_PRO", "BUSINESS", "SUPPORT", "ADMIN" -> return ProTier.VIP_PRO
         }
         if (StaffTier.fromRaw(staffTier).isStaff()) return ProTier.VIP_PRO
-        val base = if (!(proLifetime || (proMember && proExpiresAtMillis > nowMs))) {
-            ProTier.FREE
-        } else {
-            val parsed = ProTier.fromRaw(proTier)
-            if (parsed == ProTier.FREE) ProTier.PRO else parsed
+        val base = when {
+            proLifetime || (proMember && proExpiresAtMillis > nowMs) -> {
+                val parsed = ProTier.fromRaw(proTier)
+                if (parsed == ProTier.FREE) ProTier.PRO else parsed
+            }
+            hasActiveInviteTrial(nowMs) -> ProTier.PRO
+            else -> ProTier.FREE
         }
         if (!companySubAccount &&
             GlobalVipProEventState.isActive(nowMs) &&
@@ -1796,10 +1927,8 @@ data class DirectoryEntry(
         return base
     }
     fun isBusinessAccount(nowMs: Long = System.currentTimeMillis()): Boolean = false
-    fun canUseVipProNameColor(nowMs: Long = System.currentTimeMillis()): Boolean {
-        val eff = effectiveProTier(nowMs)
-        return tierEnum().isStaff() || eff == ProTier.VIP_PRO || tempNameColorUntilMillis > nowMs
-    }
+    fun canUseVipProNameColor(nowMs: Long = System.currentTimeMillis()): Boolean =
+        tierEnum() == StaffTier.ADMIN
     fun hasVipProfileBadge(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (isAdminIdentityDisguised()) {
             return customMembershipTier.equals("VIP_PRO", ignoreCase = true)
@@ -1855,7 +1984,9 @@ data class DirectoryEntry(
      */
     fun isCurrentlyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!online) return false
-        val lastMs = lastActiveAt?.toDate()?.time ?: return true
+        val lastMs = lastActiveAt?.toDate()?.time
+            ?: updatedAt?.toDate()?.time
+            ?: return true
         return (nowMillis - lastMs) <= ONLINE_STALE_WINDOW_MS
     }
 
@@ -2013,8 +2144,10 @@ data class DirectThread(
     val creatorId: String = "",
     val hostId: String = "",
     val groupAdminId: String = "",
+    val adminId: String = "",
     val groupAdminTalking: Boolean = false,
     val groupSupportIds: List<String> = emptyList(),
+    val modIds: List<String> = emptyList(),
     val companyOwnerId: String = "",
     val groupSupervisorIds: List<String> = emptyList(),
     val staffHelpRequested: Boolean = false,
@@ -2038,6 +2171,13 @@ data class DirectThread(
     val bouncedNamesByUserId: Map<String, String> = emptyMap(),
     val bannedUserIds: List<String> = emptyList(),
     val bannedNamesByUserId: Map<String, String> = emptyMap(),
+    val pttRestrictedUserIds: List<String> = emptyList(),
+    val voiceNoteRestrictedUserIds: List<String> = emptyList(),
+    val typingRestrictedUserIds: List<String> = emptyList(),
+    val callingRestrictedUserIds: List<String> = emptyList(),
+    val targetedPttActive: Boolean = false,
+    val targetedPttHostId: String = "",
+    val targetedPttUserIds: List<String> = emptyList(),
     val blockedByUserIds: List<String> = emptyList(),
     val userAId: String = "",
     val userAName: String = "",
@@ -2093,11 +2233,16 @@ data class DirectThread(
     val lastBeepSenderId: String = "",
     val lastBeepSenderName: String = "",
     val anonymousModeDisabled: Boolean = false,
+    @get:PropertyName("isBroadcastOnly") @field:PropertyName("isBroadcastOnly") val isBroadcastOnly: Boolean = false,
+    val groupAlwaysPttEnabled: Boolean = false,
+    val groupAlwaysPttDisabledByUserIds: List<String> = emptyList(),
+    val lastGroupAlertId: String = "",
     val lastGroupAlertTitle: String = "",
     val lastGroupAlertMessage: String = "",
     val lastGroupAlertSenderId: String = "",
     val lastGroupAlertSenderName: String = "",
     val lastGroupAlertAtMillis: Long = 0L,
+    val lastGroupAlertTargetUserIds: List<String> = emptyList(),
     val typingByUserId: Map<String, Long> = emptyMap(),
     val voiceCallState: String = "",
     val voiceCallId: String = "",
@@ -2219,10 +2364,14 @@ data class DirectThread(
     fun isUnreadFor(myUid: String): Boolean = unreadByUserIds.contains(myUid)
     fun isBroadcastingVideo(uid: String): Boolean = videoBroadcasterIds.contains(uid)
     fun isUserKicked(uid: String): Boolean = kickedUserIds.contains(uid)
+    fun isLivePttInviteSignal(): Boolean =
+        voiceCallId.startsWith(LIVE_PTT_INVITE_ID_PREFIX)
+
     fun isIncomingVoiceCallRingingFor(
         uid: String,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
+        if (isLivePttInviteSignal()) return false
         if (uid.isBlank() || voxOfficial || hasAnyBlock() || isUserKicked(uid)) return false
         if (voiceCallState != VOICE_CALL_RINGING || voiceCallId.isBlank()) return false
         if (voiceCallCallerId.isBlank() || voiceCallCallerId == uid) return false
@@ -2233,12 +2382,51 @@ data class DirectThread(
         uid: String,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
+        if (isLivePttInviteSignal()) return false
         if (uid.isBlank() || voiceCallState != VOICE_CALL_RINGING || voiceCallId.isBlank()) return false
         if (voiceCallCallerId != uid) return false
         return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
     }
     fun isVoiceCallActiveSignal(): Boolean =
-        voiceCallState == VOICE_CALL_ACTIVE && voiceCallId.isNotBlank()
+        !isLivePttInviteSignal() && voiceCallState == VOICE_CALL_ACTIVE && voiceCallId.isNotBlank()
+
+    fun isIncomingLivePttInviteFor(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!isLivePttInviteSignal()) return false
+        if (uid.isBlank() || voxOfficial || hasAnyBlock() || isUserKicked(uid)) return false
+        val validState = voiceCallState == VOICE_CALL_RINGING ||
+            (isGroupConversation() && voiceCallState == VOICE_CALL_ACTIVE)
+        if (!validState || voiceCallId.isBlank()) return false
+        if (voiceCallCallerId.isBlank() || voiceCallCallerId == uid) return false
+        if (voiceCallAcceptedByIds.contains(uid) || voiceCallDeclinedByIds.contains(uid)) return false
+        return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
+    }
+
+    fun isOutgoingLivePttInvitePendingFor(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!isLivePttInviteSignal()) return false
+        if (uid.isBlank() || voiceCallState != VOICE_CALL_RINGING || voiceCallId.isBlank()) return false
+        if (voiceCallCallerId != uid) return false
+        return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
+    }
+
+    fun isOutgoingLivePttInviteAcceptedFor(uid: String): Boolean =
+        isLivePttInviteSignal() &&
+            uid.isNotBlank() &&
+            voiceCallCallerId == uid &&
+            voiceCallState == VOICE_CALL_ACTIVE &&
+            voiceCallAcceptedByIds.any { it.isNotBlank() && it != uid }
+
+    fun isOutgoingLivePttInviteRejectedFor(uid: String): Boolean =
+        isLivePttInviteSignal() &&
+            uid.isNotBlank() &&
+            voiceCallCallerId == uid &&
+            (voiceCallState == VOICE_CALL_REJECTED ||
+                (!isGroupConversation() && voiceCallDeclinedByIds.any { it.isNotBlank() && it != uid }))
     fun effectiveCreatorId(): String =
         creatorId.ifBlank { hostId.ifBlank { groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
 
@@ -2246,18 +2434,24 @@ data class DirectThread(
         hostId.ifBlank { creatorId.ifBlank { groupAdminId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
 
     fun effectiveGroupAdminId(): String =
-        groupAdminId.ifBlank { hostId.ifBlank { creatorId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
+        adminId.ifBlank {
+            groupAdminId.ifBlank { hostId.ifBlank { creatorId.ifBlank { userAId.ifBlank { participantIds.firstOrNull().orEmpty() } } } }
+        }
 
     fun isCreatorOrHost(uid: String): Boolean =
         uid.isNotBlank() && (
-            (creatorId.isNotBlank() && creatorId == uid) ||
+            (adminId.isNotBlank() && adminId == uid) ||
+                (creatorId.isNotBlank() && creatorId == uid) ||
                 (hostId.isNotBlank() && hostId == uid) ||
                 effectiveGroupAdminId() == uid
             )
 
     fun isGroupAdmin(uid: String): Boolean =
         isGroupConversation() && uid.isNotBlank() && isCreatorOrHost(uid)
-    fun isGroupSupport(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupportIds.contains(uid)
+    fun isGroupMod(uid: String): Boolean =
+        isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) &&
+            (modIds.contains(uid) || groupSupportIds.contains(uid))
+    fun isGroupSupport(uid: String): Boolean = isGroupMod(uid)
     fun isGroupSupervisor(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupervisorIds.contains(uid)
     fun isCompanyThread(): Boolean = isGroup && companyOwnerId.isNotBlank()
     fun hasStaffAccessOpen(): Boolean = staffHelpRequested || reportStaffAccessOpen
@@ -2268,6 +2462,28 @@ data class DirectThread(
 
     fun wasInvitedBy(targetUid: String, actorUid: String): Boolean =
         targetUid.isNotBlank() && actorUid.isNotBlank() && invitedByUserId[targetUid] == actorUid
+
+    fun canModerateMember(
+        actorUid: String,
+        targetUid: String,
+        actorTier: StaffTier = StaffTier.USER,
+        targetTier: StaffTier = StaffTier.USER
+    ): Boolean {
+        if (!isGroupConversation() || actorUid.isBlank() || targetUid.isBlank() || actorUid == targetUid) return false
+        if (targetTier == StaffTier.ADMIN && actorTier != StaffTier.ADMIN) return false
+        if (targetTier == StaffTier.SUPPORT && !actorTier.isStaff()) return false
+        if (actorTier == StaffTier.ADMIN) return true
+        if (actorTier == StaffTier.SUPPORT) return !targetTier.isAdmin()
+        if (isGroupAdmin(actorUid)) return !targetTier.isStaff()
+        // Group DM Mods (and Supervisors) can moderate regular members only — never the Group DM Admin or fellow Mods.
+        if (isGroupMod(actorUid) || isGroupSupervisor(actorUid)) {
+            return !isGroupAdmin(targetUid) &&
+                !isGroupMod(targetUid) &&
+                !isGroupSupervisor(targetUid) &&
+                !targetTier.isStaff()
+        }
+        return false
+    }
 
     fun canRemoveMember(
         actorUid: String,
@@ -2284,26 +2500,79 @@ data class DirectThread(
         // and protect VOX Admins from being removed by Support staff.
         if (targetTier == StaffTier.ADMIN && actorTier != StaffTier.ADMIN) return false
         if (targetTier == StaffTier.SUPPORT && !actorTier.isStaff()) return false
-        // Regular members cannot remove the DM creator/host.
+        // Regular members and Group Mods cannot remove the DM creator/host.
         if (!actorTier.isStaff() && isCreatorOrHost(targetUid)) return false
         return when {
             actorTier == StaffTier.ADMIN -> true
             actorTier == StaffTier.SUPPORT -> true
             isCreatorOrHost(actorUid) -> true
+            isGroupMod(actorUid) && !isGroupMod(targetUid) && !isGroupSupervisor(targetUid) -> true
             wasInvitedBy(targetUid, actorUid) -> true
             else -> false
         }
     }
 
-    fun canModerateGroup(uid: String): Boolean = isGroupAdmin(uid) || isGroupSupport(uid) || isGroupSupervisor(uid)
+    fun canModerateGroup(uid: String): Boolean = isGroupAdmin(uid) || isGroupMod(uid) || isGroupSupervisor(uid)
     fun canManageWorkOrders(uid: String, isAppAdmin: Boolean = false): Boolean =
         isGroup && uid.isNotBlank() && (isGroupAdmin(uid) || isGroupSupervisor(uid) || (companyOwnerId == uid) || isAppAdmin)
     fun requiresAdminPttSelection(): Boolean = isGroup && participantIds.size > PTT_ADMIN_SELECTION_THRESHOLD
     fun isPttAllowedInGroup(uid: String, isAppAdmin: Boolean = false): Boolean =
         !requiresAdminPttSelection() || isGroupAdmin(uid) || isAppAdmin || pttAllowedUserIds.contains(uid)
+    fun isPttRestrictedInGroup(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) && !staffTier.isStaff() && pttRestrictedUserIds.contains(uid)
+    fun isVoiceNoteRestrictedInGroup(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) && !staffTier.isStaff() && voiceNoteRestrictedUserIds.contains(uid)
+    fun isTypingRestrictedInGroup(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) && !staffTier.isStaff() && typingRestrictedUserIds.contains(uid)
+    fun isCallingRestrictedInGroup(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) && !staffTier.isStaff() && callingRestrictedUserIds.contains(uid)
+    fun canMemberPtt(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        !isPttRestrictedInGroup(uid, staffTier) && isPttAllowedInGroup(uid, staffTier == StaffTier.ADMIN)
+    fun canMemberVoiceNote(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        !isVoiceNoteRestrictedInGroup(uid, staffTier)
+    fun canMemberType(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        !isTypingRestrictedInGroup(uid, staffTier)
+    fun canMemberCall(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        !isCallingRestrictedInGroup(uid, staffTier)
+    fun isTargetedPttActiveNow(): Boolean =
+        isGroupConversation() && targetedPttActive && targetedPttHostId.isNotBlank() && targetedPttUserIds.isNotEmpty()
+    fun isIncludedInTargetedPtt(uid: String): Boolean =
+        !isTargetedPttActiveNow() || uid == targetedPttHostId || targetedPttUserIds.contains(uid)
+    fun effectiveLiveKitPttRoomKey(): String =
+        if (isTargetedPttActiveNow()) "${id}__targeted_${targetedPttHostId}" else id
+    fun isTargetedByLastGroupAlert(uid: String): Boolean =
+        isGroupConversation() &&
+            uid.isNotBlank() &&
+            lastGroupAlertSenderId != uid &&
+            (lastGroupAlertTargetUserIds.isEmpty() || lastGroupAlertTargetUserIds.contains(uid))
     fun isBlockedByGroupAdminTalking(uid: String, isAppAdmin: Boolean = false): Boolean =
         isGroup && groupAdminTalking && !isGroupAdmin(uid) && !isAppAdmin
     fun hasAnonymousModeDisabled(): Boolean = isGroup && anonymousModeDisabled
+    fun isBroadcastOnlyEnabled(): Boolean = isGroup && isBroadcastOnly
+    fun canPostInBroadcast(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean {
+        if (!isBroadcastOnlyEnabled()) return true
+        if (uid.isBlank()) return false
+        return isCreatorOrHost(uid) ||
+            isGroupAdmin(uid) ||
+            isGroupMod(uid) ||
+            isGroupSupervisor(uid) ||
+            staffTier.isStaff()
+    }
+    fun isBroadcastRestrictedFor(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
+        isBroadcastOnlyEnabled() && !canPostInBroadcast(uid, staffTier)
+    fun isGroupAlwaysPttEnabled(): Boolean = isGroupConversation() && groupAlwaysPttEnabled
+    fun isMemberSelfDisabledGroupAlwaysPtt(uid: String): Boolean =
+        isGroupConversation() && uid.isNotBlank() && groupAlwaysPttDisabledByUserIds.contains(uid)
+    fun isEffectiveGroupAlwaysPttFor(uid: String): Boolean =
+        isGroupConversation() && groupAlwaysPttEnabled && (uid.isBlank() || !groupAlwaysPttDisabledByUserIds.contains(uid))
+    fun groupRoleBadgeFor(uid: String, memberStaffTier: StaffTier = StaffTier.USER): String? = when {
+        memberStaffTier == StaffTier.ADMIN -> "VOX Admin"
+        memberStaffTier == StaffTier.SUPPORT -> "VOX Support"
+        isGroupAdmin(uid) -> "Group Admin"
+        isGroupSupervisor(uid) -> "Supervisor"
+        isGroupMod(uid) -> "Group Mod"
+        else -> null
+    }
     fun isMutedInGroup(uid: String): Boolean =
         isGroup && !isGroupAdmin(uid) && mutedUserIds.contains(uid)
     fun isBannedInGroup(uid: String): Boolean = isGroup && bannedUserIds.contains(uid)
@@ -2628,6 +2897,7 @@ data class DirectThread(
         const val VOICE_CALL_REJECTED = "REJECTED"
         const val VOICE_CALL_ENDED = "ENDED"
         const val VOICE_CALL_RING_TIMEOUT_MS = 50_000L
+        const val LIVE_PTT_INVITE_ID_PREFIX = "ptt_invite_"
 
         const val ACTIVITY_OFFSET_RECORDING_PTT = 100_000_000_000_000L
         const val ACTIVITY_OFFSET_LISTENING_CLIP = 200_000_000_000_000L
@@ -2704,6 +2974,8 @@ data class AdminUserPerkEdits(
     // Null = Keep unchanged, "ALL" = unlock all, or specific PttThemeStyle / PttChirpStyle id
     val grantPttThemeId: String? = null,
     val grantPttChirpId: String? = null,
+    // Null = Keep unchanged, "" = Reset to default, "#RRGGBB" = Set Admin custom username color override
+    val adminUsernameColor: String? = null,
     // Map of RestrictableFeature.key -> true (permanently disabled) / false (enabled)
     val disabledFeatureOverrides: Map<String, Boolean> = emptyMap()
 ) {
@@ -2718,7 +2990,8 @@ data class AdminUserPerkEdits(
             profileBoostHours != null ||
             profileViewersHours != null ||
             !grantPttThemeId.isNullOrBlank() ||
-            !grantPttChirpId.isNullOrBlank()
+            !grantPttChirpId.isNullOrBlank() ||
+            adminUsernameColor != null
 }
 
 @Keep
@@ -2762,6 +3035,13 @@ data class DirectMessage(
     val edited: Boolean = false,
     @get:PropertyName("isSaved") @field:PropertyName("isSaved") val isSaved: Boolean = false,
     val savedBy: String? = null,
+    @get:PropertyName("isUrgent") @field:PropertyName("isUrgent") val isUrgent: Boolean = false,
+    val targetUserIds: List<String> = emptyList(),
+    val acknowledgedBy: List<String> = emptyList(),
+    val acknowledgedAtByUserId: Map<String, Long> = emptyMap(),
+    val alertRepliesByUserId: Map<String, String> = emptyMap(),
+    val seenBy: List<String> = emptyList(),
+    val listenedBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun senderTierEnum(): StaffTier = LiveDisplayNameRegistry.resolveTier(senderId, StaffTier.fromRaw(senderTier))
@@ -2802,7 +3082,22 @@ data class DirectMessage(
     fun isScreenshotNotice(): Boolean = messageType == TYPE_SCREENSHOT
     fun isSupportHandoffNotice(): Boolean = messageType == TYPE_SUPPORT_HANDOFF
     fun isPriorityChirp(): Boolean = messageType == TYPE_PRIORITY_CHIRP
-    fun isGroupUrgentAlert(): Boolean = messageType == TYPE_GROUP_URGENT_ALERT
+    fun isGroupUrgentAlert(): Boolean = isUrgent || messageType == TYPE_GROUP_URGENT_ALERT
+    fun isTargetedToUser(uid: String): Boolean =
+        uid.isNotBlank() && (targetUserIds.isEmpty() || targetUserIds.contains(uid) || senderId == uid)
+    fun isAcknowledgedBy(uid: String): Boolean =
+        uid.isNotBlank() && (acknowledgedBy.contains(uid) || acknowledgedAtByUserId.containsKey(uid))
+    fun acknowledgedTimestampFor(uid: String): Long = acknowledgedAtByUserId[uid] ?: 0L
+    fun alertReplyFor(uid: String): String = alertRepliesByUserId[uid]?.trim().orEmpty()
+    fun acknowledgedCount(): Int =
+        (acknowledgedBy + acknowledgedAtByUserId.keys).filter { it.isNotBlank() }.distinct().size
+    fun hasBeenSeenBy(uid: String): Boolean = uid.isNotBlank() && (senderId == uid || seenBy.contains(uid))
+    fun hasBeenListenedBy(uid: String): Boolean = uid.isNotBlank() && (senderId == uid || listenedBy.contains(uid))
+    fun isAudioReceiptMessage(): Boolean = hasVoiceNote()
+    fun isReceiptEligible(): Boolean =
+        !isSystemNotice() &&
+            !isPingKnock() &&
+            (text.isNotBlank() || imageBase64.isNotBlank() || audioBase64.isNotBlank())
     fun isPingKnock(): Boolean =
         messageType.equals(TYPE_PING, ignoreCase = true) ||
             com.example.media.PingKnockManager.isPingKnockMessage(text, messageType)
@@ -3463,6 +3758,8 @@ data class PointTransaction(
     val refundedById: String = "",
     val refundedByName: String = "",
     val refundReason: String = "",
+    val frozen: Boolean = false,
+    val frozenReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun typeEnum(): PointTransactionType = PointTransactionType.fromRaw(type)
@@ -3895,8 +4192,20 @@ data class ReferralRecord(
         const val MILESTONE_25_PRO_DAYS = 7
         const val MILESTONE_25_PRO_MILLIS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_REWARDABLE_INVITES = 25
+        const val ONE_TIME_TRIAL_DURATION_MS = 48L * 60L * 60L * 1000L
+        const val ONE_TIME_TRIAL_PTT_MINUTES = 100L
+        const val ONE_TIME_TRIAL_PTT_SECONDS = ONE_TIME_TRIAL_PTT_MINUTES * 60L
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class ReferralTrialClaim(
+    @DocumentId val deviceId: String = "",
+    val claimedByUid: String = "",
+    val claimedAt: Long = 0L,
+    val invitedUid: String = ""
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -4183,13 +4492,27 @@ enum class RefundType(val label: String, val revokesMembership: Boolean) {
     VOX_PRO("VOX / VIP Pro Membership", true),
     CREATOR_SUBSCRIPTION("Creator Subscription", true),
     PAID_DM("Paid DM Access Pass", true),
-    POINTS_TRANSACTION("Points / In-App Purchase", true);
+    POINTS_TRANSACTION("Points / In-App Purchase", true),
+    GOOGLE_PLAY_CHARGEBACK("Google Play Refund / Chargeback", true);
 
     companion object {
         fun fromRaw(raw: String?): RefundType =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: POINTS_TRANSACTION
     }
 }
+
+@Keep
+data class RefundClawbackSummary(
+    val targetUserId: String = "",
+    val targetName: String = "",
+    val clawedBackBuyerPoints: Long = 0L,
+    val membershipRevoked: Boolean = false,
+    val frozenGiftsCount: Int = 0,
+    val frozenPaidDmsCount: Int = 0,
+    val frozenRecipientPoints: Long = 0L,
+    val flaggedForAbuse: Boolean = false,
+    val reportId: String = ""
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -4210,6 +4533,12 @@ data class RefundReport(
     val reportedToAdmins: Boolean = false,
     val acknowledgedByAdmin: Boolean = false,
     val acknowledgedByAdminName: String = "",
+    val clawbackExecuted: Boolean = false,
+    val clawedBackPoints: Long = 0L,
+    val frozenGiftsCount: Int = 0,
+    val frozenPaidDmsCount: Int = 0,
+    val flaggedForAbuse: Boolean = false,
+    val playOrderId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -4350,7 +4679,8 @@ enum class AdminNotificationType(val label: String) {
     STAFF_BAN_REQUEST("Staff Ban Request (Approval Needed)"),
     STAFF_DELETED_SUPPORT_TICKET("Staff Deleted Support Ticket"),
     DM_HELP_REQUEST("User Requested Help in DM"),
-    MEMBERSHIP_FREQUENT_CANCEL("Frequent Membership Cancellation Alert");
+    MEMBERSHIP_FREQUENT_CANCEL("Frequent Membership Cancellation Alert"),
+    PLAY_REFUND_CHARGEBACK_CLAWBACK("Play Refund / Chargeback Clawback");
 
     companion object {
         fun fromRaw(raw: String?): AdminNotificationType =

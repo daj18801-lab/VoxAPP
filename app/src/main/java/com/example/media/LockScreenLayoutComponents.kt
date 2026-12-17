@@ -111,6 +111,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DirectThread
 import com.example.data.StaffTier
 import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
@@ -354,7 +355,7 @@ internal fun LockScreenProHeaderBar(
     }
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val statusDotColor = when {
         state.isControlsLocked -> Color(0xFFF59E0B)
         state.isDndEffectivelyOn -> vox.dangerBadge.content
@@ -366,6 +367,8 @@ internal fun LockScreenProHeaderBar(
         state.isControlsLocked -> "Locked"
         state.isDndEffectivelyOn -> "DND"
         state.isVoiceCallActive -> "On Call"
+        state.isRecordingVoiceNote -> "Recording"
+        state.isSendingVoiceNote -> "Sending…"
         isActiveAction -> "Live"
         state.hasLivePttConnection -> "Connected"
         !modeTag.isNullOrBlank() -> modeTag
@@ -1107,7 +1110,7 @@ internal fun LockScreenHeroPttDial(
     glassBezel: Boolean = false
 ) {
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val outerRingSize = outerSize
     val midRingSize = (outerSize - 12.dp).coerceAtLeast(74.dp)
     val innerRingSize = (outerSize - 22.dp).coerceAtLeast(66.dp)
@@ -1116,9 +1119,15 @@ internal fun LockScreenHeroPttDial(
     val primaryLabel = pttButtonLabel(state)
     val subHint = when {
         state.isTransmitting -> "${state.elapsedSec}s / ${state.maxSec}s"
+        state.isRecordingVoiceNote -> {
+            val m = state.voiceNoteElapsedSec / 60
+            val s = state.voiceNoteElapsedSec % 60
+            "$m:${s.toString().padStart(2, '0')} · Release"
+        }
+        state.isSendingVoiceNote -> "Voice note…"
         state.hasLivePttConnection && state.isVolumeDownPttEnabled -> "Or hold Vol −"
         state.hasLivePttConnection -> "Press & hold"
-        else -> null
+        else -> "Voice note"
     }
     val ringAccentStart = if (isActiveAction) state.liveColor else vox.signatureGradientStart
     val ringAccentEnd = if (isActiveAction) vox.signatureGradientEnd else vox.signatureGradientEnd
@@ -1291,6 +1300,10 @@ internal fun LockScreenPttTouchTarget(
     val latestRecentDm by rememberUpdatedState(state.recentDm)
     val latestPttThreadId by rememberUpdatedState(state.effectivePttThreadId)
     val latestPeerName by rememberUpdatedState(state.effectivePeerName)
+    val latestIsRecordingVoiceNote by rememberUpdatedState(state.isRecordingVoiceNote)
+    val latestIsSendingVoiceNote by rememberUpdatedState(state.isSendingVoiceNote)
+    val latestOnStartVoiceNote by rememberUpdatedState(actions.onStartVoiceNote)
+    val latestOnStopVoiceNote by rememberUpdatedState(actions.onStopVoiceNote)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1303,16 +1316,31 @@ internal fun LockScreenPttTouchTarget(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    LivePttSessionManager.triggerPttHaptic(context)
                     val targetDm = latestRecentDm
                     val targetPttTid = latestPttThreadId
 
                     if (!latestHasLivePtt) {
-                        if (targetDm?.voxOfficial == true) {
+                        val isReadOnlyDm = targetDm != null &&
+                            (targetDm.voxOfficial || DirectThread.isGiftReceivedThreadId(targetDm.threadId))
+                        if (isReadOnlyDm) {
+                            LivePttSessionManager.triggerPttHaptic(context)
                             actions.onShowReadOnlyNotice()
+                            awaitPttPointerRelease(down.id)
+                        } else if (latestIsSendingVoiceNote) {
+                            awaitPttPointerRelease(down.id)
+                        } else if (latestIsRecordingVoiceNote || LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                            LivePttSessionManager.triggerPttHaptic(context)
+                            latestOnStopVoiceNote()
+                            awaitPttPointerRelease(down.id)
+                        } else {
+                            latestOnStartVoiceNote()
+                            awaitPttPointerRelease(down.id)
+                            if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                                latestOnStopVoiceNote()
+                            }
                         }
-                        awaitPttPointerRelease(down.id)
                     } else if (!targetPttTid.isNullOrBlank()) {
+                        LivePttSessionManager.triggerPttHaptic(context)
                         LivePttSessionManager.setTransmitting(
                             context = context,
                             transmitting = true,
@@ -1327,6 +1355,7 @@ internal fun LockScreenPttTouchTarget(
                             peerName = latestPeerName
                         )
                     } else {
+                        LivePttSessionManager.triggerPttHaptic(context)
                         awaitPttPointerRelease(down.id)
                     }
                 }
@@ -1347,7 +1376,7 @@ internal fun CleanStudioGlassLockScreenStage(
     val vox = VoxTheme.colors
     val liveNamesMap = LocalLiveDisplayNamesByUserId.current
     val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val activeHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
     val glassBorderBrush = remember(palette.isDarkCanvas, palette.glassCardBorder) {
         if (palette.isDarkCanvas) {
@@ -1624,7 +1653,7 @@ internal fun ExecutiveCompactLockScreenStage(
     val vox = VoxTheme.colors
     val liveNamesMap = LocalLiveDisplayNamesByUserId.current
     val friendNicknames by FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val activeHeaderTier = state.activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
     val slateCardBg = palette.cardSurface
     val slateBorder = palette.cardBorder
@@ -1914,9 +1943,15 @@ internal fun ExecutiveCompactLockScreenStage(
                                     Text(
                                         text = when {
                                             state.isTransmitting -> "${state.elapsedSec}s / ${state.maxSec}s"
+                                            state.isRecordingVoiceNote -> {
+                                                val m = state.voiceNoteElapsedSec / 60
+                                                val s = state.voiceNoteElapsedSec % 60
+                                                "$m:${s.toString().padStart(2, '0')} · Release to send"
+                                            }
+                                            state.isSendingVoiceNote -> "Sending voice note…"
                                             state.voiceReplyModeActive -> "Speak your reply"
                                             state.hasLivePttConnection -> "Press & hold"
-                                            else -> "Tap Live PTT below"
+                                            else -> "Hold for voice note"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White.copy(alpha = 0.82f),
@@ -1969,7 +2004,7 @@ internal fun LockScreenStatusPill(
 ) {
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val pillBg = when {
         state.isVoiceCallActive || state.isVoiceCallRinging ->
             if (palette.isDarkCanvas) SafetyEmerald.copy(alpha = 0.24f) else vox.onlineBadge.container
@@ -3273,5 +3308,7 @@ internal fun pttButtonContentDescription(state: LockScreenStageUiState): String 
 
 internal fun pttButtonLabel(state: LockScreenStageUiState): String = when {
     state.isTransmitting -> "Talking"
+    state.isRecordingVoiceNote -> "Recording"
+    state.isSendingVoiceNote -> "Sending…"
     else -> "Hold to Talk"
 }

@@ -104,6 +104,7 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.StaffUserQuickControlsSection
 import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxLayoutAccentFrame
+import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -321,7 +322,11 @@ internal fun SuggestedFriendCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = entry.effectiveDisplayName(),
+                        text = formatStaffPrefixedUsername(
+                            name = entry.effectiveDisplayName(),
+                            tier = tier,
+                            userId = entry.userId
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
@@ -495,7 +500,11 @@ internal fun SupportStaffMemberCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = entry.displayName,
+                        text = formatStaffPrefixedUsername(
+                            name = entry.effectiveDisplayName(),
+                            tier = tier,
+                            userId = entry.userId
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp

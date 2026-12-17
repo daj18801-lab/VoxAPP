@@ -82,6 +82,8 @@ val AdminNameRedDark = Color(0xFFFF5C7C)
 val AdminNameRedLight = Color(0xFFC92E63)
 val RoomLeaderPurpleDark = Color(0xFFC084FC)
 val RoomLeaderPurpleLight = Color(0xFF7C3AED)
+val VipProNamePurpleDark = Color(0xFFC084FC)
+val VipProNamePurpleLight = Color(0xFF7C3AED)
 val BusinessNameGoldDark = Color(0xFFFFD54F)
 val BusinessNameGoldLight = Color(0xFFB8860B)
 

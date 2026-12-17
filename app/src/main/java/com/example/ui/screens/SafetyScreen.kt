@@ -186,8 +186,10 @@ import com.example.ui.components.AdminMembershipTallyBanner
 import com.example.ui.components.AdminMinutePacksBillingCard
 import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
+import com.example.ui.components.AdminRefundClawbackFlagsCard
 import com.example.ui.components.AdminReverseGiftDialog
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
+import com.example.ui.components.PlayChargebackClawbackDialog
 import com.example.ui.components.AdminSandboxControlCard
 import com.example.ui.components.AdminUserSortOption
 import com.example.ui.components.AdminUserStaffControlsSheetDialog
@@ -384,6 +386,19 @@ fun SafetyScreen(
         reason: String,
         onFinished: (Boolean) -> Unit
     ) -> Unit = { _, _, _, cb -> cb(false) },
+    onProcessPlayChargeback: (
+        targetUserId: String,
+        targetName: String,
+        playOrderId: String,
+        refundedAmountCents: Long,
+        pointsToClawBack: Long,
+        reason: String,
+        onFinished: (Boolean) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(false) },
+    onResolveRefundAbuseFlag: (
+        targetUserId: String,
+        restoreFrozenPoints: Boolean
+    ) -> Unit = { _, _ -> },
     onAcknowledgeRefundReport: (String) -> Unit = {},
     onMarkAdminNotificationRead: (String) -> Unit = {},
     onResolveDmHelpNotification: (threadId: String, notifId: String) -> Unit = { _, _ -> },
@@ -573,6 +588,7 @@ fun SafetyScreen(
     var userMembershipFilter by remember { mutableStateOf(AdminMembershipFilter.ALL) }
     var userSortOption by remember { mutableStateOf(AdminUserSortOption.ONLINE_FIRST) }
     var adminAlertsSubTab by remember { mutableStateOf(AdminAlertsSubTab.INBOX) }
+    var billingClawbacksExpanded by remember { mutableStateOf(true) }
     var billingRevenueExpanded by remember { mutableStateOf(true) }
     var billingGiftsExpanded by remember { mutableStateOf(true) }
     var billingGiveawayExpanded by remember { mutableStateOf(false) }
@@ -625,6 +641,8 @@ fun SafetyScreen(
     var adminConfirmRevokeBusinessTarget by remember { mutableStateOf<DirectoryEntry?>(null) }
     var reviewingSuspensionRequest by remember { mutableStateOf<SuspensionRequest?>(null) }
     var showIssueRefundDialog by remember { mutableStateOf(false) }
+    var showPlayChargebackDialog by remember { mutableStateOf(false) }
+    var playChargebackPrefillUser by remember { mutableStateOf<UserProfile?>(null) }
     var reversingGiftTransaction by remember { mutableStateOf<PointTransaction?>(null) }
     var showGrantPerkDialog by remember { mutableStateOf(false) }
     var confirmRemoveBizUserReport by remember { mutableStateOf<SafetyReport?>(null) }
@@ -676,6 +694,7 @@ fun SafetyScreen(
         adminConfirmRevokeBusinessTarget != null ||
         reviewingSuspensionRequest != null ||
         showIssueRefundDialog ||
+        showPlayChargebackDialog ||
         reversingGiftTransaction != null ||
         showGrantPerkDialog ||
         confirmRemoveBizUserReport != null ||
@@ -708,6 +727,10 @@ fun SafetyScreen(
             confirmRemoveBizUserReport != null -> confirmRemoveBizUserReport = null
             showGrantPerkDialog -> showGrantPerkDialog = false
             reversingGiftTransaction != null -> reversingGiftTransaction = null
+            showPlayChargebackDialog -> {
+                showPlayChargebackDialog = false
+                playChargebackPrefillUser = null
+            }
             showIssueRefundDialog -> showIssueRefundDialog = false
             reviewingSuspensionRequest != null -> reviewingSuspensionRequest = null
             adminConfirmRevokeBusinessTarget != null -> adminConfirmRevokeBusinessTarget = null
@@ -2709,6 +2732,8 @@ fun SafetyScreen(
                             maxStaffPro5d >= PerkGrant.SUPPORT_PRO_PACKAGE_THRESHOLD ||
                             maxStaffPts5d > PerkGrant.SUPPORT_POINTS_THRESHOLD
 
+                        val flaggedRefundAccountsCount = allUsers.count { it.hasActiveRefundHold() }
+
                         item(key = "admin_billing_control_strip_item") {
                             AdminBillingControlStrip(
                                 revenueExpanded = billingRevenueExpanded,
@@ -2718,11 +2743,15 @@ fun SafetyScreen(
                                 giveawayLive = giveawayLive,
                                 pendingRefundsCount = pendingRefundAckCount,
                                 perkAlertActive = perkAlertActive,
+                                clawbacksExpanded = billingClawbacksExpanded,
+                                flaggedRefundAccountsCount = flaggedRefundAccountsCount,
+                                onToggleClawbacks = { billingClawbacksExpanded = !billingClawbacksExpanded },
                                 onToggleRevenue = { billingRevenueExpanded = !billingRevenueExpanded },
                                 onToggleGiveaway = { billingGiveawayExpanded = !billingGiveawayExpanded },
                                 onToggleRefunds = { billingRefundsExpanded = !billingRefundsExpanded },
                                 onTogglePerks = { billingPerksExpanded = !billingPerksExpanded },
                                 onToggleAll = { expandAll ->
+                                    billingClawbacksExpanded = expandAll
                                     billingRevenueExpanded = expandAll
                                     billingGiftsExpanded = expandAll
                                     billingGiveawayExpanded = expandAll
@@ -2731,6 +2760,20 @@ fun SafetyScreen(
                                 },
                                 onQuickIssueRefund = { showIssueRefundDialog = true },
                                 onQuickGrantPerk = { showGrantPerkDialog = true }
+                            )
+                        }
+                        item(key = "admin_billing_refund_clawback_flags_section") {
+                            AdminRefundClawbackFlagsCard(
+                                allUsers = allUsers,
+                                allTransactions = allTransactions,
+                                onOpenLogChargeback = { prefill ->
+                                    playChargebackPrefillUser = prefill
+                                    showPlayChargebackDialog = true
+                                },
+                                onResolveRefundFlag = onResolveRefundAbuseFlag,
+                                collapsible = true,
+                                expanded = billingClawbacksExpanded,
+                                onToggleExpanded = { billingClawbacksExpanded = !billingClawbacksExpanded }
                             )
                         }
                         item(key = "admin_billing_gift_reversal_section") {
@@ -5703,6 +5746,26 @@ fun SafetyScreen(
             onConfirmRefund = { targetUid, targetName, refundType, itemLabel, amountCents, txId, subId, reason ->
                 onIssueRefund(targetUid, targetName, refundType, itemLabel, amountCents, txId, subId, reason) {
                     showIssueRefundDialog = false
+                }
+            }
+        )
+    }
+
+    if (showPlayChargebackDialog && staffCapabilities.isStaff) {
+        PlayChargebackClawbackDialog(
+            allUsers = allUsers,
+            allTransactions = allTransactions,
+            initialTargetUser = playChargebackPrefillUser,
+            onDismiss = {
+                showPlayChargebackDialog = false
+                playChargebackPrefillUser = null
+            },
+            onConfirmClawback = { targetUid, targetName, orderId, amountCents, pointsToClaw, reason ->
+                onProcessPlayChargeback(targetUid, targetName, orderId, amountCents, pointsToClaw, reason) { ok ->
+                    if (ok) {
+                        showPlayChargebackDialog = false
+                        playChargebackPrefillUser = null
+                    }
                 }
             }
         )

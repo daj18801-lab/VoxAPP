@@ -539,30 +539,65 @@ fun DirectThreadLongPressDialog(
                                 onClick = onConnectPtt
                             )
 
-                            // 2b. Always PTT (above Vol-Voice-To-Text: auto-connects PTT when anyone in this DM/group hits PTT Live)
-                            val alwaysPttLimitReached = !isAlwaysPttSelected && alwaysPttCount >= alwaysPttMaxLimit
-                            LongPressOptionRow(
-                                icon = Icons.Rounded.AllInclusive,
-                                title = "Always PTT",
-                                subtitle = when {
-                                    isAlwaysPttSelected ->
-                                        "Active ($alwaysPttCount/$alwaysPttMaxLimit) · Auto-connects on PTT Live"
-                                    alwaysPttLimitReached ->
-                                        "Limit reached ($alwaysPttCount/$alwaysPttMaxLimit) · Tap for tier details"
-                                    else ->
-                                        "Auto-connect PTT when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
-                                },
-                                tint = when {
-                                    isAlwaysPttSelected -> SafetyEmerald
-                                    alwaysPttLimitReached -> ModAmber
-                                    else -> SnapBlue
-                                },
-                                badge = if (isAlwaysPttSelected) "ALWAYS" else "$alwaysPttCount/$alwaysPttMaxLimit",
-                                highlighted = isAlwaysPttSelected,
-                                enabled = canReplyInThread,
-                                tag = "dm_longpress_always_ptt",
-                                onClick = onToggleAlwaysPtt
-                            )
+                            // 2b. Always PTT (above Vol-Voice-To-Text: Group DM uses creator setting + personal override; 1-on-1 uses per-DM Always PTT)
+                            if (thread.isGroupConversation()) {
+                                val groupOwnerAlwaysOn = thread.groupAlwaysPttEnabled
+                                val selfDisabled = thread.isMemberSelfDisabledGroupAlwaysPtt(currentUserId) ||
+                                    !isAlwaysPttSelected && groupOwnerAlwaysOn
+                                val effectiveGroupAlways = groupOwnerAlwaysOn && !selfDisabled
+                                LongPressOptionRow(
+                                    icon = Icons.Rounded.AllInclusive,
+                                    title = "My Always PTT",
+                                    subtitle = when {
+                                        effectiveGroupAlways ->
+                                            "Active · Auto-connects on Group Live PTT · Tap to disable"
+                                        groupOwnerAlwaysOn && selfDisabled ->
+                                            "Disabled by you · Group Always PTT is ON · Tap to re-enable"
+                                        !groupOwnerAlwaysOn && selfDisabled ->
+                                            "Opted out · Group Always PTT is OFF · Tap to clear opt-out"
+                                        else ->
+                                            "Group Always PTT is OFF (owner can enable) · Tap to opt out"
+                                    },
+                                    tint = when {
+                                        effectiveGroupAlways -> SafetyEmerald
+                                        selfDisabled -> LiveCoral
+                                        else -> SnapBlue
+                                    },
+                                    badge = when {
+                                        effectiveGroupAlways -> "ALWAYS"
+                                        selfDisabled -> "OFF"
+                                        else -> "GROUP OFF"
+                                    },
+                                    highlighted = effectiveGroupAlways,
+                                    enabled = canReplyInThread,
+                                    tag = "dm_longpress_always_ptt",
+                                    onClick = onToggleAlwaysPtt
+                                )
+                            } else {
+                                val alwaysPttLimitReached = !isAlwaysPttSelected && alwaysPttCount >= alwaysPttMaxLimit
+                                LongPressOptionRow(
+                                    icon = Icons.Rounded.AllInclusive,
+                                    title = "Always PTT",
+                                    subtitle = when {
+                                        isAlwaysPttSelected ->
+                                            "Active ($alwaysPttCount/$alwaysPttMaxLimit) · Auto-connects on PTT Live"
+                                        alwaysPttLimitReached ->
+                                            "Limit reached ($alwaysPttCount/$alwaysPttMaxLimit) · Tap for tier details"
+                                        else ->
+                                            "Auto-connect PTT when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                    },
+                                    tint = when {
+                                        isAlwaysPttSelected -> SafetyEmerald
+                                        alwaysPttLimitReached -> ModAmber
+                                        else -> SnapBlue
+                                    },
+                                    badge = if (isAlwaysPttSelected) "ALWAYS" else "$alwaysPttCount/$alwaysPttMaxLimit",
+                                    highlighted = isAlwaysPttSelected,
+                                    enabled = canReplyInThread,
+                                    tag = "dm_longpress_always_ptt",
+                                    onClick = onToggleAlwaysPtt
+                                )
+                            }
 
                             // 3. Voice Notes (hidden while any PTT or Voice Call session is active; pins Volume Down presses to send voice notes to this DM)
                             if (canReplyInThread && !isAnyPttOrVoiceCallLive) {

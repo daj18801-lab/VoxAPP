@@ -91,6 +91,13 @@ class DirectMessageSyncWorker(
                         currentUserId = currentUid
                     )
                 }
+                if (thread.isIncomingLivePttInviteFor(currentUid)) {
+                    DirectMessageNotificationHelper.notifyIncomingLivePttInviteIfNew(
+                        context = applicationContext,
+                        thread = thread,
+                        currentUserId = currentUid
+                    )
+                }
 
                 if (baselineSeeded) {
                     if (thread.lastAlertAtMillis > 0L &&

@@ -227,7 +227,7 @@ fun TesterProfileAndPerksTab(
                         TierSpecRow("Stories", if (sandbox.activeProTier.hasUnlimitedStories) "Unlimited" else "Up to 2 active")
                         TierSpecRow("Custom App Themes", if (sandbox.activeProTier.hasCustomAppThemes) "Unlocked (11 themes)" else "Locked (VOX Pro+)")
                         TierSpecRow("App & Lockscreen Layouts", if (sandbox.tier == TesterTier.VIP_PRO) "Unlocked (VIP Pro)" else "Locked (VIP Pro)")
-                        TierSpecRow("VIP Name Color & HD Media", if (sandbox.tier == TesterTier.VIP_PRO) "Unlocked (VIP Pro)" else "Locked (VIP Pro)")
+                        TierSpecRow("Purple VIP Username & Badge", if (sandbox.tier == TesterTier.VIP_PRO) "Unlocked (VIP Pro)" else "Locked (VIP Pro)")
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -375,91 +375,7 @@ fun TesterProfileAndPerksTab(
             }
         }
 
-        // 4. VIP Pro Username Color Picker (collapsible, collapsed by default)
-        item(key = "tester_vip_name_color_card") {
-            val colorUnlocked = sandbox.tier == TesterTier.VIP_PRO
-            var isTesterColorExpanded by remember { mutableStateOf(false) }
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isTesterColorExpanded) 10.dp else 0.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { isTesterColorExpanded = !isTesterColorExpanded }
-                    ) {
-                        Icon(
-                            imageVector = if (colorUnlocked) Icons.Rounded.AutoAwesome else Icons.Rounded.Lock,
-                            contentDescription = "VIP Pro Username Colors",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("VIP Pro Username Color", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                            Text(
-                                text = if (isTesterColorExpanded) {
-                                    if (colorUnlocked) "Pick any swatch to style your tester name live across sandbox chats & posts."
-                                    else "Toggle to VIP Pro above to unlock custom username colors."
-                                } else {
-                                    "Tap to expand username color swatches"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Icon(
-                            imageVector = if (isTesterColorExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (isTesterColorExpanded) "Collapse" else "Expand",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    AnimatedVisibility(visible = isTesterColorExpanded) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VipProNameColorPalette.forEach { swatch ->
-                                val swatchColor = parseHexColor(swatch.hex)
-                                val selected = sandbox.effectiveNameColorHex.equals(swatch.hex, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(swatchColor)
-                                        .border(
-                                            width = if (selected) 3.dp else 1.dp,
-                                            color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
-                                            shape = CircleShape
-                                        )
-                                        .alpha(if (colorUnlocked) 1f else 0.45f)
-                                        .clickable {
-                                            TesterSandboxStore.selectNameColor(swatch.hex)
-                                                .onSuccess { onShowMessage("Name color set to ${swatch.label}") }
-                                                .onFailure { err -> onShowMessage(err.message ?: "Requires VIP Pro") }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(Icons.Rounded.Check, contentDescription = swatch.label, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Lock Screen PTT Layout + PTT Button Theme & Radio Chirp Tester
+        // 4. Lock Screen PTT Layout + PTT Button Theme & Radio Chirp Tester
         item(key = "tester_ptt_and_lockscreen_card") {
             val vipUnlocked = sandbox.tier == TesterTier.VIP_PRO
             Surface(

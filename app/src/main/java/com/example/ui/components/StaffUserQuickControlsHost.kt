@@ -118,7 +118,8 @@ data class StaffQuickMenuTarget(
     val photoBase64: String = "",
     val tier: StaffTier = StaffTier.USER,
     val roleSubtitle: String = "",
-    val lastSeenLabel: String? = null
+    val lastSeenLabel: String? = null,
+    val liveProfileOverride: UserProfile? = null
 )
 
 /**
@@ -233,7 +234,8 @@ class StaffUserQuickController(
     val onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) },
     val blockedUserIdsProvider: () -> List<String> = { emptyList() },
     val onBlockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
-    val onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> }
+    val onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
+    val onAdminSetUserUsernameColor: (targetUserId: String, targetName: String, colorHex: String, onSaved: () -> Unit) -> Unit = { _, _, _, onSaved -> onSaved() }
 ) {
     val isAdmin: Boolean
         get() = staffCapabilitiesProvider().isAdmin
@@ -275,6 +277,7 @@ class StaffUserQuickController(
     internal var sessionsInspectTarget by mutableStateOf<UserProfile?>(null)
     internal var invisibleDmListTarget by mutableStateOf<UserProfile?>(null)
     internal var invisibleDmHistorySelection by mutableStateOf<Pair<UserProfile, DirectThread>?>(null)
+    internal var usernameColorTarget by mutableStateOf<StaffUserQuickSnapshot?>(null)
 
     internal val lastSelectedTabByUserId = mutableStateMapOf<String, String>()
 
@@ -297,6 +300,7 @@ class StaffUserQuickController(
             sessionsInspectTarget != null ||
             invisibleDmListTarget != null ||
             invisibleDmHistorySelection != null ||
+            usernameColorTarget != null ||
             quickMenuReportsTarget != null
 
     fun resolveSnapshot(
@@ -482,6 +486,12 @@ class StaffUserQuickController(
         } else {
             isLoadingEditProfile = false
         }
+    }
+
+    fun openAdminUsernameColor(snapshot: StaffUserQuickSnapshot) {
+        if (!isAdmin) return
+        if (checkOwnerProtection(snapshot, "Attempted to change App Owner's username color")) return
+        usernameColorTarget = snapshot
     }
 
     fun toggleAdminTier(snapshot: StaffUserQuickSnapshot) {
@@ -715,7 +725,8 @@ fun rememberStaffUserQuickController(
     onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = { Result.failure(IllegalStateException("Not configured")) },
     blockedUserIds: List<String> = emptyList(),
     onBlockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
-    onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> }
+    onUnblockUser: (targetUserId: String, targetName: String) -> Unit = { _, _ -> },
+    onAdminSetUserUsernameColor: (targetUserId: String, targetName: String, colorHex: String, onSaved: () -> Unit) -> Unit = { _, _, _, onSaved -> onSaved() }
 ): StaffUserQuickController {
     val scope = rememberCoroutineScope()
     val latestCaps = remember { mutableStateOf(staffCapabilities) }.also { it.value = staffCapabilities }
@@ -772,7 +783,8 @@ fun rememberStaffUserQuickController(
             onLoadDirectThreadMessagesInvisible = onLoadDirectThreadMessagesInvisible,
             blockedUserIdsProvider = { latestBlockedUserIds.value },
             onBlockUser = onBlockUser,
-            onUnblockUser = onUnblockUser
+            onUnblockUser = onUnblockUser,
+            onAdminSetUserUsernameColor = onAdminSetUserUsernameColor
         )
     }
 }
@@ -1327,209 +1339,32 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
         }
     }
 
-    // 17. Standalone Staff / Admin Quick Controls Menu (opened from Mini Profile on any screen)
+    // 17. Unified Staff / Admin Quick Controls Menu (opened from User Profile or Mini Profile)
+    // Reuses the exact same UserListLongPressMenuDialog modal as Room & DM user lists,
+    // automatically hiding room-only actions when no active room context is passed.
     controller.quickMenuTarget?.let { target ->
         if (controller.isStaff) {
-            val staffSnapshot = controller.resolveSnapshot(
-                targetUserId = target.userId,
-                fallbackName = target.displayName,
-                fallbackTier = target.tier
-            )
             val openSafetyReportsByUserId = LocalOpenSafetyReportsByUserId.current
-            val openReports = openSafetyReportsByUserId[target.userId].orEmpty()
-            val openReportCount = openReports.size
-            val panelAccent = if (controller.isAdmin) {
-                usernameColor(StaffTier.ADMIN)
-            } else {
-                usernameColor(StaffTier.SUPPORT)
-            }
-            val menuTitle = if (controller.isAdmin) "Admin Menu" else "Staff Menu"
-            val statusPills = remember(staffSnapshot, openReportCount) {
-                buildList {
-                    if (staffSnapshot.isPrimaryOwner) add("APP OWNER" to LiveCoral)
-                    if (staffSnapshot.isBusinessAccount) add("BUSINESS" to ModAmber)
-                    if (staffSnapshot.isGloballyBanned) add("BANNED" to LiveCoral)
-                    if (staffSnapshot.isCurrentlySuspended) add("SUSPENDED" to ModAmber)
-                    if (staffSnapshot.isMessagingDisabled) add("NO MSG" to LiveCoral)
-                    if (staffSnapshot.isBlockedByViewer) add("BLOCKED" to LiveCoral)
-                    if (openReportCount > 0) {
-                        add("$openReportCount OPEN ${if (openReportCount == 1) "REPORT" else "REPORTS"}" to LiveCoral)
-                    }
-                }
-            }
-            val safetyActions = buildList {
-                add(
-                    AdminControlActionItem(
-                        label = if (openReportCount > 0) "Open Safety Reports" else "View Reports",
-                        subtitle = if (openReportCount > 0) {
-                            "$openReportCount open report${if (openReportCount == 1) "" else "s"} pending review"
-                        } else {
-                            "Inspect reports filed against this user"
-                        },
-                        icon = Icons.Rounded.Flag,
-                        tint = if (openReportCount > 0) LiveCoral else ModAmber,
-                        badgeText = if (openReportCount > 0) "$openReportCount" else null,
-                        testTag = "staff_quick_menu_view_reports",
-                        onClick = {
-                            controller.quickMenuReportsTarget = target.userId to staffSnapshot.displayName
-                        }
-                    )
-                )
-                val isBlocked = staffSnapshot.isBlockedByViewer
-                add(
-                    AdminControlActionItem(
-                        label = if (isBlocked) "Unblock User" else "Block User",
-                        subtitle = if (isBlocked) {
-                            "Restore messaging & lift personal block"
-                        } else {
-                            "Instantly block user & hide messages"
-                        },
-                        icon = Icons.Rounded.Block,
-                        tint = if (isBlocked) SafetyEmerald else LiveCoral,
-                        isDestructive = !isBlocked,
-                        testTag = "staff_quick_menu_block_toggle",
-                        onClick = {
-                            controller.toggleBlockUser(staffSnapshot)
-                            controller.quickMenuTarget = null
-                        }
-                    )
-                )
-            }
-
-            val quickMenuScrollState = rememberScrollState()
-            if (!controller.hasActiveSubWindow) {
-                Dialog(
-                    onDismissRequest = { controller.quickMenuTarget = null },
-                    properties = DialogProperties(usePlatformDefaultWidth = false)
-                ) {
-                    EnableVolumeDownPttInDialog()
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 18.dp,
-                    border = BorderStroke(1.dp, panelAccent.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .widthIn(max = 420.dp)
-                        .padding(vertical = 10.dp)
-                        .testTag("staff_admin_quick_menu_dialog")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SpeakingAvatarCircle(
-                                displayName = staffSnapshot.displayName,
-                                colorHex = target.colorHex,
-                                speakingLevel = 0f,
-                                micActive = false,
-                                size = 38.dp,
-                                photoBase64 = target.photoBase64,
-                                userId = target.userId
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = staffSnapshot.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = usernameColor(
-                                            staffSnapshot.tier,
-                                            userId = target.userId
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f, fill = false)
-                                            .openReportUsernameBorder(target.userId)
-                                    )
-                                    StaffTierBadge(tier = staffSnapshot.tier, userId = target.userId)
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (controller.isAdmin) {
-                                            Icons.Rounded.AdminPanelSettings
-                                        } else {
-                                            Icons.Rounded.SupportAgent
-                                        },
-                                        contentDescription = null,
-                                        tint = panelAccent,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    val subtitleText = listOfNotNull(
-                                        menuTitle,
-                                        target.roleSubtitle.takeIf { it.isNotBlank() },
-                                        target.lastSeenLabel?.takeIf { it.isNotBlank() }
-                                    ).joinToString(" · ")
-                                    Text(
-                                        text = subtitleText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { controller.quickMenuTarget = null },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("staff_quick_menu_close_button")
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Close $menuTitle",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (statusPills.isNotEmpty()) {
-                            AdminUserStatusPillsRow(pills = statusPills)
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        StaffUserQuickControlsSection(
-                            staffQuickActions = controller,
-                            staffSnapshot = staffSnapshot,
-                            onDismissParent = { controller.quickMenuTarget = null },
-                            compact = true,
-                            scrollState = quickMenuScrollState,
-                            leadingTabTitle = "Safety",
-                            leadingTabBadgeCount = openReportCount,
-                            leadingTabActions = safetyActions
-                        )
-                    }
-                }
-            }
-            }
+            val openReportCount = openSafetyReportsByUserId[target.userId]?.size ?: 0
+            UserListLongPressMenuDialog(
+                targetUserId = target.userId,
+                targetDisplayName = target.displayName,
+                targetColorHex = target.colorHex,
+                targetPhotoBase64 = target.photoBase64,
+                targetTier = target.tier,
+                targetRoleSubtitle = target.roleSubtitle,
+                lastSeenLabel = target.lastSeenLabel,
+                isTargetRoomLeader = false,
+                currentUserId = controller.currentUserIdProvider(),
+                showQuickSocialActions = false,
+                leadingTabTitleOverride = "Safety",
+                liveProfileOverride = target.liveProfileOverride,
+                openReportCount = openReportCount,
+                onViewReport = {
+                    controller.quickMenuReportsTarget = target.userId to target.displayName
+                },
+                onDismiss = { controller.quickMenuTarget = null }
+            )
         }
     }
 
@@ -1540,5 +1375,31 @@ fun StaffUserQuickControlsDialogHost(controller: StaffUserQuickController) {
             reports = openSafetyReportsByUserId[targetUid].orEmpty(),
             onDismiss = { controller.quickMenuReportsTarget = null }
         )
+    }
+
+    // Admin-only custom username color override dialog
+    if (controller.isAdmin) {
+        controller.usernameColorTarget?.let { target ->
+            val targetProfile = controller.allUsersProvider().firstOrNull { it.userId == target.userId }
+            val targetDir = controller.directoryEntriesProvider().firstOrNull { it.userId == target.userId }
+            val currentOverrideHex = targetProfile?.adminUsernameColor?.ifBlank { null }
+                ?: targetDir?.adminUsernameColor.orEmpty()
+            val isTargetVip = target.userId in LocalVipBadgeUserIds.current ||
+                targetDir?.hasVipProfileBadge() == true ||
+                targetProfile?.hasVipProfileBadge(target.tier) == true
+            AdminUsernameColorDialog(
+                targetUserId = target.userId,
+                targetName = target.displayName,
+                targetTier = target.tier,
+                isTargetVipPro = isTargetVip,
+                initialColorHex = currentOverrideHex,
+                onSaveColor = { hex ->
+                    controller.onAdminSetUserUsernameColor(target.userId, target.displayName, hex) {
+                        controller.usernameColorTarget = null
+                    }
+                },
+                onDismiss = { controller.usernameColorTarget = null }
+            )
+        }
     }
 }

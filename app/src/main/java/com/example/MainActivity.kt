@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
     private val pendingAddUserVoiceCallThreadId = _pendingAddUserVoiceCallThreadId.asStateFlow()
     private val _pendingAcceptVoiceCallThreadId = MutableStateFlow<String?>(null)
     private val pendingAcceptVoiceCallThreadId = _pendingAcceptVoiceCallThreadId.asStateFlow()
+    private val _pendingAcceptLivePttInviteThreadId = MutableStateFlow<String?>(null)
+    private val pendingAcceptLivePttInviteThreadId = _pendingAcceptLivePttInviteThreadId.asStateFlow()
     private val _isInPipMode = MutableStateFlow(false)
     val isInPipMode = _isInPipMode.asStateFlow()
     private var isVolumeDownPttHeld = false
@@ -341,6 +343,7 @@ class MainActivity : ComponentActivity() {
             val targetAddUserPttThreadId by pendingAddUserPttThreadId.collectAsStateWithLifecycle()
             val targetAddUserVoiceCallThreadId by pendingAddUserVoiceCallThreadId.collectAsStateWithLifecycle()
             val targetAcceptVoiceCallThreadId by pendingAcceptVoiceCallThreadId.collectAsStateWithLifecycle()
+            val targetAcceptLivePttInviteThreadId by pendingAcceptLivePttInviteThreadId.collectAsStateWithLifecycle()
             val pipMode by isInPipMode.collectAsStateWithLifecycle()
             VoxStageRoot(
                 pendingDmThreadId = targetDmThreadId,
@@ -355,6 +358,8 @@ class MainActivity : ComponentActivity() {
                 onConsumePendingAddUserVoiceCallThread = { _pendingAddUserVoiceCallThreadId.value = null },
                 pendingAcceptVoiceCallThreadId = targetAcceptVoiceCallThreadId,
                 onConsumePendingAcceptVoiceCallThread = { _pendingAcceptVoiceCallThreadId.value = null },
+                pendingAcceptLivePttInviteThreadId = targetAcceptLivePttInviteThreadId,
+                onConsumePendingAcceptLivePttInviteThread = { _pendingAcceptLivePttInviteThreadId.value = null },
                 isInPipMode = pipMode,
                 onEnterPipMode = { enterFloatingVideoPipMode() }
             )
@@ -605,6 +610,24 @@ class MainActivity : ComponentActivity() {
         if (!acceptVoiceCallThreadId.isNullOrBlank()) {
             _pendingAcceptVoiceCallThreadId.value = acceptVoiceCallThreadId
             intent.removeExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_VOICE_CALL_THREAD_ID)
+        }
+        val acceptLivePttInviteThreadId = intent?.getStringExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_LIVE_PTT_INVITE_THREAD_ID)
+        if (!acceptLivePttInviteThreadId.isNullOrBlank()) {
+            _pendingAcceptLivePttInviteThreadId.value = acceptLivePttInviteThreadId
+            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_ACCEPT_LIVE_PTT_INVITE_THREAD_ID)
+            intent.removeExtra(DirectMessageNotificationHelper.EXTRA_LIVE_PTT_INVITE_ID)
+        }
+        val inviteUri = intent?.data
+        if (inviteUri != null &&
+            inviteUri.scheme.equals("vox", ignoreCase = true) &&
+            inviteUri.host.equals("invite", ignoreCase = true)
+        ) {
+            val codeParam = inviteUri.getQueryParameter("code")
+                ?: inviteUri.lastPathSegment
+            if (!codeParam.isNullOrBlank()) {
+                com.example.security.DeviceIdHelper.savePendingInviteCode(this, codeParam)
+            }
+            intent.data = null
         }
         val requestMicFromWidget = intent?.getBooleanExtra(EXTRA_REQUEST_MIC_PERMISSION, false) == true
         if (requestMicFromWidget) {

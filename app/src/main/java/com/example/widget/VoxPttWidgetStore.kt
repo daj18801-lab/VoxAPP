@@ -6,7 +6,10 @@ import android.content.Context
 import android.util.Base64
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
+import com.example.data.LiveDisplayNameRegistry
 import com.example.data.PresenceStatus
+import com.example.data.StaffTier
+import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.FriendCustomizationPrefs
 import org.json.JSONObject
 import java.io.File
@@ -25,8 +28,12 @@ data class VoxPttWidgetConfig(
     val isGroup: Boolean = false,
     val alwaysPttEnabled: Boolean = false,
     val isOnline: Boolean = false,
+    val targetStaffTier: String = StaffTier.USER.name,
+    val recentMessagePreview: String = "",
     val lastUpdatedMs: Long = System.currentTimeMillis()
-)
+) {
+    fun staffTierEnum(): StaffTier = if (isGroup) StaffTier.USER else StaffTier.fromRaw(targetStaffTier)
+}
 
 enum class VoxWidgetModeState {
     IDLE,
@@ -35,6 +42,9 @@ enum class VoxWidgetModeState {
     RECORDING_VOICE_NOTE,
     SENDING_VOICE_NOTE,
     SENT_CONFIRMATION,
+    INVITING_LIVE_PTT,
+    LIVE_PTT_CONNECTED,
+    LIVE_PTT_DECLINED,
     ERROR
 }
 
@@ -47,7 +57,7 @@ data class VoxWidgetTransientState(
 
 /**
  * SharedPreferences-backed per-widget configuration store and fast runtime state registry
- * for independent VOX 2x1 PTT Home-Screen widgets.
+ * for independent VOX Home-Screen PTT Widgets.
  */
 object VoxPttWidgetStore {
     private const val PREFS_NAME = "vox_ptt_widget_configs_v2"
@@ -70,6 +80,8 @@ object VoxPttWidgetStore {
             put("isGroup", config.isGroup)
             put("alwaysPttEnabled", config.alwaysPttEnabled)
             put("isOnline", config.isOnline)
+            put("targetStaffTier", config.targetStaffTier)
+            put("recentMessagePreview", config.recentMessagePreview)
             put("lastUpdatedMs", config.lastUpdatedMs)
         }
         prefs(context).edit()
@@ -94,6 +106,8 @@ object VoxPttWidgetStore {
                 isGroup = obj.optBoolean("isGroup", false),
                 alwaysPttEnabled = obj.optBoolean("alwaysPttEnabled", false),
                 isOnline = obj.optBoolean("isOnline", false),
+                targetStaffTier = obj.optString("targetStaffTier", StaffTier.USER.name).trim().ifBlank { StaffTier.USER.name },
+                recentMessagePreview = obj.optString("recentMessagePreview", "").trim(),
                 lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L)
             )
         }.getOrNull()
@@ -121,6 +135,14 @@ object VoxPttWidgetStore {
         val activeIds = getAllActiveWidgetIds(context)
         if (activeIds.isEmpty()) return emptyList()
         return activeIds.toList().mapNotNull { getConfig(context, it) }
+    }
+
+    fun findWidgetIdsForThread(context: Context, threadId: String): List<Int> {
+        val cleanId = threadId.trim()
+        if (cleanId.isBlank()) return emptyList()
+        return getAllConfiguredWidgets(context)
+            .filter { it.threadId == cleanId }
+            .map { it.appWidgetId }
     }
 
     fun getTransientState(appWidgetId: Int): VoxWidgetTransientState =
@@ -166,7 +188,6 @@ object VoxPttWidgetStore {
             val hash = cleanB64.hashCode().toUInt().toString(16)
             val target = File(dir, "${cleanKey}_${hash}.img")
             if (!target.exists() || target.length() == 0L) {
-                // Prune older cached versions for this user
                 dir.listFiles()?.forEach { existing ->
                     if (existing.name.startsWith("${cleanKey}_") && existing.name != target.name) {
                         runCatching { existing.delete() }
@@ -182,29 +203,61 @@ object VoxPttWidgetStore {
     }
 
     /**
-     * Computes whether the recipient (or group channel) has Always PTT enabled for instant live PTT.
+     * Formats the latest DM Vox preview line cleanly for the compact widget subtitle.
+     */
+    fun formatRecentMessagePreview(
+        thread: DirectThread?,
+        myUserId: String
+    ): String {
+        val raw = thread?.lastMessageText?.trim().orEmpty()
+        if (raw.isBlank()) return ""
+        val cleaned = raw.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        val senderId = thread?.lastMessageSenderId?.trim().orEmpty()
+        val withPrefix = when {
+            senderId.isNotBlank() && senderId == myUserId -> "You: $cleaned"
+            thread?.isGroupConversation() == true && !thread.lastSenderName.isNullOrBlank() ->
+                "${thread.lastSenderName.trim()}: $cleaned"
+            else -> cleaned
+        }
+        return withPrefix.take(72)
+    }
+
+    /**
+     * Computes whether Always PTT is enabled/selected for the target recipient or chat.
+     * - For Group DMs: strictly evaluates the current user's effective Always PTT state:
+     *   `groupAlwaysPttEnabled && !memberSelfDisabledAlwaysPtt`.
+     * - For 1-on-1 DMs: returns true ONLY when Always PTT is active for the recipient/chat and peer is not on DND.
+     * - Returns false otherwise so tapping the Smart PTT button routes directly to Voice Note recording/sending.
      */
     fun resolveRecipientAlwaysPtt(
         thread: DirectThread?,
         directoryEntry: DirectoryEntry?,
         myUserId: String,
-        targetUserId: String
+        targetUserId: String,
+        context: Context? = null,
+        isGroupFallback: Boolean = false,
+        threadIdFallback: String = ""
     ): Boolean {
         val cleanTarget = targetUserId.trim()
+        val localAlwaysIds = if (context != null && myUserId.isNotBlank()) {
+            runCatching {
+                DirectMessageNotificationPrefs.getAlwaysPttThreadIds(context.applicationContext, myUserId)
+            }.getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
         if (thread != null) {
             if (thread.isGroupConversation()) {
-                val otherAlways = thread.alwaysPttUserIds.any { it.isNotBlank() && it != myUserId }
-                val otherLive = thread.pttEnabledUserIds.any {
-                    it.isNotBlank() && it != myUserId && it !in thread.pttDndUserIds
-                }
-                return otherAlways || otherLive
+                // Effective Group DM Always PTT = groupAlwaysPttEnabled && !memberSelfDisabledAlwaysPtt
+                return thread.isEffectiveGroupAlwaysPttFor(myUserId)
             } else {
+                val isLocalAlwaysSelected = thread.id.isNotBlank() && thread.id in localAlwaysIds
                 val peerUid = cleanTarget.ifBlank { thread.otherUserId(myUserId) }
                 if (peerUid.isNotBlank()) {
                     if (peerUid in thread.pttDndUserIds) return false
                     if (peerUid in thread.alwaysPttUserIds) return true
-                    if (peerUid in thread.pttEnabledUserIds) return true
-                    // Fallback to userDirectory alwaysPttEnabled flag when thread-level list is not populated yet
+                    if (myUserId.isNotBlank() && myUserId in thread.alwaysPttUserIds) return true
+                    if (isLocalAlwaysSelected) return true
                     if (thread.alwaysPttUserIds.isEmpty() && directoryEntry?.alwaysPttEnabled == true) {
                         return true
                     }
@@ -212,13 +265,22 @@ object VoxPttWidgetStore {
                 }
             }
         }
+        if (isGroupFallback) {
+            return context != null &&
+                myUserId.isNotBlank() &&
+                threadIdFallback.isNotBlank() &&
+                DirectMessageNotificationPrefs.isEffectiveGroupAlwaysPttLocal(
+                    context.applicationContext,
+                    myUserId,
+                    threadIdFallback
+                )
+        }
         return directoryEntry?.alwaysPttEnabled == true && directoryEntry.doNotDisturb != true
     }
 
     /**
      * Syncs all placed home-screen widgets against live Firestore [threads] and [directoryEntries].
-     * Returns true if any widget's visible metadata (Always PTT, online status, display name, avatar)
-     * changed and needs a RemoteViews redraw.
+     * Returns true if any widget's visible metadata changed and needs a RemoteViews redraw.
      */
     fun syncFromLiveData(
         context: Context,
@@ -246,7 +308,10 @@ object VoxPttWidgetStore {
                 thread = thread,
                 directoryEntry = dirEntry,
                 myUserId = myUserId,
-                targetUserId = peerUid
+                targetUserId = peerUid,
+                context = context,
+                isGroupFallback = cfg.isGroup,
+                threadIdFallback = cfg.threadId
             )
 
             val resolvedOnline = if (cfg.isGroup && thread != null) {
@@ -271,6 +336,21 @@ object VoxPttWidgetStore {
                 else -> cfg.targetDisplayName
             }
 
+            val resolvedStaffTier = if (cfg.isGroup || peerUid.isBlank()) {
+                StaffTier.USER.name
+            } else {
+                val baseTier = dirEntry?.tierEnum()
+                    ?: thread?.otherTier(myUserId)
+                    ?: cfg.staffTierEnum()
+                LiveDisplayNameRegistry.resolveTier(peerUid, baseTier).name
+            }
+
+            val resolvedPreview = if (thread != null) {
+                formatRecentMessagePreview(thread, myUserId)
+            } else {
+                cfg.recentMessagePreview
+            }
+
             val resolvedColorHex = dirEntry?.avatarColorHex?.takeIf { it.startsWith("#") }
                 ?: thread?.otherColorHex(myUserId)?.takeIf { !cfg.isGroup && it.startsWith("#") }
                 ?: cfg.avatarColorHex
@@ -289,6 +369,8 @@ object VoxPttWidgetStore {
             if (resolvedAlwaysPtt != cfg.alwaysPttEnabled ||
                 resolvedOnline != cfg.isOnline ||
                 resolvedName != cfg.targetDisplayName ||
+                resolvedStaffTier != cfg.targetStaffTier ||
+                resolvedPreview != cfg.recentMessagePreview ||
                 resolvedColorHex != cfg.avatarColorHex ||
                 resolvedAvatarUrl != cfg.targetAvatarUrl
             ) {
@@ -301,6 +383,8 @@ object VoxPttWidgetStore {
                         avatarColorHex = resolvedColorHex,
                         alwaysPttEnabled = resolvedAlwaysPtt,
                         isOnline = resolvedOnline,
+                        targetStaffTier = resolvedStaffTier,
+                        recentMessagePreview = resolvedPreview,
                         lastUpdatedMs = nowMs
                     )
                 )
@@ -329,24 +413,29 @@ object VoxPttWidgetStore {
         activeConfigs.forEach { cfg ->
             val thread = threadsById[cfg.threadId] ?: return@forEach
             val peerUid = if (cfg.isGroup) "" else cfg.targetUserId.ifBlank { thread.otherUserId(myUserId) }
-            val resolvedAlwaysPtt = if (cfg.isGroup) {
-                thread.alwaysPttUserIds.any { it.isNotBlank() && it != myUserId } ||
-                    thread.pttEnabledUserIds.any { it.isNotBlank() && it != myUserId && it !in thread.pttDndUserIds }
-            } else if (peerUid.isNotBlank()) {
-                when {
-                    peerUid in thread.pttDndUserIds -> false
-                    peerUid in thread.alwaysPttUserIds -> true
-                    peerUid in thread.pttEnabledUserIds -> true
-                    else -> false
-                }
+            val resolvedAlwaysPtt = resolveRecipientAlwaysPtt(
+                thread = thread,
+                directoryEntry = null,
+                myUserId = myUserId,
+                targetUserId = peerUid,
+                context = context
+            )
+            val resolvedPreview = formatRecentMessagePreview(thread, myUserId)
+            val resolvedStaffTier = if (cfg.isGroup || peerUid.isBlank()) {
+                StaffTier.USER.name
             } else {
-                cfg.alwaysPttEnabled
+                LiveDisplayNameRegistry.resolveTier(peerUid, thread.otherTier(myUserId)).name
             }
-            if (resolvedAlwaysPtt != cfg.alwaysPttEnabled) {
+            if (resolvedAlwaysPtt != cfg.alwaysPttEnabled ||
+                resolvedPreview != cfg.recentMessagePreview ||
+                resolvedStaffTier != cfg.targetStaffTier
+            ) {
                 saveConfig(
                     context,
                     cfg.copy(
                         alwaysPttEnabled = resolvedAlwaysPtt,
+                        targetStaffTier = resolvedStaffTier,
+                        recentMessagePreview = resolvedPreview,
                         lastUpdatedMs = nowMs
                     )
                 )

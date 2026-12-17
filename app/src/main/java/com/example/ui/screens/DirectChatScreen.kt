@@ -79,6 +79,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
@@ -171,6 +172,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -184,6 +186,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -628,10 +631,10 @@ fun DirectChatScreen(
             if (isRecordingVoiceNote && maxSec != null) {
                 when {
                     maxSec <= UserProfile.FREE_VOICE_NOTE_MAX_SECONDS -> {
-                        snackbarHostState.showTopMessage("Free members have 15s voice notes (500/mo). Upgrade to VOX Pro for 1-min or VIP Pro for 2-min unlimited voice notes!")
+                        snackbarHostState.showTopMessage("Free members have 15s voice notes (1,000/mo). Upgrade to VOX Pro for 1-min unlimited or VIP Pro for 2-min unlimited voice notes!")
                     }
                     maxSec <= UserProfile.PRO_VOICE_NOTE_MAX_SECONDS -> {
-                        snackbarHostState.showTopMessage("VOX Pro voice notes are up to 1 minute (1,500/mo). Upgrade to VIP Pro for 2-minute unlimited voice notes!")
+                        snackbarHostState.showTopMessage("VOX Pro voice notes are up to 1 minute (Unlimited/mo). Upgrade to VIP Pro for 2-minute unlimited voice notes!")
                     }
                     else -> {
                         snackbarHostState.showTopMessage("2-minute VIP Pro voice note limit reached — sending now.")
@@ -924,6 +927,12 @@ fun DirectChatScreen(
             return
         }
         val currentThread = (threadState as? UiState.Success)?.data
+        if (currentThread != null && currentThread.isBroadcastRestrictedFor(viewModel.currentUserId, myStaffTier)) {
+            scope.launch {
+                snackbarHostState.showTopMessage("Announcement Mode — Only Admins and Mods can post.")
+            }
+            return
+        }
         if (currentThread != null && (currentThread.isGroup || currentThread.participantIds.size > 2) &&
             !currentThread.isPttAllowedInGroup(viewModel.currentUserId, myStaffTier == StaffTier.ADMIN)
         ) {
@@ -1063,6 +1072,7 @@ fun DirectChatScreen(
     }
     val pinnedMessageIdSet = remember(pinnedMessageIds) { pinnedMessageIds.toSet() }
     var showPinnedMessagesDialog by remember(viewModel.threadId) { mutableStateOf(false) }
+    var receiptsSummaryMessageId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
     val hasMessages = messages.isNotEmpty()
     val hasDisappearingMessages = remember(messages) { messages.any { it.isDisappearing() } }
     var expiryClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1442,6 +1452,14 @@ fun DirectChatScreen(
     val amIBannedInGroup = isGroup && (thread?.isBannedInGroup(viewModel.currentUserId) == true)
     val amIBouncedInGroup = isGroup && (thread?.isBouncedInGroup(viewModel.currentUserId, nowMillis) == true)
     val amIMutedInGroup = isGroup && (thread?.isMutedInGroup(viewModel.currentUserId) == true)
+    val isBroadcastOnlyActive = isGroup && (thread?.isBroadcastOnlyEnabled() == true)
+    val canPostInBroadcast = !isBroadcastOnlyActive ||
+        (thread?.canPostInBroadcast(viewModel.currentUserId, myStaffTier) == true)
+    val isBroadcastRestrictedForMe = isBroadcastOnlyActive && !canPostInBroadcast
+    LaunchedEffect(thread?.id, isBroadcastRestrictedForMe) {
+        val tid = thread?.id?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        LivePttSessionManager.setThreadBroadcastRestricted(tid, isBroadcastRestrictedForMe)
+    }
     val isMessagingDisabledByStaff =
         userProfile.isFeatureRestricted(com.example.data.RestrictableFeature.DM, nowMillis)
     val localPttSuspendedUntilMs by LivePttSessionManager.pttSuspendedUntilMillis.collectAsStateWithLifecycle()
@@ -1474,6 +1492,7 @@ fun DirectChatScreen(
         isAppAdmin = myStaffTier == StaffTier.ADMIN
     ) == true
     val canMyAccountUsePtt = !isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup &&
+        !isBroadcastRestrictedForMe &&
         !subPttDisabled && !subMicDisabled && !isPttDisabledByStaff && !(isGroupDisabledByStaff && !isAppStaff) &&
         canUseGroupPtt
     val canUseListenOnlyLiveAudio = !isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut &&
@@ -1907,6 +1926,7 @@ fun DirectChatScreen(
 
     val isBlockedForComposer = isBlockedThread && !isStaffModMonitor
     val canSend = !isVoxOfficial && !amIKicked && !isBlockedForComposer && !isGroupLockedOut && !amIMutedInGroup &&
+        !isBroadcastRestrictedForMe &&
         !isMessagingDisabledByStaff && !subMsgDisabled && !(isGroupDisabledByStaff && !isAppStaff) &&
         (composerText.isNotBlank() || draftSnapBase64.isNotBlank()) && !isSending && !isEncodingSnap
     val remainingPictureQuota = remember(userProfile.pictureUploadTimestamps) {
@@ -2040,17 +2060,21 @@ fun DirectChatScreen(
     )
 
     val latestOtherNameForVoiceNote by rememberUpdatedState(otherName)
-    DisposableEffect(viewModel.threadId) {
+    DisposableEffect(viewModel.threadId, isBroadcastRestrictedForMe) {
         val targetId = "dm_voice_note_${viewModel.threadId}"
-        LivePttSessionManager.registerForegroundPttTarget(
-            LivePttSessionManager.ForegroundPttTarget(
-                id = targetId,
-                canTransmit = { false },
-                onSetTransmitting = {},
-                dmThreadId = viewModel.threadId,
-                voiceNoteLabel = latestOtherNameForVoiceNote
+        if (!isBroadcastRestrictedForMe) {
+            LivePttSessionManager.registerForegroundPttTarget(
+                LivePttSessionManager.ForegroundPttTarget(
+                    id = targetId,
+                    canTransmit = { false },
+                    onSetTransmitting = {},
+                    dmThreadId = viewModel.threadId,
+                    voiceNoteLabel = latestOtherNameForVoiceNote
+                )
             )
-        )
+        } else {
+            LivePttSessionManager.clearForegroundPttTarget(targetId)
+        }
         onDispose {
             LivePttSessionManager.clearForegroundPttTarget(targetId)
         }
@@ -2058,6 +2082,12 @@ fun DirectChatScreen(
 
     fun toggleDmPtt() {
         val next = !isMyPttEnabled
+        if (next && isBroadcastRestrictedForMe) {
+            scope.launch {
+                snackbarHostState.showTopMessage("Announcement Mode — Only Admins and Mods can post.")
+            }
+            return
+        }
         if (next && isPttDisabledByStaff) {
             scope.launch {
                 snackbarHostState.showTopMessage(
@@ -2111,7 +2141,7 @@ fun DirectChatScreen(
             if (!pttQuotaOk) {
                 scope.launch {
                     snackbarHostState.showTopMessage(
-                        pttQuotaMsg ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                        pttQuotaMsg ?: "Free PTT Live monthly limit reached (1,000 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
                     )
                 }
                 return
@@ -2707,6 +2737,7 @@ fun DirectChatScreen(
                         !amIKicked &&
                         !isBlockedThread &&
                         !amIMutedInGroup &&
+                        !isBroadcastRestrictedForMe &&
                         !isMessagingDisabledByStaff &&
                         !subMsgDisabled &&
                         !isCompanyOwnerMonitor &&
@@ -2727,9 +2758,26 @@ fun DirectChatScreen(
                     onOpenQuickVideo = { videoMsg ->
                         activeQuickVideoMessage = videoMsg
                     },
+                    onOpenMessageReceipts = { receiptMsg ->
+                        receiptsSummaryMessageId = receiptMsg.id
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                )
+            }
+
+            val activeReceiptMessage = remember(receiptsSummaryMessageId, messages) {
+                val targetId = receiptsSummaryMessageId ?: return@remember null
+                messages.firstOrNull { it.id == targetId }
+            }
+            if (activeReceiptMessage != null && thread != null && isGroup && (isGroupAdminOrAppAdmin || isAppStaff)) {
+                com.example.ui.components.GroupMessageReceiptsSummarySheet(
+                    message = activeReceiptMessage,
+                    thread = thread,
+                    currentUserId = viewModel.currentUserId,
+                    directoryByUid = directoryByUid,
+                    onDismiss = { receiptsSummaryMessageId = null }
                 )
             }
 
@@ -4924,13 +4972,26 @@ private fun DmChatModalsPartTwo(
             onToggleAnonymousModeDisabled = { disableAnon ->
                 viewModel.setGroupAnonymousModeDisabled(disableAnon, userProfile.effectiveDisplayName())
             },
+            canToggleBroadcastOnly = isGroup &&
+                (isGroupAdminOrAppAdmin || isAppStaff) &&
+                userProfile.canSendGroupUrgentAlert(myStaffTier),
+            onToggleBroadcastOnly = { enabled ->
+                viewModel.setGroupBroadcastOnly(enabled, userProfile.effectiveDisplayName())
+            },
+            isGroupCreatorOrOwner = isGroup && thread.isCreatorOrHost(viewModel.currentUserId),
+            onToggleGroupAlwaysPtt = { enabled ->
+                viewModel.setGroupAlwaysPttEnabled(context, enabled, userProfile.effectiveDisplayName())
+            },
             onOpenSendGroupAlert = {
                 onSetShowSendGroupAlertDialog(true)
             }
         )
     }
 
-    if (showSendGroupAlertDialog && thread != null && isGroup && (isGroupAdminOrAppAdmin || isAppStaff)) {
+    if (showSendGroupAlertDialog && thread != null && isGroup &&
+        (isGroupAdminOrAppAdmin || isAppStaff) &&
+        userProfile.canSendGroupUrgentAlert(myStaffTier)
+    ) {
         val alertRecipientCount = (thread.participantIds.size - 1).coerceAtLeast(0)
         com.example.ui.components.SendGroupUrgentAlertDialog(
             groupTitle = thread.displayTitle(viewModel.currentUserId),
@@ -5741,6 +5802,7 @@ private fun DmMessagesAreaBox(
     onOpenQuickSnapCamera: () -> Unit = {},
     onOpenViewOnceSnap: (DirectMessage) -> Unit = {},
     onOpenQuickVideo: (DirectMessage) -> Unit = {},
+    onOpenMessageReceipts: ((DirectMessage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -5750,6 +5812,37 @@ private fun DmMessagesAreaBox(
     val threadIdForAutoPlay = thread?.id.orEmpty()
     var initialVoiceBaselineCaptured by remember(threadIdForAutoPlay) { mutableStateOf(false) }
     val seenVoiceMessageIds = remember(threadIdForAutoPlay) { mutableSetOf<String>() }
+
+    // Track messages scrolled into view in Group DMs for Read Receipts Summary (seenBy)
+    val latestVisibleMessagesForReceipts by rememberUpdatedState(visibleMessages)
+    LaunchedEffect(listState, threadIdForAutoPlay, isGroup, isVoxOfficial, viewModel.currentUserId) {
+        if (!isGroup || isVoxOfficial || threadIdForAutoPlay.isBlank()) return@LaunchedEffect
+        snapshotFlow {
+            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            val currentList = latestVisibleMessagesForReceipts
+            visibleIndices.mapNotNull { idx -> currentList.getOrNull(idx) }
+        }.collect { inViewMessages ->
+            if (inViewMessages.isNotEmpty()) {
+                viewModel.markMessagesSeenInGroup(inViewMessages)
+            }
+        }
+    }
+
+    // Track audio playback (~1s or short clip start) for Listen Receipts Summary (listenedBy + seenBy)
+    val activeAudioPlaybackId = playingVoiceMessageId?.takeIf { it.isNotBlank() }
+        ?: autoPlayingMessageId?.takeIf { it.isNotBlank() }
+    LaunchedEffect(activeAudioPlaybackId, threadIdForAutoPlay, isGroup, isVoxOfficial, viewModel.currentUserId) {
+        if (!isGroup || isVoxOfficial || threadIdForAutoPlay.isBlank() || activeAudioPlaybackId.isNullOrBlank()) {
+            return@LaunchedEffect
+        }
+        val targetAudioMsg = latestVisibleMessagesForReceipts.firstOrNull { it.id == activeAudioPlaybackId }
+            ?: return@LaunchedEffect
+        if (targetAudioMsg.senderId == viewModel.currentUserId || !targetAudioMsg.isAudioReceiptMessage()) {
+            return@LaunchedEffect
+        }
+        delay(if (targetAudioMsg.audioDurationSec <= 1L) 150L else 900L)
+        viewModel.markMessageListenedInGroup(targetAudioMsg)
+    }
 
     LaunchedEffect(messagesState, visibleMessages, threadIdForAutoPlay, viewModel.currentUserId) {
         if (messagesState !is UiState.Success || threadIdForAutoPlay.isBlank()) return@LaunchedEffect
@@ -6082,101 +6175,159 @@ private fun DmMessagesAreaBox(
                                     if (showTimeBreak) {
                                         ChatTimeBreakDivider(label = formatSmartTimeDividerLabel(msgCreatedMs))
                                     }
-                                    SnapChatMessageBlock(
-                                        message = msg,
-                                        currentUserId = viewModel.currentUserId,
-                                        isMe = isMine,
-                                        isVoxOfficial = isVoxOfficial,
-                                        isPinned = !isVoxOfficial && (thread?.isMessagePinned(msg.id) == true),
-                                        isGroupedWithPrev = isGroupedWithPrev && !showTimeBreak,
-                                        isGroupedWithNext = isGroupedWithNext,
-                                        senderPhotoBase64 = senderPhoto,
-                                        senderAvatarColorHex = senderColorHex,
-                                        nowMs = expiryClockMs,
-                                        showReadReceipt = !isVoxOfficial && isMine && showReadReceipts && !msg.isSystemNotice(),
-                                        isReadByOther = isReadByOther,
-                                        showReadTimeLabel = !isVoxOfficial && isMine && msg.id == latestMyMessageId && isReadByOther,
-                                        otherReadMillis = otherLastReadMs,
-                                        isPlayingVoice = isPlayingThis,
-                                        voicePlaybackProgress = if (isPlayingThis) voicePlaybackProgress else 0f,
-                                        isUnheardVoiceClip = isUnheardClip,
-                                        onToggleVoicePlay = {
-                                            if (autoPlayingMessageId == msg.id) {
-                                                com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
+                                        val isBroadcastRestrictedHere = isGroup &&
+                                            (thread?.isBroadcastRestrictedFor(viewModel.currentUserId, myStaffTier) == true)
+                                        val canViewGroupReceiptsHere = isGroup &&
+                                            !isVoxOfficial &&
+                                            thread != null &&
+                                            (thread.isGroupAdmin(viewModel.currentUserId) || myStaffTier.isStaff()) &&
+                                            msg.isReceiptEligible()
+                                        val groupReceiptSummaryLabel = if (canViewGroupReceiptsHere && thread != null) {
+                                            val eligibleRecipients = thread.participantIds
+                                                .asSequence()
+                                                .filter { uid ->
+                                                    uid.isNotBlank() &&
+                                                        uid != msg.senderId &&
+                                                        !thread.isBannedInGroup(uid)
+                                                }
+                                                .distinct()
+                                                .toList()
+                                            if (eligibleRecipients.isEmpty()) {
+                                                null
+                                            } else if (msg.isAudioReceiptMessage()) {
+                                                val listenedCount = eligibleRecipients.count { msg.listenedBy.contains(it) }
+                                                val unheardCount = (eligibleRecipients.size - listenedCount).coerceAtLeast(0)
+                                                "Listened: $listenedCount/${eligibleRecipients.size} • Unheard: $unheardCount"
                                             } else {
-                                                com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
-                                                if (!isMine) {
-                                                    com.example.media.PttReplayPrefs.markClipHeard(
-                                                        context,
-                                                        viewModel.currentUserId,
-                                                        msg.id
+                                                val seenCount = eligibleRecipients.count { msg.seenBy.contains(it) }
+                                                val unseenCount = (eligibleRecipients.size - seenCount).coerceAtLeast(0)
+                                                "Seen: $seenCount/${eligibleRecipients.size} • Unseen: $unseenCount"
+                                            }
+                                        } else {
+                                            null
+                                        }
+                                        SnapChatMessageBlock(
+                                            message = msg,
+                                            currentUserId = viewModel.currentUserId,
+                                            isMe = isMine,
+                                            isVoxOfficial = isVoxOfficial,
+                                            isPinned = !isVoxOfficial && (thread?.isMessagePinned(msg.id) == true),
+                                            isGroupedWithPrev = isGroupedWithPrev && !showTimeBreak,
+                                            isGroupedWithNext = isGroupedWithNext,
+                                            senderPhotoBase64 = senderPhoto,
+                                            senderAvatarColorHex = senderColorHex,
+                                            nowMs = expiryClockMs,
+                                            showReadReceipt = !isVoxOfficial && isMine && showReadReceipts && !msg.isSystemNotice(),
+                                            isReadByOther = isReadByOther,
+                                            showReadTimeLabel = !isVoxOfficial && isMine && msg.id == latestMyMessageId && isReadByOther,
+                                            otherReadMillis = otherLastReadMs,
+                                            isPlayingVoice = isPlayingThis,
+                                            voicePlaybackProgress = if (isPlayingThis) voicePlaybackProgress else 0f,
+                                            isUnheardVoiceClip = isUnheardClip,
+                                            onToggleVoicePlay = {
+                                                if (autoPlayingMessageId == msg.id) {
+                                                    com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
+                                                } else {
+                                                    com.example.media.VoiceNoteAutoPlayManager.stopCurrentPlayback(clearQueue = false)
+                                                    if (!isMine) {
+                                                        com.example.media.PttReplayPrefs.markClipHeard(
+                                                            context,
+                                                            viewModel.currentUserId,
+                                                            msg.id
+                                                        )
+                                                    }
+                                                    voicePlayer.togglePlay(
+                                                        messageId = msg.id,
+                                                        audioBase64 = msg.audioBase64,
+                                                        scope = scope,
+                                                        onError = { errMsg ->
+                                                            scope.launch { snackbarHostState.showTopMessage(errMsg) }
+                                                        }
                                                     )
                                                 }
-                                                voicePlayer.togglePlay(
-                                                    messageId = msg.id,
-                                                    audioBase64 = msg.audioBase64,
-                                                    scope = scope,
-                                                    onError = { errMsg ->
-                                                        scope.launch { snackbarHostState.showTopMessage(errMsg) }
+                                            },
+                                            onOpenPhoto = onOpenPhoto,
+                                            onOpenViewOnceSnap = { onOpenViewOnceSnap(msg) },
+                                            onOpenQuickVideo = { onOpenQuickVideo(msg) },
+                                            onLongPressPhoto = {
+                                                if (!msg.isSystemNotice() && !msg.isViewOnceSnap() && !msg.isQuickVideo() && msg.imageBase64.isNotBlank()) {
+                                                    onLongPressPhoto(msg)
+                                                }
+                                            },
+                                            onTapSenderAvatar = if (!isVoxOfficial && msg.senderId.isNotBlank() && !msg.hideSenderName) {
+                                                { onProfilePeek(msg.senderId) }
+                                            } else null,
+                                            isReactStripOpen = !DirectThread.isGiftReceivedThreadId(msg.threadId) && reactStripMessageId == msg.id,
+                                            onSingleTapMessage = {
+                                                if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
+                                                    onToggleReactStrip(msg.id)
+                                                }
+                                            },
+                                            onDismissReactStrip = onDismissReactStrip,
+                                            onLongPressMessage = {
+                                                if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
+                                                    onOpenMessageOptions(msg)
+                                                }
+                                            },
+                                            onToggleReaction = { emoji ->
+                                                viewModel.toggleMessageReaction(msg, emoji)
+                                            },
+                                            onQuickReply = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isBroadcastRestrictedHere) {
+                                                { onQuickReply(msg) }
+                                            } else null,
+                                            onLongPressReaction = onLongPressReaction,
+                                            onTapVideoBroadcastNotice = onTapVideoBroadcastNotice,
+                                            onMissedCallCallBack = if (!isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
+                                                onRequestMicCallToggle
+                                            } else null,
+                                            onPingReplyGoAhead = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isBroadcastRestrictedHere) {
+                                                {
+                                                    viewModel.sendPingQuickReply(
+                                                        context = context,
+                                                        senderName = myEffectiveName,
+                                                        senderTier = myStaffTier,
+                                                        isGoAhead = true
+                                                    )
+                                                }
+                                            } else null,
+                                            onPingReplyBusy = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isBroadcastRestrictedHere) {
+                                                {
+                                                    viewModel.sendPingQuickReply(
+                                                        context = context,
+                                                        senderName = myEffectiveName,
+                                                        senderTier = myStaffTier,
+                                                        isGoAhead = false
+                                                    )
+                                                }
+                                            } else null,
+                                            urgentParticipantNamesById = if (msg.isGroupUrgentAlert()) {
+                                                buildMap {
+                                                    thread?.participantNamesById?.forEach { (uid, name) ->
+                                                        if (name.isNotBlank()) put(uid, name)
                                                     }
-                                                )
-                                            }
-                                        },
-                                        onOpenPhoto = onOpenPhoto,
-                                        onOpenViewOnceSnap = { onOpenViewOnceSnap(msg) },
-                                        onOpenQuickVideo = { onOpenQuickVideo(msg) },
-                                        onLongPressPhoto = {
-                                            if (!msg.isSystemNotice() && !msg.isViewOnceSnap() && !msg.isQuickVideo() && msg.imageBase64.isNotBlank()) {
-                                                onLongPressPhoto(msg)
-                                            }
-                                        },
-                                        onTapSenderAvatar = if (!isVoxOfficial && msg.senderId.isNotBlank() && !msg.hideSenderName) {
-                                            { onProfilePeek(msg.senderId) }
-                                        } else null,
-                                        isReactStripOpen = !DirectThread.isGiftReceivedThreadId(msg.threadId) && reactStripMessageId == msg.id,
-                                        onSingleTapMessage = {
-                                            if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
-                                                onToggleReactStrip(msg.id)
-                                            }
-                                        },
-                                        onDismissReactStrip = onDismissReactStrip,
-                                        onLongPressMessage = {
-                                            if (!msg.isSystemNotice() && !DirectThread.isGiftReceivedThreadId(msg.threadId)) {
-                                                onOpenMessageOptions(msg)
-                                            }
-                                        },
-                                        onToggleReaction = { emoji ->
-                                            viewModel.toggleMessageReaction(msg, emoji)
-                                        },
-                                        onQuickReply = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
-                                            { onQuickReply(msg) }
-                                        } else null,
-                                        onLongPressReaction = onLongPressReaction,
-                                        onTapVideoBroadcastNotice = onTapVideoBroadcastNotice,
-                                        onMissedCallCallBack = if (!isGroup && !isVoxOfficial && !amIKicked && !isBlockedThread) {
-                                            onRequestMicCallToggle
-                                        } else null,
-                                        onPingReplyGoAhead = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
-                                            {
-                                                viewModel.sendPingQuickReply(
-                                                    context = context,
-                                                    senderName = myEffectiveName,
-                                                    senderTier = myStaffTier,
-                                                    isGoAhead = true
-                                                )
-                                            }
-                                        } else null,
-                                        onPingReplyBusy = if (!isVoxOfficial && !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup) {
-                                            {
-                                                viewModel.sendPingQuickReply(
-                                                    context = context,
-                                                    senderName = myEffectiveName,
-                                                    senderTier = myStaffTier,
-                                                    isGoAhead = false
-                                                )
-                                            }
-                                        } else null
-                                    )
+                                                    directoryByUid.forEach { (uid, entry) ->
+                                                        val best = entry.displayName.ifBlank { entry.handle }
+                                                        if (best.isNotBlank()) put(uid, best)
+                                                    }
+                                                }
+                                            } else {
+                                                emptyMap()
+                                            },
+                                            urgentTotalRecipientCount = if (msg.isGroupUrgentAlert()) {
+                                                thread?.participantIds?.count { uid ->
+                                                    uid != msg.senderId && !thread.isBannedInGroup(uid)
+                                                } ?: 0
+                                            } else {
+                                                0
+                                            },
+                                            onAcknowledgeUrgentMessage = if (isGroup && !isVoxOfficial && msg.isGroupUrgentAlert() && !isMine) {
+                                                { viewModel.acknowledgeUrgentMessage(msg) }
+                                            } else null,
+                                            groupAdminReceiptLabel = groupReceiptSummaryLabel,
+                                            onTapGroupAdminReceipt = if (groupReceiptSummaryLabel != null && onOpenMessageReceipts != null) {
+                                                { onOpenMessageReceipts(msg) }
+                                            } else null
+                                        )
                                 }
                             }
                         }
@@ -6445,10 +6596,16 @@ private fun BoxScope.DmChatTopActionsDropdownOverlay(
                 }
             }
             val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+            val groupAlwaysPttEnabledThreadIds by LivePttSessionManager.groupAlwaysPttEnabledThreadIds.collectAsStateWithLifecycle()
+            val groupAlwaysPttSelfDisabledThreadIds by LivePttSessionManager.groupAlwaysPttSelfDisabledThreadIds.collectAsStateWithLifecycle()
             val autoPlayEnabledThreadIds by com.example.media.VoiceNoteAutoPlayManager.enabledThreadIds.collectAsStateWithLifecycle()
             val isMasterAutoPlayVoiceNotesEnabled by com.example.media.VoiceNoteAutoPlayManager.isMasterEnabled.collectAsStateWithLifecycle()
             val isAutoPlayVoiceNotesHere = activeThread.id in autoPlayEnabledThreadIds
             val isAlwaysPttHere = activeThread.id in alwaysPttThreadIds
+            val isGroupCreatorOrOwner = isGroup && activeThread.isCreatorOrHost(viewModel.currentUserId)
+            val isGroupAlwaysPttHere = isGroup && activeThread.groupAlwaysPttEnabled
+            val isGroupMemberAlwaysPttSelfDisabledHere = isGroup &&
+                activeThread.isMemberSelfDisabledGroupAlwaysPtt(viewModel.currentUserId)
             val alwaysPttMaxLimit = userProfile.maxAlwaysPttDms(myStaffTier)
             val proTierLabel = userProfile.effectiveProTier(myStaffTier).label
             Box(
@@ -6466,6 +6623,9 @@ private fun BoxScope.DmChatTopActionsDropdownOverlay(
                     isAlwaysPttEnabled = isAlwaysPttHere,
                     alwaysPttCount = alwaysPttThreadIds.size,
                     alwaysPttMaxLimit = alwaysPttMaxLimit,
+                    isGroupCreatorOrOwner = isGroupCreatorOrOwner,
+                    isGroupAlwaysPttEnabled = isGroupAlwaysPttHere,
+                    isGroupMemberAlwaysPttSelfDisabled = isGroupMemberAlwaysPttSelfDisabledHere,
                     isFloatingPttEnabled = isFloatingPttEnabled,
                     isLockScreenPttEnabled = isLockScreenPttEnabled,
                     isVolumeDownPttEnabled = isVolumeDownPttEnabled,
@@ -6478,7 +6638,8 @@ private fun BoxScope.DmChatTopActionsDropdownOverlay(
                     needsOverlayPermissionForLockScreen = needsOverlayForLock,
                     hasActiveBanner = activeThread.hasActiveBanner(),
                     disappearingOn = activeThread.isDisappearingEnabled(),
-                    canSendGroupUrgentAlert = isGroup && (isGroupAdminOrAppAdmin || isAppStaff),
+                    canSendGroupUrgentAlert = isGroup && (isGroupAdminOrAppAdmin || isAppStaff) &&
+                        userProfile.canSendGroupUrgentAlert(myStaffTier),
                     canManageGroupDm = canManageGroupDm,
                     groupManageLabel = when {
                         isAppStaff -> "Staff Controls"
@@ -6526,6 +6687,12 @@ private fun BoxScope.DmChatTopActionsDropdownOverlay(
                                 }
                             )
                         }
+                    },
+                    onToggleGroupCreatorAlwaysPtt = { enabled ->
+                        viewModel.setGroupAlwaysPttEnabled(context, enabled, userProfile.effectiveDisplayName())
+                    },
+                    onToggleGroupMemberAlwaysPttDisabled = { disabled ->
+                        viewModel.setGroupMemberAlwaysPttDisabled(context, disabled)
                     },
                     onToggleFloatingPtt = { next ->
                         LivePttSessionManager.setFloatingPttEnabled(context, next)
@@ -7263,6 +7430,44 @@ private fun DmChatTopBannersAndPanel(
                     )
                 }
             }
+            if (isGroup && !isVoxOfficial && !isGroupLockedOut &&
+                thread?.isBroadcastOnlyEnabled() == true &&
+                thread.canPostInBroadcast(viewModel.currentUserId, myStaffTier)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("dm_broadcast_only_admin_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = stringResource(R.string.broadcast_only_setting_title),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.broadcast_only_admin_pill),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
             val currentBannerKey = thread?.let { "${it.bannerAuthorId}_${it.bannerExpiresAtMillis}" }
             val isBannerVisible = thread?.hasActiveBanner() == true && closedBannerKey != currentBannerKey
             if (isBannerVisible && thread != null) {
@@ -7937,6 +8142,51 @@ private fun DmChatBottomBar(
                         color = ModAmber
                     )
                 }
+            } else if (isGroup && thread?.isBroadcastRestrictedFor(viewModel.currentUserId, myStaffTier) == true) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vox.searchFieldSurface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                        shadowElevation = if (vox.isDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dm_broadcast_only_member_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = stringResource(R.string.broadcast_only_setting_title),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.broadcast_only_member_banner),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             } else if (isVoxOfficial) {
                 val isGiftReceived = thread?.isGiftReceivedThread() == true
                 if (isGiftReceived) {
@@ -8517,10 +8767,96 @@ private fun DmChatBottomBar(
                             }
                         }
                     }
+                    val canToggleUrgentAlert = isGroup &&
+                        !isVoxOfficial &&
+                        (isGroupAdmin || isGroupAdminOrAppAdmin || myStaffTier == StaffTier.ADMIN) &&
+                        userProfile.canSendGroupUrgentAlert(myStaffTier, nowMillis)
+                    var isUrgentAlertArmed by remember(thread?.id) { mutableStateOf(false) }
+                    LaunchedEffect(canToggleUrgentAlert) {
+                        if (!canToggleUrgentAlert) {
+                            isUrgentAlertArmed = false
+                        }
+                    }
+                    val urgentActiveBrush = remember {
+                        Brush.horizontalGradient(listOf(LiveCoral, Color(0xFFFF6D00)))
+                    }
+                    if (canToggleUrgentAlert) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 10.dp, top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            if (isUrgentAlertArmed) {
+                                Text(
+                                    text = stringResource(R.string.urgent_alert_toggle_hint),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = LiveCoral,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !isSending) {
+                                        isUrgentAlertArmed = !isUrgentAlertArmed
+                                    }
+                                    .testTag("dm_urgent_alert_toggle_chip")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .then(
+                                            if (isUrgentAlertArmed) {
+                                                Modifier.background(urgentActiveBrush, RoundedCornerShape(999.dp))
+                                            } else {
+                                                Modifier
+                                                    .background(vox.searchFieldSurface, RoundedCornerShape(999.dp))
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = LiveCoral.copy(alpha = 0.45f),
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    )
+                                            }
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = stringResource(R.string.urgent_alert_toggle_label),
+                                        tint = if (isUrgentAlertArmed) Color.White else LiveCoral,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (isUrgentAlertArmed) {
+                                            stringResource(R.string.urgent_alert_toggle_active_label)
+                                        } else {
+                                            stringResource(R.string.urgent_alert_toggle_label)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = if (isUrgentAlertArmed) Color.White else LiveCoral,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = 6.dp, end = 8.dp, top = if (canToggleUrgentAlert) 2.dp else 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -8589,8 +8925,11 @@ private fun DmChatBottomBar(
                             },
                             placeholder = {
                                 Text(
-                                    if (draftSnapBase64.isNotBlank()) "Add a caption…"
-                                    else stringResource(R.string.hint_send_dm)
+                                    when {
+                                        isUrgentAlertArmed -> stringResource(R.string.urgent_alert_composer_placeholder)
+                                        draftSnapBase64.isNotBlank() -> "Add a caption…"
+                                        else -> stringResource(R.string.hint_send_dm)
+                                    }
                                 )
                             },
                             trailingIcon = if (composerText.length >= maxDmChars - 40) {
@@ -8615,8 +8954,8 @@ private fun DmChatBottomBar(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = vox.searchFieldSurface,
                                 unfocusedContainerColor = vox.searchFieldSurface,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = vox.searchFieldBorder
+                                focusedBorderColor = if (isUrgentAlertArmed) LiveCoral else MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = if (isUrgentAlertArmed) LiveCoral.copy(alpha = 0.7f) else vox.searchFieldBorder
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -8654,6 +8993,8 @@ private fun DmChatBottomBar(
                                             rawSend
                                         }
                                         if (toSend.isNotEmpty() || snapToSend.isNotBlank()) {
+                                            val sendAsUrgent = isUrgentAlertArmed && canToggleUrgentAlert
+                                            isUrgentAlertArmed = false
                                             onComposerTextChange("")
                                             onDraftSnapBase64Change("")
                                             onReplyingToMessageChange(null)
@@ -8662,8 +9003,9 @@ private fun DmChatBottomBar(
                                                 senderTier = myStaffTier,
                                                 text = toSend,
                                                 imageBase64 = snapToSend,
-                                                hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
-                                                displayedSenderTier = myDisplayedStaffTier
+                                                hideSenderName = !sendAsUrgent && isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
+                                                displayedSenderTier = myDisplayedStaffTier,
+                                                isUrgent = sendAsUrgent
                                             )
                                         }
                                     }
@@ -8679,7 +9021,10 @@ private fun DmChatBottomBar(
                                             clip = false
                                         )
                                         .clip(CircleShape)
-                                        .background(vox.primaryButtonBrush, CircleShape)
+                                        .background(
+                                            if (isUrgentAlertArmed) urgentActiveBrush else vox.primaryButtonBrush,
+                                            CircleShape
+                                        )
                                         .border(
                                             width = 1.dp,
                                             color = Color.White.copy(alpha = if (vox.isDark) 0.16f else 0.28f),
@@ -8690,13 +9035,17 @@ private fun DmChatBottomBar(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
-                                            color = vox.primaryButtonContent
+                                            color = if (isUrgentAlertArmed) Color.White else vox.primaryButtonContent
                                         )
                                     } else {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Send private message",
-                                            tint = vox.primaryButtonContent,
+                                            contentDescription = if (isUrgentAlertArmed) {
+                                                stringResource(R.string.urgent_alert_send_desc)
+                                            } else {
+                                                "Send private message"
+                                            },
+                                            tint = if (isUrgentAlertArmed) Color.White else vox.primaryButtonContent,
                                             modifier = Modifier
                                                 .size(19.dp)
                                                 .offset(x = 1.dp)
@@ -8705,7 +9054,9 @@ private fun DmChatBottomBar(
                                 }
                             }
                         } else {
-                            val canSendThumbsUp = !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup && !isMessagingDisabledByStaff && !isSending && !isEncodingSnap
+                            val canSendThumbsUp = !amIKicked && !isBlockedThread && !isGroupLockedOut && !amIMutedInGroup &&
+                                !(isGroup && thread?.isBroadcastRestrictedFor(viewModel.currentUserId, myStaffTier) == true) &&
+                                !isMessagingDisabledByStaff && !isSending && !isEncodingSnap
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -11299,7 +11650,12 @@ private fun SnapChatMessageBlock(
     onTapVideoBroadcastNotice: ((broadcasterUid: String, broadcasterName: String) -> Unit)? = null,
     onMissedCallCallBack: (() -> Unit)? = null,
     onPingReplyGoAhead: (() -> Unit)? = null,
-    onPingReplyBusy: (() -> Unit)? = null
+    onPingReplyBusy: (() -> Unit)? = null,
+    urgentParticipantNamesById: Map<String, String> = emptyMap(),
+    urgentTotalRecipientCount: Int = 0,
+    onAcknowledgeUrgentMessage: (() -> Unit)? = null,
+    groupAdminReceiptLabel: String? = null,
+    onTapGroupAdminReceipt: (() -> Unit)? = null
 ) {
     if (message.isPingKnock()) {
         com.example.ui.components.PingKnockMessageCard(
@@ -11323,7 +11679,43 @@ private fun SnapChatMessageBlock(
     }
 
     if (message.isGroupUrgentAlert()) {
-        com.example.ui.components.GroupUrgentAlertMessageCard(message = message)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            com.example.ui.components.GroupUrgentAlertMessageCard(
+                message = message,
+                currentUserId = currentUserId,
+                participantNamesById = urgentParticipantNamesById,
+                totalRecipientCount = urgentTotalRecipientCount,
+                onAcknowledge = onAcknowledgeUrgentMessage,
+                onOpenPhoto = onOpenPhoto
+            )
+            if (!groupAdminReceiptLabel.isNullOrBlank() && onTapGroupAdminReceipt != null) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onTapGroupAdminReceipt)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("group_admin_receipt_line_${message.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = "Open read receipts summary",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = groupAdminReceiptLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
         return
     }
 
@@ -12414,6 +12806,42 @@ private fun SnapChatMessageBlock(
                         fontSize = 12.sp
                     ),
                     color = if (isReadByOther) bubbleColors.receiptAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (!groupAdminReceiptLabel.isNullOrBlank() && onTapGroupAdminReceipt != null) {
+            Row(
+                modifier = Modifier
+                    .padding(
+                        end = if (alignOutgoing) 4.dp else 0.dp,
+                        start = if (alignOutgoing) 0.dp else (bubbleIndentStart - 6.dp).coerceAtLeast(0.dp)
+                    )
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onTapGroupAdminReceipt)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("group_admin_receipt_line_${message.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = if (message.isAudioReceiptMessage()) Icons.Rounded.GraphicEq else Icons.Rounded.Visibility,
+                    contentDescription = if (message.isAudioReceiptMessage()) {
+                        "Open listen receipts summary"
+                    } else {
+                        "Open read receipts summary"
+                    },
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = groupAdminReceiptLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp
+                    ),
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

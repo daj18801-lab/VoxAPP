@@ -49,6 +49,16 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="invite"
+                    android:scheme="vox" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -124,6 +134,7 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.example.widget.ACTION_TOGGLE_PTT" />
                 <action android:name="com.example.widget.ACTION_WIDGET_PTT_TAP" />
+                <action android:name="com.example.widget.ACTION_WIDGET_LIVE_PTT_INVITE" />
                 <action android:name="com.example.widget.ACTION_REFRESH_WIDGET" />
             </intent-filter>
             <meta-data

@@ -88,6 +88,8 @@ fun VoxStageRoot(
     onConsumePendingAddUserVoiceCallThread: () -> Unit = {},
     pendingAcceptVoiceCallThreadId: String? = null,
     onConsumePendingAcceptVoiceCallThread: () -> Unit = {},
+    pendingAcceptLivePttInviteThreadId: String? = null,
+    onConsumePendingAcceptLivePttInviteThread: () -> Unit = {},
     isInPipMode: Boolean = false,
     onEnterPipMode: () -> Unit = {}
 ) {
@@ -273,6 +275,8 @@ fun VoxStageRoot(
                 onConsumePendingAddUserVoiceCallThread = onConsumePendingAddUserVoiceCallThread,
                 pendingAcceptVoiceCallThreadId = pendingAcceptVoiceCallThreadId,
                 onConsumePendingAcceptVoiceCallThread = onConsumePendingAcceptVoiceCallThread,
+                pendingAcceptLivePttInviteThreadId = pendingAcceptLivePttInviteThreadId,
+                onConsumePendingAcceptLivePttInviteThread = onConsumePendingAcceptLivePttInviteThread,
                 isInPipMode = isInPipMode,
                 onEnterPipMode = onEnterPipMode,
                 onRequestAdminRelogin = {

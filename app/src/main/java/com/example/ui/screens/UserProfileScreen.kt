@@ -112,7 +112,7 @@ import com.example.ui.components.PostCommentsDialog
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.EditProfilePostDialog
 import com.example.ui.components.ProfilePostCard
-import com.example.ui.components.ProfileStaffCommandsPopupDialog
+import com.example.ui.components.StaffQuickMenuTarget
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.ReportContentTarget
 import com.example.ui.components.SharePostDialog
@@ -218,7 +218,6 @@ fun UserProfileScreen(
     var showSendToSupportDialog by remember { mutableStateOf(false) }
     var showGiftProDialog by remember { mutableStateOf(false) }
     var activeConnectionsPopup by remember { mutableStateOf<String?>(null) } // "FOLLOWERS" or "FOLLOWING"
-    var showStaffCommandsPopup by remember(viewModel.targetUserId) { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportContentTarget?>(null) }
     val nowMillis = rememberPresenceClockMillis(intervalMs = 15_000L)
 
@@ -243,7 +242,6 @@ fun UserProfileScreen(
             editingPost != null -> editingPost = null
             activeSharePost != null -> activeSharePost = null
             activeConnectionsPopup != null -> activeConnectionsPopup = null
-            showStaffCommandsPopup -> showStaffCommandsPopup = false
             showBuyPointsDialog -> showBuyPointsDialog = false
             showSendToSupportDialog -> showSendToSupportDialog = false
             showGiftProDialog -> showGiftProDialog = false
@@ -454,7 +452,40 @@ fun UserProfileScreen(
                                                         modifier = Modifier
                                                             .size(48.dp)
                                                             .clip(CircleShape)
-                                                            .clickable { showStaffCommandsPopup = true }
+                                                            .clickable {
+                                                                val statusNow = user.displayedStatusFor(
+                                                                    viewerIsStaff = staffCapabilities.isStaff && !isDisguisedAdminForViewer,
+                                                                    nowMillis = nowMillis
+                                                                )
+                                                                val idleNow = user.idleLastSeenText(
+                                                                    viewerIsStaff = staffCapabilities.isStaff && !isDisguisedAdminForViewer,
+                                                                    nowMillis = nowMillis
+                                                                )
+                                                                val lastSeenText = when (statusNow) {
+                                                                    PresenceStatus.ONLINE -> "Online"
+                                                                    PresenceStatus.IDLE -> idleNow ?: "Idle"
+                                                                    PresenceStatus.OFFLINE -> idleNow ?: "Offline"
+                                                                }
+                                                                val roleSub = when {
+                                                                    tier == StaffTier.ADMIN -> "App Admin"
+                                                                    tier == StaffTier.SUPPORT -> "Support Staff"
+                                                                    user.hasVipProfileBadge() -> "VIP Pro Member"
+                                                                    user.isProActive() -> "VOX Pro Member"
+                                                                    else -> ""
+                                                                }
+                                                                staffQuickController?.openQuickMenu(
+                                                                    StaffQuickMenuTarget(
+                                                                        userId = user.userId,
+                                                                        displayName = displayedName,
+                                                                        colorHex = user.avatarColorHex,
+                                                                        photoBase64 = displayedPhoto,
+                                                                        tier = tier,
+                                                                        roleSubtitle = roleSub,
+                                                                        lastSeenLabel = lastSeenText,
+                                                                        liveProfileOverride = targetUserProfileForStaff
+                                                                    )
+                                                                )
+                                                            }
                                                             .testTag("user_profile_staff_commands_icon_button")
                                                     ) {
                                                         Box(
@@ -1898,20 +1929,6 @@ fun UserProfileScreen(
                 onDismiss = { activeConnectionsPopup = null }
             )
         }
-    }
-
-    if (showStaffCommandsPopup && staffCapabilities.isStaff && !isSelf && !isDisguisedAdminForViewer && staffQuickController != null && entry != null) {
-        val snapshot = staffQuickController.resolveSnapshot(
-            targetUserId = entry.userId,
-            fallbackName = displayedName,
-            fallbackTier = tier,
-            liveProfileOverride = targetUserProfileForStaff
-        )
-        ProfileStaffCommandsPopupDialog(
-            snapshot = snapshot,
-            controller = staffQuickController,
-            onDismiss = { showStaffCommandsPopup = false }
-        )
     }
 }
 

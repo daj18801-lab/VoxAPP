@@ -42,6 +42,12 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
             return
         }
 
+        if (intent.action == DirectMessageNotificationHelper.ACTION_REJECT_LIVE_PTT_INVITE) {
+            val expectedInviteId = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_LIVE_PTT_INVITE_ID).orEmpty()
+            handleRejectIncomingLivePttInvite(context, threadId, expectedInviteId)
+            return
+        }
+
         val remoteInput = RemoteInput.getResultsFromIntent(intent) ?: return
         val replyText = remoteInput.getCharSequence(DirectMessageNotificationHelper.KEY_QUICK_REPLY_TEXT)
             ?.toString()
@@ -244,6 +250,44 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 }
             } catch (err: Throwable) {
                 Log.w(TAG, "Failed to reject incoming voice call for thread $threadId", err)
+            } finally {
+                runCatching { pendingResult.finish() }
+            }
+        }
+    }
+
+    private fun handleRejectIncomingLivePttInvite(
+        context: Context,
+        threadId: String,
+        expectedInviteId: String
+    ) {
+        val appContext = context.applicationContext
+        DirectMessageNotificationHelper.cancelIncomingLivePttInvite(appContext, threadId)
+
+        val pendingResult = goAsync()
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Suppressed incoming Live PTT invite reject error", throwable)
+            runCatching { pendingResult.finish() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
+            try {
+                withTimeoutOrNull(8_000L) {
+                    val uid = Firebase.auth.currentUser?.uid
+                    if (uid.isNullOrBlank()) return@withTimeoutOrNull
+                    val databaseId = appContext.getString(R.string.firestore_database_id)
+                    val db = com.example.resolveFirestoreInstance(appContext, databaseId)
+                    val snap = db.collection("directThreads").document(threadId).get().await()
+                    val thread = snap.toObject(DirectThread::class.java)?.copy(id = snap.id)
+                        ?: return@withTimeoutOrNull
+                    if (!thread.isLivePttInviteSignal()) return@withTimeoutOrNull
+                    if (expectedInviteId.isNotBlank() && thread.voiceCallId != expectedInviteId) {
+                        return@withTimeoutOrNull
+                    }
+                    if (!thread.isIncomingLivePttInviteFor(uid)) return@withTimeoutOrNull
+                    com.example.data.VoxStageRepository(appContext).rejectDirectThreadLivePttInvite(thread)
+                }
+            } catch (err: Throwable) {
+                Log.w(TAG, "Failed to reject incoming Live PTT invite for thread $threadId", err)
             } finally {
                 runCatching { pendingResult.finish() }
             }

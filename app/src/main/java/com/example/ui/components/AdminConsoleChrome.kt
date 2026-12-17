@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
@@ -793,6 +794,9 @@ fun AdminBillingControlStrip(
     giveawayLive: Boolean,
     pendingRefundsCount: Int,
     perkAlertActive: Boolean,
+    clawbacksExpanded: Boolean = true,
+    flaggedRefundAccountsCount: Int = 0,
+    onToggleClawbacks: () -> Unit = {},
     onToggleRevenue: () -> Unit,
     onToggleGiveaway: () -> Unit,
     onToggleRefunds: () -> Unit,
@@ -802,7 +806,7 @@ fun AdminBillingControlStrip(
     onQuickGrantPerk: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val allExpanded = revenueExpanded && giveawayExpanded && refundsExpanded && perksExpanded
+    val allExpanded = clawbacksExpanded && revenueExpanded && giveawayExpanded && refundsExpanded && perksExpanded
     val vox = VoxTheme.colors
 
     VoxChatBlockRow(
@@ -868,6 +872,16 @@ fun AdminBillingControlStrip(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                AdminBillingSectionPill(
+                    label = "Flags",
+                    icon = Icons.Rounded.GppBad,
+                    accent = if (flaggedRefundAccountsCount > 0) LiveCoral else MaterialTheme.colorScheme.primary,
+                    expanded = clawbacksExpanded,
+                    badgeText = if (flaggedRefundAccountsCount > 0) flaggedRefundAccountsCount.toString() else null,
+                    badgeTint = LiveCoral,
+                    testTag = "admin_billing_nav_clawbacks",
+                    onClick = onToggleClawbacks
+                )
                 AdminBillingSectionPill(
                     label = "Revenue",
                     icon = Icons.Rounded.AttachMoney,

@@ -71,7 +71,7 @@ internal fun CommandConsoleLockScreenStage(
 ) {
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val panelBg = palette.cardSurface
     val panelBorder = palette.cardBorder
 
@@ -192,9 +192,15 @@ internal fun CommandConsoleLockScreenStage(
                                 text = when {
                                     state.voiceReplyModeActive && state.isDictating -> "Listening…"
                                     state.isTransmitting -> "Talking · ${state.elapsedSec}s"
+                                    state.isRecordingVoiceNote -> {
+                                        val m = state.voiceNoteElapsedSec / 60
+                                        val s = state.voiceNoteElapsedSec % 60
+                                        "Recording · $m:${s.toString().padStart(2, '0')}"
+                                    }
+                                    state.isSendingVoiceNote -> "Sending Voice Note…"
                                     state.voiceReplyModeActive -> "Hold to Reply by Voice"
                                     state.hasLivePttConnection -> "Hold to Talk"
-                                    else -> "Tap Live PTT Below"
+                                    else -> "Hold to Talk · Voice Note"
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold
@@ -251,7 +257,7 @@ internal fun MinimalDriveLockScreenStage(
     recentDmSection: @Composable () -> Unit
 ) {
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
 
     Column(
         modifier = Modifier
@@ -386,10 +392,16 @@ internal fun MinimalDriveLockScreenStage(
                     Text(
                         text = when {
                             state.isTransmitting -> "Talking · ${state.elapsedSec}s / ${state.maxSec}s"
+                            state.isRecordingVoiceNote -> {
+                                val m = state.voiceNoteElapsedSec / 60
+                                val s = state.voiceNoteElapsedSec % 60
+                                "Recording voice note · $m:${s.toString().padStart(2, '0')} (release to send)"
+                            }
+                            state.isSendingVoiceNote -> "Sending voice note…"
                             !state.remoteSpeakingName.isNullOrBlank() -> "🎙️ ${state.remoteSpeakingName} is talking…"
                             state.voiceReplyModeActive && state.isDictating -> "Listening… release to send"
                             state.hasLivePttConnection -> "Press & hold anywhere to talk"
-                            else -> state.statusText
+                            else -> "Press & hold anywhere for voice note"
                         },
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold
@@ -447,7 +459,7 @@ internal fun BroadcastProLockScreenStage(
 ) {
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
-    val isActiveAction = if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
+    val isActiveAction = state.isRecordingVoiceNote || if (state.voiceReplyModeActive) state.isDictating else state.isTransmitting
     val studioBg = palette.cardSurface
     val studioBorder = palette.cardBorder
 
@@ -642,13 +654,33 @@ internal fun BroadcastProLockScreenStage(
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
-                        if (state.isTransmitting) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${state.elapsedSec}s / ${state.maxSec}s",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White.copy(alpha = 0.88f)
-                            )
+                        when {
+                            state.isTransmitting -> {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "${state.elapsedSec}s / ${state.maxSec}s",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                            state.isRecordingVoiceNote -> {
+                                val m = state.voiceNoteElapsedSec / 60
+                                val s = state.voiceNoteElapsedSec % 60
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "$m:${s.toString().padStart(2, '0')} · Release to send",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                            !state.hasLivePttConnection && !state.isSendingVoiceNote -> {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Voice note",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = Color.White.copy(alpha = 0.82f)
+                                )
+                            }
                         }
                     }
                 }

@@ -76,12 +76,15 @@ object LiveDisplayNameRegistry {
                 if (entry.hasVipProfileBadge(nowMs)) {
                     nextVipIds.add(entry.userId)
                 }
-                val hex = entry.customNameColorHex.trim().uppercase()
-                if (hex.isNotBlank()) {
-                    val isEntryAdmin = StaffTier.fromRaw(entry.staffTier) == StaffTier.ADMIN
-                    if (isEntryAdmin || (entry.canUseVipProNameColor(nowMs) && isAllowedVipProNameColorHex(hex))) {
-                        nextCustomColors[entry.userId] = hex
-                    }
+                val adminAssignedHex = entry.adminUsernameColor.trim().uppercase()
+                val disguiseHex = if (entry.isAdminIdentityDisguised()) {
+                    entry.customNameColorHex.trim().uppercase()
+                } else {
+                    ""
+                }
+                val resolvedHex = adminAssignedHex.ifBlank { disguiseHex }
+                if (resolvedHex.isNotBlank()) {
+                    nextCustomColors[entry.userId] = resolvedHex
                 }
             }
         }
@@ -217,10 +220,15 @@ object LiveDisplayNameRegistry {
                 if (vipBadgeUserIdsMap.remove(uid) != null) vipChanged = true
             }
 
-            val hex = entry.customNameColorHex.trim().uppercase()
-            val isEntryAdmin = StaffTier.fromRaw(entry.staffTier) == StaffTier.ADMIN
-            if (hex.isNotBlank() && (isEntryAdmin || (entry.canUseVipProNameColor(nowMs) && isAllowedVipProNameColorHex(hex)))) {
-                if (customNameColorsMap.put(uid, hex) != hex) colorsChanged = true
+            val adminAssignedHex = entry.adminUsernameColor.trim().uppercase()
+            val disguiseHex = if (entry.isAdminIdentityDisguised()) {
+                entry.customNameColorHex.trim().uppercase()
+            } else {
+                ""
+            }
+            val resolvedHex = adminAssignedHex.ifBlank { disguiseHex }
+            if (resolvedHex.isNotBlank()) {
+                if (customNameColorsMap.put(uid, resolvedHex) != resolvedHex) colorsChanged = true
             } else {
                 if (customNameColorsMap.remove(uid) != null) colorsChanged = true
             }
@@ -241,6 +249,20 @@ object LiveDisplayNameRegistry {
         val prev = map.put(cleanUid, cleanName)
         if (prev != cleanName) {
             _namesFlow.value = map.toMap()
+        }
+    }
+
+    fun setAdminUsernameColor(userId: String, colorHex: String) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return
+        val normalizedHex = colorHex.trim().uppercase()
+        val changed = if (normalizedHex.isBlank()) {
+            customNameColorsMap.remove(cleanUid) != null
+        } else {
+            customNameColorsMap.put(cleanUid, normalizedHex) != normalizedHex
+        }
+        if (changed) {
+            _customNameColorsFlow.value = customNameColorsMap.toMap()
         }
     }
 

@@ -92,7 +92,7 @@ fun DiscoverUsersScreen(
         uiState.peopleAgeFilter,
         uiState.peoplePresenceFilter
     ) {
-        uiState.visiblePeopleCount = DISCOVER_PAGE_SIZE
+        uiState.visiblePeopleCount = DISCOVER_PEOPLE_PAGE_SIZE
     }
     LaunchedEffect(
         uiState.searchQuery,
@@ -134,6 +134,7 @@ fun DiscoverUsersScreen(
                         tabListState,
                         uiState.selectedTab,
                         derived.browseUsers.size,
+                        uiState.visiblePeopleCount,
                         derived.filteredPosts.size,
                         derived.discoveryStoryGroups.size
                     ) {
@@ -148,7 +149,7 @@ fun DiscoverUsersScreen(
                             if (!nearBottom) return@collect
                             when (uiState.selectedTab) {
                                 0 -> if (uiState.visiblePeopleCount < derived.browseUsers.size) {
-                                    uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PAGE_SIZE)
+                                    uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PEOPLE_PAGE_SIZE)
                                         .coerceAtMost(derived.browseUsers.size)
                                 }
                                 2 -> if (uiState.visiblePostsCount < derived.filteredPosts.size) {
@@ -249,13 +250,13 @@ private fun rememberDiscoverUsersDerived(
     fun isAdminOrSupportUid(uid: String, entry: DirectoryEntry? = directoryByUid[uid]): Boolean {
         if (uid.isBlank()) return false
         if (uid in disguisedAdminIds) return true
-        // Only exclude via cached directory profile if the profile IS loaded AND explicitly marked Admin or Support.
+        // Exclude only when explicitly marked Admin or Support via staffTier, role, or cached staff role.
+        // Null, blank, or "user" roles safely resolve to StaffTier.USER and stay included.
         if (entry != null) {
             val rawTier = StaffTier.fromRaw(entry.staffTier)
+            val rawRole = StaffTier.fromRaw(entry.role)
             val resolvedTier = entry.tierEnum()
-            if (rawTier == StaffTier.ADMIN || rawTier == StaffTier.SUPPORT ||
-                resolvedTier == StaffTier.ADMIN || resolvedTier == StaffTier.SUPPORT
-            ) {
+            if (rawTier.isStaff() || rawRole.isStaff() || resolvedTier.isStaff() || entry.isAdminIdentityDisguised()) {
                 return true
             }
         }
@@ -325,22 +326,13 @@ private fun rememberDiscoverUsersDerived(
     }
     val top10DiscoverReels = remember(
         allDiscoverReels,
-        directoryByUid,
-        effectiveStaffTiers,
-        disguisedAdminIds,
         data.currentUserId,
         data.blockedUserIds,
         nowMillis,
         searchQuery
     ) {
-        val visibleReels = allDiscoverReels.filter { reel ->
-            !StaffTier.fromRaw(reel.authorTier).isStaff() &&
-                !reel.authorTierEnum().isStaff() &&
-                !isAdminOrSupportUid(reel.authorId) &&
-                (reel.authorId == data.currentUserId || directoryByUid[reel.authorId]?.hiddenFromDiscovery != true)
-        }
         computeTop10Reels(
-            allReels = visibleReels,
+            allReels = allDiscoverReels,
             currentUserId = data.currentUserId,
             blockedUserIds = data.blockedUserIds,
             nowMs = nowMillis,
@@ -356,6 +348,8 @@ private fun rememberDiscoverUsersDerived(
         effectiveStaffTiers,
         disguisedAdminIds,
         data.currentUserId,
+        data.staffCapabilities.isStaff,
+        data.joinedAtMillisByUserId,
         searchQuery,
         uiState.peopleSexFilter,
         uiState.peopleAgeFilter,
@@ -363,20 +357,29 @@ private fun rememberDiscoverUsersDerived(
         nowMillis
     ) {
         val q = searchQuery.trim()
-        normalizedDirectoryEntries
-            .filter {
-                it.userId != data.currentUserId &&
-                    !it.hiddenFromDiscovery &&
-                    !isAdminOrSupportUid(it.userId, it)
+        val qNoAt = q.removePrefix("@").trim()
+        val filtered = normalizedDirectoryEntries
+            .filter { entry ->
+                entry.userId.isNotBlank() &&
+                    entry.userId != data.currentUserId &&
+                    !entry.isBannedOrDeleted() &&
+                    !entry.isHiddenFromPeopleDiscovery() &&
+                    !isAdminOrSupportUid(entry.userId, entry)
             }
             .filter { entry ->
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
-            .filter { entry -> uiState.peopleSexFilter == null || entry.sexEnum() == uiState.peopleSexFilter }
-            .filter { entry -> uiState.peopleAgeFilter.matches(entry.effectiveAge()) }
+            .filter { entry ->
+                uiState.peopleSexFilter == null || entry.sexEnum() == uiState.peopleSexFilter
+            }
+            .filter { entry ->
+                uiState.peopleAgeFilter == com.example.data.AgeFilterRange.ALL ||
+                    (entry.effectiveAge() > 0 && uiState.peopleAgeFilter.matches(entry.effectiveAge()))
+            }
             .filter { entry ->
                 val shown = entry.displayedStatusFor(
                     viewerIsStaff = data.staffCapabilities.isStaff,
@@ -385,10 +388,31 @@ private fun rememberDiscoverUsersDerived(
                 when (uiState.peoplePresenceFilter) {
                     "ONLINE" -> shown == PresenceStatus.ONLINE || shown == PresenceStatus.IDLE
                     "OFFLINE" -> shown == PresenceStatus.OFFLINE
+                    "NEW" -> true // Include all eligible users even if createdAt/joinedAt is unset; sort newest first
                     else -> true
                 }
             }
-            .sortedWith(
+
+        if (uiState.peoplePresenceFilter == "NEW") {
+            filtered.sortedWith(
+                compareByDescending<DirectoryEntry> { entry ->
+                    val joinedMs = data.joinedAtMillisByUserId[entry.userId]
+                        ?: entry.createdAt?.toDate()?.time
+                        ?: entry.updatedAt?.toDate()?.time
+                        ?: 0L
+                    if (joinedMs > 0L) 1 else 0
+                }
+                    .thenByDescending { entry ->
+                        data.joinedAtMillisByUserId[entry.userId]
+                            ?: entry.createdAt?.toDate()?.time
+                            ?: entry.updatedAt?.toDate()?.time
+                            ?: 0L
+                    }
+                    .thenBy { it.totalTimeSpentSec }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
+            )
+        } else {
+            filtered.sortedWith(
                 compareByDescending<DirectoryEntry> { it.isProfileBoosted(nowMillis) }
                     .thenByDescending { it.profileBoostedUntilMillis }
                     .thenByDescending {
@@ -399,8 +423,9 @@ private fun rememberDiscoverUsersDerived(
                     }
                     .thenByDescending { it.photoBase64.isNotBlank() }
                     .thenByDescending { it.postCount }
-                    .thenBy { it.displayName.lowercase() }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
             )
+        }
     }
 
     val suggestedFriends = remember(
@@ -550,42 +575,42 @@ private fun rememberDiscoverUsersDerived(
 
     val top10FollowedUsers = remember(
         normalizedDirectoryEntries,
-        effectiveStaffTiers,
-        disguisedAdminIds,
         data.followerCountsByUserId,
         searchQuery
     ) {
         val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
+            .filter { !it.isBannedOrDeleted() && !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(
                 compareByDescending<DirectoryEntry> { data.followerCountsByUserId[it.userId] ?: 0 }
                     .thenByDescending { it.postCount }
-                    .thenBy { it.displayName.lowercase() }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
             )
             .take(10)
     }
 
     val top10PttMinutesUsers = remember(
         normalizedDirectoryEntries,
-        effectiveStaffTiers,
-        disguisedAdminIds,
         data.pttUsedSecondsByUserId,
         searchQuery
     ) {
         val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
+            .filter { !it.isBannedOrDeleted() && !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(
@@ -593,36 +618,42 @@ private fun rememberDiscoverUsersDerived(
                     data.pttUsedSecondsByUserId[entry.userId] ?: entry.totalTimeSpentSec
                 }
                     .thenByDescending { it.totalTimeSpentSec }
-                    .thenBy { it.displayName.lowercase() }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
             )
             .take(10)
     }
 
     val top10NewestUsers = remember(
         normalizedDirectoryEntries,
-        effectiveStaffTiers,
-        disguisedAdminIds,
         data.joinedAtMillisByUserId,
         searchQuery
     ) {
         val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
         normalizedDirectoryEntries
-            .filter { !it.hiddenFromDiscovery && !isAdminOrSupportUid(it.userId, it) }
+            .filter { !it.isBannedOrDeleted() && !it.hiddenFromDiscovery }
             .filter { entry ->
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .sortedWith(
                 compareByDescending<DirectoryEntry> { entry ->
-                    if ((data.joinedAtMillisByUserId[entry.userId] ?: 0L) > 0L) 1 else 0
+                    val joinedMs = data.joinedAtMillisByUserId[entry.userId]
+                        ?: entry.createdAt?.toDate()?.time
+                        ?: 0L
+                    if (joinedMs > 0L) 1 else 0
                 }
                     .thenByDescending { entry ->
-                        data.joinedAtMillisByUserId[entry.userId] ?: (entry.updatedAt?.toDate()?.time ?: 0L)
+                        data.joinedAtMillisByUserId[entry.userId]
+                            ?: entry.createdAt?.toDate()?.time
+                            ?: entry.updatedAt?.toDate()?.time
+                            ?: 0L
                     }
                     .thenBy { it.totalTimeSpentSec }
-                    .thenBy { it.displayName.lowercase() }
+                    .thenBy { it.effectiveDisplayName().lowercase() }
             )
             .take(10)
     }

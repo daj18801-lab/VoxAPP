@@ -107,6 +107,7 @@ import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxChatBlockSectionHeader
+import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
@@ -500,6 +501,42 @@ internal fun LazyListScope.discoverPeopleTabItems(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 DiscoverChatStylePill(
+                    label = "All",
+                    selected = uiState.peoplePresenceFilter == "ALL" &&
+                        uiState.peopleSexFilter == null &&
+                        uiState.peopleAgeFilter == AgeFilterRange.ALL,
+                    onClick = {
+                        uiState.peoplePresenceFilter = "ALL"
+                        uiState.peopleSexFilter = null
+                        uiState.peopleAgeFilter = AgeFilterRange.ALL
+                    },
+                    modifier = Modifier.testTag("discover_people_filter_all")
+                )
+                DiscoverChatStylePill(
+                    label = "Online",
+                    selected = uiState.peoplePresenceFilter == "ONLINE",
+                    onClick = {
+                        uiState.peoplePresenceFilter = if (uiState.peoplePresenceFilter == "ONLINE") "ALL" else "ONLINE"
+                    },
+                    modifier = Modifier.testTag("discover_people_filter_online")
+                )
+                DiscoverChatStylePill(
+                    label = "New",
+                    selected = uiState.peoplePresenceFilter == "NEW",
+                    onClick = {
+                        uiState.peoplePresenceFilter = if (uiState.peoplePresenceFilter == "NEW") "ALL" else "NEW"
+                    },
+                    modifier = Modifier.testTag("discover_people_filter_new")
+                )
+                DiscoverChatStylePill(
+                    label = "Offline",
+                    selected = uiState.peoplePresenceFilter == "OFFLINE",
+                    onClick = {
+                        uiState.peoplePresenceFilter = if (uiState.peoplePresenceFilter == "OFFLINE") "ALL" else "OFFLINE"
+                    },
+                    modifier = Modifier.testTag("discover_people_filter_offline")
+                )
+                DiscoverChatStylePill(
                     label = "Male",
                     selected = uiState.peopleSexFilter == UserSex.MALE,
                     onClick = {
@@ -514,22 +551,6 @@ internal fun LazyListScope.discoverPeopleTabItems(
                         uiState.peopleSexFilter = if (uiState.peopleSexFilter == UserSex.FEMALE) null else UserSex.FEMALE
                     },
                     modifier = Modifier.testTag("discover_people_filter_female")
-                )
-                DiscoverChatStylePill(
-                    label = "Online",
-                    selected = uiState.peoplePresenceFilter == "ONLINE",
-                    onClick = {
-                        uiState.peoplePresenceFilter = if (uiState.peoplePresenceFilter == "ONLINE") "ALL" else "ONLINE"
-                    },
-                    modifier = Modifier.testTag("discover_people_filter_online")
-                )
-                DiscoverChatStylePill(
-                    label = "Offline",
-                    selected = uiState.peoplePresenceFilter == "OFFLINE",
-                    onClick = {
-                        uiState.peoplePresenceFilter = if (uiState.peoplePresenceFilter == "OFFLINE") "ALL" else "OFFLINE"
-                    },
-                    modifier = Modifier.testTag("discover_people_filter_offline")
                 )
             }
 
@@ -621,8 +642,9 @@ internal fun LazyListScope.discoverPeopleTabItems(
                     totalCount = derived.browseUsers.size,
                     noun = "people",
                     testTag = "discover_people_load_more_button",
+                    pageSize = DISCOVER_PEOPLE_PAGE_SIZE,
                     onLoadMore = {
-                        uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PAGE_SIZE)
+                        uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PEOPLE_PAGE_SIZE)
                             .coerceAtMost(derived.browseUsers.size)
                     }
                 )
@@ -1355,7 +1377,7 @@ private fun DiscoverIncomingRequestCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = name,
+                        text = formatStaffPrefixedUsername(name = name, tier = tier, userId = otherId),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
@@ -1516,7 +1538,7 @@ private fun DiscoverAcceptedFriendCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = name,
+                        text = formatStaffPrefixedUsername(name = name, tier = tier, userId = otherId),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
@@ -1672,7 +1694,7 @@ private fun DiscoverOutgoingRequestCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = name,
+                        text = formatStaffPrefixedUsername(name = name, tier = tier, userId = otherId),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
@@ -2241,7 +2263,11 @@ private fun DiscoverTop10MemberCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = entry.effectiveDisplayName(),
+                        text = formatStaffPrefixedUsername(
+                            name = entry.effectiveDisplayName(),
+                            tier = tier,
+                            userId = entry.userId
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp
@@ -2546,10 +2572,11 @@ private fun DiscoverLoadMoreFooter(
     totalCount: Int,
     noun: String,
     testTag: String,
+    pageSize: Int = DISCOVER_PAGE_SIZE,
     onLoadMore: () -> Unit
 ) {
     val remaining = (totalCount - shownCount).coerceAtLeast(0)
-    val nextBatch = remaining.coerceAtMost(DISCOVER_PAGE_SIZE)
+    val nextBatch = remaining.coerceAtMost(pageSize)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2662,7 +2689,11 @@ internal fun DiscoverUserCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = entry.effectiveDisplayName(),
+                        text = formatStaffPrefixedUsername(
+                            name = entry.effectiveDisplayName(),
+                            tier = tier,
+                            userId = entry.userId
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp

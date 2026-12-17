@@ -56,7 +56,10 @@ import com.example.data.Friendship
 import com.example.data.GlobalChatNotice
 import com.example.data.MinutePackType
 import com.example.data.ProfilePost
+import com.example.data.ReferralTrialClaim
 import com.example.data.ReportStatus
+import com.example.data.StaffTier
+import com.example.data.UserSex
 import com.example.data.RestrictableFeature
 import com.example.data.RoomTransfer
 import com.example.data.SafetyReport
@@ -82,6 +85,7 @@ import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.IncomingInvitePopupEvent
 import com.example.notifications.VolVttIncomingDmBannerEvent
 import com.example.security.DeviceBanManager
+import com.example.security.DeviceIdHelper
 import com.example.ui.components.MiniUserPhotosTarget
 import com.example.ui.components.MiniUserPostsTarget
 import com.example.ui.components.MinutePackGiftTarget
@@ -163,6 +167,7 @@ internal class VoxAppState(
     val initialEmailVerified: Boolean,
     val firestoreDatabaseId: String,
     val deviceHash: String,
+    val referralDeviceId: String,
     val isInPipModeState: State<Boolean>,
     val onEnterPipMode: () -> Unit,
     val onRequestAdminRelogin: () -> Unit,
@@ -178,6 +183,8 @@ internal class VoxAppState(
     val onConsumePendingAddUserVoiceCallThread: () -> Unit,
     val pendingAcceptVoiceCallThreadIdState: State<String?>,
     val onConsumePendingAcceptVoiceCallThread: () -> Unit,
+    val pendingAcceptLivePttInviteThreadIdState: State<String?>,
+    val onConsumePendingAcceptLivePttInviteThread: () -> Unit,
     private val _backStackEntry: State<NavBackStackEntry?>,
     private val _isClearingOnLogin: State<Boolean>,
     private val _realStaffCapabilities: State<StaffCapabilities>,
@@ -212,6 +219,7 @@ internal class VoxAppState(
     private val _supportTickets: State<List<SupportTicket>>,
     private val _businessHelpThreads: State<List<DirectThread>>,
     private val _bannedDevice: State<BannedDevice?>,
+    private val _deviceReferralTrialClaim: State<ReferralTrialClaim?>,
     private val _isLockScreenDndOn: State<Boolean>,
     private val _selectedAppTheme: State<AppThemeOption?>,
     private val _selectedAppLayout: State<AppLayoutOption>,
@@ -261,6 +269,8 @@ internal class VoxAppState(
     val supportTickets: List<SupportTicket> get() = _supportTickets.value
     val businessHelpThreads: List<DirectThread> get() = _businessHelpThreads.value
     val bannedDevice: BannedDevice? get() = _bannedDevice.value
+    val deviceReferralTrialClaim: ReferralTrialClaim? get() = _deviceReferralTrialClaim.value
+    val hasDeviceClaimedInviteTrial: Boolean get() = deviceReferralTrialClaim != null
     val isLockScreenDndOn: Boolean get() = _isLockScreenDndOn.value
     val selectedAppTheme: AppThemeOption? get() = _selectedAppTheme.value
     val selectedAppLayout: AppLayoutOption get() = _selectedAppLayout.value
@@ -324,6 +334,7 @@ internal class VoxAppState(
     var discoverPostsResetToken by mutableIntStateOf(0)
     var pendingAlwaysPttConflictPrompt by mutableStateOf<AlwaysPttConflictPrompt?>(null)
     var pendingAcceptIncomingThread by mutableStateOf<DirectThread?>(null)
+    var pendingAcceptLivePttInviteThread by mutableStateOf<DirectThread?>(null)
     val dismissedLiveVideoKeys = mutableStateListOf<String>()
     var pendingVideoAudioOnlyThread by mutableStateOf<DirectThread?>(null)
     var pendingVideoAndAudioInvite by mutableStateOf<Triple<DirectThread, String, String>?>(null)
@@ -341,6 +352,7 @@ internal class VoxAppState(
     var launchReelVideoPicker: (() -> Unit)? = null
     var launchReelPhotosPicker: (() -> Unit)? = null
     var requestAcceptIncomingCallAction: ((DirectThread) -> Unit)? = null
+    var requestAcceptIncomingLivePttInviteAction: ((DirectThread) -> Unit)? = null
     var requestJoinVideoAudioOnlyAction: ((DirectThread, String) -> Unit)? = null
     var requestJoinVideoAndAudioAction: ((DirectThread, String, String) -> Unit)? = null
     var openVideoWithModeFromPromptAction: ((DirectThread, String, String, DmVideoJoinMode) -> Unit)? = null
@@ -426,7 +438,95 @@ internal class VoxAppState(
         val adult = viewerIsAdult18Plus
         val isStaff = staffCapabilities.isStaff
         val accepted = acceptedFriendIds
-        directoryEntries.filter { entry ->
+        val allUsersByUid = if (allUsers.isNotEmpty()) {
+            allUsers.filter { it.userId.isNotBlank() }.associateBy { it.userId }
+        } else {
+            emptyMap()
+        }
+        val staffRoleByUid = if (staffRoles.isNotEmpty()) {
+            staffRoles.filter { it.userId.isNotBlank() }.associateBy { it.userId }
+        } else {
+            emptyMap()
+        }
+        val merged = buildList {
+            val seenUids = HashSet<String>(directoryEntries.size + allUsersByUid.size)
+            directoryEntries.forEach { rawEntry ->
+                val uid = rawEntry.userId.ifBlank { rawEntry.id }
+                if (uid.isBlank() || !seenUids.add(uid)) return@forEach
+                val profile = allUsersByUid[uid]
+                val roleTier = staffRoleByUid[uid]?.tierEnum()
+                val enriched = if (profile != null || (roleTier != null && roleTier.isStaff() && !rawEntry.effectiveStaffRole().isStaff())) {
+                    rawEntry.copy(
+                        userId = uid,
+                        id = rawEntry.id.ifBlank { uid },
+                        staffTier = if (rawEntry.effectiveStaffRole().isStaff()) {
+                            rawEntry.staffTier
+                        } else if (roleTier != null && roleTier.isStaff()) {
+                            roleTier.name
+                        } else {
+                            rawEntry.staffTier
+                        },
+                        globallyBanned = rawEntry.globallyBanned || (profile?.globallyBanned == true),
+                        hiddenFromDiscovery = rawEntry.hiddenFromDiscovery || (profile?.hiddenFromDiscovery == true),
+                        createdAt = rawEntry.createdAt ?: profile?.createdAt,
+                        age = if (rawEntry.age in 13L..120L) rawEntry.age else (profile?.effectiveAge()?.toLong() ?: 0L),
+                        sex = if (rawEntry.sexEnum() != UserSex.UNSPECIFIED) rawEntry.sex else (profile?.sexEnum()?.name ?: rawEntry.sex)
+                    )
+                } else {
+                    rawEntry
+                }
+                add(enriched)
+            }
+            allUsersByUid.values.forEach { profile ->
+                val uid = profile.userId
+                if (uid.isBlank() || !seenUids.add(uid)) return@forEach
+                val resolvedTier = staffRoleByUid[uid]?.tierEnum() ?: StaffTier.USER
+                add(
+                    DirectoryEntry(
+                        id = uid,
+                        userId = uid,
+                        displayName = profile.displayName.trim().ifBlank { profile.handle.trim().ifBlank { "Member" } },
+                        handle = profile.handle,
+                        bio = profile.bio,
+                        avatarColorHex = profile.avatarColorHex.ifBlank { "#0088FF" },
+                        photoBase64 = profile.photoBase64,
+                        staffTier = resolvedTier.name,
+                        proMember = profile.proMember,
+                        proExpiresAtMillis = profile.proExpiresAtMillis,
+                        proLifetime = profile.proLifetime,
+                        proTier = profile.proTier,
+                        priorityChirpOptIn = profile.priorityChirpOptIn,
+                        profileBoostedUntilMillis = profile.profileBoostedUntilMillis,
+                        spotlightFrameUntilMillis = profile.spotlightFrameUntilMillis,
+                        spotlightFrameColorHex = profile.spotlightFrameColorHex,
+                        referralCode = profile.referralCode,
+                        hasClaimedInviteTrial = profile.hasClaimedInviteTrial,
+                        inviteTrialExpiresAt = profile.inviteTrialExpiresAt,
+                        dmPolicy = profile.dmPolicy,
+                        storyFriendsOnly = profile.storyFriendsOnly,
+                        hiddenFromDiscovery = profile.hiddenFromDiscovery,
+                        globallyBanned = profile.globallyBanned,
+                        sex = profile.sex,
+                        age = profile.effectiveAge().toLong(),
+                        appearanceStatus = profile.appearanceStatus,
+                        totalTimeSpentSec = profile.totalTimeSpentSec,
+                        disableMessaging = profile.disableMessaging,
+                        customDisplayName = profile.customDisplayName,
+                        customNameColorHex = profile.customNameColorHex,
+                        adminUsernameColor = profile.adminUsernameColor,
+                        customMembershipTier = profile.customMembershipTier,
+                        tempNameColorUntilMillis = profile.tempNameColorUntilMillis,
+                        tempVipBadgeUntilMillis = profile.tempVipBadgeUntilMillis,
+                        companySubAccount = profile.companySubAccount,
+                        parentCompanyOwnerId = profile.parentCompanyOwnerId,
+                        doNotDisturb = profile.doNotDisturb,
+                        createdAt = profile.createdAt,
+                        updatedAt = profile.updatedAt
+                    )
+                )
+            }
+        }
+        merged.filter { entry ->
             entry.userId == currentUserId ||
                 entry.userId in accepted ||
                 entry.isVisibleToViewer(
@@ -538,30 +638,41 @@ internal class VoxAppState(
                 adminPreviewMode == AdminPreviewMode.VOX_PRO || adminPreviewMode == AdminPreviewMode.VIP_PRO -> true
                 myDisguiseTier in listOf("PRO", "VIP_PRO", "BUSINESS") -> true
                 myDisguiseTier in listOf("FREE", "SUPPORT", "ADMIN") -> false
-                else -> userProfile?.isProSubscriberOnly() == true
+                else -> userProfile?.isProSubscriberOnly() == true || userProfile?.hasActiveInviteTrial(nowClockMs) == true
             }
             if (showMeAsPro) add(currentUserId) else remove(currentUserId)
         }
     }
 
     val customNameColorsByUserId: Map<String, String> by derivedStateOf {
-        val _global = isGlobalVipProEventActive
-        val nowMs = System.currentTimeMillis()
         buildMap {
             directoryEntries.forEach { entry ->
-                val hex = entry.customNameColorHex.trim().uppercase()
-                if (hex.isNotBlank()) {
-                    val isEntryAdmin = com.example.data.StaffTier.fromRaw(entry.staffTier) == com.example.data.StaffTier.ADMIN
-                    if (isEntryAdmin || (entry.canUseVipProNameColor(nowMs) && com.example.data.isAllowedVipProNameColorHex(hex))) {
-                        put(entry.userId, hex)
-                    }
+                val adminAssignedHex = entry.adminUsernameColor.trim().uppercase()
+                val disguiseHex = if (entry.isAdminIdentityDisguised()) {
+                    entry.customNameColorHex.trim().uppercase()
+                } else {
+                    ""
+                }
+                val resolvedHex = adminAssignedHex.ifBlank { disguiseHex }
+                if (resolvedHex.isNotBlank()) {
+                    put(entry.userId, resolvedHex)
                 }
             }
-            val myHex = realUserProfile?.customNameColorHex?.trim()?.uppercase().orEmpty()
-            val canUseMyColor = realStaffCapabilities.isAdmin ||
-                (realUserProfile?.canChooseVipProNameColor(staffCapabilities.tier, nowMs) == true &&
-                    com.example.data.isAllowedVipProNameColorHex(myHex))
-            if (myHex.isNotBlank() && canUseMyColor) put(currentUserId, myHex) else remove(currentUserId)
+            val myAdminAssignedHex = realUserProfile?.adminUsernameColor?.trim()?.uppercase().orEmpty()
+            val myDisguiseHex = if (
+                realStaffCapabilities.isAdmin &&
+                realUserProfile?.isAdminIdentityDisguised(realStaffCapabilities.tier) == true
+            ) {
+                realUserProfile?.customNameColorHex?.trim()?.uppercase().orEmpty()
+            } else {
+                ""
+            }
+            val resolvedMyHex = myAdminAssignedHex.ifBlank { myDisguiseHex }
+            if (resolvedMyHex.isNotBlank() && currentUserId.isNotBlank()) {
+                put(currentUserId, resolvedMyHex)
+            } else if (currentUserId.isNotBlank()) {
+                remove(currentUserId)
+            }
         }
     }
 
@@ -835,6 +946,8 @@ internal fun rememberVoxAppState(
     onConsumePendingAddUserVoiceCallThread: () -> Unit,
     pendingAcceptVoiceCallThreadId: String?,
     onConsumePendingAcceptVoiceCallThread: () -> Unit,
+    pendingAcceptLivePttInviteThreadId: String?,
+    onConsumePendingAcceptLivePttInviteThread: () -> Unit,
     isInPipMode: Boolean,
     onEnterPipMode: () -> Unit,
     onRequestAdminRelogin: () -> Unit
@@ -853,6 +966,14 @@ internal fun rememberVoxAppState(
             "unknown_device"
         }
     }
+    val referralDeviceId = remember(context) {
+        try {
+            DeviceIdHelper.getDeviceId(context)
+        } catch (e: Exception) {
+            Log.e("VoxAppState", "getDeviceId failed", e)
+            ""
+        }
+    }
 
     val isInPipModeState = androidx.compose.runtime.rememberUpdatedState(isInPipMode)
     val pendingDmThreadIdState = androidx.compose.runtime.rememberUpdatedState(pendingDmThreadId)
@@ -861,6 +982,7 @@ internal fun rememberVoxAppState(
     val pendingAddUserPttThreadIdState = androidx.compose.runtime.rememberUpdatedState(pendingAddUserPttThreadId)
     val pendingAddUserVoiceCallThreadIdState = androidx.compose.runtime.rememberUpdatedState(pendingAddUserVoiceCallThreadId)
     val pendingAcceptVoiceCallThreadIdState = androidx.compose.runtime.rememberUpdatedState(pendingAcceptVoiceCallThreadId)
+    val pendingAcceptLivePttInviteThreadIdState = androidx.compose.runtime.rememberUpdatedState(pendingAcceptLivePttInviteThreadId)
 
     val backStackEntryState = navController.currentBackStackEntryAsState()
     val isClearingOnLoginState = AppConnectionShutdownManager.isClearingOnLogin.collectAsStateWithLifecycle()
@@ -899,6 +1021,10 @@ internal fun rememberVoxAppState(
         mainViewModel.observeBannedDevice(deviceHash)
     }
     val bannedDeviceState = bannedDeviceFlow.collectAsStateWithLifecycle(initialValue = null)
+    val deviceReferralTrialClaimFlow = remember(referralDeviceId, currentUserId) {
+        mainViewModel.observeDeviceReferralTrialClaim(referralDeviceId)
+    }
+    val deviceReferralTrialClaimState = deviceReferralTrialClaimFlow.collectAsStateWithLifecycle(initialValue = null)
     val isLockScreenDndOnState = LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val selectedAppThemeState = AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
     val selectedAppLayoutState = AppLayoutPreferences.selectedLayout.collectAsStateWithLifecycle()
@@ -921,6 +1047,7 @@ internal fun rememberVoxAppState(
             initialEmailVerified = initialEmailVerified,
             firestoreDatabaseId = firestoreDatabaseId,
             deviceHash = deviceHash,
+            referralDeviceId = referralDeviceId,
             isInPipModeState = isInPipModeState,
             onEnterPipMode = onEnterPipMode,
             onRequestAdminRelogin = onRequestAdminRelogin,
@@ -936,6 +1063,8 @@ internal fun rememberVoxAppState(
             onConsumePendingAddUserVoiceCallThread = onConsumePendingAddUserVoiceCallThread,
             pendingAcceptVoiceCallThreadIdState = pendingAcceptVoiceCallThreadIdState,
             onConsumePendingAcceptVoiceCallThread = onConsumePendingAcceptVoiceCallThread,
+            pendingAcceptLivePttInviteThreadIdState = pendingAcceptLivePttInviteThreadIdState,
+            onConsumePendingAcceptLivePttInviteThread = onConsumePendingAcceptLivePttInviteThread,
             _backStackEntry = backStackEntryState,
             _isClearingOnLogin = isClearingOnLoginState,
             _realStaffCapabilities = realStaffCapabilitiesState,
@@ -970,6 +1099,7 @@ internal fun rememberVoxAppState(
             _supportTickets = supportTicketsState,
             _businessHelpThreads = businessHelpThreadsState,
             _bannedDevice = bannedDeviceState,
+            _deviceReferralTrialClaim = deviceReferralTrialClaimState,
             _isLockScreenDndOn = isLockScreenDndOnState,
             _selectedAppTheme = selectedAppThemeState,
             _selectedAppLayout = selectedAppLayoutState,

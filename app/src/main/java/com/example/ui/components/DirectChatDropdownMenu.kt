@@ -93,6 +93,9 @@ fun DirectChatExpandableMenuCard(
     isAlwaysPttEnabled: Boolean = false,
     alwaysPttCount: Int = 0,
     alwaysPttMaxLimit: Int = 1,
+    isGroupCreatorOrOwner: Boolean = false,
+    isGroupAlwaysPttEnabled: Boolean = false,
+    isGroupMemberAlwaysPttSelfDisabled: Boolean = false,
     isFloatingPttEnabled: Boolean,
     isLockScreenPttEnabled: Boolean,
     isVolumeDownPttEnabled: Boolean,
@@ -118,6 +121,8 @@ fun DirectChatExpandableMenuCard(
     onOpenFriendCustomization: (() -> Unit)? = null,
     onRequestAdminInDm: (() -> Unit)? = null,
     onToggleAlwaysPtt: (Boolean) -> Unit = {},
+    onToggleGroupCreatorAlwaysPtt: (Boolean) -> Unit = {},
+    onToggleGroupMemberAlwaysPttDisabled: (Boolean) -> Unit = {},
     onToggleFloatingPtt: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onToggleLockScreenPtt: (Boolean) -> Unit,
@@ -327,19 +332,64 @@ fun DirectChatExpandableMenuCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            DmDropdownToggleRow(
-                                icon = Icons.Rounded.AllInclusive,
-                                iconTint = if (isAlwaysPttEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                title = "Always PTT",
-                                subtitle = if (isAlwaysPttEnabled) {
-                                    "Auto-connects on PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
-                                } else {
-                                    "Auto-connect when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
-                                },
-                                checked = isAlwaysPttEnabled,
-                                onCheckedChange = onToggleAlwaysPtt,
-                                testTag = "dm_toggle_always_ptt_button"
-                            )
+                            if (isGroup) {
+                                if (isGroupCreatorOrOwner) {
+                                    DmDropdownToggleRow(
+                                        icon = Icons.Rounded.AllInclusive,
+                                        iconTint = if (isGroupAlwaysPttEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        title = "Group Always PTT",
+                                        subtitle = if (isGroupAlwaysPttEnabled) {
+                                            "ON — Members auto-connect unless they opt out"
+                                        } else {
+                                            "OFF — Creator toggle for group-wide Always PTT"
+                                        },
+                                        checked = isGroupAlwaysPttEnabled,
+                                        onCheckedChange = onToggleGroupCreatorAlwaysPtt,
+                                        testTag = "dm_toggle_group_creator_always_ptt_button"
+                                    )
+                                    DmRowDivider()
+                                }
+                                val memberPersonalEnabled = !isGroupMemberAlwaysPttSelfDisabled
+                                val effectiveGroupAlwaysPtt = isGroupAlwaysPttEnabled && memberPersonalEnabled
+                                DmDropdownToggleRow(
+                                    icon = Icons.Rounded.AllInclusive,
+                                    iconTint = when {
+                                        effectiveGroupAlwaysPtt -> SafetyEmerald
+                                        isGroupMemberAlwaysPttSelfDisabled -> LiveCoral
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    title = "My Always PTT",
+                                    subtitle = when {
+                                        effectiveGroupAlwaysPtt ->
+                                            "Active — Auto-connects on Group Live PTT"
+                                        isGroupAlwaysPttEnabled && isGroupMemberAlwaysPttSelfDisabled ->
+                                            "Disabled by you — Group Always PTT is ON, but you opted out"
+                                        !isGroupAlwaysPttEnabled && isGroupMemberAlwaysPttSelfDisabled ->
+                                            "Opted out — Won't auto-connect if owner enables it"
+                                        else ->
+                                            "Group Always PTT is OFF · Toggle off to stay opted out"
+                                    },
+                                    checked = memberPersonalEnabled,
+                                    onCheckedChange = { allowPersonalAlwaysPtt ->
+                                        onToggleGroupMemberAlwaysPttDisabled(!allowPersonalAlwaysPtt)
+                                    },
+                                    testTag = "dm_toggle_always_ptt_button"
+                                )
+                            } else {
+                                DmDropdownToggleRow(
+                                    icon = Icons.Rounded.AllInclusive,
+                                    iconTint = if (isAlwaysPttEnabled) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    title = "Always PTT",
+                                    subtitle = if (isAlwaysPttEnabled) {
+                                        "Auto-connects on PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                    } else {
+                                        "Auto-connect when anyone hits PTT Live ($alwaysPttCount/$alwaysPttMaxLimit)"
+                                    },
+                                    checked = isAlwaysPttEnabled,
+                                    onCheckedChange = onToggleAlwaysPtt,
+                                    testTag = "dm_toggle_always_ptt_button"
+                                )
+                            }
 
                             DmRowDivider()
 

@@ -488,7 +488,11 @@ private fun DiscoverTopReelCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = reel.authorName,
+                                text = formatStaffPrefixedUsername(
+                                    name = reel.authorName,
+                                    tier = reelAuthorTier,
+                                    userId = reel.authorId
+                                ),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = usernameColor(reelAuthorTier, userId = reel.authorId),
                                 maxLines = 1,

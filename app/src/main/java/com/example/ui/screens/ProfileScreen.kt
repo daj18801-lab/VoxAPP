@@ -129,6 +129,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxChatBlockSectionHeader
+import com.example.ui.components.WalletFrozenNoticeBanner
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
@@ -214,7 +215,6 @@ import com.example.ui.components.UserConnectionItem
 import com.example.ui.components.UserConnectionRowCard
 import com.example.ui.components.UserConnectionsListDialog
 import com.example.ui.components.VipProTabsAndDiscoveryCard
-import com.example.ui.components.VipProUsernameColorCard
 import com.example.ui.components.VipProfileBadge
 import com.example.ui.components.VoxProfileCoverBanner
 import com.example.ui.components.VoxWelcomeGuideDialog
@@ -301,6 +301,7 @@ fun ProfileScreen(
     incomingReferral: ReferralRecord? = null,
     invitedReferrals: List<ReferralRecord> = emptyList(),
     userEmailVerified: Boolean = false,
+    deviceTrialAlreadyClaimed: Boolean = false,
     onRedeemReferralCode: (String) -> Unit = {},
     onClaimReferralProMilestone: (Int) -> Unit = {},
     playBillingManager: com.example.billing.PlayBillingManager? = null,
@@ -3030,6 +3031,15 @@ fun ProfileScreen(
 
                     1 -> {
                         // SUB-TAB 1: VIP & POINTS — SUMMARY STRIP + 3 FOCUSED SECTIONS
+                        if (userProfile?.hasActiveRefundHold() == true) {
+                            item(key = "vip_wallet_frozen_notice") {
+                                WalletFrozenNoticeBanner(
+                                    frozenPointsBalance = userProfile.frozenPointsBalance,
+                                    walletFrozen = userProfile.walletFrozen,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                         item(key = "vip_points_summary_strip") {
                             val currentTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
                             val balancePts = userProfile?.pointsBalance ?: 0L
@@ -3139,14 +3149,6 @@ fun ProfileScreen(
                                         onActivateProWithPoints = onActivateProWithPoints,
                                         onActivateVipProWithPoints = onActivateVipProWithPoints,
                                         onCancelOwnMembership = onCancelOwnMembership
-                                    )
-                                }
-                                item(key = "vip_pro_username_color_card") {
-                                    VipProUsernameColorCard(
-                                        userProfile = userProfile,
-                                        staffTier = staffCapabilities.tier,
-                                        onSelectColorHex = onSelectVipProNameColor,
-                                        onUpgradeToVipPro = onUpgradeToVipProPlay
                                     )
                                 }
                                 item(key = "vip_pro_tabs_and_discovery_card") {
@@ -3422,7 +3424,10 @@ fun ProfileScreen(
                                         incomingReferral = incomingReferral,
                                         invitedReferrals = invitedReferrals,
                                         onRedeemReferralCode = onRedeemReferralCode,
-                                        onClaimReferralProMilestone = onClaimReferralProMilestone
+                                        onClaimReferralProMilestone = onClaimReferralProMilestone,
+                                        staffTier = staffCapabilities.tier,
+                                        deviceTrialAlreadyClaimed = deviceTrialAlreadyClaimed,
+                                        nowMillis = nowPresenceMs
                                     )
                                 }
                             }
@@ -5378,7 +5383,7 @@ private fun ProMembershipCard(
     val proPrice = playBillingManager?.formattedPriceForTier(ProTier.PRO) ?: ProTier.PRO.priceLabel
     val vipProPrice = playBillingManager?.formattedPriceForTier(ProTier.VIP_PRO) ?: ProTier.VIP_PRO.priceLabel
     val canClick = !isProcessingWallet && !isPlayInFlight
-    val proBlue = usernameColor(StaffTier.USER, isPro = true)
+    val proBlue = if (VoxTheme.colors.isDark) com.example.ui.theme.UserNameBlueDark else com.example.ui.theme.UserNameBlueLight
     val vipAccent = MaterialTheme.colorScheme.secondary
 
     VoxChatBlockRow(
@@ -5808,8 +5813,8 @@ private fun ProMembershipCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "• Voice Notes: 15s max · 500 voice notes/month\n" +
-                                "• PTT Live: 500 min/month\n" +
+                            text = "• Voice Notes: 15s max · 1,000 voice notes/month\n" +
+                                "• PTT Live: 1,000 min/month\n" +
                                 "• Phone Voice Calls: 30 min/day (150 min/month)\n" +
                                 "• Video Calls: 15 min/day\n" +
                                 "• Stories: 3 Stories per week · Standard Light & Dark themes",
@@ -5867,8 +5872,8 @@ private fun ProMembershipCard(
                     }
                     val proRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 50 users"
                     Text(
-                        text = "• Voice Notes: 1 min max · 1,500 voice notes/month\n" +
-                            "• Unlimited PTT Live (Free gets 500 min/month)\n" +
+                        text = "• Voice Notes: 1 min max · Unlimited voice notes\n" +
+                            "• Unlimited PTT Live (Free gets 1,000 min/month)\n" +
                             "• Phone Voice Calls: 600 min/month (60 min/day)\n" +
                             "• Video Calls: 120 min/month\n" +
                             "• Unlimited Stories + all Custom App Themes & Lock Screen Backgrounds\n" +
@@ -5980,7 +5985,7 @@ private fun ProMembershipCard(
                         text = "• Voice Notes: 2 min max · Unlimited voice notes\n" +
                             "• Unlimited PTT Live & Phone Voice Calls\n" +
                             "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
-                            "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + VIP Badge & 12 name colors\n" +
+                            "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + Purple VIP Username & VIP Badge\n" +
                             "• Hide Reels, Discovery & Rooms tabs + Hide Me from Discovery\n" +
                             "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
                         style = MaterialTheme.typography.bodySmall,

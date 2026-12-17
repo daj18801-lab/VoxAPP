@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhonelinkRing
@@ -74,9 +75,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -218,9 +222,43 @@ internal fun BoxScope.VoxAppGlobalOverlays(
     )
     VoxAppFloatingVideoOverlay(state = state)
     VoxAppPttAndCallConfirmDialogs(state = state)
+    val pttIsConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
+    val pttActiveThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
+    val incomingLivePttInviteThread = remember(
+        state.allDirectThreads,
+        state.currentUserId,
+        state.nowClockMs,
+        state.isSuspendedNow,
+        state.isCompanySubAccountLockedOut,
+        state.isClearingOnLogin,
+        state.isDndActive,
+        pttIsConnected,
+        pttActiveThreadId,
+        incomingVoiceCallThread
+    ) {
+        if (state.isClearingOnLogin ||
+            state.isSuspendedNow ||
+            state.isCompanySubAccountLockedOut ||
+            state.isDndActive ||
+            incomingVoiceCallThread != null
+        ) {
+            null
+        } else {
+            state.allDirectThreads.firstOrNull { thread ->
+                !(pttIsConnected && pttActiveThreadId == thread.id) &&
+                    thread.isIncomingLivePttInviteFor(state.currentUserId, state.nowClockMs)
+            }
+        }
+    }
+
     VoxAppIncomingCallOverlay(
         state = state,
         ringingThread = incomingVoiceCallThread
+    )
+    VoxAppIncomingLivePttInviteOverlay(
+        state = state,
+        inviteThread = incomingLivePttInviteThread,
+        effectiveStaffTiersByUserId = effectiveStaffTiersByUserId
     )
     VoxAppIncomingLiveVideoOverlay(
         state = state,
@@ -828,6 +866,8 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
     val pttFloatingDockedThreadId by LivePttSessionManager.floatingButtonDockedThreadId.collectAsStateWithLifecycle()
     val pttActiveTheme by LivePttSessionManager.activePttTheme.collectAsStateWithLifecycle()
     val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+    val groupAlwaysPttEnabledThreadIds by LivePttSessionManager.groupAlwaysPttEnabledThreadIds.collectAsStateWithLifecycle()
+    val groupAlwaysPttSelfDisabledThreadIds by LivePttSessionManager.groupAlwaysPttSelfDisabledThreadIds.collectAsStateWithLifecycle()
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val isSoloInActivePttSession by LivePttSessionManager.isSoloInActivePttSession.collectAsStateWithLifecycle()
     val pttActiveSessions by LivePttSessionManager.activePttSessions.collectAsStateWithLifecycle()
@@ -877,6 +917,8 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
         pttThreadDndActiveForMe,
         pttVolumeDownEnabled,
         alwaysPttThreadIds,
+        groupAlwaysPttEnabledThreadIds,
+        groupAlwaysPttSelfDisabledThreadIds,
         isSoloInActivePttSession,
         pttActiveSessions,
         state.allDirectThreads,
@@ -964,7 +1006,9 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
                         !it.isPrimary && !it.remoteSpeakerName.isNullOrBlank()
                     }
                     val multiPttCount = pttActiveSessions.size
-                    val isSoloAlwaysPtt = pttTid in alwaysPttThreadIds && isSoloInActivePttSession
+                    val isEffectiveAlwaysHere = (pttTid in alwaysPttThreadIds && pttTid !in groupAlwaysPttSelfDisabledThreadIds) ||
+                        (pttTid in groupAlwaysPttEnabledThreadIds && pttTid !in groupAlwaysPttSelfDisabledThreadIds)
+                    val isSoloAlwaysPtt = isEffectiveAlwaysHere && isSoloInActivePttSession
                     val subtitle = when {
                         pttIsReconnectingAudio -> "Reconnecting audio…"
                         pttIsTransmitting -> "LIVE TRANSMITTING · Release to stop"
@@ -1822,6 +1866,197 @@ private fun VoxAppPttAndCallConfirmDialogs(state: VoxAppState) {
 }
 
 @Composable
+private fun VoxAppIncomingLivePttInviteOverlay(
+    state: VoxAppState,
+    inviteThread: DirectThread?,
+    effectiveStaffTiersByUserId: Map<String, StaffTier>
+) {
+    if (inviteThread == null) return
+    val context = state.context
+    val currentUserId = state.currentUserId
+    val callerUid = inviteThread.voiceCallCallerId
+        .ifBlank { if (!inviteThread.isGroup) inviteThread.otherUserId(currentUserId) else "" }
+    val baseCallerDisplay = inviteThread.voiceCallCallerName
+        .ifBlank { inviteThread.displayTitle(currentUserId) }
+        .ifBlank { "VOX User" }
+    val callerDisplay = if (callerUid.isNotBlank()) {
+        FriendCustomizationPrefs.resolveDisplayName(context, callerUid, baseCallerDisplay)
+    } else baseCallerDisplay
+    val cleanCallerDisplay = callerDisplay.trimStart('@').ifBlank { callerDisplay }
+    val callerStaffTier = effectiveStaffTiersByUserId[callerUid] ?: StaffTier.USER
+    val formattedCallerName = remember(cleanCallerDisplay, callerStaffTier) {
+        buildAnnotatedString {
+            when (callerStaffTier) {
+                StaffTier.ADMIN -> {
+                    withStyle(SpanStyle(color = Color(0xFFEF4444), fontWeight = FontWeight.ExtraBold)) {
+                        append("@")
+                    }
+                    append(cleanCallerDisplay)
+                }
+                StaffTier.SUPPORT -> {
+                    withStyle(SpanStyle(color = Color(0xFF22C55E), fontWeight = FontWeight.ExtraBold)) {
+                        append("@")
+                    }
+                    append(cleanCallerDisplay)
+                }
+                else -> {
+                    append(cleanCallerDisplay)
+                }
+            }
+        }
+    }
+    val inviteSubtitle = if (inviteThread.isGroup) {
+        "Live PTT Request · ${inviteThread.displayTitle(currentUserId)}"
+    } else "Live PTT Request"
+
+    val pulseTransition = rememberInfiniteTransition(label = "incoming_live_ptt_pulse_anim")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(720), repeatMode = RepeatMode.Reverse),
+        label = "incoming_live_ptt_pulse"
+    )
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(enabled = true, onClick = {})
+            .padding(horizontal = 20.dp)
+            .testTag("incoming_live_ptt_invite_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f + 0.5f * pulseScale)),
+            tonalElevation = 8.dp,
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 350.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(64.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.12f + 0.18f * pulseScale),
+                        modifier = Modifier.size(64.dp)
+                    ) {}
+                    Surface(shape = CircleShape, color = accentColor, modifier = Modifier.size(46.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = "Incoming Live PTT request",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = inviteSubtitle.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        ),
+                        color = accentColor,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = formattedCallerName,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Wants to start a Live PTT walkie-talkie session with you.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            DirectMessageNotificationHelper.cancelIncomingLivePttInvite(context, inviteThread.id)
+                            state.mainViewModel.rejectIncomingLivePttInviteSignal(inviteThread)
+                            state.scope.launch {
+                                state.snackbarHostState.showTopMessage("Live PTT request declined.")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LiveCoral,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("incoming_live_ptt_reject_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Reject Live PTT request",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Reject",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                    Button(
+                        onClick = { state.requestAcceptIncomingLivePttInviteAction?.invoke(inviteThread) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SafetyEmerald,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("incoming_live_ptt_accept_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = "Accept Live PTT request",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Accept",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun VoxAppIncomingCallOverlay(
     state: VoxAppState,
     ringingThread: DirectThread?
@@ -2590,8 +2825,9 @@ private fun VoxAppGlobalDialogsAndViewers(
         val myPostsState by mainViewModel.myPostsState.collectAsStateWithLifecycle()
         val recentPostsState by mainViewModel.recentPostsState.collectAsStateWithLifecycle()
         val profileViews by mainViewModel.profileViewsState.collectAsStateWithLifecycle()
-        val peekEntry = remember(state.visibleDirectoryEntries, peekUid) {
+        val peekEntry = remember(state.visibleDirectoryEntries, state.directoryEntries, peekUid) {
             state.visibleDirectoryEntries.firstOrNull { it.userId == peekUid }
+                ?: state.directoryEntries.firstOrNull { it.userId == peekUid }
         }
         val peekFriendship = remember(state.friendships, peekUid, currentUserId) {
             state.friendships.firstOrNull { it.otherUserId(currentUserId) == peekUid }

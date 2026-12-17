@@ -69,6 +69,11 @@ sealed interface PlayBillingEvent {
         val orderId: String
     ) : PlayBillingEvent
 
+    data class ActivePlaySubscriptionsSnapshot(
+        val activeProductIds: Set<String>,
+        val activeOrderIds: Set<String>
+    ) : PlayBillingEvent
+
     data class Message(val text: String) : PlayBillingEvent
 }
 
@@ -286,6 +291,17 @@ class PlayBillingManager(
             subsResult.purchasesList.forEach { purchase ->
                 handlePurchase(purchase)
             }
+            val activeSubs = subsResult.purchasesList.filter {
+                it.purchaseState == Purchase.PurchaseState.PURCHASED
+            }
+            val activeProductIds = activeSubs.flatMap { it.products }.toSet()
+            val activeOrderIds = activeSubs.mapNotNull { it.orderId?.takeIf(String::isNotBlank) }.toSet()
+            _events.tryEmit(
+                PlayBillingEvent.ActivePlaySubscriptionsSnapshot(
+                    activeProductIds = activeProductIds,
+                    activeOrderIds = activeOrderIds
+                )
+            )
         }
     }
 

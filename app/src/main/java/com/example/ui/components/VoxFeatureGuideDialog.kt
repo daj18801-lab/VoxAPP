@@ -144,7 +144,7 @@ fun VoxFeatureGuideDialog(
                     GuideTipItem(
                         icon = Icons.Rounded.RecordVoiceOver,
                         title = "Quick Voice Notes",
-                        description = "Record and send voice notes directly in any chat (Free: 15s · 500/mo, VOX Pro: 1m · 1,500/mo, VIP Pro: 2m · Unlimited, Staff & Admins: Unlimited)."
+                        description = "Record and send voice notes directly in any chat (Free: 15s · 1,000/mo, VOX Pro: 1m · Unlimited, VIP Pro: 2m · Unlimited, Staff & Admins: Unlimited)."
                     )
                 )
             ),

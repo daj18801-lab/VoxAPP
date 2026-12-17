@@ -52,6 +52,7 @@ import com.example.notifications.DirectMessageSyncWorker
 import com.example.notifications.IncomingInvitePopupEvent
 import com.example.notifications.PresenceCoordinator
 import com.example.security.DeviceBanManager
+import com.example.security.DeviceIdHelper
 import com.example.ui.components.showTopMessage
 import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemePreferences
@@ -214,6 +215,7 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
         }
     }
 
+    val recentlyVerifiedPlaySubIds = remember { mutableSetOf<String>() }
     LaunchedEffect(state.playBillingManager) {
         state.playBillingManager.events.collect { event ->
             when (event) {
@@ -225,6 +227,7 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
                     )
                 }
                 is PlayBillingEvent.ProSubscriptionVerified -> {
+                    recentlyVerifiedPlaySubIds.add(event.productId)
                     val purchasedTier = ProTier.fromProductId(event.productId)
                     mainViewModel.activateProMembership(
                         paidWithPoints = false,
@@ -249,6 +252,26 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
                             SubAccountLoginPrefs.clearPendingBusinessRegistration(context)
                             state.activePendingBizReg = null
                         }
+                    }
+                }
+                is PlayBillingEvent.ActivePlaySubscriptionsSnapshot -> {
+                    val profile = state.userProfile
+                    val nowMs = System.currentTimeMillis()
+                    val trackedProduct = profile?.lastPlaySubProductId.orEmpty().trim()
+                    if (profile != null &&
+                        !state.staffCapabilities.isStaff &&
+                        !profile.proLifetime &&
+                        profile.proMember &&
+                        profile.proExpiresAtMillis > nowMs + 60_000L &&
+                        trackedProduct.isNotBlank() &&
+                        trackedProduct !in event.activeProductIds &&
+                        trackedProduct !in recentlyVerifiedPlaySubIds &&
+                        !profile.refundAbuseFlagged
+                    ) {
+                        mainViewModel.onGooglePlaySubscriptionRevoked(
+                            revokedProductId = trackedProduct,
+                            revokedOrderId = profile.lastPlaySubOrderId
+                        )
                     }
                 }
                 is PlayBillingEvent.MinutePackVerifiedAndConsumed -> {
@@ -460,7 +483,8 @@ private fun VoxAppAlertsAndDirectoryEffects(state: VoxAppState) {
                         com.example.data.AdminNotificationType.STAFF_ADMIN_ESCALATION,
                         com.example.data.AdminNotificationType.STAFF_BAN_REQUEST,
                         com.example.data.AdminNotificationType.DM_HELP_REQUEST,
-                        com.example.data.AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL
+                        com.example.data.AdminNotificationType.MEMBERSHIP_FREQUENT_CANCEL,
+                        com.example.data.AdminNotificationType.PLAY_REFUND_CHARGEBACK_CLAWBACK
                     )
                 }
                 .forEach { notif ->
@@ -634,8 +658,33 @@ private fun VoxAppPresenceAndSecurityEffects(state: VoxAppState) {
         )
     }
 
-    LaunchedEffect(currentUserId, state.deviceHash) {
-        mainViewModel.registerDeviceId(state.deviceHash)
+    LaunchedEffect(currentUserId, state.deviceHash, state.referralDeviceId) {
+        mainViewModel.registerDeviceId(state.deviceHash, state.referralDeviceId)
+    }
+
+    val pendingInviteCodeFromLink by DeviceIdHelper.pendingInviteCodeFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(
+        currentUserId,
+        state.realUserProfile?.userId,
+        state.realUserProfile?.referredByUid,
+        state.realUserProfile?.referredByUserId,
+        state.referralDeviceId,
+        pendingInviteCodeFromLink
+    ) {
+        val loadedProfile = state.realUserProfile ?: return@LaunchedEffect
+        val pendingCode = pendingInviteCodeFromLink ?: DeviceIdHelper.getPendingInviteCode(context)
+        if (pendingCode.isNullOrBlank()) return@LaunchedEffect
+        val alreadyReferred = !loadedProfile.referredByUid.isNullOrBlank() ||
+            loadedProfile.referredByUserId.isNotBlank()
+        if (alreadyReferred || loadedProfile.companySubAccount) {
+            DeviceIdHelper.clearPendingInviteCode(context)
+            return@LaunchedEffect
+        }
+        DeviceIdHelper.clearPendingInviteCode(context)
+        mainViewModel.redeemReferralCode(
+            codeInput = pendingCode,
+            invitedUserDeviceId = state.referralDeviceId
+        )
     }
 
     LaunchedEffect(
@@ -791,6 +840,8 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
     val mainViewModel = state.mainViewModel
 
     val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
+    val groupAlwaysPttEnabledThreadIds by LivePttSessionManager.groupAlwaysPttEnabledThreadIds.collectAsStateWithLifecycle()
+    val groupAlwaysPttSelfDisabledThreadIds by LivePttSessionManager.groupAlwaysPttSelfDisabledThreadIds.collectAsStateWithLifecycle()
     val pendingDisablePttThreadIds by LivePttSessionManager.pendingDisablePttThreadIds.collectAsStateWithLifecycle()
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val endedPttSessionThreadIds by LivePttSessionManager.endedPttSessionThreadIds.collectAsStateWithLifecycle()
@@ -913,6 +964,8 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         userOptedInPttThreadIds,
         endedPttSessionThreadIds,
         alwaysPttThreadIds,
+        groupAlwaysPttEnabledThreadIds,
+        groupAlwaysPttSelfDisabledThreadIds,
         isAllPttPausedForVoiceCall,
         isAnyPrivateVoiceCallActive,
         isAnyPrivateCamActive,
@@ -942,6 +995,11 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
 
         val broadcastThreads = if (!micBlockedEarly && hasMicPermission) {
             threads.filter { thread ->
+                val effectiveAlwaysHere = if (thread.isGroupConversation()) {
+                    thread.isEffectiveGroupAlwaysPttFor(currentUserId)
+                } else {
+                    thread.id in alwaysPttThreadIds
+                }
                 thread.id in userOptedInPttThreadIds &&
                     thread.id !in pendingDisablePttThreadIds &&
                     thread.id !in endedPttSessionThreadIds &&
@@ -950,7 +1008,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
                     thread.isPttEnabledFor(currentUserId) &&
                     (thread.hasAnyLiveAudioListenerOtherThan(currentUserId) ||
                         thread.isOtherPttEnabled(currentUserId) ||
-                        thread.id in alwaysPttThreadIds)
+                        effectiveAlwaysHere)
             }
         } else emptyList()
         val targetBroadcastThread = broadcastThreads.firstOrNull { it.id == activeTid } ?: broadcastThreads.firstOrNull()
@@ -1021,6 +1079,8 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
     LaunchedEffect(
         state.directThreadsState,
         alwaysPttThreadIds,
+        groupAlwaysPttEnabledThreadIds,
+        groupAlwaysPttSelfDisabledThreadIds,
         userOptedInPttThreadIds,
         pendingDisablePttThreadIds,
         endedPttSessionThreadIds,
@@ -1046,6 +1106,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         val threads = (state.directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
         if (threads.isNotEmpty()) {
             LivePttSessionManager.pruneAlwaysPttThreadsForUser(context, currentUserId, threads.map { it.id }.toSet())
+            LivePttSessionManager.syncGroupAlwaysPttFromThreads(context, currentUserId, threads)
         }
         var triggeredCandidate: DirectThread? = null
         var triggeredByUid = ""
@@ -1063,7 +1124,12 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
                 }
                 continue
             }
-            if (thread.id !in alwaysPttThreadIds) continue
+            val isEffectiveAlwaysPttForMe = if (thread.isGroupConversation()) {
+                thread.isEffectiveGroupAlwaysPttFor(currentUserId)
+            } else {
+                thread.id in alwaysPttThreadIds
+            }
+            if (!isEffectiveAlwaysPttForMe) continue
             if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) continue
             if (thread.isGroup && (
                     thread.isMutedInGroup(currentUserId) || thread.isBannedInGroup(currentUserId) ||
@@ -1203,6 +1269,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         if (!(isAnyPrivateVoiceCallActive || isAnyPrivateCamActive || isAnyPrivateSessionConnected)) return@LaunchedEffect
         val activeThread = state.allDirectThreads.firstOrNull { it.id == activeTid } ?: return@LaunchedEffect
         if (activeThread.isGroup) return@LaunchedEffect
+        if (activeThread.isLivePttInviteSignal()) return@LaunchedEffect
         val activeCid = activeSignaledVoiceCallId
         val matchesCallId = !activeCid.isNullOrBlank() && activeThread.voiceCallId == activeCid
         val matchesRemoteHangup = activeThread.voiceCallState == DirectThread.VOICE_CALL_ENDED &&
@@ -1261,10 +1328,13 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         currentUserId,
         state.directThreadsState,
         state.directoryEntries,
-        alwaysPttThreadIds
+        alwaysPttThreadIds,
+        groupAlwaysPttEnabledThreadIds,
+        groupAlwaysPttSelfDisabledThreadIds
     ) {
         val threads = (state.directThreadsState as? UiState.Success)?.data ?: return@LaunchedEffect
         if (currentUserId.isBlank()) return@LaunchedEffect
+        LivePttSessionManager.syncGroupAlwaysPttFromThreads(context.applicationContext, currentUserId, threads)
         val changed = kotlinx.coroutines.withContext(Dispatchers.IO) {
             runCatching {
                 com.example.widget.VoxPttWidgetStore.syncFromLiveData(
@@ -1280,11 +1350,33 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        DirectMessageNotificationHelper.livePttInviteOutcomeEvents.collect { message ->
+            if (message.isNotBlank()) {
+                state.snackbarHostState.showTopMessage(message)
+            }
+        }
+    }
+
+    LaunchedEffect(state.allDirectThreads, currentUserId) {
+        if (currentUserId.isBlank()) return@LaunchedEffect
+        state.allDirectThreads.forEach { thread ->
+            if (thread.isLivePttInviteSignal() && thread.voiceCallCallerId == currentUserId) {
+                com.example.widget.VoxPttWidgetActionHandler.onThreadSnapshotUpdatedForOutgoingInvite(
+                    context = context.applicationContext,
+                    thread = thread,
+                    currentUid = currentUserId
+                )
+            }
+        }
+    }
+
     LaunchedEffect(
         state.userProfile?.proMember,
         state.userProfile?.proTier,
         state.userProfile?.proExpiresAtMillis,
         state.userProfile?.proLifetime,
+        state.userProfile?.inviteTrialExpiresAt,
         state.userProfile?.companySubAccount,
         state.staffCapabilities.tier
     ) {
@@ -1454,6 +1546,72 @@ private fun VoxAppMediaLaunchersAndRoutingEffects(state: VoxAppState) {
         }
     }
 
+    fun connectAcceptedIncomingLivePttInvite(targetThread: DirectThread) {
+        DirectMessageNotificationHelper.cancelIncomingLivePttInvite(context, targetThread.id)
+        val micRestricted = !state.staffCapabilities.isAdmin && state.userProfile?.disableMic == true
+        if (micRestricted) {
+            state.scope.launch {
+                state.snackbarHostState.showTopMessage("Microphone access is disabled on your account.")
+            }
+            return
+        }
+        val myName = state.userProfile?.effectiveDisplayName()?.ifBlank { state.initialDisplayName } ?: state.initialDisplayName
+        val peerTitle = targetThread.displayTitle(currentUserId).ifBlank { "Private Chat" }
+        state.scope.launch {
+            val acceptRes = mainViewModel.acceptIncomingLivePttInviteSignal(targetThread)
+            if (acceptRes.isFailure) {
+                state.snackbarHostState.showTopMessage(
+                    acceptRes.exceptionOrNull()?.message ?: "Could not accept Live PTT request."
+                )
+                return@launch
+            }
+            LivePttSessionManager.connectLivePttFromInvite(
+                context = context,
+                threadId = targetThread.id,
+                peerName = peerTitle,
+                myUserId = currentUserId,
+                myDisplayName = myName.ifBlank { "Member" },
+                onConnected = {
+                    state.scope.launch {
+                        if (state.currentViewedDmThreadId != targetThread.id) {
+                            state.navigateForward(dmRoute(targetThread.id))
+                        }
+                        state.snackbarHostState.showTopMessage("Live PTT connected with $peerTitle")
+                    }
+                },
+                onFailed = { errMsg ->
+                    state.scope.launch {
+                        state.snackbarHostState.showTopMessage(errMsg.ifBlank { "Could not connect Live PTT." })
+                    }
+                }
+            )
+        }
+    }
+
+    val incomingLivePttMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = state.pendingAcceptLivePttInviteThread
+        state.pendingAcceptLivePttInviteThread = null
+        if (granted && pending != null) {
+            connectAcceptedIncomingLivePttInvite(pending)
+        } else if (!granted) {
+            state.scope.launch {
+                state.snackbarHostState.showTopMessage("Microphone permission is required to join Live PTT.")
+            }
+        }
+    }
+
+    fun requestAcceptIncomingLivePttInvite(targetThread: DirectThread) {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            connectAcceptedIncomingLivePttInvite(targetThread)
+        } else {
+            state.pendingAcceptLivePttInviteThread = targetThread
+            incomingLivePttMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     fun connectVideoAudioOnlyNow(targetThread: DirectThread) {
         val (allowed, reason) = PrivateVoiceCallSessionManager.canStartOrJoinVoiceCall(targetThread.id)
         if (!allowed) {
@@ -1608,6 +1766,7 @@ private fun VoxAppMediaLaunchersAndRoutingEffects(state: VoxAppState) {
             reelPhotosPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         state.requestAcceptIncomingCallAction = ::requestAcceptIncomingCall
+        state.requestAcceptIncomingLivePttInviteAction = ::requestAcceptIncomingLivePttInvite
         state.requestJoinVideoAudioOnlyAction = ::requestJoinVideoAudioOnly
         state.requestJoinVideoAndAudioAction = ::requestJoinVideoAndAudio
         state.openVideoWithModeFromPromptAction = ::openVideoWithModeFromPrompt
@@ -1615,6 +1774,7 @@ private fun VoxAppMediaLaunchersAndRoutingEffects(state: VoxAppState) {
             state.launchReelVideoPicker = null
             state.launchReelPhotosPicker = null
             state.requestAcceptIncomingCallAction = null
+            state.requestAcceptIncomingLivePttInviteAction = null
             state.requestJoinVideoAudioOnlyAction = null
             state.requestJoinVideoAndAudioAction = null
             state.openVideoWithModeFromPromptAction = null
@@ -1714,9 +1874,21 @@ private fun VoxAppMediaLaunchersAndRoutingEffects(state: VoxAppState) {
         val matched = state.allDirectThreads.firstOrNull { it.id == targetThreadId } ?: return@LaunchedEffect
         state.onConsumePendingAcceptVoiceCallThread()
         if (matched.isIncomingVoiceCallRingingFor(currentUserId, state.nowClockMs) ||
-            matched.voiceCallState == DirectThread.VOICE_CALL_ACTIVE
+            (matched.voiceCallState == DirectThread.VOICE_CALL_ACTIVE && !matched.isLivePttInviteSignal())
         ) {
             requestAcceptIncomingCall(matched)
+        }
+    }
+
+    val pendingAcceptLivePttInviteThreadId = state.pendingAcceptLivePttInviteThreadIdState.value
+    LaunchedEffect(pendingAcceptLivePttInviteThreadId, state.allDirectThreads) {
+        val targetThreadId = pendingAcceptLivePttInviteThreadId ?: return@LaunchedEffect
+        val matched = state.allDirectThreads.firstOrNull { it.id == targetThreadId } ?: return@LaunchedEffect
+        state.onConsumePendingAcceptLivePttInviteThread()
+        if (matched.isIncomingLivePttInviteFor(currentUserId, state.nowClockMs) ||
+            (matched.isLivePttInviteSignal() && matched.voiceCallState == DirectThread.VOICE_CALL_ACTIVE)
+        ) {
+            requestAcceptIncomingLivePttInvite(matched)
         }
     }
 

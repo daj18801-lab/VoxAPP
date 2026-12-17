@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.notifications.BELL_FIRESTORE_PAGE_SIZE
 import com.example.notifications.BellNotificationFeedItem
 import com.example.notifications.BellNotificationFirestoreStore
@@ -334,6 +335,7 @@ internal fun ChatsHomeQuickAndStoryDialogs(
                         directoryUsers = otherDirectoryUsers,
                         directoryByUid = directoryByUid,
                         currentUserId = currentUserId,
+                        currentUsername = userProfile?.handle,
                         viewerIsStaff = staffCapabilities.isStaff,
                         nowMillis = nowMillis,
                         onClose = { modalState.showNewChatSheet = false },
@@ -503,7 +505,8 @@ internal fun ChatsHomeQuickAndStoryDialogs(
                 profileBoostedUntilMillis = userProfile.profileBoostedUntilMillis,
                 tempVipBadgeUntilMillis = userProfile.tempVipBadgeUntilMillis,
                 online = true,
-                appearanceStatus = userProfile.appearanceStatus
+                appearanceStatus = userProfile.appearanceStatus,
+                lastActiveAt = rawPeekEntry?.lastActiveAt ?: com.google.firebase.Timestamp.now()
             )
         } else {
             rawPeekEntry
@@ -601,7 +604,14 @@ internal fun ChatsHomeThreadActionDialogs(
     modalState.longPressedThread?.let { selectedThread ->
         val freshThread = allThreads.firstOrNull { it.id == selectedThread.id } ?: selectedThread
         val isSelectedForVolVoiceNote = !isAnyPttOrVoiceCallLive && volumeDownVoiceNoteTargetThreadId == freshThread.id
-        val isAlwaysPttOn = freshThread.id in alwaysPttThreadIds
+        val groupSelfDisabledIds by LivePttSessionManager.groupAlwaysPttSelfDisabledThreadIds.collectAsStateWithLifecycle()
+        val isAlwaysPttOn = if (freshThread.isGroupConversation()) {
+            freshThread.groupAlwaysPttEnabled &&
+                !freshThread.isMemberSelfDisabledGroupAlwaysPtt(currentUserId) &&
+                freshThread.id !in groupSelfDisabledIds
+        } else {
+            freshThread.id in alwaysPttThreadIds
+        }
         val validThreadIdSet = allThreads.map { it.id }.toSet()
         val alwaysPttMaxLimit = userProfile?.maxAlwaysPttDms(staffCapabilities.tier) ?: com.example.data.ProTier.FREE.maxAlwaysPttDms
         val alwaysPttTierLabel = userProfile?.effectiveProTier(staffCapabilities.tier)?.label ?: com.example.data.ProTier.FREE.label
@@ -622,29 +632,50 @@ internal fun ChatsHomeThreadActionDialogs(
             alwaysPttMaxLimit = alwaysPttMaxLimit,
             onToggleAlwaysPtt = {
                 modalState.longPressedThread = null
-                val nextAlways = !isAlwaysPttOn
-                val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
-                    context = context,
-                    threadId = freshThread.id,
-                    enabled = nextAlways,
-                    userId = currentUserId,
-                    maxAllowed = alwaysPttMaxLimit,
-                    tierLabel = alwaysPttTierLabel,
-                    validThreadIds = validThreadIdSet
-                )
-                android.widget.Toast.makeText(
-                    context,
-                    if (toggleResult.success) {
-                        if (toggleResult.enabled) {
-                            "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone hits PTT Live"
+                if (freshThread.isGroupConversation()) {
+                    val currentlySelfDisabled = freshThread.isMemberSelfDisabledGroupAlwaysPtt(currentUserId) ||
+                        freshThread.id in groupSelfDisabledIds
+                    val nextDisabled = !currentlySelfDisabled
+                    LivePttSessionManager.toggleGroupMemberAlwaysPttDisabled(
+                        context = context,
+                        thread = freshThread,
+                        userId = currentUserId,
+                        disabled = nextDisabled
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        when {
+                            nextDisabled -> "Your Always PTT is OFF for this group"
+                            freshThread.groupAlwaysPttEnabled -> "Your Always PTT is ON for this group"
+                            else -> "Personal opt-out cleared (group owner Always PTT is currently OFF)"
+                        },
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    val nextAlways = !isAlwaysPttOn
+                    val toggleResult = LivePttSessionManager.setThreadAlwaysPtt(
+                        context = context,
+                        threadId = freshThread.id,
+                        enabled = nextAlways,
+                        userId = currentUserId,
+                        maxAllowed = alwaysPttMaxLimit,
+                        tierLabel = alwaysPttTierLabel,
+                        validThreadIds = validThreadIdSet
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        if (toggleResult.success) {
+                            if (toggleResult.enabled) {
+                                "Always PTT ON (${toggleResult.activeCount}/${toggleResult.maxAllowed}) — auto-connects when anyone hits PTT Live"
+                            } else {
+                                "Always PTT OFF"
+                            }
                         } else {
-                            "Always PTT OFF"
-                        }
-                    } else {
-                        toggleResult.errorMessage ?: "Always PTT limit reached"
-                    },
-                    if (toggleResult.success) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG
-                ).show()
+                            toggleResult.errorMessage ?: "Always PTT limit reached"
+                        },
+                        if (toggleResult.success) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
             },
             onStartVoiceCall = {
                 modalState.longPressedThread = null

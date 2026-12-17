@@ -166,6 +166,7 @@ private fun ChatsRouteContent(state: VoxAppState) {
     val followingUserIds = remember(state.myFollowing) {
         state.myFollowing.map { it.followingId }.toSet()
     }
+    val incomingReferral by mainViewModel.incomingReferralState.collectAsStateWithLifecycle()
 
     ChatsHomeScreen(
         currentUserId = state.currentUserId,
@@ -359,7 +360,12 @@ private fun ChatsRouteContent(state: VoxAppState) {
         onOpenPost = { post -> state.openPostViewer(post, openComments = false) },
         canNavigateBackTab = state.topTabHistory.isNotEmpty(),
         onNavigateBackTab = { state.stepBackTopTab() },
-        suppressAutoWelcomeGuide = state.showNewUserPermissionsSetup
+        suppressAutoWelcomeGuide = state.showNewUserPermissionsSetup,
+        deviceTrialAlreadyClaimed = state.hasDeviceClaimedInviteTrial,
+        incomingReferral = incomingReferral,
+        onRedeemReferralCode = { code ->
+            mainViewModel.redeemReferralCode(code, state.referralDeviceId)
+        }
     )
 }
 
@@ -796,7 +802,10 @@ private fun ProfileRouteContent(state: VoxAppState) {
         onSetPriorityChirpOptIn = mainViewModel::setPriorityChirpOptIn,
         incomingReferral = incomingReferral,
         invitedReferrals = invitedReferrals,
-        onRedeemReferralCode = mainViewModel::redeemReferralCode,
+        deviceTrialAlreadyClaimed = state.hasDeviceClaimedInviteTrial,
+        onRedeemReferralCode = { code ->
+            mainViewModel.redeemReferralCode(code, state.referralDeviceId)
+        },
         onClaimReferralProMilestone = mainViewModel::claimReferralProMilestone,
         onRequestAgeVerification = { state.showAgeVerificationDialog = true },
         onSetDmPolicy = mainViewModel::setDmPolicy,
@@ -1017,6 +1026,23 @@ private fun SafetyRouteContent(state: VoxAppState) {
                 returnMode = mode,
                 reason = reason,
                 onFinished = onFinished
+            )
+        },
+        onProcessPlayChargeback = { uid, name, orderId, amountCents, pointsToClaw, reason, onFinished ->
+            mainViewModel.processGooglePlayRefundOrChargeback(
+                targetUserId = uid,
+                targetName = name,
+                playOrderId = orderId,
+                refundedAmountCents = amountCents,
+                pointsToClawBack = pointsToClaw,
+                reason = reason,
+                onFinished = onFinished
+            )
+        },
+        onResolveRefundAbuseFlag = { uid, restorePts ->
+            mainViewModel.resolveRefundAbuseFlag(
+                targetUserId = uid,
+                restoreFrozenPoints = restorePts
             )
         },
         onAcknowledgeRefundReport = mainViewModel::acknowledgeRefundReport,

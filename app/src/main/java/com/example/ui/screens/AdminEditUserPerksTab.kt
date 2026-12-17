@@ -39,14 +39,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.graphics.luminance
 import com.example.data.AdminMembershipEditAction
 import com.example.data.AdminTimedPerkAction
 import com.example.data.AdminUserPerkEdits
+import com.example.data.AdminUsernameColorPalette
 import com.example.data.ProTier
 import com.example.data.PttChirpStyle
 import com.example.data.PttThemeStyle
 import com.example.data.SpotlightFrameColor
 import com.example.data.UserProfile
+import com.example.ui.components.parseHexColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
@@ -79,6 +90,7 @@ class AdminEditUserPerksState(private val profile: UserProfile) {
     // Timed perks (null = Keep, 0 = Remove, >0 = Grant for N hours)
     var tempVipBadgeHours by mutableStateOf<Int?>(null)
     var tempNameColorHours by mutableStateOf<Int?>(null)
+    var adminUsernameColorDraft by mutableStateOf(profile.adminUsernameColor.trim().uppercase())
     var spotlightFrameHours by mutableStateOf<Int?>(null)
     var spotlightFrameColorHex by mutableStateOf(
         SpotlightFrameColor.fromHex(profile.spotlightFrameColorHex).primaryHex
@@ -109,6 +121,11 @@ class AdminEditUserPerksState(private val profile: UserProfile) {
     val parsedUnlimitedPassDays: Int
         get() = unlimitedPassDaysInput.trim().toIntOrNull()?.coerceIn(1, 3650) ?: 7
 
+    private val initialAdminUsernameColor: String = profile.adminUsernameColor.trim().uppercase()
+
+    val hasAdminUsernameColorChange: Boolean
+        get() = adminUsernameColorDraft.trim().uppercase() != initialAdminUsernameColor
+
     val pendingChangeCount: Int
         get() = listOf(
             parsedPoints != profile.pointsBalance,
@@ -118,6 +135,7 @@ class AdminEditUserPerksState(private val profile: UserProfile) {
             unlimitedPassAction != AdminTimedPerkAction.KEEP,
             tempVipBadgeHours != null,
             tempNameColorHours != null,
+            hasAdminUsernameColorChange,
             spotlightFrameHours != null,
             profileBoostHours != null,
             profileViewersHours != null,
@@ -145,7 +163,8 @@ class AdminEditUserPerksState(private val profile: UserProfile) {
         profileBoostHours = profileBoostHours,
         profileViewersHours = profileViewersHours,
         grantPttThemeId = grantPttThemeId,
-        grantPttChirpId = grantPttChirpId
+        grantPttChirpId = grantPttChirpId,
+        adminUsernameColor = if (hasAdminUsernameColorChange) adminUsernameColorDraft.trim().uppercase() else null
     )
 }
 
@@ -154,6 +173,7 @@ fun rememberAdminEditUserPerksState(profile: UserProfile): AdminEditUserPerksSta
     return remember(profile.userId) { AdminEditUserPerksState(profile) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminEditUserPerksTabContent(
     profile: UserProfile,
@@ -632,16 +652,16 @@ fun AdminEditUserPerksTabContent(
             }
         }
 
-        // 5. VIP Badge & Custom Name Color (Timed Perks)
+        // 5. VIP Badge & Admin Custom Username Color Override
         PerkSectionCard(
             title = "Badges & Name Styling",
             statusBadge = buildString {
                 val vipActive = profile.hasTempVipBadgePerk(nowMs)
-                val colorActive = profile.hasTempNameColorPerk(nowMs)
+                val activeColor = state.adminUsernameColorDraft.trim().uppercase()
                 if (vipActive) append("VIP ${profile.tempVipBadgeRemainingLabel(nowMs)}")
-                if (vipActive && colorActive) append(" · ")
-                if (colorActive) append("Color ${profile.tempNameColorRemainingLabel(nowMs)}")
-                if (!vipActive && !colorActive) append("None")
+                if (vipActive && activeColor.isNotBlank()) append(" · ")
+                if (activeColor.isNotBlank()) append(activeColor)
+                if (!vipActive && activeColor.isBlank()) append("Default")
             },
             badgeAccent = ModAmber
         ) {
@@ -654,14 +674,88 @@ fun AdminEditUserPerksTabContent(
                 onSelect = { state.tempVipBadgeHours = it }
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            TimedHoursSelectorRow(
-                label = "Custom Name Color",
-                selectedHours = state.tempNameColorHours,
-                presets = listOf(24 to "1d", 168 to "7d", 720 to "30d", 2160 to "90d", 8760 to "1 yr"),
-                accent = VoiceCyan,
-                tagPrefix = "admin_name_color",
-                onSelect = { state.tempNameColorHours = it }
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Admin Username Color Override",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (state.adminUsernameColorDraft.isBlank()) {
+                                "Using default color (VIP Pro = Purple)"
+                            } else {
+                                "Override: ${state.adminUsernameColorDraft}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        onClick = { state.adminUsernameColorDraft = "" },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (state.adminUsernameColorDraft.isBlank()) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.adminUsernameColorDraft.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("admin_edit_username_color_reset")
+                    ) {
+                        Text(
+                            text = "Reset Default",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (state.adminUsernameColorDraft.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AdminUsernameColorPalette.forEach { option ->
+                        val swatchColor = parseHexColor(option.hex)
+                        val selected = state.adminUsernameColorDraft.equals(option.hex, ignoreCase = true)
+                        val checkTint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.45f),
+                                    shape = CircleShape
+                                )
+                                .clickable { state.adminUsernameColorDraft = option.hex.uppercase() }
+                                .testTag("admin_edit_username_color_${option.hex.removePrefix("#").lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = option.label,
+                                    tint = checkTint,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 6. Discovery & Profile Perks (Spotlight Frame, Profile Boost, Profile Viewers)

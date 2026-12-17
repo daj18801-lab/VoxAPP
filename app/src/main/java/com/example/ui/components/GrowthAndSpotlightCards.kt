@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,10 +55,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.ReferralRecord
 import com.example.data.SpotlightFrameColor
 import com.example.data.StaffTier
@@ -65,6 +70,7 @@ import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.VoxTheme
 
 @Composable
 fun SpotlightFrameShopCard(
@@ -465,6 +471,9 @@ fun InviteFriendReferralCard(
     invitedReferrals: List<ReferralRecord>,
     onRedeemReferralCode: (String) -> Unit,
     onClaimReferralProMilestone: (Int) -> Unit = {},
+    staffTier: StaffTier = StaffTier.USER,
+    deviceTrialAlreadyClaimed: Boolean = false,
+    nowMillis: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -483,6 +492,18 @@ fun InviteFriendReferralCard(
     val milestone25Claimed = userProfile?.referralMilestone25Claimed == true
     val allRewardsCompleted = milestone10Claimed && milestone25Claimed &&
         earnedInvitePts >= ReferralRecord.MAX_INVITE_REWARD_POINTS
+
+    val hasPermanentOrPaidPro = userProfile?.hasPermanentOrPaidPro(staffTier, nowMillis) == true
+    val isInviteTrialActive = !hasPermanentOrPaidPro && userProfile?.hasActiveInviteTrial(nowMillis) == true
+    val trialCountdownBadge = if (isInviteTrialActive) {
+        userProfile?.inviteTrialCountdownBadge(nowMillis)
+    } else {
+        null
+    }
+    val isEligibleForOneTimeTrial = !hasPermanentOrPaidPro &&
+        userProfile?.companySubAccount != true &&
+        userProfile?.hasClaimedInviteTrial != true &&
+        !deviceTrialAlreadyClaimed
 
     VoxChatBlockRow(
         dividerColor = SafetyEmerald.copy(alpha = 0.40f),
@@ -509,15 +530,88 @@ fun InviteFriendReferralCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
+                if (!trialCountdownBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("invite_trial_countdown_badge")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = trialCountdownBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = SafetyEmerald.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "+1 pt Each",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = SafetyEmerald,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isEligibleForOneTimeTrial) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = SafetyEmerald.copy(alpha = 0.16f)
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("invite_trial_eligible_pill")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.invite_trial_eligible_subtitle),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            } else if (isInviteTrialActive) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("invite_trial_active_notice")
                 ) {
                     Text(
-                        text = "+1 pt Each",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = SafetyEmerald,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        text = stringResource(R.string.invite_trial_active_subtitle),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -660,12 +754,11 @@ fun InviteFriendReferralCard(
                         }
                         Button(
                             onClick = {
+                                val inviteLink = "vox://invite?code=$myCode"
+                                val shareBody = "Join me on VOX! Tap $inviteLink or enter my invite code $myCode in Profile → VIP & Perks → Rewards so we both earn +1 point!"
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "Join me on VOX! Enter my invite code $myCode in Profile → VIP & Perks → Rewards so we both earn +1 point!"
-                                    )
+                                    putExtra(Intent.EXTRA_TEXT, shareBody)
                                 }
                                 runCatching {
                                     context.startActivity(Intent.createChooser(shareIntent, "Share VOX Invite"))
@@ -939,6 +1032,338 @@ private fun ReferralChecklistStep(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = if (done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+fun ChatsInviteReferralBanner(
+    currentUserId: String,
+    userProfile: UserProfile?,
+    staffTier: StaffTier,
+    deviceTrialAlreadyClaimed: Boolean,
+    nowMillis: Long,
+    incomingReferral: ReferralRecord?,
+    onRedeemReferralCode: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val vox = VoxTheme.colors
+    val myCode = remember(userProfile?.referralCode, currentUserId) {
+        userProfile?.referralCode.orEmpty().ifBlank { generateReferralCode(currentUserId) }
+    }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var codeDraft by remember { mutableStateOf("") }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    val hasPermanentOrPaidPro = userProfile?.hasPermanentOrPaidPro(staffTier, nowMillis) == true
+    val isInviteTrialActive = !hasPermanentOrPaidPro && userProfile?.hasActiveInviteTrial(nowMillis) == true
+    val trialCountdownBadge = if (isInviteTrialActive) {
+        userProfile?.inviteTrialCountdownBadge(nowMillis)
+    } else {
+        null
+    }
+    val isEligibleForOneTimeTrial = !hasPermanentOrPaidPro &&
+        userProfile?.companySubAccount != true &&
+        userProfile?.hasClaimedInviteTrial != true &&
+        !deviceTrialAlreadyClaimed
+
+    fun launchShareSheet() {
+        val inviteLink = "vox://invite?code=$myCode"
+        val shareBody = "Join me on VOX! Tap $inviteLink or enter my invite code $myCode in Profile → VIP & Perks → Rewards!"
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareBody)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "Share VOX Invite"))
+        }
+    }
+
+    val accentColor = MaterialTheme.colorScheme.primary
+    val borderColor = if (isEligibleForOneTimeTrial || isInviteTrialActive) {
+        accentColor.copy(alpha = 0.34f)
+    } else {
+        vox.cardBorder
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 1.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClickLabel = "Open invite options") { showInviteDialog = true }
+            .testTag("chats_invite_referral_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.13f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = stringResource(R.string.invite_banner_title),
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.invite_banner_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!trialCountdownBadge.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = accentColor.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.32f)),
+                            modifier = Modifier.testTag("chats_invite_trial_countdown_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = trialCountdownBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accentColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                when {
+                    isEligibleForOneTimeTrial -> {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.testTag("chats_invite_trial_eligible_pill")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.invite_trial_eligible_subtitle),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    isInviteTrialActive -> {
+                        Text(
+                            text = stringResource(R.string.invite_trial_active_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("chats_invite_trial_active_text")
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = stringResource(R.string.invite_standard_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("chats_invite_standard_text")
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { launchShareSheet() },
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentColor,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("chats_invite_share_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "Share invite",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = stringResource(R.string.invite_action_share),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    if (showInviteDialog) {
+        AlertDialog(
+            onDismissRequest = { showInviteDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.invite_dialog_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isEligibleForOneTimeTrial) {
+                        Text(
+                            text = stringResource(R.string.invite_trial_eligible_subtitle),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor
+                        )
+                    } else if (!trialCountdownBadge.isNullOrBlank()) {
+                        Text(
+                            text = "$trialCountdownBadge — ${stringResource(R.string.invite_trial_active_subtitle)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = accentColor
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.invite_standard_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Your Invite Code",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = myCode,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = accentColor
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("VOX Invite Code", myCode))
+                                    copiedNotice = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("chats_invite_dialog_copy_button")
+                            ) {
+                                Text(if (copiedNotice) "Copied!" else "Copy")
+                            }
+                        }
+                    }
+
+                    if (incomingReferral == null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Have a friend's invite code?",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = codeDraft,
+                                onValueChange = { codeDraft = it.uppercase().take(24) },
+                                placeholder = { Text("VOX-XXXXXX") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chats_invite_dialog_redeem_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (codeDraft.trim().length >= 4) {
+                                        onRedeemReferralCode(codeDraft.trim())
+                                        codeDraft = ""
+                                        showInviteDialog = false
+                                    }
+                                },
+                                enabled = codeDraft.trim().length >= 4,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("chats_invite_dialog_redeem_button")
+                            ) {
+                                Text("Apply")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showInviteDialog = false
+                        launchShareSheet()
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("chats_invite_dialog_share_button")
+                ) {
+                    Text("Share Link")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showInviteDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Close")
+                }
+            }
         )
     }
 }

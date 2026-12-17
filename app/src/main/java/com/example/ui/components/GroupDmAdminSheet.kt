@@ -18,8 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -53,9 +55,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.DirectThread
 import com.example.data.DirectoryEntry
 import com.example.data.StaffTier
@@ -88,6 +92,10 @@ fun GroupDmAdminControlsSheet(
     onSendWorkOrderClick: (userId: String, displayName: String) -> Unit = { _, _ -> },
     onTogglePttAllowed: (userId: String, displayName: String, allowed: Boolean) -> Unit = { _, _, _ -> },
     onToggleAnonymousModeDisabled: (disabled: Boolean) -> Unit = {},
+    canToggleBroadcastOnly: Boolean = false,
+    onToggleBroadcastOnly: (enabled: Boolean) -> Unit = {},
+    isGroupCreatorOrOwner: Boolean = false,
+    onToggleGroupAlwaysPtt: (enabled: Boolean) -> Unit = {},
     onOpenSendGroupAlert: () -> Unit = {}
 ) {
     val nowMs = rememberPresenceClockMillis()
@@ -283,6 +291,120 @@ fun GroupDmAdminControlsSheet(
                             },
                             modifier = Modifier.testTag("group_dm_disable_anonymous_switch")
                         )
+                    }
+                }
+
+                // VIP Pro Broadcast-Only (Announcement Mode) Toggle Card
+                if (canToggleBroadcastOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (thread.isBroadcastOnly) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (thread.isBroadcastOnly) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = stringResource(R.string.broadcast_only_setting_title),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.broadcast_only_setting_title),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.broadcast_only_setting_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = thread.isBroadcastOnly,
+                                onCheckedChange = { enabled ->
+                                    onToggleBroadcastOnly(enabled)
+                                },
+                                modifier = Modifier.testTag("group_dm_broadcast_only_switch")
+                            )
+                        }
+                    }
+                }
+
+                // Group Creator / Owner Always PTT Toggle Card (hidden for non-creator members)
+                if (isGroupCreatorOrOwner) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (thread.groupAlwaysPttEnabled) {
+                            SafetyEmerald.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (thread.groupAlwaysPttEnabled) {
+                                SafetyEmerald
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AllInclusive,
+                                contentDescription = stringResource(R.string.group_always_ptt_creator_title),
+                                tint = if (thread.groupAlwaysPttEnabled) SafetyEmerald else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.group_always_ptt_creator_title),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (thread.groupAlwaysPttEnabled) {
+                                        stringResource(R.string.group_always_ptt_creator_on_subtitle)
+                                    } else {
+                                        stringResource(R.string.group_always_ptt_creator_off_subtitle)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = thread.groupAlwaysPttEnabled,
+                                onCheckedChange = { enabled ->
+                                    onToggleGroupAlwaysPtt(enabled)
+                                },
+                                modifier = Modifier.testTag("group_dm_creator_always_ptt_switch")
+                            )
+                        }
                     }
                 }
             }

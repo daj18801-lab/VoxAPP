@@ -44,6 +44,7 @@ import com.example.data.Reel
 import com.example.data.ReelChunk
 import com.example.data.ReelComment
 import com.example.data.ReferralRecord
+import com.example.data.ReferralTrialClaim
 import com.example.data.RefundReport
 import com.example.data.RefundType
 import com.example.data.ReportCategory
@@ -2780,15 +2781,19 @@ class MainViewModel(
         }
     }
 
-    fun registerDeviceId(deviceHash: String) {
-        if (deviceHash.isBlank()) return
+    fun registerDeviceId(deviceHash: String, rawDeviceId: String = "") {
+        if (deviceHash.isBlank() && rawDeviceId.isBlank()) return
         viewModelScope.launch(vmExceptionHandler) {
-            runCatching { repository.recordUserDeviceId(deviceHash) }
+            runCatching { repository.recordUserDeviceId(deviceHash, rawDeviceId) }
         }
     }
 
     fun observeBannedDevice(deviceHash: String): Flow<BannedDevice?> =
         repository.observeBannedDevice(deviceHash)
+            .catch { emit(null) }
+
+    fun observeDeviceReferralTrialClaim(deviceId: String): Flow<ReferralTrialClaim?> =
+        repository.observeDeviceReferralTrialClaim(deviceId)
             .catch { emit(null) }
 
     fun syncSelfDeviceBanIfGloballyBanned(deviceHash: String) {
@@ -3221,6 +3226,39 @@ class MainViewModel(
                 _snackbarEvents.tryEmit(err.message ?: "Could not update user")
             }
         
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun adminSetUserUsernameColor(
+        targetUserId: String,
+        targetName: String,
+        colorHex: String,
+        onSaved: () -> Unit = {}
+    ) {
+        val cleanHex = colorHex.trim().uppercase()
+        if (!com.example.data.isValidAdminUsernameColorHex(cleanHex)) {
+            _snackbarEvents.tryEmit("Enter a valid 6-digit hex color (e.g. #2563EB) or reset to default.")
+            return
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.adminSetUserUsernameColor(
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    colorHex = cleanHex,
+                    actorName = currentActorName()
+                ).onSuccess {
+                    _snackbarEvents.tryEmit(
+                        if (cleanHex.isBlank()) "Reset username color for $targetName"
+                        else "Updated username color for $targetName"
+                    )
+                    onSaved()
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update username color")
+                }
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
             }
@@ -4878,7 +4916,7 @@ class MainViewModel(
         }
     }
 
-    fun redeemReferralCode(codeInput: String) {
+    fun redeemReferralCode(codeInput: String, invitedUserDeviceId: String = "") {
         if (_isProcessingWallet.value) return
         viewModelScope.launch(vmExceptionHandler) {
             runCatching {
@@ -4886,16 +4924,22 @@ class MainViewModel(
             _isProcessingWallet.value = true
             repository.redeemReferralCode(
                 codeInput = codeInput,
-                myName = effectiveMyProfile().displayName
+                myName = effectiveMyProfile().displayName,
+                invitedUserDeviceId = invitedUserDeviceId
             ).onSuccess { result ->
                 _isProcessingWallet.value = false
+                val trialSuffix = if (result.inviterReceivedOneTimeTrial) {
+                    " ${result.inviterName} also unlocked their one-time 2-day VOX Pro trial + 100 PTT min!"
+                } else {
+                    ""
+                }
                 val msg = when {
                     result.awardedNow && result.inviterReceivedPoint ->
-                        "Invite code applied! You and ${result.inviterName} each earned +1 point!"
+                        "Invite code applied! You and ${result.inviterName} each earned +1 point!$trialSuffix"
                     result.awardedNow ->
-                        "Invite code applied! You earned +1 point (and ${result.inviterName}'s invite progress was updated)."
+                        "Invite code applied! You earned +1 point (and ${result.inviterName}'s invite progress was updated).$trialSuffix"
                     else ->
-                        "Invite linked to ${result.inviterName}! Verify your account to unlock your +1 point bonus."
+                        "Invite linked to ${result.inviterName}! Verify your account to unlock your +1 point bonus.$trialSuffix"
                 }
                 _snackbarEvents.tryEmit(msg)
             }.onFailure { err ->
@@ -5609,6 +5653,108 @@ class MainViewModel(
         
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun processGooglePlayRefundOrChargeback(
+        targetUserId: String,
+        targetName: String,
+        playOrderId: String,
+        refundedAmountCents: Long,
+        pointsToClawBack: Long,
+        reason: String,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isStaff) {
+            _snackbarEvents.tryEmit("Only App Admins and Support Staff can execute Play chargeback clawbacks.")
+            onFinished(false)
+            return
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.processGooglePlayRefundOrChargeback(
+                    targetUserId = targetUserId,
+                    targetName = targetName,
+                    playOrderId = playOrderId,
+                    refundedAmountCents = refundedAmountCents,
+                    pointsToClawBack = pointsToClawBack,
+                    reason = reason,
+                    adminName = effectiveMyProfile().effectiveDisplayName(),
+                    adminTier = caps.tier
+                ).onSuccess { summary ->
+                    val detailBits = buildList {
+                        if (summary.membershipRevoked) add("Pro revoked")
+                        if (summary.clawedBackBuyerPoints > 0L) add("${summary.clawedBackBuyerPoints} buyer pts frozen")
+                        if (summary.frozenGiftsCount > 0) add("${summary.frozenGiftsCount} gift(s) clawed back")
+                        if (summary.frozenPaidDmsCount > 0) add("${summary.frozenPaidDmsCount} paid DM(s) frozen")
+                        if (summary.frozenRecipientPoints > 0L) add("${summary.frozenRecipientPoints} recipient pts frozen")
+                    }.joinToString(" • ").ifBlank { "Wallet frozen & account flagged" }
+                    _snackbarEvents.tryEmit("Clawback executed for $targetName: $detailBits.")
+                    onFinished(true)
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not execute Play chargeback clawback")
+                    onFinished(false)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+                onFinished(false)
+            }
+        }
+    }
+
+    fun onGooglePlaySubscriptionRevoked(
+        revokedProductId: String,
+        revokedOrderId: String
+    ) {
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                val profile = effectiveMyProfile()
+                repository.handleGooglePlaySubscriptionRevoked(
+                    revokedProductId = revokedProductId,
+                    revokedOrderId = revokedOrderId,
+                    userName = profile.displayName
+                ).onSuccess { summary ->
+                    if (summary.flaggedForAbuse) {
+                        _snackbarEvents.tryEmit(
+                            "Google Play subscription was refunded or revoked. Membership removed and wallet paused pending Admin review."
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Auto Play subscription revocation check failed safely", err)
+            }
+        }
+    }
+
+    fun resolveRefundAbuseFlag(
+        targetUserId: String,
+        restoreFrozenPoints: Boolean,
+        onFinished: (Boolean) -> Unit = {}
+    ) {
+        val caps = staffCapabilities.value
+        if (!caps.isAdmin) {
+            _snackbarEvents.tryEmit("Only App Admins can clear refund flags or unfreeze wallets.")
+            onFinished(false)
+            return
+        }
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.resolveRefundAbuseFlag(
+                    targetUserId = targetUserId,
+                    restoreFrozenPoints = restoreFrozenPoints,
+                    adminTier = caps.tier
+                ).onSuccess { summary ->
+                    _snackbarEvents.tryEmit(summary)
+                    onFinished(true)
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not update refund flag")
+                    onFinished(false)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel launch failed safely", err)
+                onFinished(false)
             }
         }
     }
@@ -6709,6 +6855,23 @@ class MainViewModel(
         }
     }
 
+    suspend fun acceptIncomingLivePttInviteSignal(thread: DirectThread): Result<Unit> {
+        return repository.acceptDirectThreadLivePttInvite(thread)
+    }
+
+    fun rejectIncomingLivePttInviteSignal(thread: DirectThread) {
+        viewModelScope.launch(vmExceptionHandler) {
+            runCatching {
+                repository.rejectDirectThreadLivePttInvite(thread)
+                    .onFailure { err ->
+                        _snackbarEvents.tryEmit(err.message ?: "Could not decline Live PTT request")
+                    }
+            }.onFailure { err ->
+                Log.w(TAG, "MainViewModel rejectIncomingLivePttInviteSignal failed safely", err)
+            }
+        }
+    }
+
     fun endVoiceCallSignal(
         thread: DirectThread,
         expectedCallId: String? = null,
@@ -6932,6 +7095,16 @@ class MainViewModel(
                 Log.w(TAG, "MainViewModel launch failed safely", err)
             }
         }
+    }
+
+    fun observeDirectoryEntry(userId: String): Flow<DirectoryEntry?> {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank()) return flowOf(null)
+        return repository.observeDirectoryEntry(cleanUid)
+            .catch { error ->
+                Log.w(TAG, "Error observing directory entry for $cleanUid", unwrapFirestoreError(error))
+                emit(null)
+            }
     }
 
     fun recordPostViewIfNeeded(postId: String) {

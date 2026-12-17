@@ -4,9 +4,12 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.security.MessageSpamTracker
+import com.example.security.NewAccountRateLimiter
 import com.example.security.PriorityChirpAttemptResult
 import com.example.security.PriorityChirpRateLimiter
 import com.example.security.PriorityChirpWarningNotice
+import com.example.security.ProtectedActionType
+import com.example.security.RateLimitDecision
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -114,6 +118,7 @@ class VoxStageRepository(
     private val recordedProfileViewCounts = ConcurrentHashMap<String, Long>()
     private val recordedPostViewIds = ConcurrentHashMap.newKeySet<String>()
     private val recordedReelViewIds = ConcurrentHashMap.newKeySet<String>()
+    private val refundClawbackEngine = RefundClawbackEngine(db, auth)
 
     companion object {
         private const val TAG = "VoxStageRepository"
@@ -243,6 +248,203 @@ class VoxStageRepository(
         runCatching { doc.toSafeProfilePost(behavior) }
             .onFailure { err ->
                 android.util.Log.w("VoxStageRepository", "Skipping unreadable ProfilePost doc=${doc.id}", err)
+            }
+            .getOrNull()
+    }
+
+    /**
+     * Resilient DirectoryEntry deserializer that never drops a user or their presence/lastSeen
+     * timestamp when optional/legacy fields are missing, stored as epoch millis, or use alternate keys.
+     */
+    private fun DocumentSnapshot.toSafeDirectoryEntry(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): DirectoryEntry? {
+        if (!exists()) return null
+        val raw = data
+        fun parseTimestamp(vararg keys: String): Timestamp? {
+            for (key in keys) {
+                runCatching { getTimestamp(key, behavior) }.getOrNull()?.let { return it }
+                val value = raw?.get(key)
+                when (value) {
+                    is Timestamp -> return value
+                    is Number -> {
+                        val millis = value.toLong()
+                        if (millis > 0L) {
+                            return Timestamp(millis / 1000L, ((millis % 1000L) * 1_000_000L).toInt())
+                        }
+                    }
+                    is java.util.Date -> {
+                        val millis = value.time
+                        if (millis > 0L) {
+                            return Timestamp(millis / 1000L, ((millis % 1000L) * 1_000_000L).toInt())
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        val resolvedCreatedAt = parseTimestamp("createdAt", "joinedAt", "createdAtMillis")
+        val resolvedLastActive = parseTimestamp("lastActiveAt", "lastSeenAt", "lastSeen", "lastActive")
+        val resolvedUpdatedAt = parseTimestamp("updatedAt")
+        fun rawStr(key: String, default: String = ""): String =
+            (raw?.get(key) as? String)?.trim() ?: default
+        fun rawBool(key: String, default: Boolean = false): Boolean =
+            (raw?.get(key) as? Boolean) ?: default
+        fun rawOptAge(): Long {
+            val explicitAge = (raw?.get("age") as? Number)?.toLong() ?: 0L
+            if (explicitAge in 13L..120L) return explicitAge
+            val birthYear = (raw?.get("birthYear") as? Number)?.toLong() ?: 0L
+            if (birthYear >= 1900L) {
+                val currYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+                val computed = currYear - birthYear
+                if (computed in 13L..120L) return computed
+            }
+            return 0L
+        }
+
+        val resolvedRole = rawStr("role")
+        val resolvedRawStaffTier = rawStr("staffTier")
+        val resolvedGloballyBanned = rawBool("globallyBanned", false)
+        val resolvedIsBanned = rawBool("isBanned", rawBool("banned", false))
+        val resolvedIsSuspended = rawBool("isSuspended", rawBool("suspended", false))
+        val resolvedIsDeleted = rawBool("isDeleted", rawBool("deleted", false))
+        val resolvedDeletedAccount = rawBool("deletedAccount", false)
+        val resolvedIsHidden = rawBool("isHidden", rawBool("hidden", false))
+        val resolvedHiddenFromDiscovery = rawBool("hiddenFromDiscovery", false)
+        val resolvedDiscoverable = rawBool("discoverable", true)
+        val resolvedOnline = rawBool("online", rawBool("isOnline", false))
+        val resolvedSex = rawStr("sex").ifBlank { rawStr("gender") }
+        val resolvedAge = rawOptAge()
+
+        val direct = runCatching { toObject(DirectoryEntry::class.java, behavior) }.getOrNull()
+        if (direct != null) {
+            val resolvedUid = direct.userId.ifBlank { id }
+            val resolvedId = direct.id.ifBlank { resolvedUid }
+            val finalDisplayName = direct.displayName.trim().ifBlank {
+                direct.handle.trim().ifBlank { "Member" }
+            }
+            val finalStaffTier = direct.staffTier.trim().ifBlank {
+                resolvedRawStaffTier.ifBlank { StaffTier.fromRaw(resolvedRole).name }
+            }
+            val finalRole = direct.role.trim().ifBlank { resolvedRole }
+            val finalSex = if (UserSex.fromRaw(direct.sex) != UserSex.UNSPECIFIED) {
+                direct.sex
+            } else {
+                UserSex.fromRaw(resolvedSex).name
+            }
+            val finalAge = if (direct.age in 13L..120L) direct.age else resolvedAge
+            val finalOnline = direct.online || resolvedOnline
+            val finalCreatedAt = direct.createdAt ?: resolvedCreatedAt
+            val finalLastActive = direct.lastActiveAt ?: resolvedLastActive
+            val finalUpdatedAt = direct.updatedAt ?: resolvedUpdatedAt
+            return direct.copy(
+                id = resolvedId,
+                userId = resolvedUid,
+                displayName = finalDisplayName,
+                staffTier = finalStaffTier,
+                role = finalRole,
+                hiddenFromDiscovery = direct.hiddenFromDiscovery || resolvedHiddenFromDiscovery,
+                isHidden = direct.isHidden || resolvedIsHidden,
+                discoverable = direct.discoverable && resolvedDiscoverable,
+                globallyBanned = direct.globallyBanned || resolvedGloballyBanned,
+                isBanned = direct.isBanned || resolvedIsBanned,
+                isSuspended = direct.isSuspended || resolvedIsSuspended,
+                isDeleted = direct.isDeleted || resolvedIsDeleted,
+                deletedAccount = direct.deletedAccount || resolvedDeletedAccount,
+                sex = finalSex,
+                age = finalAge,
+                online = finalOnline,
+                createdAt = finalCreatedAt,
+                lastActiveAt = finalLastActive,
+                updatedAt = finalUpdatedAt
+            )
+        }
+        if (raw == null) return null
+        fun str(key: String, default: String = ""): String =
+            (raw[key] as? String)?.trim() ?: default
+        fun lng(key: String, default: Long = 0L): Long =
+            (raw[key] as? Number)?.toLong() ?: default
+        fun optLng(key: String): Long? =
+            (raw[key] as? Number)?.toLong()?.takeIf { it > 0L }
+        fun bool(key: String, default: Boolean = false): Boolean =
+            (raw[key] as? Boolean) ?: default
+        fun strList(key: String): List<String> =
+            (raw[key] as? List<*>)?.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }.orEmpty()
+
+        val resolvedUid = str("userId").ifBlank { id }
+        val fallbackHandle = str("handle")
+        val fallbackDisplayName = str("displayName").ifBlank { fallbackHandle.ifBlank { "Member" } }
+        val fallbackStaffTier = resolvedRawStaffTier.ifBlank { StaffTier.fromRaw(resolvedRole).name }
+        android.util.Log.w("VoxStageRepository", "Used fallback parser for DirectoryEntry doc=$id")
+        return DirectoryEntry(
+            id = id.ifBlank { resolvedUid },
+            userId = resolvedUid,
+            displayName = fallbackDisplayName,
+            handle = fallbackHandle,
+            bio = (raw["bio"] as? String).orEmpty(),
+            avatarColorHex = str("avatarColorHex", "#0088FF").ifBlank { "#0088FF" },
+            photoBase64 = (raw["photoBase64"] as? String).orEmpty(),
+            staffTier = fallbackStaffTier,
+            role = resolvedRole,
+            proMember = bool("proMember", false),
+            proExpiresAtMillis = lng("proExpiresAtMillis", 0L),
+            proLifetime = bool("proLifetime", false),
+            proTier = str("proTier", ProTier.FREE.name).ifBlank { ProTier.FREE.name },
+            priorityChirpOptIn = bool("priorityChirpOptIn", false),
+            profileBoostedUntilMillis = lng("profileBoostedUntilMillis", 0L),
+            spotlightFrameUntilMillis = lng("spotlightFrameUntilMillis", 0L),
+            spotlightFrameColorHex = str("spotlightFrameColorHex", SpotlightFrameColor.ELECTRIC_CYAN.primaryHex),
+            referralCode = str("referralCode"),
+            hasClaimedInviteTrial = bool("hasClaimedInviteTrial", false),
+            inviteTrialExpiresAt = optLng("inviteTrialExpiresAt"),
+            postCount = lng("postCount", 0L),
+            profileViewCount = lng("profileViewCount", 0L),
+            dmPolicy = str("dmPolicy", DmPolicy.OPEN.name).ifBlank { DmPolicy.OPEN.name },
+            storyFriendsOnly = bool("storyFriendsOnly", false),
+            hiddenFromDiscovery = resolvedHiddenFromDiscovery,
+            isHidden = resolvedIsHidden,
+            discoverable = resolvedDiscoverable,
+            globallyBanned = resolvedGloballyBanned,
+            isBanned = resolvedIsBanned,
+            isSuspended = resolvedIsSuspended,
+            isDeleted = resolvedIsDeleted,
+            deletedAccount = resolvedDeletedAccount,
+            sex = UserSex.fromRaw(resolvedSex).name,
+            age = resolvedAge,
+            online = resolvedOnline,
+            appearanceStatus = str("appearanceStatus", PresenceStatus.ONLINE.name).ifBlank { PresenceStatus.ONLINE.name },
+            autoIdle = bool("autoIdle", false),
+            idleSinceMillis = lng("idleSinceMillis", 0L),
+            totalTimeSpentSec = lng("totalTimeSpentSec", 0L),
+            acceptedFriendIds = strList("acceptedFriendIds"),
+            disableMessaging = bool("disableMessaging", false),
+            customDisplayName = str("customDisplayName"),
+            customNameColorHex = str("customNameColorHex"),
+            adminUsernameColor = str("adminUsernameColor"),
+            customMembershipTier = str("customMembershipTier"),
+            tempNameColorUntilMillis = lng("tempNameColorUntilMillis", 0L),
+            tempVipBadgeUntilMillis = lng("tempVipBadgeUntilMillis", 0L),
+            companySubAccount = bool("companySubAccount", false),
+            parentCompanyOwnerId = str("parentCompanyOwnerId"),
+            doNotDisturb = bool("doNotDisturb", false),
+            alwaysPttEnabled = bool("alwaysPttEnabled", false),
+            previousDisplayName = str("previousDisplayName"),
+            displayNameChangedAtMillis = lng("displayNameChangedAtMillis", 0L),
+            previousBio = str("previousBio"),
+            bioChangedAtMillis = lng("bioChangedAtMillis", 0L),
+            createdAt = resolvedCreatedAt,
+            lastActiveAt = resolvedLastActive,
+            updatedAt = resolvedUpdatedAt
+        )
+    }
+
+    private fun com.google.firebase.firestore.QuerySnapshot.toSafeDirectoryEntries(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): List<DirectoryEntry> = documents.mapNotNull { doc ->
+        runCatching { doc.toSafeDirectoryEntry(behavior) }
+            .onFailure { err ->
+                android.util.Log.w("VoxStageRepository", "Skipping unreadable DirectoryEntry doc=${doc.id}", err)
             }
             .getOrNull()
     }
@@ -1254,7 +1456,8 @@ class VoxStageRepository(
         hiddenFromDiscovery: Boolean? = null
     ) {
         val safeName = displayName.trim().ifBlank { "Member" }.take(40)
-        val safeHandle = handle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
+        val rawSafeHandle = handle.trim().replace(" ", "_").take(30)
+        val safeHandle = if (rawSafeHandle.length >= 2) rawSafeHandle else "vox_user"
         val safeBio = bio.trim().take(200)
         val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(avatarColorHex)) avatarColorHex else "#0088FF"
         val safePhoto = if (photoBase64.length <= 140_000) photoBase64 else ""
@@ -1323,6 +1526,7 @@ class VoxStageRepository(
             }
             val existingCustomDisplayName = existing.getString("customDisplayName").orEmpty()
             val existingCustomNameColor = existing.getString("customNameColorHex").orEmpty()
+            val existingAdminUsernameColor = existing.getString("adminUsernameColor").orEmpty()
             val existingCustomMembershipTier = existing.getString("customMembershipTier").orEmpty()
             val hasActiveAdminDisguise = effectiveStaffTier == StaffTier.ADMIN && (
                 existingCustomDisplayName.isNotBlank() ||
@@ -1381,6 +1585,8 @@ class VoxStageRepository(
             } else {
                 existingBioChangedAt
             }
+            val existingHasClaimedTrial = existing.getBoolean("hasClaimedInviteTrial") == true
+            val existingInviteTrialExp = (existing.get("inviteTrialExpiresAt") as? Number)?.toLong()?.takeIf { it > 0L }
             val payload = mutableMapOf<String, Any>(
                 "userId" to userId,
                 "displayName" to resolvedDirName,
@@ -1395,6 +1601,7 @@ class VoxStageRepository(
                 "proTier" to effectiveProTier.name,
                 "customDisplayName" to existingCustomDisplayName,
                 "customNameColorHex" to existingCustomNameColor,
+                "adminUsernameColor" to existingAdminUsernameColor,
                 "customMembershipTier" to existingCustomMembershipTier,
                 "tempNameColorUntilMillis" to existingTempNameColor,
                 "tempVipBadgeUntilMillis" to existingTempVipBadge,
@@ -1418,6 +1625,12 @@ class VoxStageRepository(
                 "acceptedFriendIds" to existingFriends,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (existingHasClaimedTrial) {
+                payload["hasClaimedInviteTrial"] = true
+            }
+            if (existingInviteTrialExp != null) {
+                payload["inviteTrialExpiresAt"] = existingInviteTrialExp
+            }
             if (effectivePrevName.isNotBlank() || effectiveNameChangedAt > 0L) {
                 payload["previousDisplayName"] = effectivePrevName
                 payload["displayNameChangedAtMillis"] = effectiveNameChangedAt
@@ -1432,6 +1645,8 @@ class VoxStageRepository(
                 existing.getTimestamp("lastActiveAt")?.let { payload["lastActiveAt"] = it }
             }
             ref.set(payload).await()
+        }.onFailure { err ->
+            Log.w(TAG, "syncUserDirectoryEntry failed for uid=$userId", unwrapFirestoreError(err))
         }
     }
 
@@ -2385,7 +2600,7 @@ class VoxStageRepository(
                 }
             }
 
-            // Timed Custom Name Color Unlock
+            // Timed Custom Name Color Unlock (legacy field retained for backwards compatibility)
             perkEdits.tempNameColorHours?.let { hours ->
                 if (hours <= 0) {
                     userUpdates["tempNameColorUntilMillis"] = 0L
@@ -2397,6 +2612,20 @@ class VoxStageRepository(
                     dirProUpdates["tempNameColorUntilMillis"] = untilMs
                     extraPerkAuditLabels.add("Name Color (${if (hours >= 24 && hours % 24 == 0) "${hours / 24}d" else "${hours}h"})")
                 }
+            }
+
+            // Admin Custom Username Color Override
+            perkEdits.adminUsernameColor?.let { rawHex ->
+                val normalizedHex = rawHex.trim().uppercase()
+                require(isValidAdminUsernameColorHex(normalizedHex)) {
+                    "Username color must be a valid hex code (e.g. #2563EB) or blank to reset."
+                }
+                userUpdates["adminUsernameColor"] = normalizedHex
+                dirProUpdates["adminUsernameColor"] = normalizedHex
+                LiveDisplayNameRegistry.setAdminUsernameColor(targetUserId, normalizedHex)
+                extraPerkAuditLabels.add(
+                    if (normalizedHex.isBlank()) "Reset Username Color" else "Username Color $normalizedHex"
+                )
             }
 
             // Spotlight Avatar Frame
@@ -2751,21 +2980,40 @@ class VoxStageRepository(
 
     // --- DEVICE BAN, DISABLE MESSAGING, ADD-PEOPLE RATE LIMIT & SPAM ESCALATION ---
 
-    suspend fun recordUserDeviceId(deviceHash: String): Result<Unit> {
+    suspend fun recordUserDeviceId(
+        deviceHash: String,
+        rawDeviceId: String = ""
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val safeHash = deviceHash.trim().take(128)
-        if (safeHash.length < 8) return Result.success(Unit)
-        val path = "users/$uid"
+        val safeRawId = rawDeviceId.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "").take(128)
+        if (safeHash.length < 8 && safeRawId.length < 4) return Result.success(Unit)
         return try {
             val userRef = db.collection("users").document(uid)
             val snap = userRef.get().await()
-            if (snap.exists() && snap.getString("lastDeviceId") != safeHash) {
-                userRef.update(
-                    mapOf(
-                        "lastDeviceId" to safeHash,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            if (snap.exists()) {
+                val updates = mutableMapOf<String, Any>()
+                if (safeHash.length >= 8 && snap.getString("lastDeviceId") != safeHash) {
+                    updates["lastDeviceId"] = safeHash
+                }
+                if (safeRawId.length >= 4 && snap.getString("deviceId") != safeRawId) {
+                    updates["deviceId"] = safeRawId
+                }
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    userRef.update(updates).await()
+                }
+            }
+            if (safeRawId.length >= 4) {
+                runCatching {
+                    db.collection("referralDeviceIndex").document(uid).set(
+                        mapOf(
+                            "userId" to uid,
+                            "deviceId" to safeRawId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2773,6 +3021,21 @@ class VoxStageRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    fun observeDeviceReferralTrialClaim(deviceId: String): Flow<ReferralTrialClaim?> {
+        val safeId = deviceId.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "").take(128)
+        if (safeId.length < 4) return flowOf(null)
+        return db.collection("referralTrialClaims").document(safeId)
+            .snapshots()
+            .map { snapshot ->
+                if (!snapshot.exists()) null
+                else snapshot.safeToObject(ReferralTrialClaim::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(null)
+            }
     }
 
     fun observeBannedDevice(deviceHash: String): Flow<BannedDevice?> {
@@ -3729,6 +3992,86 @@ class VoxStageRepository(
         }
     }
 
+    /**
+     * Evaluates VOX's new-account (first 24–48h) and anti-burst rate limits for high-abuse
+     * actions (DM/friend requests, Discovery replies, and live room creation).
+     *
+     * Returns the updated rolling timestamp list to persist on `users/{uid}` once the action
+     * succeeds, or `null` when bypassed (Staff/Admin). Throws [IllegalStateException] with a
+     * clear user-facing wait time when rate-limited, and fires a debounced AutoMod report if a
+     * brand-new account repeatedly slams against limits.
+     */
+    private suspend fun enforceNewAccountAndBurstRateLimit(
+        uid: String,
+        actorName: String,
+        actorTier: StaffTier,
+        action: ProtectedActionType
+    ): List<Long>? {
+        if (actorTier.isStaff()) return null
+        val nowMs = System.currentTimeMillis()
+        val userRef = db.collection("users").document(uid)
+        val snap = runCatching { userRef.get().await() }.getOrNull()
+        val docCreatedMs = snap?.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+        val authCreatedMs = auth.currentUser?.metadata?.creationTimestamp ?: 0L
+        val accountCreatedAtMs = when {
+            docCreatedMs > 0L && authCreatedMs > 0L -> minOf(docCreatedMs, authCreatedMs)
+            docCreatedMs > 0L -> docCreatedMs
+            else -> authCreatedMs
+        }
+        val serverTimestamps = (snap?.get(action.firestoreField) as? List<*>)
+            ?.mapNotNull { (it as? Number)?.toLong() }
+            .orEmpty()
+
+        return when (
+            val decision = NewAccountRateLimiter.evaluate(
+                context = db.app.applicationContext,
+                uid = uid,
+                actorName = actorName,
+                accountCreatedAtMs = accountCreatedAtMs,
+                action = action,
+                serverTimestamps = serverTimestamps,
+                nowMs = nowMs
+            )
+        ) {
+            is RateLimitDecision.Allowed -> decision.updatedServerTimestamps
+            is RateLimitDecision.Blocked -> {
+                if (decision.shouldFlagAutoMod) {
+                    runCatching {
+                        submitAutoModSpamReport(
+                            uid = uid,
+                            userName = actorName.trim().ifBlank { "Member" }.take(40),
+                            details = decision.autoModDetails
+                        )
+                    }
+                }
+                throw IllegalStateException(decision.userMessage)
+            }
+        }
+    }
+
+    private suspend fun recordNewAccountRateLimitSuccess(
+        uid: String,
+        action: ProtectedActionType,
+        updatedServerTimestamps: List<Long>?
+    ) {
+        if (updatedServerTimestamps == null) return
+        val nowMs = System.currentTimeMillis()
+        NewAccountRateLimiter.recordLocalSuccess(
+            context = db.app.applicationContext,
+            uid = uid,
+            action = action,
+            nowMs = nowMs
+        )
+        runCatching {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    action.firestoreField to updatedServerTimestamps,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
     private suspend fun enforceMessagingAllowedAndAntiSpam(
         uid: String,
         senderName: String,
@@ -4281,6 +4624,13 @@ class VoxStageRepository(
                 }
             }
 
+            val updatedRoomRateTs = enforceNewAccountAndBurstRateLimit(
+                uid = uid,
+                actorName = cleanHost,
+                actorTier = hostTier,
+                action = ProtectedActionType.ROOM_CREATE
+            )
+
             val docRef = db.collection("rooms").document()
             path = docRef.path
 
@@ -4325,6 +4675,11 @@ class VoxStageRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
+            recordNewAccountRateLimitSuccess(
+                uid = uid,
+                action = ProtectedActionType.ROOM_CREATE,
+                updatedServerTimestamps = updatedRoomRateTs
+            )
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -6401,34 +6756,33 @@ class VoxStageRepository(
     // --- PUBLIC USER DIRECTORY, FRIENDS LIST & PRIVATE DIRECT MESSAGES ---
 
     fun observeUserDirectory(): Flow<List<DirectoryEntry>> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid
         val path = "userDirectory"
         emitAll(
             db.collection("userDirectory")
                 .snapshots()
                 .map { snap ->
                     runCatching {
-                        snap.safeToObjects(
-                            DirectoryEntry::class.java,
+                        snap.toSafeDirectoryEntries(
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
-                            .map { entry ->
-                                val resolvedUid = entry.userId.ifBlank { entry.id }
-                                val resolvedId = entry.id.ifBlank { resolvedUid }
-                                if (resolvedUid != entry.userId || resolvedId != entry.id) {
-                                    entry.copy(id = resolvedId, userId = resolvedUid)
-                                } else {
-                                    entry
-                                }
-                            }
                             .filter { it.userId.isNotBlank() }
                             .distinctBy { it.userId }
-                            .sortedBy { it.displayName.lowercase() }
+                            .sortedBy { it.effectiveDisplayName().lowercase() }
+                    }.onFailure { err ->
+                        Log.w(TAG, "observeUserDirectory snapshot mapping failed", err)
                     }.getOrElse { emptyList() }
+                }
+                .retryWhen { cause, attempt ->
+                    if (cause is CancellationException) return@retryWhen false
+                    val unwrapped = unwrapFirestoreError(cause)
+                    Log.w(TAG, "observeUserDirectory transient error (attempt ${attempt + 1})", unwrapped)
+                    kotlinx.coroutines.delay((1_500L * (attempt + 1)).coerceAtMost(10_000L))
+                    attempt < 5
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
-                    if (auth.currentUser?.uid == uid) {
+                    if (uid != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(unwrapped, OperationType.LIST, path)
                     }
                     throw error
@@ -6535,6 +6889,13 @@ class VoxStageRepository(
                 return Result.failure(IllegalStateException("A friend request is already pending."))
             }
 
+            val updatedDmReqRateTs = enforceNewAccountAndBurstRateLimit(
+                uid = uid,
+                actorName = myProfile.effectiveDisplayName(),
+                actorTier = myTier,
+                action = ProtectedActionType.DM_REQUEST
+            )
+
             reserveAddPeopleSlots(
                 uid = uid,
                 count = 1,
@@ -6565,6 +6926,11 @@ class VoxStageRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             ref.set(payload).await()
+            recordNewAccountRateLimitSuccess(
+                uid = uid,
+                action = ProtectedActionType.DM_REQUEST,
+                updatedServerTimestamps = updatedDmReqRateTs
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -6706,6 +7072,12 @@ class VoxStageRepository(
 
             val meFirst = uid <= otherUserId
             if (snap == null || !snap.exists()) {
+                val updatedDmReqRateTs = enforceNewAccountAndBurstRateLimit(
+                    uid = uid,
+                    actorName = myName,
+                    actorTier = myTier,
+                    action = ProtectedActionType.DM_REQUEST
+                )
                 val payload = mutableMapOf<String, Any>(
                     "participantIds" to if (meFirst) listOf(uid, otherUserId) else listOf(otherUserId, uid),
                     "isGroup" to false,
@@ -6745,6 +7117,11 @@ class VoxStageRepository(
                         throw e
                     }
                 }
+                recordNewAccountRateLimitSuccess(
+                    uid = uid,
+                    action = ProtectedActionType.DM_REQUEST,
+                    updatedServerTimestamps = updatedDmReqRateTs
+                )
             } else {
                 val patch = if (meFirst) {
                     mapOf(
@@ -7080,6 +7457,12 @@ class VoxStageRepository(
             }
 
             val buyerRef = db.collection("users").document(uid)
+            val buyerSnap = buyerRef.get().await()
+            if (buyerSnap.getBoolean("walletFrozen") == true) {
+                return Result.failure(
+                    IllegalStateException("Your wallet & gifting are temporarily frozen due to a refunded or disputed purchase pending Admin review.")
+                )
+            }
             val recipientRef = db.collection("users").document(recipientId)
             val txRef = db.collection("pointTransactions").document()
             val safeBuyerName = buyerName.trim().ifBlank { "Member" }.take(40)
@@ -7330,6 +7713,7 @@ class VoxStageRepository(
         messageType: String = DirectMessage.TYPE_TEXT,
         hideSenderName: Boolean = false,
         displayedSenderTier: StaffTier = senderTier,
+        isUrgent: Boolean = false,
         onMessageIdCreated: (String) -> Unit = {}
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
@@ -7402,10 +7786,20 @@ class VoxStageRepository(
                     DirectMessage.TYPE_SUPPORT_HANDOFF
                 )
             ) messageType else DirectMessage.TYPE_TEXT
+            val effectiveUrgent = isUrgent && thread.isGroupConversation()
+            if (isUrgent) {
+                require(thread.isGroupConversation()) { "Urgent Alerts are only available in Group DMs." }
+                require(thread.isGroupAdmin(uid) || senderTier.isStaff()) {
+                    "Only Group DM Administrators can send Urgent Alerts."
+                }
+            }
+            if (thread.isBroadcastRestrictedFor(uid, senderTier)) {
+                throw IllegalArgumentException("Announcement Mode is active — only Admins and Mods can post in this Group DM.")
+            }
             if (hideSenderName && thread.isGroup && thread.anonymousModeDisabled) {
                 throw IllegalArgumentException("Anonymous Mode (Hide Name) has been disabled by the Group DM Administrator.")
             }
-            val effectiveHideName = hideSenderName && thread.isGroup && !thread.anonymousModeDisabled && safeType == DirectMessage.TYPE_TEXT
+            val effectiveHideName = !effectiveUrgent && hideSenderName && thread.isGroup && !thread.anonymousModeDisabled && safeType == DirectMessage.TYPE_TEXT
             val payload = mutableMapOf<String, Any>(
                 "threadId" to thread.id,
                 "participantIds" to thread.participantIds,
@@ -7416,6 +7810,10 @@ class VoxStageRepository(
                 "messageType" to safeType,
                 "createdAt" to FieldValue.serverTimestamp()
             )
+            if (effectiveUrgent) {
+                payload["isUrgent"] = true
+                payload["acknowledgedBy"] = emptyList<String>()
+            }
             if (thread.companyOwnerId.isNotBlank()) {
                 payload["companyOwnerId"] = thread.companyOwnerId
             }
@@ -7431,7 +7829,7 @@ class VoxStageRepository(
             } else if (isQuickVideoMsg) {
                 payload["audioDurationSec"] = safeAudioDuration.coerceIn(1L, 15L)
             }
-            if (thread.disappearingDurationSec > 0L && safeType == DirectMessage.TYPE_TEXT) {
+            if (thread.disappearingDurationSec > 0L && safeType == DirectMessage.TYPE_TEXT && !effectiveUrgent) {
                 payload["expiresAtMillis"] = System.currentTimeMillis() + (thread.disappearingDurationSec * 1000L)
             }
 
@@ -7445,7 +7843,11 @@ class VoxStageRepository(
                 cleanImage.isNotEmpty() -> "📷 Sent a snap"
                 else -> cleanText
             }
-            val previewText = (if (effectiveHideName) "Hidden Member: $rawPreview" else rawPreview).take(300)
+            val previewText = when {
+                effectiveUrgent -> "🚨 URGENT: $rawPreview"
+                effectiveHideName -> "Hidden Member: $rawPreview"
+                else -> rawPreview
+            }.take(300)
 
             val unreadRecipients = thread.participantIds.filter { it != uid }
             val senderLabelForThread = if (effectiveHideName) "Hidden Member" else safeName.take(40)
@@ -7457,6 +7859,14 @@ class VoxStageRepository(
                 "unreadByUserIds" to unreadRecipients,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (effectiveUrgent) {
+                val urgentBody = cleanText.ifBlank { rawPreview }.ifBlank { "Urgent Group Alert" }.take(300)
+                threadUpdate["lastGroupAlertTitle"] = "Urgent Group Alert"
+                threadUpdate["lastGroupAlertMessage"] = urgentBody
+                threadUpdate["lastGroupAlertSenderId"] = uid
+                threadUpdate["lastGroupAlertSenderName"] = safeName.take(40)
+                threadUpdate["lastGroupAlertAtMillis"] = System.currentTimeMillis()
+            }
             val isParticipant = thread.participantIds.contains(uid)
             var nextTalkStreakCount = 0
             var nextTalkStreakDay = ""
@@ -8004,8 +8414,7 @@ class VoxStageRepository(
                 .snapshots()
                 .map { snap ->
                     if (snap.exists()) {
-                        snap.toObject(
-                            DirectoryEntry::class.java,
+                        snap.toSafeDirectoryEntry(
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         )
                     } else null
@@ -8727,6 +9136,12 @@ class VoxStageRepository(
         val path = commentRef.path
         return try {
             val safeName = myProfile.effectiveDisplayName().trim().ifBlank { "Member" }.take(40)
+            val updatedReplyRateTs = enforceNewAccountAndBurstRateLimit(
+                uid = uid,
+                actorName = safeName,
+                actorTier = myTier,
+                action = ProtectedActionType.DISCOVERY_REPLY
+            )
             val rawHandle = myProfile.effectiveHandle(myTier).trim().replace(" ", "_").take(30)
             val safeHandle = if (rawHandle.length >= 2) rawHandle else "vox_user"
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(myProfile.avatarColorHex)) myProfile.avatarColorHex else "#0088FF"
@@ -8762,6 +9177,11 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
+            recordNewAccountRateLimitSuccess(
+                uid = uid,
+                action = ProtectedActionType.DISCOVERY_REPLY,
+                updatedServerTimestamps = updatedReplyRateTs
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -9403,6 +9823,11 @@ class VoxStageRepository(
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val profile = userSnap.toObject(UserProfile::class.java)
+            if (profile?.walletFrozen == true) {
+                return Result.failure(
+                    IllegalStateException("Your wallet is temporarily frozen due to a refunded or disputed purchase pending Admin review.")
+                )
+            }
             if (profile != null && !profile.isAge13Plus()) {
                 return Result.failure(
                     IllegalStateException("You must be 13 or older to buy points or VOX Pro membership.")
@@ -9473,6 +9898,9 @@ class VoxStageRepository(
 
             val buyerRef = db.collection("users").document(uid)
             val buyerSnap = buyerRef.get().await()
+            require(buyerSnap.getBoolean("walletFrozen") != true) {
+                "Your wallet is temporarily frozen due to a refunded or disputed purchase pending Admin review."
+            }
             val isAdult = buyerSnap.getBoolean("adultVerified") == true
             require(isAdult) {
                 "You must verify you are 18+ to unlock or view locked photos."
@@ -9568,6 +9996,9 @@ class VoxStageRepository(
 
             val buyerRef = db.collection("users").document(uid)
             val buyerSnap = buyerRef.get().await()
+            require(buyerSnap.getBoolean("walletFrozen") != true) {
+                "Your wallet is temporarily frozen due to a refunded or disputed purchase pending Admin review."
+            }
             require(buyerSnap.getBoolean("adultVerified") == true) {
                 "You must verify you are 18+ to subscribe and view locked photos."
             }
@@ -9995,19 +10426,10 @@ class VoxStageRepository(
             db.collection("userDirectory")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(DirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .map { entry ->
-                            val resolvedUid = entry.userId.ifBlank { entry.id }
-                            val resolvedId = entry.id.ifBlank { resolvedUid }
-                            if (resolvedUid != entry.userId || resolvedId != entry.id) {
-                                entry.copy(id = resolvedId, userId = resolvedUid)
-                            } else {
-                                entry
-                            }
-                        }
+                    snap.toSafeDirectoryEntries(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .filter { it.userId.isNotBlank() }
                         .distinctBy { it.userId }
-                        .sortedBy { it.displayName.lowercase() }
+                        .sortedBy { it.effectiveDisplayName().lowercase() }
                 }
                 .catch { emit(emptyList()) }
         )
@@ -10309,6 +10731,143 @@ class VoxStageRepository(
                 )
             ).await()
             Result.success(callId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Initiates a Live PTT invite/request on `directThreads/{threadId}` using rules-compatible
+     * signaling fields prefixed with [DirectThread.LIVE_PTT_INVITE_ID_PREFIX] so the recipient
+     * receives an Accept / Reject request without colliding with phone voice calls.
+     */
+    suspend fun sendDirectThreadLivePttInvite(
+        thread: DirectThread,
+        callerName: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            require(!thread.voxOfficial) { "Live PTT invites are unavailable in official VOX threads." }
+            require(!thread.hasAnyBlock()) { "Live PTT invites are unavailable in a blocked chat." }
+            require(!thread.isUserKicked(uid)) { "You can no longer invite this chat to Live PTT." }
+            val nowMs = System.currentTimeMillis()
+            val inviteId = "${DirectThread.LIVE_PTT_INVITE_ID_PREFIX}${uid}_${nowMs}".take(80)
+            val safeCallerName = callerName.trim().ifBlank { "Member" }.take(40)
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "voiceCallState" to DirectThread.VOICE_CALL_RINGING,
+                    "voiceCallId" to inviteId,
+                    "voiceCallCallerId" to uid,
+                    "voiceCallCallerName" to safeCallerName,
+                    "voiceCallStartedAtMillis" to nowMs,
+                    "voiceCallAcceptedByIds" to listOf(uid),
+                    "voiceCallDeclinedByIds" to emptyList<String>(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(inviteId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Accepts a pending Live PTT invite on `directThreads/{threadId}`, transitioning it to ACTIVE
+     * so both recipient and sender connect into the Live PTT session.
+     */
+    suspend fun acceptDirectThreadLivePttInvite(thread: DirectThread): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            val accepted = (thread.voiceCallAcceptedByIds + thread.voiceCallCallerId + uid)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(51)
+            val declined = thread.voiceCallDeclinedByIds.filter { it != uid }
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "voiceCallState" to DirectThread.VOICE_CALL_ACTIVE,
+                    "voiceCallAcceptedByIds" to accepted,
+                    "voiceCallDeclinedByIds" to declined,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Rejects/declines a pending Live PTT invite on `directThreads/{threadId}` without starting
+     * any live session or posting a missed phone call notice.
+     */
+    suspend fun rejectDirectThreadLivePttInvite(thread: DirectThread): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            val updatedDeclined = (thread.voiceCallDeclinedByIds + uid).distinct().take(51)
+            val otherCallees = thread.participantIds.filter {
+                it.isNotBlank() && it != thread.voiceCallCallerId && !thread.isUserKicked(it)
+            }
+            val everyoneDeclined = !thread.isGroup || otherCallees.all { it in updatedDeclined }
+            val updates = mutableMapOf<String, Any>(
+                "voiceCallDeclinedByIds" to updatedDeclined,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (everyoneDeclined && thread.voiceCallState == DirectThread.VOICE_CALL_RINGING) {
+                updates["voiceCallState"] = DirectThread.VOICE_CALL_REJECTED
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Cancels an outgoing Live PTT invite cleanly if it is still ringing.
+     */
+    suspend fun cancelDirectThreadLivePttInvite(
+        threadId: String,
+        expectedInviteId: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/$threadId"
+        return try {
+            val ref = db.collection("directThreads").document(threadId)
+            val current = ref.get().await().toObject(DirectThread::class.java)
+                ?: return Result.success(Unit)
+            if (!current.isLivePttInviteSignal()) return Result.success(Unit)
+            if (!expectedInviteId.isNullOrBlank() && current.voiceCallId != expectedInviteId) {
+                return Result.success(Unit)
+            }
+            if (current.voiceCallCallerId != uid) return Result.success(Unit)
+            if (current.voiceCallState != DirectThread.VOICE_CALL_RINGING) return Result.success(Unit)
+            ref.update(
+                mapOf(
+                    "voiceCallState" to DirectThread.VOICE_CALL_ENDED,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -12489,6 +13048,11 @@ class VoxStageRepository(
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val existingProfile = userSnap.toObject(UserProfile::class.java)
+            if (!staffTier.isStaff() && existingProfile?.walletFrozen == true) {
+                return Result.failure(
+                    IllegalStateException("Your wallet is temporarily frozen due to a refunded or disputed purchase pending Admin review.")
+                )
+            }
             if (!staffTier.isStaff() && existingProfile != null && !existingProfile.isAge13Plus()) {
                 return Result.failure(
                     IllegalStateException("You must be 13 or older to buy VOX membership or points.")
@@ -12533,8 +13097,12 @@ class VoxStageRepository(
             )
             if (paidWithPoints) {
                 userUpdates["pointsBalance"] = FieldValue.increment(-requiredPoints)
+                userUpdates["lastPlaySubOrderId"] = ""
+                userUpdates["lastPlaySubProductId"] = ""
             } else {
                 userUpdates["totalSpentCents"] = FieldValue.increment(effectiveTier.priceCents)
+                if (playOrderId.isNotBlank()) userUpdates["lastPlaySubOrderId"] = playOrderId.trim().take(128)
+                if (playProductId.isNotBlank()) userUpdates["lastPlaySubProductId"] = playProductId.trim().take(64)
             }
 
             val txData = mutableMapOf<String, Any>(
@@ -12703,6 +13271,8 @@ class VoxStageRepository(
                 "proTier" to ProTier.FREE.name,
                 "proExpiresAtMillis" to 0L,
                 "proLifetime" to false,
+                "lastPlaySubOrderId" to "",
+                "lastPlaySubProductId" to "",
                 "customNameColorHex" to "",
                 "lastMembershipCancelAtMillis" to nowMs,
                 "membershipCancelTimestamps" to updatedTimestamps,
@@ -13313,6 +13883,12 @@ class VoxStageRepository(
             val reelRef = db.collection("reels").document(reelId)
             val commentRef = reelRef.collection("comments").document()
             val safeName = authorName.trim().ifBlank { "Member" }.take(40)
+            val updatedReplyRateTs = enforceNewAccountAndBurstRateLimit(
+                uid = uid,
+                actorName = safeName,
+                actorTier = authorTier,
+                action = ProtectedActionType.DISCOVERY_REPLY
+            )
             val safeHandle = authorHandle.trim().replace(" ", "_").ifBlank { "vox_user" }.take(30)
             val safeColor = if (Regex("^#[0-9A-Fa-f]{6}$").matches(authorColorHex)) authorColorHex else "#1E6BFF"
 
@@ -13339,6 +13915,11 @@ class VoxStageRepository(
                 )
             )
             batch.commit().await()
+            recordNewAccountRateLimitSuccess(
+                uid = uid,
+                action = ProtectedActionType.DISCOVERY_REPLY,
+                updatedServerTimestamps = updatedReplyRateTs
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -14188,6 +14769,9 @@ class VoxStageRepository(
         return try {
             val senderRef = db.collection("users").document(uid)
             val senderSnap = senderRef.get().await()
+            require(senderSnap.getBoolean("walletFrozen") != true) {
+                "Your wallet & gifting are temporarily frozen due to a refunded or disputed purchase pending Admin review."
+            }
             val senderPoints = (senderSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
             require(senderPoints >= UserProfile.PRO_GIFT_POINTS) {
                 "You need ${UserProfile.PRO_GIFT_POINTS} points to gift a 1-Month VOX Pro Pass."
@@ -14305,6 +14889,11 @@ class VoxStageRepository(
             val isStaffFree = !isPlayPurchase && staffTier.isStaff()
             val senderRef = db.collection("users").document(uid)
             val senderSnap = senderRef.get().await()
+            if (!staffTier.isStaff() && senderSnap.getBoolean("walletFrozen") == true) {
+                return Result.failure(
+                    IllegalStateException("Your wallet & gifting are temporarily frozen due to a refunded or disputed purchase pending Admin review.")
+                )
+            }
             val senderPoints = (senderSnap.get("pointsBalance") as? Number)?.toLong() ?: 0L
             if (!isPlayPurchase && !isStaffFree) {
                 require(senderPoints >= pack.pointsCost) {
@@ -14817,7 +15406,8 @@ class VoxStageRepository(
     data class ReferralRedeemResult(
         val inviterName: String,
         val awardedNow: Boolean,
-        val inviterReceivedPoint: Boolean
+        val inviterReceivedPoint: Boolean,
+        val inviterReceivedOneTimeTrial: Boolean = false
     )
 
     data class ReferralProMilestoneResult(
@@ -14918,9 +15508,147 @@ class VoxStageRepository(
             }
     }
 
+    /**
+     * Atomically records referredByUid on the brand-new invitee and, if ALL anti-abuse
+     * checks (A, B, C, D) pass, grants the inviter the one-time 2-day Vox Pro trial
+     * plus 100 bonus PTT minutes and locks the inviter's deviceId in referralTrialClaims/{deviceId}.
+     *
+     * Returns true iff the one-time 2-day Vox Pro trial + 100 PTT minutes was granted.
+     */
+    private suspend fun applyOneTimeInviteTrialTransaction(
+        inviteeUid: String,
+        inviterId: String,
+        invitedUserDeviceId: String
+    ): Boolean {
+        val cleanMyDeviceId = invitedUserDeviceId
+            .trim()
+            .replace(Regex("[^A-Za-z0-9_\\-]"), "")
+            .take(128)
+        val myUserRef = db.collection("users").document(inviteeUid)
+        val inviterUserRef = db.collection("users").document(inviterId)
+        val inviterDirRef = db.collection("userDirectory").document(inviterId)
+        val inviterDevRef = db.collection("referralDeviceIndex").document(inviterId)
+
+        val attemptResult = runCatching {
+            db.runTransaction { tx ->
+                val myUserSnap = tx.get(myUserRef)
+                val existingRefUid = myUserSnap.getString("referredByUid").orEmpty().trim()
+                val existingRefLegacy = myUserSnap.getString("referredByUserId").orEmpty().trim()
+                val alreadyReferred = existingRefUid.isNotBlank() || existingRefLegacy.isNotBlank()
+                if (alreadyReferred) {
+                    return@runTransaction false
+                }
+
+                val myResolvedDeviceId = cleanMyDeviceId.ifBlank {
+                    myUserSnap.getString("deviceId").orEmpty().trim()
+                }
+                val inviterDirSnap = tx.get(inviterDirRef)
+                val inviterDevSnap = tx.get(inviterDevRef)
+                val inviterDeviceId = inviterDevSnap.getString("deviceId")
+                    .orEmpty()
+                    .trim()
+                    .replace(Regex("[^A-Za-z0-9_\\-]"), "")
+                    .take(128)
+
+                val claimRef = if (inviterDeviceId.length >= 4) {
+                    db.collection("referralTrialClaims").document(inviterDeviceId)
+                } else {
+                    null
+                }
+                val claimSnap = claimRef?.let { tx.get(it) }
+
+                val nowMs = System.currentTimeMillis()
+                // A. Inviter's hasClaimedInviteTrial == false
+                val inviterNotClaimed = inviterDirSnap.exists() &&
+                    inviterDirSnap.getBoolean("hasClaimedInviteTrial") != true
+                // B. referralTrialClaims/{inviterDeviceId} does NOT already exist
+                val deviceNotClaimed = claimRef != null && claimSnap != null && !claimSnap.exists()
+                // C. Inviter's deviceId != invitedUserDeviceId (prevents same-phone second account)
+                val distinctDevices = inviterDeviceId.length >= 4 &&
+                    myResolvedDeviceId.length >= 4 &&
+                    inviterDeviceId != myResolvedDeviceId
+                // D. Inviter does not already have permanent paid Vox Pro / VIP Pro or Admin/Staff override
+                val inviterIsCompanySub = inviterDirSnap.getBoolean("companySubAccount") == true
+                val inviterHasPermanentOrActivePaidPro =
+                    inviterDirSnap.getBoolean("proLifetime") == true ||
+                        (inviterDirSnap.getBoolean("proMember") == true &&
+                            ((inviterDirSnap.get("proExpiresAtMillis") as? Number)?.toLong() ?: 0L) > nowMs)
+                val inviterIsStaff = StaffTier.fromRaw(inviterDirSnap.getString("staffTier")).isStaff()
+                val inviterEligibleByTier = !inviterIsCompanySub && !inviterHasPermanentOrActivePaidPro && !inviterIsStaff
+
+                val myUpdate = mutableMapOf<String, Any>(
+                    "referredByUid" to inviterId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (myResolvedDeviceId.length >= 4 && myUserSnap.getString("deviceId") != myResolvedDeviceId) {
+                    myUpdate["deviceId"] = myResolvedDeviceId
+                }
+                tx.update(myUserRef, myUpdate)
+
+                if (inviterNotClaimed && deviceNotClaimed && distinctDevices && inviterEligibleByTier) {
+                    val trialExpiresAt = nowMs + ReferralRecord.ONE_TIME_TRIAL_DURATION_MS
+                    tx.update(
+                        inviterUserRef,
+                        mapOf(
+                            "hasClaimedInviteTrial" to true,
+                            "inviteTrialExpiresAt" to trialExpiresAt,
+                            "bonusPttSeconds" to FieldValue.increment(ReferralRecord.ONE_TIME_TRIAL_PTT_SECONDS),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.update(
+                        inviterDirRef,
+                        mapOf(
+                            "hasClaimedInviteTrial" to true,
+                            "inviteTrialExpiresAt" to trialExpiresAt,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        claimRef!!,
+                        mapOf(
+                            "claimedByUid" to inviterId,
+                            "claimedAt" to nowMs,
+                            "invitedUid" to inviteeUid
+                        )
+                    )
+                    true
+                } else {
+                    false
+                }
+            }.await()
+        }
+
+        if (attemptResult.isSuccess) {
+            return attemptResult.getOrDefault(false)
+        }
+        val err = attemptResult.exceptionOrNull()
+        if (err is CancellationException) throw err
+
+        // Server-side rule rejection (e.g. inviter's private user doc already claimed, paid Pro,
+        // or matched deviceId): still safely persist referredByUid on the invitee without granting trial.
+        runCatching {
+            val mySnap = myUserRef.get().await()
+            val alreadyRef = !mySnap.getString("referredByUid").isNullOrBlank() ||
+                !mySnap.getString("referredByUserId").isNullOrBlank()
+            if (mySnap.exists() && !alreadyRef) {
+                val fallback = mutableMapOf<String, Any>(
+                    "referredByUid" to inviterId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanMyDeviceId.length >= 4 && mySnap.getString("deviceId") != cleanMyDeviceId) {
+                    fallback["deviceId"] = cleanMyDeviceId
+                }
+                myUserRef.update(fallback).await()
+            }
+        }
+        return false
+    }
+
     suspend fun redeemReferralCode(
         codeInput: String,
-        myName: String
+        myName: String,
+        invitedUserDeviceId: String = ""
     ): Result<ReferralRedeemResult> {
         val currentUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -14933,6 +15661,13 @@ class VoxStageRepository(
             }
             val existingRef = db.collection("referrals").document(uid).get().await()
             require(!existingRef.exists()) {
+                "You have already linked an invite code to this account."
+            }
+            val myProfileSnap = db.collection("users").document(uid).get().await()
+            require(
+                myProfileSnap.getString("referredByUid").isNullOrBlank() &&
+                    myProfileSnap.getString("referredByUserId").isNullOrBlank()
+            ) {
                 "You have already linked an invite code to this account."
             }
             val matches = db.collection("userDirectory")
@@ -14949,6 +15684,15 @@ class VoxStageRepository(
             val inviterName = inviterDoc.getString("displayName").orEmpty().ifBlank { "Friend" }.take(40)
             val safeMyName = myName.trim().ifBlank { "Member" }.take(40)
             val isVerified = currentUser.isEmailVerified
+
+            // Step 1: Run atomic one-time 2-day Vox Pro + 100 PTT min trial check & set referredByUid.
+            // If inviter already claimed, device already claimed, same phone, or paid Pro/Staff,
+            // this safely skips granting trial time while keeping the normal invite flow intact.
+            val grantedOneTimeTrial = applyOneTimeInviteTrialTransaction(
+                inviteeUid = uid,
+                inviterId = inviterId,
+                invitedUserDeviceId = invitedUserDeviceId
+            )
 
             val batch = db.batch()
             if (isVerified) {
@@ -15004,7 +15748,8 @@ class VoxStageRepository(
                     ReferralRedeemResult(
                         inviterName = inviterName,
                         awardedNow = true,
-                        inviterReceivedPoint = inviterReceived
+                        inviterReceivedPoint = inviterReceived,
+                        inviterReceivedOneTimeTrial = grantedOneTimeTrial
                     )
                 )
             } else {
@@ -15037,7 +15782,8 @@ class VoxStageRepository(
                     ReferralRedeemResult(
                         inviterName = inviterName,
                         awardedNow = false,
-                        inviterReceivedPoint = false
+                        inviterReceivedPoint = false,
+                        inviterReceivedOneTimeTrial = grantedOneTimeTrial
                     )
                 )
             }
@@ -17712,6 +18458,117 @@ class VoxStageRepository(
     }
 
     /**
+     * VIP Pro Group DM Admin (or VOX Staff) toggle for Broadcast-Only (Announcement Mode).
+     * When enabled, only Admins, Mods/Supervisors, and Staff can send text, voice notes, or PTT;
+     * existing per-member granular restrictions are preserved untouched.
+     */
+    suspend fun setGroupDmBroadcastOnly(
+        thread: DirectThread,
+        enabled: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            require(thread.isGroupConversation()) { "Broadcast-Only mode is only available in Group DMs." }
+            val safeActor = actorName.trim().ifBlank { "Group Admin" }.take(40)
+            val statusSummary = if (enabled) {
+                "📢 $safeActor turned ON Broadcast-Only (Announcement Mode)."
+            } else {
+                "💬 $safeActor turned OFF Broadcast-Only mode."
+            }.take(300)
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "isBroadcastOnly" to enabled,
+                    "lastMessageText" to statusSummary,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Group DM Creator / Owner toggle for group-wide Always PTT.
+     * Persists `groupAlwaysPttEnabled` on the Group DM document in Firestore.
+     */
+    suspend fun setGroupDmAlwaysPttEnabled(
+        thread: DirectThread,
+        enabled: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            require(thread.isGroupConversation()) { "Group Always PTT is only available in Group DMs." }
+            val safeActor = actorName.trim().ifBlank { "Group Owner" }.take(40)
+            val statusSummary = if (enabled) {
+                "📡 $safeActor turned ON Group Always PTT."
+            } else {
+                "🔇 $safeActor turned OFF Group Always PTT."
+            }.take(300)
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "groupAlwaysPttEnabled" to enabled,
+                    "lastMessageText" to statusSummary,
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Individual Group DM member override to disable or re-enable their own Always PTT
+     * for this Group DM (effective state = groupAlwaysPttEnabled && !memberSelfDisabledAlwaysPtt).
+     */
+    suspend fun setGroupDmMemberAlwaysPttDisabled(
+        thread: DirectThread,
+        disabled: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "directThreads/${thread.id}"
+        return try {
+            require(thread.isGroupConversation()) { "Personal Group Always PTT override is only available in Group DMs." }
+            require(uid in thread.participantIds) { "You are not a member of this Group DM." }
+            require(!thread.hasAnyBlock() && !thread.isUserKicked(uid)) { "Cannot update Always PTT for this Group DM." }
+            val currentList = thread.groupAlwaysPttDisabledByUserIds
+            val nextList = if (disabled) {
+                (currentList + uid).distinct().take(51)
+            } else {
+                currentList.filter { it != uid }
+            }
+            db.collection("directThreads").document(thread.id).update(
+                mapOf(
+                    "groupAlwaysPttDisabledByUserIds" to nextList,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Group DM Admin (or VOX Staff) Urgent Alert: posts a high-visibility urgent alert card
      * inside the Group DM and updates the thread's alert fields so every member's phone receives
      * a high-priority ring/vibrate notification + foreground urgent alert dialog.
@@ -17753,6 +18610,8 @@ class VoxStageRepository(
                 "senderTier" to displayedSenderTier.name,
                 "text" to "$cleanTitle\n$cleanMessage".take(500),
                 "messageType" to DirectMessage.TYPE_GROUP_URGENT_ALERT,
+                "isUrgent" to true,
+                "acknowledgedBy" to emptyList<String>(),
                 "hideSenderName" to false,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -17782,6 +18641,104 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically records the signed-in group member's UID in [DirectMessage.acknowledgedBy]
+     * when they tap "Acknowledge" on an Urgent Group Alert message.
+     */
+    suspend fun acknowledgeUrgentDirectMessage(
+        threadId: String,
+        messageId: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (threadId.isBlank() || messageId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid urgent message reference"))
+        }
+        val path = "directThreads/$threadId/messages/$messageId"
+        return try {
+            db.collection("directThreads")
+                .document(threadId)
+                .collection("messages")
+                .document(messageId)
+                .update("acknowledgedBy", FieldValue.arrayUnion(uid))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically records the signed-in group member's UID in [DirectMessage.seenBy] for
+     * messages viewed/scrolled into view in a Group DM.
+     */
+    suspend fun markDirectMessagesSeen(
+        threadId: String,
+        messageIds: List<String>
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanIds = messageIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (threadId.isBlank() || cleanIds.isEmpty()) return Result.success(Unit)
+        val path = "directThreads/$threadId/messages"
+        return try {
+            val col = db.collection("directThreads")
+                .document(threadId)
+                .collection("messages")
+            cleanIds.chunked(20).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { msgId ->
+                    batch.update(col.document(msgId), "seenBy", FieldValue.arrayUnion(uid))
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically records the signed-in group member's UID in [DirectMessage.listenedBy]
+     * (and ensures they are also in [DirectMessage.seenBy]) when playing a voice note / PTT clip.
+     */
+    suspend fun markDirectMessageListened(
+        threadId: String,
+        messageId: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (threadId.isBlank() || messageId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid message reference"))
+        }
+        val path = "directThreads/$threadId/messages/$messageId"
+        return try {
+            db.collection("directThreads")
+                .document(threadId)
+                .collection("messages")
+                .document(messageId)
+                .update(
+                    mapOf(
+                        "listenedBy" to FieldValue.arrayUnion(uid),
+                        "seenBy" to FieldValue.arrayUnion(uid)
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -17920,17 +18877,15 @@ class VoxStageRepository(
         val path = "users/$uid"
         return try {
             val cleanColor = colorHex.trim().uppercase()
-            require(isAllowedVipProNameColorHex(cleanColor)) {
-                "VIP Pro username colors cannot be Red, Green, or Purple."
+            require(currentStaffTier == StaffTier.ADMIN) {
+                "Custom username colors can only be assigned by an Administrator."
+            }
+            require(isValidAdminUsernameColorHex(cleanColor)) {
+                "Username color must be a valid hex code (e.g. #2563EB) or blank to reset."
             }
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val profile = userSnap.toObject(UserProfile::class.java)
-            val eligible = currentStaffTier.isStaff() ||
-                (profile?.canChooseVipProNameColor(currentStaffTier) == true)
-            require(eligible) {
-                "Upgrade to VIP Pro to choose a custom username color."
-            }
 
             userRef.update(
                 mapOf(
@@ -17971,6 +18926,88 @@ class VoxStageRepository(
                     )
                 ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Admin-only override to set, change, or reset (empty string) any user's custom username color.
+     * Stored in [UserProfile.adminUsernameColor] and mirrored to `userDirectory/{targetUserId}`.
+     */
+    suspend fun adminSetUserUsernameColor(
+        targetUserId: String,
+        targetName: String,
+        colorHex: String,
+        actorName: String
+    ): Result<Unit> {
+        val actorUid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanTargetUid = targetUserId.trim()
+        if (cleanTargetUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid target user"))
+        }
+        val path = "users/$cleanTargetUid"
+        return try {
+            require(isCurrentUserAdmin()) {
+                "Only Administrators can set custom username colors."
+            }
+            if (isTargetAppOwner(cleanTargetUid) && !isCurrentUserAppOwner() && cleanTargetUid != actorUid) {
+                return Result.failure(IllegalStateException("Cannot modify App Owner's username color."))
+            }
+            val cleanColor = colorHex.trim().uppercase()
+            require(isValidAdminUsernameColorHex(cleanColor)) {
+                "Username color must be a valid hex code (e.g. #2563EB) or blank to reset."
+            }
+
+            val userRef = db.collection("users").document(cleanTargetUid)
+            val userSnap = userRef.get().await()
+            require(userSnap.exists()) { "User account not found." }
+
+            userRef.update(
+                mapOf(
+                    "adminUsernameColor" to cleanColor,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val dirRef = db.collection("userDirectory").document(cleanTargetUid)
+            val dirSnap = dirRef.get().await()
+            if (dirSnap.exists()) {
+                dirRef.update(
+                    mapOf(
+                        "adminUsernameColor" to cleanColor,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            LiveDisplayNameRegistry.setAdminUsernameColor(cleanTargetUid, cleanColor)
+
+            runCatching {
+                val safeTargetName = targetName.ifBlank { userSnap.getString("displayName").orEmpty().ifBlank { "Member" } }
+                val summary = if (cleanColor.isBlank()) {
+                    "Reset custom username color to default for $safeTargetName"
+                } else {
+                    "Set custom username color to $cleanColor for $safeTargetName"
+                }
+                db.collection("adminAuditLogs").add(
+                    mapOf(
+                        "actorId" to actorUid,
+                        "actorName" to actorName.ifBlank { "Administrator" },
+                        "action" to "SET_USERNAME_COLOR",
+                        "targetUserId" to cleanTargetUid,
+                        "targetName" to safeTargetName,
+                        "details" to summary,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -18176,32 +19213,74 @@ class VoxStageRepository(
                     }
                     if (revokeUserMembership()) membershipRevoked = true
                 }
-                RefundType.POINTS_TRANSACTION -> {
+                RefundType.POINTS_TRANSACTION,
+                RefundType.GOOGLE_PLAY_CHARGEBACK -> {
                     membershipRevoked = revokeUserMembership()
                 }
             }
 
-            // 2. Mark linked transaction as refunded if provided
+            // 2. Mark linked transaction as refunded & frozen if provided
             val cleanTxId = transactionId.trim().take(128)
+            var linkedTxPlayOrderId = ""
+            var linkedTxPointsToClawBack = 0L
+            var linkedTxCreatedAtMs = 0L
             if (cleanTxId.isNotBlank()) {
                 runCatching {
                     val txRef = db.collection("pointTransactions").document(cleanTxId)
-                    if (txRef.get().await().exists()) {
+                    val txSnap = txRef.get().await()
+                    if (txSnap.exists()) {
+                        linkedTxPlayOrderId = txSnap.getString("playOrderId").orEmpty()
+                        linkedTxCreatedAtMs = txSnap.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                        val txPts = (txSnap.get("pointsDelta") as? Number)?.toLong() ?: 0L
+                        if (txSnap.getString("type") == PointTransactionType.BUY_POINTS.name && txPts > 0L) {
+                            linkedTxPointsToClawBack = txPts
+                        }
                         txRef.update(
                             mapOf(
                                 "refunded" to true,
                                 "refundedAtMillis" to nowMs,
                                 "refundedById" to uid,
                                 "refundedByName" to safeIssuerName,
-                                "refundReason" to cleanReason
+                                "refundReason" to cleanReason,
+                                "frozen" to true,
+                                "frozenReason" to cleanReason
                             )
                         ).await()
                     }
                 }
             }
+            if (linkedTxPointsToClawBack == 0L &&
+                (refundType == RefundType.POINTS_TRANSACTION || refundType == RefundType.GOOGLE_PLAY_CHARGEBACK) &&
+                safeAmountCents >= 100L
+            ) {
+                linkedTxPointsToClawBack = (safeAmountCents / 100L).coerceAtMost(500L)
+            }
 
-            // 3. Write Refund Report record (and alert App Admins if issued by Support Staff)
+            // 2b. Execute automatic downstream gift / paid DM / Points clawback & freeze
+            val clawbackOutcome = refundClawbackEngine.runStaffDownstreamClawbackAndFreeze(
+                targetUserId = targetUserId,
+                targetName = safeTargetName,
+                pointsToClawBack = linkedTxPointsToClawBack,
+                sinceTimestampMs = if (linkedTxCreatedAtMs > 0L) {
+                    (linkedTxCreatedAtMs - 5L * 60_000L).coerceAtLeast(0L)
+                } else {
+                    nowMs - 14L * 24L * 60L * 60L * 1000L
+                },
+                shouldForceFlagBuyer = refundType == RefundType.GOOGLE_PLAY_CHARGEBACK ||
+                    refundType == RefundType.POINTS_TRANSACTION,
+                reason = cleanReason,
+                actorUid = uid,
+                actorName = safeIssuerName,
+                nowMs = nowMs
+            )
+
+            // 3. Write Refund Report record (and alert App Admins on Support refunds OR flagged clawbacks)
             val isSupportIssuer = issuerTier == StaffTier.SUPPORT
+            val shouldAlertAdmins = isSupportIssuer ||
+                clawbackOutcome.flaggedForAbuse ||
+                clawbackOutcome.frozenGiftsCount > 0 ||
+                clawbackOutcome.frozenPaidDmsCount > 0 ||
+                refundType == RefundType.GOOGLE_PLAY_CHARGEBACK
             val batch = db.batch()
             batch.set(
                 reportRef,
@@ -18218,29 +19297,52 @@ class VoxStageRepository(
                     "issuedById" to uid,
                     "issuedByName" to safeIssuerName,
                     "issuedByTier" to issuerTier.name,
-                    "reportedToAdmins" to isSupportIssuer,
-                    "acknowledgedByAdmin" to !isSupportIssuer,
-                    "acknowledgedByAdminName" to if (!isSupportIssuer) safeIssuerName else "",
+                    "reportedToAdmins" to shouldAlertAdmins,
+                    "acknowledgedByAdmin" to (!shouldAlertAdmins && !isSupportIssuer),
+                    "acknowledgedByAdminName" to if (!shouldAlertAdmins && !isSupportIssuer) safeIssuerName else "",
+                    "clawbackExecuted" to (clawbackOutcome.clawedBackBuyerPoints > 0L || clawbackOutcome.frozenGiftsCount > 0 || clawbackOutcome.frozenPaidDmsCount > 0 || clawbackOutcome.flaggedForAbuse),
+                    "clawedBackPoints" to (clawbackOutcome.clawedBackBuyerPoints + clawbackOutcome.frozenRecipientPoints),
+                    "frozenGiftsCount" to clawbackOutcome.frozenGiftsCount,
+                    "frozenPaidDmsCount" to clawbackOutcome.frozenPaidDmsCount,
+                    "flaggedForAbuse" to clawbackOutcome.flaggedForAbuse,
+                    "playOrderId" to linkedTxPlayOrderId.take(128),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            if (isSupportIssuer) {
+            if (shouldAlertAdmins) {
                 val notifRef = db.collection("adminNotifications").document()
                 val amountLabel = formatUsdCents(safeAmountCents)
-                val revokeText = if (membershipRevoked) " Membership was automatically unsubscribed." else ""
+                val revokeText = if (membershipRevoked) " Membership revoked." else ""
+                val clawbackBits = buildList {
+                    if (clawbackOutcome.clawedBackBuyerPoints > 0L) add("${clawbackOutcome.clawedBackBuyerPoints} buyer pts frozen")
+                    if (clawbackOutcome.frozenGiftsCount > 0) add("${clawbackOutcome.frozenGiftsCount} gift(s) clawed back")
+                    if (clawbackOutcome.frozenPaidDmsCount > 0) add("${clawbackOutcome.frozenPaidDmsCount} paid DM(s) frozen")
+                    if (clawbackOutcome.frozenRecipientPoints > 0L) add("${clawbackOutcome.frozenRecipientPoints} recipient pts frozen")
+                }.joinToString(", ")
+                val clawbackSummaryText = if (clawbackBits.isNotBlank()) " Clawback: $clawbackBits." else ""
+                val notifType = if (refundType == RefundType.GOOGLE_PLAY_CHARGEBACK || clawbackOutcome.flaggedForAbuse) {
+                    AdminNotificationType.PLAY_REFUND_CHARGEBACK_CLAWBACK.name
+                } else {
+                    AdminNotificationType.SUPPORT_REFUND_REPORT.name
+                }
+                val notifTitle = if (notifType == AdminNotificationType.PLAY_REFUND_CHARGEBACK_CLAWBACK.name) {
+                    "Refund Clawback & Flag: $safeTargetName".take(120)
+                } else {
+                    "Support Refund Report: $safeTargetName".take(120)
+                }
                 batch.set(
                     notifRef,
                     mapOf(
-                        "type" to AdminNotificationType.SUPPORT_REFUND_REPORT.name,
-                        "title" to "Support Refund Report: $safeTargetName".take(120),
-                        "message" to "$safeIssuerName (Support) refunded $safeItemLabel ($amountLabel) for $safeTargetName. Reason: $cleanReason.$revokeText".take(500),
+                        "type" to notifType,
+                        "title" to notifTitle,
+                        "message" to "$safeIssuerName refunded $safeItemLabel ($amountLabel) for $safeTargetName. Reason: $cleanReason.$revokeText$clawbackSummaryText".take(500),
                         "createdById" to uid,
                         "createdByName" to safeIssuerName,
                         "targetUserId" to targetUserId,
                         "targetName" to safeTargetName,
                         "referenceId" to reportRef.id,
-                        "countValue" to 1,
+                        "countValue" to (1 + clawbackOutcome.frozenGiftsCount + clawbackOutcome.frozenPaidDmsCount).coerceAtMost(100_000),
                         "read" to false,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -18256,6 +19358,46 @@ class VoxStageRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun processGooglePlayRefundOrChargeback(
+        targetUserId: String,
+        targetName: String,
+        playOrderId: String,
+        refundedAmountCents: Long,
+        pointsToClawBack: Long,
+        reason: String,
+        adminName: String,
+        adminTier: StaffTier
+    ): Result<RefundClawbackSummary> = refundClawbackEngine.processGooglePlayRefundOrChargeback(
+        targetUserId = targetUserId,
+        targetName = targetName,
+        playOrderId = playOrderId,
+        refundedAmountCents = refundedAmountCents,
+        pointsToClawBack = pointsToClawBack,
+        reason = reason,
+        adminName = adminName,
+        adminTier = adminTier
+    )
+
+    suspend fun handleGooglePlaySubscriptionRevoked(
+        revokedProductId: String,
+        revokedOrderId: String,
+        userName: String
+    ): Result<RefundClawbackSummary> = refundClawbackEngine.handleGooglePlaySubscriptionRevoked(
+        revokedProductId = revokedProductId,
+        revokedOrderId = revokedOrderId,
+        userName = userName
+    )
+
+    suspend fun resolveRefundAbuseFlag(
+        targetUserId: String,
+        restoreFrozenPoints: Boolean,
+        adminTier: StaffTier
+    ): Result<String> = refundClawbackEngine.resolveRefundAbuseFlag(
+        targetUserId = targetUserId,
+        restoreFrozenPoints = restoreFrozenPoints,
+        adminTier = adminTier
+    )
 
     suspend fun acknowledgeRefundReport(
         reportId: String,
@@ -21671,6 +22813,12 @@ class VoxStageRepository(
                     cooldowns += label
                 }
                 cooldowns += roomCooldowns
+                val profileCreatedMs = profile?.createdAt?.toDate()?.time ?: 0L
+                if (!targetStaffTier.isStaff()) {
+                    NewAccountRateLimiter.remainingNewAccountWindowLabel(profileCreatedMs, nowMs)?.let { shieldLabel ->
+                        cooldowns += shieldLabel
+                    }
+                }
                 if (remPicUploads10m <= 2) {
                     cooldowns += "Photo upload rate window: $picUploads10m/10 used in last 10m"
                 }

@@ -949,6 +949,14 @@ object LivePttSessionManager {
     private val _alwaysPttThreadIds = MutableStateFlow<Set<String>>(emptySet())
     val alwaysPttThreadIds: StateFlow<Set<String>> = _alwaysPttThreadIds.asStateFlow()
 
+    /** Group DM thread IDs where the group creator/owner turned Group Always PTT ON. */
+    private val _groupAlwaysPttEnabledThreadIds = MutableStateFlow<Set<String>>(emptySet())
+    val groupAlwaysPttEnabledThreadIds: StateFlow<Set<String>> = _groupAlwaysPttEnabledThreadIds.asStateFlow()
+
+    /** Group DM thread IDs where the current user personally disabled their own Always PTT. */
+    private val _groupAlwaysPttSelfDisabledThreadIds = MutableStateFlow<Set<String>>(emptySet())
+    val groupAlwaysPttSelfDisabledThreadIds: StateFlow<Set<String>> = _groupAlwaysPttSelfDisabledThreadIds.asStateFlow()
+
     /** True while an active live PTT session has no other participants connected (local user is solo). */
     private val _isSoloInActivePttSession = MutableStateFlow(false)
     val isSoloInActivePttSession: StateFlow<Boolean> = _isSoloInActivePttSession.asStateFlow()
@@ -1124,6 +1132,8 @@ object LivePttSessionManager {
     fun loadAlwaysPttThreadsForUser(context: Context, userId: String) {
         if (userId.isBlank()) {
             _alwaysPttThreadIds.value = emptySet()
+            _groupAlwaysPttEnabledThreadIds.value = emptySet()
+            _groupAlwaysPttSelfDisabledThreadIds.value = emptySet()
             return
         }
         val appContext = context.applicationContext
@@ -1131,14 +1141,155 @@ object LivePttSessionManager {
             appContext,
             userId
         )
+        val loadedGroupEnabled = DirectMessageNotificationPrefs.getGroupAlwaysPttEnabledThreadIds(
+            appContext,
+            userId
+        )
+        val loadedGroupSelfDisabled = DirectMessageNotificationPrefs.getGroupAlwaysPttSelfDisabledThreadIds(
+            appContext,
+            userId
+        )
         _alwaysPttThreadIds.value = loaded
+        _groupAlwaysPttEnabledThreadIds.value = loadedGroupEnabled
+        _groupAlwaysPttSelfDisabledThreadIds.value = loadedGroupSelfDisabled
         recomputeSoloPttState(appContext)
         syncAlwaysPttSummaryAndThreadsToFirestore(appContext, userId, loaded)
     }
 
+    /**
+     * Syncs local Group DM Always PTT state (`groupAlwaysPttEnabled` + current user's personal opt-out)
+     * from live Firestore thread snapshots so widgets and background receivers always stay accurate.
+     */
+    fun syncGroupAlwaysPttFromThreads(
+        context: Context,
+        userId: String,
+        threads: List<DirectThread>
+    ) {
+        if (userId.isBlank()) return
+        val appContext = context.applicationContext
+        val groupThreads = threads.filter { it.isGroupConversation() && it.id.isNotBlank() }
+        val enabledIds = groupThreads
+            .filter { it.groupAlwaysPttEnabled }
+            .map { it.id }
+            .toSet()
+        val selfDisabledIds = groupThreads
+            .filter { it.isMemberSelfDisabledGroupAlwaysPtt(userId) }
+            .map { it.id }
+            .toSet()
+        val changed = enabledIds != _groupAlwaysPttEnabledThreadIds.value ||
+            selfDisabledIds != _groupAlwaysPttSelfDisabledThreadIds.value
+        if (changed) {
+            _groupAlwaysPttEnabledThreadIds.value = enabledIds
+            _groupAlwaysPttSelfDisabledThreadIds.value = selfDisabledIds
+            DirectMessageNotificationPrefs.setGroupAlwaysPttEnabledThreadIds(appContext, userId, enabledIds)
+            DirectMessageNotificationPrefs.setGroupAlwaysPttSelfDisabledThreadIds(appContext, userId, selfDisabledIds)
+            recomputeSoloPttState(appContext)
+        }
+    }
+
+    fun setLocalGroupAlwaysPttEnabled(
+        context: Context,
+        userId: String,
+        threadId: String,
+        enabled: Boolean
+    ) {
+        val tid = threadId.trim()
+        if (tid.isBlank() || userId.isBlank()) return
+        val appContext = context.applicationContext
+        val updated = if (enabled) _groupAlwaysPttEnabledThreadIds.value + tid else _groupAlwaysPttEnabledThreadIds.value - tid
+        _groupAlwaysPttEnabledThreadIds.value = updated
+        DirectMessageNotificationPrefs.setGroupAlwaysPttEnabledForThread(appContext, userId, tid, enabled)
+        recomputeSoloPttState(appContext)
+        VoxPttWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setLocalGroupAlwaysPttSelfDisabled(
+        context: Context,
+        userId: String,
+        threadId: String,
+        disabled: Boolean
+    ) {
+        val tid = threadId.trim()
+        if (tid.isBlank() || userId.isBlank()) return
+        val appContext = context.applicationContext
+        val updated = if (disabled) _groupAlwaysPttSelfDisabledThreadIds.value + tid else _groupAlwaysPttSelfDisabledThreadIds.value - tid
+        _groupAlwaysPttSelfDisabledThreadIds.value = updated
+        DirectMessageNotificationPrefs.setGroupAlwaysPttSelfDisabledForThread(appContext, userId, tid, disabled)
+        recomputeSoloPttState(appContext)
+        VoxPttWidgetProvider.requestUpdate(appContext)
+        if (disabled &&
+            _activeThreadId.value == tid &&
+            (_isConnected.value || _isConnecting.value) &&
+            _isSoloInActivePttSession.value &&
+            activeSessionHadOtherParticipant
+        ) {
+            triggerSoloSessionAutoEnd(appContext, tid, "group_always_ptt_self_disabled_while_solo")
+        }
+    }
+
+    /**
+     * Updates a member's personal Group DM Always PTT override locally AND persists it to Firestore.
+     */
+    fun toggleGroupMemberAlwaysPttDisabled(
+        context: Context,
+        thread: DirectThread,
+        userId: String,
+        disabled: Boolean
+    ) {
+        val tid = thread.id.trim()
+        val uid = userId.trim()
+        if (tid.isBlank() || uid.isBlank() || !thread.isGroupConversation()) return
+        val appContext = context.applicationContext
+        setLocalGroupAlwaysPttSelfDisabled(appContext, uid, tid, disabled)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val databaseId = appContext.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val ref = db.collection("directThreads").document(tid)
+                val snap = ref.get().await()
+                val fresh = snap.toObject(DirectThread::class.java)?.copy(id = snap.id) ?: thread
+                if (uid !in fresh.participantIds || fresh.hasAnyBlock() || fresh.isUserKicked(uid)) {
+                    return@runCatching
+                }
+                val currentList = fresh.groupAlwaysPttDisabledByUserIds
+                val nextList = if (disabled) {
+                    (currentList + uid).distinct().take(51)
+                } else {
+                    currentList.filter { it != uid }
+                }
+                if (nextList != currentList) {
+                    ref.update(
+                        mapOf(
+                            "groupAlwaysPttDisabledByUserIds" to nextList,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                val updatedThread = fresh.copy(groupAlwaysPttDisabledByUserIds = nextList)
+                com.example.widget.VoxPttWidgetStore.syncFromDirectThreadsOnly(
+                    context = appContext,
+                    myUserId = uid,
+                    threads = listOf(updatedThread)
+                )
+                VoxPttWidgetProvider.requestUpdate(appContext)
+            }.onFailure { err ->
+                Log.w(TAG, "toggleGroupMemberAlwaysPttDisabled Firestore sync failed", err)
+            }
+        }
+    }
+
+    fun isEffectiveGroupAlwaysPtt(threadId: String?): Boolean {
+        val tid = threadId?.trim().orEmpty()
+        if (tid.isBlank()) return false
+        return tid in _groupAlwaysPttEnabledThreadIds.value &&
+            tid !in _groupAlwaysPttSelfDisabledThreadIds.value
+    }
+
     fun isThreadAlwaysPtt(threadId: String?): Boolean {
         val tid = threadId?.trim().orEmpty()
-        return tid.isNotBlank() && tid in _alwaysPttThreadIds.value
+        if (tid.isBlank()) return false
+        return (tid in _alwaysPttThreadIds.value && tid !in _groupAlwaysPttSelfDisabledThreadIds.value) ||
+            isEffectiveGroupAlwaysPtt(tid)
     }
 
     data class AlwaysPttToggleResult(
@@ -1494,6 +1645,19 @@ object LivePttSessionManager {
 
     private val threadPttPolicyById = ConcurrentHashMap<String, ThreadPttPolicy>()
     private val threadPeerNameById = ConcurrentHashMap<String, String>()
+    private val broadcastRestrictedThreadIds = ConcurrentHashMap.newKeySet<String>()
+
+    fun setThreadBroadcastRestricted(threadId: String, restricted: Boolean) {
+        if (threadId.isBlank()) return
+        if (restricted) {
+            broadcastRestrictedThreadIds.add(threadId)
+        } else {
+            broadcastRestrictedThreadIds.remove(threadId)
+        }
+    }
+
+    fun isThreadBroadcastRestricted(threadId: String?): Boolean =
+        !threadId.isNullOrBlank() && broadcastRestrictedThreadIds.contains(threadId)
 
     /**
      * Resolves the user's currently active live PTT broadcast session (if any),
@@ -1802,6 +1966,10 @@ object LivePttSessionManager {
         }
         if (dmThreadId.isNullOrBlank() && onCustomRecorded == null) {
             _voiceNoteErrorEvents.tryEmit("Open or select a chat first to send a voice note.")
+            return false
+        }
+        if (isThreadBroadcastRestricted(dmThreadId)) {
+            _voiceNoteErrorEvents.tryEmit("Announcement Mode — Only Admins and Mods can post.")
             return false
         }
         val (canSendVn, vnReason) = UsageQuotaManager.canSendVoiceNote(triggerPrompt = true)
@@ -2211,6 +2379,11 @@ object LivePttSessionManager {
             otherActivePttCount = otherActivePttCount
         )
         threadPttPolicyById[thread.id] = policy
+        val resolvedMyTier = com.example.data.LiveDisplayNameRegistry.resolveTier(currentUserId, StaffTier.USER)
+        setThreadBroadcastRestricted(
+            thread.id,
+            thread.isBroadcastRestrictedFor(currentUserId, resolvedMyTier)
+        )
         val isGroupThread = thread.isGroupConversation()
         threadIsGroupById[thread.id] = isGroupThread
         val participantMap = LinkedHashMap<String, String>().apply {
@@ -4070,6 +4243,10 @@ object LivePttSessionManager {
                 ) == PackageManager.PERMISSION_GRANTED
                 if (!hasMic) return false
                 val (liveThreadId, livePeerName) = activeLivePtt
+                if (isThreadBroadcastRestricted(liveThreadId)) {
+                    _limitReachedEvents.tryEmit("Announcement Mode — Only Admins and Mods can post.")
+                    return false
+                }
                 if (_activeThreadId.value != liveThreadId) {
                     _activeThreadId.value = liveThreadId
                     _activePeerName.value = livePeerName
@@ -4126,6 +4303,10 @@ object LivePttSessionManager {
                 null
             }
             if (!resolvedThreadId.isNullOrBlank()) {
+                if (isThreadBroadcastRestricted(resolvedThreadId)) {
+                    _limitReachedEvents.tryEmit("Announcement Mode — Only Admins and Mods can post.")
+                    return false
+                }
                 val hasMic = ContextCompat.checkSelfPermission(
                     appContext,
                     Manifest.permission.RECORD_AUDIO
@@ -5342,6 +5523,10 @@ object LivePttSessionManager {
                 _limitReachedEvents.tryEmit("Live Audio is in listen-only mode for this chat.")
                 return
             }
+            if (isThreadBroadcastRestricted(targetThreadId)) {
+                _limitReachedEvents.tryEmit("Announcement Mode — Only Admins and Mods can post.")
+                return
+            }
             val isGroupAdminForTarget = groupAdminThreadId == targetThreadId
             if (!isGroupAdminForTarget && _blockedByGroupAdminThreadId.value == targetThreadId) {
                 _limitReachedEvents.tryEmit("Group DM Admin has priority mic — please wait until they finish speaking.")
@@ -5359,7 +5544,7 @@ object LivePttSessionManager {
                 val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
                 if (!pttAllowed) {
                     _limitReachedEvents.tryEmit(
-                        pttLimitReason ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                        pttLimitReason ?: "Free PTT Live monthly limit reached (1,000 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
                     )
                     disconnect(appContext)
                     return@launch
@@ -5551,7 +5736,7 @@ object LivePttSessionManager {
         val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
         if (!pttAllowed) {
             _limitReachedEvents.tryEmit(
-                pttLimitReason ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                pttLimitReason ?: "Free PTT Live monthly limit reached (1,000 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
             )
             return
         }
@@ -5785,6 +5970,139 @@ object LivePttSessionManager {
     }
 
     /**
+     * Connects the current user into a Live Push-to-Talk session after a Live PTT invite is accepted
+     * (used by both the recipient tapping Accept and the sender when their invite is accepted).
+     * Starts connected in ready-to-talk standby (mic muted until held/tapped) and activates the
+     * foreground PTT service + widget update.
+     */
+    fun connectLivePttFromInvite(
+        context: Context,
+        threadId: String,
+        peerName: String,
+        myUserId: String = "",
+        myDisplayName: String = "",
+        onConnected: () -> Unit = {},
+        onFailed: (String) -> Unit = {}
+    ) {
+        val appContext = context.applicationContext
+        val cleanThreadId = threadId.trim()
+        if (cleanThreadId.isBlank()) {
+            onFailed("Chat unavailable")
+            return
+        }
+        val hasMic = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            onFailed("Microphone permission required")
+            return
+        }
+        val uid = myUserId.trim().ifBlank {
+            Firebase.auth.currentUser?.uid ?: cachedMyUserId
+        }
+        if (uid.isBlank()) {
+            onFailed("Sign in to VOX")
+            return
+        }
+        val displayName = myDisplayName.trim().ifBlank {
+            cachedMyDisplayName.ifBlank {
+                Firebase.auth.currentUser?.displayName.orEmpty().ifBlank { "Member" }
+            }
+        }
+        val cleanPeer = peerName.trim().ifBlank { "Private Chat" }
+
+        if (getActivePttSuspensionUntilMillis(appContext, uid) > 0L) {
+            onFailed("PTT is paused on your account")
+            return
+        }
+        val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
+        if (!pttAllowed) {
+            onFailed(pttLimitReason ?: "PTT limit reached")
+            return
+        }
+
+        clearVolumeDownVoiceNoteTarget()
+        clearUserEndedPttSession(cleanThreadId)
+        _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - cleanThreadId
+        _isListenOnlyMode.value = false
+        if (_isLockScreenDndEnabled.value || _threadDndActiveForMe.value) {
+            _isLockScreenDndEnabled.value = false
+            _threadDndActiveForMe.value = false
+            DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, false)
+            recomputeRemoteAudioMute()
+        }
+        val currentPolicy = threadPttPolicyById[cleanThreadId]
+        threadPttPolicyById[cleanThreadId] = if (currentPolicy != null) {
+            currentPolicy.copy(
+                hasAnyLiveListener = true,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true,
+                otherActivePttCount = currentPolicy.otherActivePttCount.coerceAtLeast(1)
+            )
+        } else {
+            ThreadPttPolicy(
+                hasAnyLiveListener = true,
+                allOthersInDnd = false,
+                myDndActive = false,
+                myListenOnlyOn = false,
+                myPttEnabled = true,
+                otherActivePttCount = 1
+            )
+        }
+
+        markThreadConnectGraceWindow(cleanThreadId)
+        markUserOptedInPttForThread(cleanThreadId)
+        saveLastSession(appContext, cleanThreadId, cleanPeer, uid, displayName)
+        enablePttLiveInThreadFirestore(
+            appContext = appContext,
+            threadId = cleanThreadId,
+            uid = uid,
+            reSignalIfAlreadyEnabled = false
+        )
+
+        scope.launch {
+            try {
+                if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(cleanThreadId)) {
+                    disconnectInternal(appContext, stopService = false, keepSecondarySessions = false)
+                }
+                val ready = if (liveKitManager?.isConnected?.value == true && _activeThreadId.value == cleanThreadId) {
+                    true
+                } else {
+                    connectInternal(
+                        appContext = appContext,
+                        threadId = cleanThreadId,
+                        peerName = cleanPeer,
+                        myUserId = uid,
+                        myDisplayName = displayName,
+                        listenOnly = false
+                    )
+                }
+                if (!ready) {
+                    onFailed("Could not connect Live PTT")
+                    return@launch
+                }
+                triggerPttHaptic(appContext)
+                PrivateCallForegroundService.startPtt(
+                    context = appContext,
+                    threadId = cleanThreadId,
+                    peerName = cleanPeer,
+                    isTransmitting = _isTransmitting.value,
+                    showFloatingOverlay = shouldShowFloatingOverlayFor(cleanThreadId)
+                )
+                VoxPttWidgetProvider.requestUpdate(appContext)
+                onConnected()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "connectLivePttFromInvite failed", e)
+                onFailed("Could not connect Live PTT")
+            }
+        }
+    }
+
+    /**
      * Cleanly stops an active home-screen widget LiveKit PTT transmission, mutes the microphone,
      * plays the key-up chirp, flushes usage metering, and updates the foreground notification & widget.
      */
@@ -5871,7 +6189,7 @@ object LivePttSessionManager {
         val (pttAllowed, pttLimitReason) = UsageQuotaManager.canUsePttLive(triggerPrompt = true)
         if (!pttAllowed) {
             val msg = pttLimitReason
-                ?: "Free PTT Live monthly limit reached (500 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
+                ?: "Free PTT Live monthly limit reached (1,000 min/month). Upgrade to VOX Pro for unlimited PTT Live!"
             _limitReachedEvents.tryEmit(msg)
             return Result.failure(IllegalStateException(msg))
         }
@@ -5952,13 +6270,25 @@ object LivePttSessionManager {
         if (tid.isBlank() || currentUserId.isBlank()) return false
         if (triggerPeerUid.isBlank() || triggerPeerUid == currentUserId) return false
 
-        if (_alwaysPttThreadIds.value.isEmpty()) {
-            loadAlwaysPttThreadsForUser(appContext, currentUserId)
+        if (thread.isGroupConversation()) {
+            val localSelfDisabled = DirectMessageNotificationPrefs.isGroupAlwaysPttSelfDisabledLocal(
+                appContext,
+                currentUserId,
+                tid
+            )
+            val effectiveGroupAlwaysPtt = thread.groupAlwaysPttEnabled &&
+                !thread.isMemberSelfDisabledGroupAlwaysPtt(currentUserId) &&
+                !localSelfDisabled
+            if (!effectiveGroupAlwaysPtt) return false
+        } else {
+            if (_alwaysPttThreadIds.value.isEmpty()) {
+                loadAlwaysPttThreadsForUser(appContext, currentUserId)
+            }
+            val persistedAlwaysIds = _alwaysPttThreadIds.value.ifEmpty {
+                DirectMessageNotificationPrefs.getAlwaysPttThreadIds(appContext, currentUserId)
+            }
+            if (tid !in persistedAlwaysIds) return false
         }
-        val persistedAlwaysIds = _alwaysPttThreadIds.value.ifEmpty {
-            DirectMessageNotificationPrefs.getAlwaysPttThreadIds(appContext, currentUserId)
-        }
-        if (tid !in persistedAlwaysIds) return false
 
         if (thread.voxOfficial || thread.hasAnyBlock() || thread.isUserKicked(currentUserId)) return false
         if (thread.isGroup && (

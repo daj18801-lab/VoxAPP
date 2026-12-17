@@ -265,7 +265,7 @@ fun GlobalVipProGiveawayAdminCard(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                     Text(
-                        text = "Unlock every VIP Pro feature for all VOX users for a set number of hours (unlimited PTT & voice, 500m video, 60s clips, custom app themes, VIP badge & name colors, unlimited stories, 20-member Group DMs, profile viewers). When the timer ends, every user automatically returns to their previous tier.",
+                        text = "Unlock every VIP Pro feature for all VOX users for a set number of hours (unlimited PTT & voice, 500m video, 60s clips, custom app themes, purple VIP username & VIP badge, unlimited stories, 20-member Group DMs, profile viewers). When the timer ends, every user automatically returns to their previous tier.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

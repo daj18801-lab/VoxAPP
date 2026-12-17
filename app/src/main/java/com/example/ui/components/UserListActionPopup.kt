@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CardGiftcard
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
@@ -98,6 +100,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.Friendship
 import com.example.data.SafetyReport
 import com.example.data.StaffTier
+import com.example.data.UserProfile
 import com.example.media.LivePttSessionManager
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.ui.theme.LiveCoral
@@ -259,13 +262,16 @@ fun UserListLongPressMenuDialog(
     targetTier: StaffTier,
     targetRoleSubtitle: String,
     lastSeenLabel: String? = null,
-    isTargetRoomLeader: Boolean,
+    isTargetRoomLeader: Boolean = false,
     currentUserId: String,
-    friendship: Friendship?,
-    onAddFriend: () -> Unit,
-    onAcceptFriendRequest: (Friendship) -> Unit,
-    onPrivateMessage: () -> Unit,
-    onViewProfile: () -> Unit,
+    friendship: Friendship? = null,
+    onAddFriend: () -> Unit = {},
+    onAcceptFriendRequest: (Friendship) -> Unit = {},
+    onPrivateMessage: () -> Unit = {},
+    onViewProfile: () -> Unit = {},
+    showQuickSocialActions: Boolean = true,
+    leadingTabTitleOverride: String? = null,
+    liveProfileOverride: UserProfile? = null,
     isTargetMuted: Boolean = false,
     isTargetRoomAdmin: Boolean = false,
     modSectionTitle: String = "Admin, Staff & Room Admin Controls",
@@ -297,7 +303,8 @@ fun UserListLongPressMenuDialog(
         staffQuickActions!!.resolveSnapshot(
             targetUserId = targetUserId,
             fallbackName = targetDisplayName,
-            fallbackTier = targetTier
+            fallbackTier = targetTier,
+            liveProfileOverride = liveProfileOverride
         )
     } else {
         null
@@ -463,6 +470,7 @@ fun UserListLongPressMenuDialog(
             if (!isDisguisedAdminTarget && staffSnapshot?.isBusinessAccount == true) add("BUSINESS" to ModAmber)
             if (staffSnapshot?.isGloballyBanned == true) add("BANNED" to LiveCoral)
             if (staffSnapshot?.isCurrentlySuspended == true) add("SUSPENDED" to ModAmber)
+            if (staffSnapshot?.isPttSuspended == true) add("PTT SUSPENDED" to LiveCoral)
             if (staffSnapshot?.isMessagingDisabled == true) add("NO MSG" to LiveCoral)
             if (staffSnapshot?.isBlockedByViewer == true) add("BLOCKED" to LiveCoral)
             if (openReportCount > 0) add("$openReportCount OPEN ${if (openReportCount == 1) "REPORT" else "REPORTS"}" to LiveCoral)
@@ -523,7 +531,11 @@ fun UserListLongPressMenuDialog(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = effectivePopupName,
+                                text = formatStaffPrefixedUsername(
+                                    name = effectivePopupName,
+                                    tier = effectivePopupTier,
+                                    userId = targetUserId
+                                ),
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -557,9 +569,7 @@ fun UserListLongPressMenuDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("user_list_popup_close_button")
+                        modifier = Modifier.testTag("user_list_popup_close_button")
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -582,98 +592,100 @@ fun UserListLongPressMenuDialog(
                     AdminUserStatusPillsRow(pills = statusPills)
                 }
 
-                // Quick Primary Social Bar: Friend · Message · Profile
-                val friendAccepted = friendship?.isAccepted() == true
-                val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
-                val friendOutgoing = friendship?.isOutgoingFor(currentUserId) == true
-                val friendLabel = when {
-                    friendAccepted -> "Friends"
-                    friendIncoming -> "Accept"
-                    friendOutgoing -> "Sent"
-                    else -> "Add Friend"
-                }
-                val friendIcon = when {
-                    friendAccepted -> Icons.Rounded.CheckCircle
-                    friendOutgoing -> Icons.Rounded.HowToReg
-                    else -> Icons.Rounded.PersonAdd
-                }
-                val friendEnabled = !friendAccepted && !friendOutgoing
-                val giftController = LocalMinutePackGiftController.current
-                val showGiftAction = giftController != null &&
-                    targetUserId.isNotBlank() &&
-                    targetUserId != currentUserId
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        UserListPopupCompactTile(
-                            icon = friendIcon,
-                            label = friendLabel,
-                            tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                            enabled = friendEnabled,
-                            testTag = "user_list_popup_add_friend",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                if (friendIncoming && friendship != null) {
-                                    onAcceptFriendRequest(friendship)
-                                } else if (!friendAccepted && !friendOutgoing) {
-                                    onAddFriend()
-                                }
-                                onDismiss()
-                            }
-                        )
-                        UserListPopupCompactTile(
-                            icon = Icons.Rounded.Mail,
-                            label = "Message",
-                            tint = VoiceCyan,
-                            enabled = true,
-                            testTag = "user_list_popup_private_message",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                onDismiss()
-                                onPrivateMessage()
-                            }
-                        )
+                if (showQuickSocialActions) {
+                    // Quick Primary Social Bar: Friend · Message · Profile
+                    val friendAccepted = friendship?.isAccepted() == true
+                    val friendIncoming = friendship?.isIncomingFor(currentUserId) == true
+                    val friendOutgoing = friendship?.isOutgoingFor(currentUserId) == true
+                    val friendLabel = when {
+                        friendAccepted -> "Friends"
+                        friendIncoming -> "Accept"
+                        friendOutgoing -> "Sent"
+                        else -> "Add Friend"
                     }
-                    Row(
+                    val friendIcon = when {
+                        friendAccepted -> Icons.Rounded.CheckCircle
+                        friendOutgoing -> Icons.Rounded.HowToReg
+                        else -> Icons.Rounded.PersonAdd
+                    }
+                    val friendEnabled = !friendAccepted && !friendOutgoing
+                    val giftController = LocalMinutePackGiftController.current
+                    val showGiftAction = giftController != null &&
+                        targetUserId.isNotBlank() &&
+                        targetUserId != currentUserId
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (showGiftAction) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             UserListPopupCompactTile(
-                                icon = Icons.Rounded.CardGiftcard,
-                                label = "Gift",
-                                tint = ModAmber,
+                                icon = friendIcon,
+                                label = friendLabel,
+                                tint = if (friendEnabled || friendAccepted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                enabled = friendEnabled,
+                                testTag = "user_list_popup_add_friend",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (friendIncoming && friendship != null) {
+                                        onAcceptFriendRequest(friendship)
+                                    } else if (!friendAccepted && !friendOutgoing) {
+                                        onAddFriend()
+                                    }
+                                    onDismiss()
+                                }
+                            )
+                            UserListPopupCompactTile(
+                                icon = Icons.Rounded.Mail,
+                                label = "Message",
+                                tint = VoiceCyan,
                                 enabled = true,
-                                testTag = "user_list_popup_gift_user",
+                                testTag = "user_list_popup_private_message",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     onDismiss()
-                                    giftController.onOpenGiftForUser(
-                                        MinutePackGiftTarget(
-                                            userId = targetUserId,
-                                            displayName = effectivePopupName
-                                        )
-                                    )
+                                    onPrivateMessage()
                                 }
                             )
                         }
-                        UserListPopupCompactTile(
-                            icon = Icons.Rounded.Person,
-                            label = "Profile",
-                            tint = MaterialTheme.colorScheme.primary,
-                            enabled = true,
-                            testTag = "user_list_popup_view_profile",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                onDismiss()
-                                onViewProfile()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (showGiftAction) {
+                                UserListPopupCompactTile(
+                                    icon = Icons.Rounded.CardGiftcard,
+                                    label = "Gift",
+                                    tint = ModAmber,
+                                    enabled = true,
+                                    testTag = "user_list_popup_gift_user",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onDismiss()
+                                        giftController.onOpenGiftForUser(
+                                            MinutePackGiftTarget(
+                                                userId = targetUserId,
+                                                displayName = effectivePopupName
+                                            )
+                                        )
+                                    }
+                                )
                             }
-                        )
+                            UserListPopupCompactTile(
+                                icon = Icons.Rounded.Person,
+                                label = "Profile",
+                                tint = MaterialTheme.colorScheme.primary,
+                                enabled = true,
+                                testTag = "user_list_popup_view_profile",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onDismiss()
+                                    onViewProfile()
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -686,7 +698,7 @@ fun UserListLongPressMenuDialog(
                         onDismissParent = onDismiss,
                         compact = true,
                         scrollState = adminScrollState,
-                        leadingTabTitle = if (hasModControls) "Room" else null,
+                        leadingTabTitle = if (hasModControls) (leadingTabTitleOverride ?: "Room") else null,
                         leadingTabBadgeCount = openReportCount,
                         leadingTabActions = roomModActionItems
                     )
@@ -906,7 +918,69 @@ fun StaffUserQuickControlsSection(
                             }
                         )
                     )
+                } else {
+                    add(
+                        AdminControlActionItem(
+                            label = "Suspend Account",
+                            subtitle = "Apply timed suspension from the app",
+                            icon = Icons.Rounded.Gavel,
+                            tint = LiveCoral,
+                            isDestructive = true,
+                            testTag = "user_list_popup_suspend_account",
+                            onClick = {
+                                openSubWindow { staffQuickActions.openSuspendUser(staffSnapshot) }
+                            }
+                        )
+                    )
                 }
+                if (staffSnapshot.isPttSuspended) {
+                    add(
+                        AdminControlActionItem(
+                            label = "Lift PTT Suspension",
+                            subtitle = "Immediately restore PTT Live access",
+                            icon = Icons.Rounded.LockOpen,
+                            tint = SafetyEmerald,
+                            testTag = "user_list_popup_lift_ptt",
+                            onClick = {
+                                onDismissParent()
+                                staffQuickActions.liftPttSuspension(staffSnapshot)
+                            }
+                        )
+                    )
+                } else {
+                    add(
+                        AdminControlActionItem(
+                            label = "Suspend PTT Live (24h)",
+                            subtitle = "Immediately block PTT Live walkie-talkie for 24h",
+                            icon = Icons.Rounded.MicOff,
+                            tint = LiveCoral,
+                            isDestructive = true,
+                            testTag = "user_list_popup_suspend_ptt_24h",
+                            onClick = {
+                                onDismissParent()
+                                staffQuickActions.suspendPtt24h(staffSnapshot)
+                            }
+                        )
+                    )
+                }
+                add(
+                    AdminControlActionItem(
+                        label = if (staffSnapshot.isMessagingDisabled) "Enable Messaging" else "Disable Messaging",
+                        subtitle = if (staffSnapshot.isMessagingDisabled) {
+                            "Allow user to send direct messages again"
+                        } else {
+                            "Temporarily pause private messaging"
+                        },
+                        icon = Icons.Rounded.Block,
+                        tint = if (staffSnapshot.isMessagingDisabled) SafetyEmerald else LiveCoral,
+                        isDestructive = !staffSnapshot.isMessagingDisabled,
+                        testTag = "user_list_popup_toggle_msg",
+                        onClick = {
+                            onDismissParent()
+                            staffQuickActions.toggleMessagingDisabled(staffSnapshot)
+                        }
+                    )
+                )
             }
             add(
                 AdminControlActionItem(
@@ -962,6 +1036,36 @@ fun StaffUserQuickControlsSection(
                         }
                     )
                 )
+                if (staffSnapshot.isPttSuspended) {
+                    add(
+                        AdminControlActionItem(
+                            label = "Lift PTT Suspension",
+                            subtitle = "Immediately restore PTT Live access",
+                            icon = Icons.Rounded.LockOpen,
+                            tint = SafetyEmerald,
+                            testTag = "user_list_popup_lift_ptt",
+                            onClick = {
+                                onDismissParent()
+                                staffQuickActions.liftPttSuspension(staffSnapshot)
+                            }
+                        )
+                    )
+                } else {
+                    add(
+                        AdminControlActionItem(
+                            label = "Suspend PTT Live (24h)",
+                            subtitle = "Immediately block PTT Live walkie-talkie for 24h",
+                            icon = Icons.Rounded.MicOff,
+                            tint = LiveCoral,
+                            isDestructive = true,
+                            testTag = "user_list_popup_suspend_ptt_24h",
+                            onClick = {
+                                onDismissParent()
+                                staffQuickActions.suspendPtt24h(staffSnapshot)
+                            }
+                        )
+                    )
+                }
                 add(
                     AdminControlActionItem(
                         label = if (staffSnapshot.isMessagingDisabled) "Enable Messaging" else "Disable Messaging",
@@ -1011,6 +1115,18 @@ fun StaffUserQuickControlsSection(
             }
             add(
                 AdminControlActionItem(
+                    label = "Grant Unlimited Pass / Pro Trial",
+                    subtitle = "Give Unlimited PTT, Voice, Video or VOX Pro Trial",
+                    icon = Icons.Rounded.AllInclusive,
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_grant_unlimited_pass",
+                    onClick = {
+                        openSubWindow { staffQuickActions.openGrantUnlimitedPass(staffSnapshot) }
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
                     label = "Send to Room",
                     subtitle = "Move user into a live chat room",
                     icon = Icons.Rounded.SwapHoriz,
@@ -1035,6 +1151,30 @@ fun StaffUserQuickControlsSection(
                     testTag = "user_list_popup_rename_edit",
                     onClick = {
                         openSubWindow { staffQuickActions.openEditUser(staffSnapshot) }
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
+                    label = "Set Username Color",
+                    subtitle = "Assign, change, or reset custom username color",
+                    icon = Icons.Rounded.Palette,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    testTag = "user_list_popup_set_username_color",
+                    onClick = {
+                        openSubWindow { staffQuickActions.openAdminUsernameColor(staffSnapshot) }
+                    }
+                )
+            )
+            add(
+                AdminControlActionItem(
+                    label = "Grant Unlimited Pass / Pro Trial",
+                    subtitle = "Give Unlimited PTT, Voice, Video or VOX Pro Trial",
+                    icon = Icons.Rounded.AllInclusive,
+                    tint = VoiceCyan,
+                    testTag = "user_list_popup_grant_unlimited_pass",
+                    onClick = {
+                        openSubWindow { staffQuickActions.openGrantUnlimitedPass(staffSnapshot) }
                     }
                 )
             )
