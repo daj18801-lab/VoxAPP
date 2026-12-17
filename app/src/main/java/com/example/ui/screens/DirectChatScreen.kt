@@ -1967,7 +1967,7 @@ fun DirectChatScreen(
     val isMyThreadDndOn = (thread?.isPttDndEnabledFor(viewModel.currentUserId) == true) ||
         isLockScreenDndOn
     val isPeerOnDnd = !isGroup && !isVoxOfficial && !isCompanyOwnerMonitor && otherUid.isNotBlank() &&
-        (otherDirectoryEntry?.doNotDisturb == true || thread?.isPttDndEnabledFor(otherUid) == true)
+        (effectiveOtherDirectoryEntry?.doNotDisturb == true || thread?.isPttDndEnabledFor(otherUid) == true)
     val isMyGroupDndOn = isGroup && isMyThreadDndOn
 
     val suppressTypingBroadcast = isInvisibleOwnerMode ||
