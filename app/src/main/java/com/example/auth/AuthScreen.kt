@@ -64,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.credentials.exceptions.GetCredentialException
 import com.example.R
 import com.example.data.AppConfig
 import com.example.security.DeviceBanManager
@@ -74,6 +75,9 @@ import com.example.ui.components.PolicyAcceptancePrefs
 import com.example.ui.components.PolicyAgreementCheckboxRow
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
+import com.google.android.gms.common.api.ApiException
+import com.google.firebase.auth.FirebaseAuthException
+import kotlinx.coroutines.CancellationException
 
 private const val SHOW_TESTER_LOGIN_ON_AUTH_SCREEN = false
 
@@ -88,13 +92,38 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var credentialManagerInitError by remember { mutableStateOf<Throwable?>(null) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (e: GetCredentialException) {
+            credentialManagerInitError = e
+            null
+        } catch (e: ApiException) {
+            credentialManagerInitError = e
+            null
+        } catch (e: FirebaseAuthException) {
+            credentialManagerInitError = e
+            null
+        } catch (e: Exception) {
+            credentialManagerInitError = e
+            null
+        }
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var hasAcceptedPolicies by remember { mutableStateOf(false) }
     var activeLegalPolicySheet by remember { mutableStateOf<LegalPolicyType?>(null) }
+
+    LaunchedEffect(credentialManagerInitError) {
+        credentialManagerInitError?.let { err ->
+            reportAuthException(context, "AuthScreen.CredentialManager.create", err) { msg ->
+                errorMessage = msg
+            }
+        }
+    }
 
     var testerUsernameInput by remember { mutableStateOf("") }
     var selectedStartTier by remember { mutableStateOf(TesterTier.FREE) }
@@ -122,23 +151,65 @@ fun AuthScreen(
             isCheckingAutoSignIn = false
             isLoading = true
             onAdminReloginHandled()
-            onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    isLoading = false
-                    TesterSessionManager.logOffAndDeleteAll(context)
-                    onAuthSuccess()
-                },
-                onAuthError = { msg ->
-                    isLoading = false
+            try {
+                val activeCredentialManager = credentialManager ?: CredentialManager.create(context)
+                onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = activeCredentialManager,
+                    onAuthSuccess = {
+                        isLoading = false
+                        try {
+                            TesterSessionManager.logOffAndDeleteAll(context)
+                            onAuthSuccess()
+                        } catch (e: GetCredentialException) {
+                            reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: ApiException) {
+                            reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: FirebaseAuthException) {
+                            reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: Exception) {
+                            reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                errorMessage = msg
+                            }
+                        }
+                    },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        errorMessage = msg
+                    },
+                    scope = scope,
+                    onAuthCancelled = {
+                        isLoading = false
+                    }
+                )
+            } catch (e: GetCredentialException) {
+                isLoading = false
+                reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
                     errorMessage = msg
-                },
-                scope = scope,
-                onAuthCancelled = {
-                    isLoading = false
                 }
-            )
+            } catch (e: ApiException) {
+                isLoading = false
+                reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    errorMessage = msg
+                }
+            } catch (e: FirebaseAuthException) {
+                isLoading = false
+                reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    errorMessage = msg
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                isLoading = false
+                reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    errorMessage = msg
+                }
+            }
         } else {
             isCheckingAutoSignIn = false
         }
@@ -380,6 +451,7 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
+                            .testTag("auth_error_banner")
                     ) {
                         Text(
                             text = errorMessage!!,
@@ -406,24 +478,43 @@ fun AuthScreen(
                 Button(
                     onClick = {
                         errorMessage = null
-                        runCatching { SubAccountLoginPrefs.clearAll(context) }
-                        PolicyAcceptancePrefs.markPendingAcceptance(
-                            context,
-                            LegalPolicyConfig.CURRENT_POLICY_VERSION
-                        )
-                        isLoading = true
-                        runCatching {
+                        try {
+                            SubAccountLoginPrefs.clearAll(context)
+                            PolicyAcceptancePrefs.markPendingAcceptance(
+                                context,
+                                LegalPolicyConfig.CURRENT_POLICY_VERSION
+                            )
+                            val activeCredentialManager = credentialManager ?: CredentialManager.create(context)
+                            isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
-                                credentialManager = credentialManager,
+                                credentialManager = activeCredentialManager,
                                 onAuthSuccess = {
                                     isLoading = false
-                                    PolicyAcceptancePrefs.markPendingAcceptance(
-                                        context,
-                                        LegalPolicyConfig.CURRENT_POLICY_VERSION
-                                    )
-                                    runCatching { TesterSessionManager.logOffAndDeleteAll(context) }
-                                    onAuthSuccess()
+                                    try {
+                                        PolicyAcceptancePrefs.markPendingAcceptance(
+                                            context,
+                                            LegalPolicyConfig.CURRENT_POLICY_VERSION
+                                        )
+                                        TesterSessionManager.logOffAndDeleteAll(context)
+                                        onAuthSuccess()
+                                    } catch (e: GetCredentialException) {
+                                        reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            errorMessage = msg
+                                        }
+                                    } catch (e: ApiException) {
+                                        reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            errorMessage = msg
+                                        }
+                                    } catch (e: FirebaseAuthException) {
+                                        reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            errorMessage = msg
+                                        }
+                                    } catch (e: Exception) {
+                                        reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            errorMessage = msg
+                                        }
+                                    }
                                 },
                                 onAuthError = { msg ->
                                     isLoading = false
@@ -434,9 +525,26 @@ fun AuthScreen(
                                     isLoading = false
                                 }
                             )
-                        }.onFailure { err ->
+                        } catch (e: GetCredentialException) {
                             isLoading = false
-                            errorMessage = err.message ?: "Could not start Google Sign-In"
+                            reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: ApiException) {
+                            isLoading = false
+                            reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: FirebaseAuthException) {
+                            isLoading = false
+                            reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                errorMessage = msg
+                            }
+                        } catch (e: Exception) {
+                            isLoading = false
+                            reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                errorMessage = msg
+                            }
                         }
                     },
                     enabled = hasAcceptedPolicies && !isLoading && !isCheckingAutoSignIn,
