@@ -2727,7 +2727,7 @@ internal fun DiscoverUserCard(
                     if (entry.sexEnum() != UserSex.UNSPECIFIED) add(entry.sexEnum().label)
                 }
                 val metaText = buildString {
-                    if (tier != StaffTier.ADMIN) {
+                    if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
                         append("@${entry.handle} · ")
                     }
                     append("${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}")
@@ -2831,6 +2831,23 @@ internal fun DiscoverUserCard(
                 }
             }
 
+            if (entry.userId == currentUserId) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = "You",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(0.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -2994,6 +3011,7 @@ internal fun DiscoverUserCard(
                         }
                     }
                 }
+            }
             }
         }
     }

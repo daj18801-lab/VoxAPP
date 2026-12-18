@@ -361,16 +361,24 @@ private fun rememberDiscoverUsersDerived(
         val filtered = normalizedDirectoryEntries
             .filter { entry ->
                 entry.userId.isNotBlank() &&
-                    entry.userId != data.currentUserId &&
                     !entry.isBannedOrDeleted() &&
-                    !entry.isHiddenFromPeopleDiscovery() &&
-                    !isAdminOrSupportUid(entry.userId, entry)
+                    !entry.isHiddenFromPeopleDiscovery()
             }
             .filter { entry ->
+                val effectiveTier = entry.effectiveStaffRole().takeIf { it.isStaff() }
+                    ?: entry.tierEnum().takeIf { it.isStaff() }
+                    ?: effectiveStaffTiers[entry.userId]
+                    ?: StaffTier.USER
                 q.isEmpty() ||
                     entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
+                    (qNoAt.isNotEmpty() && (
+                        entry.effectiveDisplayName().contains(qNoAt, ignoreCase = true) ||
+                            entry.displayName.contains(qNoAt, ignoreCase = true) ||
+                            entry.handle.contains(qNoAt, ignoreCase = true)
+                        )) ||
+                    (effectiveTier == StaffTier.SUPPORT && "support".contains(qNoAt.ifEmpty { q }, ignoreCase = true)) ||
+                    (effectiveTier == StaffTier.ADMIN && "admin".contains(qNoAt.ifEmpty { q }, ignoreCase = true)) ||
                     entry.bio.contains(q, ignoreCase = true)
             }
             .filter { entry ->
@@ -458,7 +466,7 @@ private fun rememberDiscoverUsersDerived(
         candidateToMutuals.entries
             .mapNotNull { (candidateUid, mutualNames) ->
                 val entry = directoryByUid[candidateUid] ?: return@mapNotNull null
-                if (entry.hiddenFromDiscovery || isAdminOrSupportUid(entry.userId, entry)) return@mapNotNull null
+                if (entry.hiddenFromDiscovery || entry.isBannedOrDeleted()) return@mapNotNull null
                 SuggestedFriend(entry = entry, mutualNames = mutualNames.toList())
             }
             .filter { suggestion ->

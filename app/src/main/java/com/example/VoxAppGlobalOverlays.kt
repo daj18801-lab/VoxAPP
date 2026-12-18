@@ -864,6 +864,7 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
     val pttVolumeDownEnabled by LivePttSessionManager.isVolumeDownPttEnabled.collectAsStateWithLifecycle()
     val pttFloatingEnabled by LivePttSessionManager.isFloatingPttEnabled.collectAsStateWithLifecycle()
     val pttFloatingDockedThreadId by LivePttSessionManager.floatingButtonDockedThreadId.collectAsStateWithLifecycle()
+    val pttIsAppInBackground by LivePttSessionManager.isAppInBackground.collectAsStateWithLifecycle()
     val pttActiveTheme by LivePttSessionManager.activePttTheme.collectAsStateWithLifecycle()
     val alwaysPttThreadIds by LivePttSessionManager.alwaysPttThreadIds.collectAsStateWithLifecycle()
     val groupAlwaysPttEnabledThreadIds by LivePttSessionManager.groupAlwaysPttEnabledThreadIds.collectAsStateWithLifecycle()
@@ -1188,7 +1189,15 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
             state.scope.launch { state.snackbarHostState.showTopMessage("Audio output: $routeLabel") }
         },
         showOpenFloatingPttButton = persistentPillState?.kind == ActiveSessionPillKind.PTT_LIVE && !pttIsListenOnly,
-        isFloatingPttOpen = !pttVolumeDownEnabled && pttFloatingEnabled && pttFloatingDockedThreadId != pttActiveThreadId,
+        isFloatingPttOpen = com.example.media.PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+            threadId = pttActiveThreadId,
+            currentViewedDmThreadId = currentViewedDmThreadId,
+            isVolumeDownPttEnabled = pttVolumeDownEnabled,
+            isConnectedOrConnecting = pttIsConnected || pttIsConnecting || pttIsReconnectingAudio,
+            isListenOnlyMode = pttIsListenOnly,
+            isLockScreenOpen = isLockScreenOpen,
+            isAppInBackground = pttIsAppInBackground
+        ),
         onOpenFloatingPtt = { LivePttSessionManager.openFloatingPttAndDisableVolumeDown(context) },
         onAddUser = when (persistentPillState?.kind) {
             ActiveSessionPillKind.PTT_LIVE -> {
@@ -1351,13 +1360,15 @@ private fun BoxScope.VoxAppLiveSessionPillsAndBanners(
         isLockScreenOpen = isLockScreenOpen
     )
 
-    val showInAppFloatingBubble = !pttVolumeDownEnabled &&
-        !isLockScreenOpen &&
-        pttFloatingEnabled &&
-        !pttIsListenOnly &&
-        !pttActiveThreadId.isNullOrBlank() &&
-        (pttIsConnected || pttIsConnecting) &&
-        pttFloatingDockedThreadId != pttActiveThreadId
+    val showInAppFloatingBubble = com.example.media.PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+        threadId = pttActiveThreadId,
+        currentViewedDmThreadId = currentViewedDmThreadId,
+        isVolumeDownPttEnabled = pttVolumeDownEnabled,
+        isConnectedOrConnecting = pttIsConnected || pttIsConnecting || pttIsReconnectingAudio,
+        isListenOnlyMode = pttIsListenOnly,
+        isLockScreenOpen = isLockScreenOpen,
+        isAppInBackground = pttIsAppInBackground
+    )
     if (showInAppFloatingBubble) {
         val activeTid = pttActiveThreadId.orEmpty()
         FloatingPttOverlayBubble(

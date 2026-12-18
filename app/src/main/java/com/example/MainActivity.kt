@@ -427,6 +427,8 @@ class MainActivity : ComponentActivity() {
         val volumeDownPttOn = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)
         val hasActiveLivePtt = LivePttSessionManager.hasActiveOrConnectingLivePttSession()
         val canHandleQuickVolume = volumeDownPttOn &&
+            isActivityForeground &&
+            !LivePttSessionManager.isAppInBackground.value &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
             (!isSoftKeyboardVisible() || hasActiveLivePtt)
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && canHandleQuickVolume) {
@@ -545,6 +547,7 @@ class MainActivity : ComponentActivity() {
         runCatching { LivePttSessionManager.onAppForegrounded(applicationContext) }
             .onFailure { Log.e("MainActivity", "onAppForegrounded failed", it) }
         if (PrivateCallForegroundService.isRunning) {
+            runCatching { PrivateCallForegroundService.hideFloatingPttOverlay(applicationContext) }
             runCatching { PrivateCallForegroundService.refreshOverlayVisibility(applicationContext) }
         }
     }
@@ -588,8 +591,8 @@ class MainActivity : ComponentActivity() {
         com.example.notifications.VoxStageNotificationState.isMainActivityForeground = false
         runCatching { releaseVolumeDownPttIfHeld() }
         super.onStop()
-        runCatching { LivePttSessionManager.onAppBackgrounded(applicationContext) }
-            .onFailure { Log.e("MainActivity", "onAppBackgrounded failed", it) }
+        // Background transition is driven cleanly by ProcessLifecycleOwner.onStop in
+        // VoxStageApplication so in-app activity transitions and pauses do not flicker overlays.
     }
 
     override fun onNewIntent(intent: Intent) {

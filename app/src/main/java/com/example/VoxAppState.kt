@@ -455,13 +455,11 @@ internal class VoxAppState(
                 if (uid.isBlank() || !seenUids.add(uid)) return@forEach
                 val profile = allUsersByUid[uid]
                 val roleTier = staffRoleByUid[uid]?.tierEnum()
-                val enriched = if (profile != null || (roleTier != null && roleTier.isStaff() && !rawEntry.effectiveStaffRole().isStaff())) {
+                val enriched = if (profile != null || (roleTier != null && roleTier.isStaff() && rawEntry.effectiveStaffRole() != roleTier)) {
                     rawEntry.copy(
                         userId = uid,
                         id = rawEntry.id.ifBlank { uid },
-                        staffTier = if (rawEntry.effectiveStaffRole().isStaff()) {
-                            rawEntry.staffTier
-                        } else if (roleTier != null && roleTier.isStaff()) {
+                        staffTier = if (roleTier != null && roleTier.isStaff()) {
                             roleTier.name
                         } else {
                             rawEntry.staffTier
@@ -522,6 +520,23 @@ internal class VoxAppState(
                         doNotDisturb = profile.doNotDisturb,
                         createdAt = profile.createdAt,
                         updatedAt = profile.updatedAt
+                    )
+                )
+            }
+            staffRoleByUid.values.forEach { staffRole ->
+                val uid = staffRole.userId.ifBlank { staffRole.id }
+                val roleTier = staffRole.tierEnum()
+                if (uid.isBlank() || !roleTier.isStaff() || !seenUids.add(uid)) return@forEach
+                add(
+                    DirectoryEntry(
+                        id = uid,
+                        userId = uid,
+                        displayName = staffRole.displayName.trim().ifBlank {
+                            if (roleTier == StaffTier.ADMIN) "Admin" else "Support"
+                        },
+                        staffTier = roleTier.name,
+                        createdAt = staffRole.createdAt,
+                        updatedAt = staffRole.updatedAt
                     )
                 )
             }

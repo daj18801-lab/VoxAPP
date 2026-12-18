@@ -223,12 +223,6 @@ internal fun CommandConsoleLockScreenStage(
         }
 
         Spacer(Modifier.height(6.dp))
-        LockScreenAudioRouteBar(
-            state = state,
-            actions = actions,
-            glassStyle = false
-        )
-        Spacer(Modifier.height(6.dp))
         LockScreenActionDock(
             context = context,
             state = state,
@@ -423,12 +417,6 @@ internal fun MinimalDriveLockScreenStage(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-        LockScreenAudioRouteBar(
-            state = state,
-            actions = actions,
-            glassStyle = true
-        )
         Spacer(Modifier.height(6.dp))
         LockScreenActionDock(
             context = context,
@@ -687,12 +675,6 @@ internal fun BroadcastProLockScreenStage(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-        LockScreenAudioRouteBar(
-            state = state,
-            actions = actions,
-            glassStyle = false
-        )
         Spacer(Modifier.height(6.dp))
         LockScreenActionDock(
             context = context,

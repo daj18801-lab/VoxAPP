@@ -833,7 +833,9 @@ class PrivateCallForegroundService : Service() {
     private fun isBackgroundOrScreenOffVolumeAllowedNow(): Boolean {
         if (LivePttSessionManager.isLockScreenOpen.value) return false
         val lockedNow = isDeviceLockedOrOffFlow.value || computeIsDeviceLockedOrScreenOff()
-        return LivePttSessionManager.isAppInBackground.value || lockedNow
+        // Rule 3: Disable KEYCODE_VOLUME_DOWN PTT interception while the app is in the background
+        // (Home screen / another app) so the volume key behaves normally.
+        return lockedNow
     }
 
     private fun isVolumeMonitorAllowedNow(): Boolean {
@@ -2127,9 +2129,17 @@ class PrivateCallForegroundService : Service() {
         // Self-heal background flag if user unlocked straight from LockScreenPttActivity to the
         // main phone screen while MainActivity was already stopped.
         if (!VoxStageNotificationState.isMainActivityForeground &&
+            !VoxStageNotificationState.isAppInForeground &&
             !LivePttSessionManager.isAppInBackground.value
         ) {
             LivePttSessionManager.syncBackgroundStateIfUnlockedAndNotForeground()
+        }
+
+        // Guardrail: Ensure all PTT overlay windows are cleaned up immediately when the PTT session ends.
+        if (isPttModeFlow.value && !hasLiveThread) {
+            removeCloseConfirmOverlay()
+            removeFloatingOverlay()
+            removeFloatingBannerOverlay()
         }
 
         val isInBackgroundNow = LivePttSessionManager.isAppInBackground.value &&
@@ -4265,10 +4275,15 @@ class PrivateCallForegroundService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showOrUpdateFloatingOverlay() {
-        val bgOptIn = LivePttSessionManager.isBackgroundFloatingPttBubbleEnabled.value &&
-            DirectMessageNotificationPrefs.isBackgroundFloatingPttBubbleEnabled(this)
         val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-        if (!bgOptIn || !canDraw || !LivePttSessionManager.isAppInBackground.value) {
+        val isInBackgroundNow = LivePttSessionManager.isAppInBackground.value &&
+            !VoxStageNotificationState.isMainActivityForeground
+        val tid = LivePttSessionManager.activeThreadId.value?.takeIf { it.isNotBlank() } ?: currentThreadId
+        val hasLiveSession = tid.isNotBlank() &&
+            (LivePttSessionManager.isConnected.value ||
+                LivePttSessionManager.isConnecting.value ||
+                LivePttSessionManager.isReconnectingAudio.value)
+        if (!canDraw || !isInBackgroundNow || !hasLiveSession || !isPttModeFlow.value || LivePttSessionManager.isListenOnlyMode.value) {
             removeFloatingOverlay()
             return
         }
@@ -4276,10 +4291,15 @@ class PrivateCallForegroundService : Service() {
             windowManager = it
         } ?: return
 
-        if (floatingRootView != null) {
-            floatingPeerPill?.text = currentPeerName.take(14)
-            ensureBackgroundVolumePttArmedForFloatingWindow()
-            return
+        val existingRoot = floatingRootView
+        if (existingRoot != null) {
+            if (!existingRoot.isAttachedToWindow) {
+                removeFloatingOverlay()
+            } else {
+                floatingPeerPill?.text = currentPeerName.take(14)
+                ensureBackgroundVolumePttArmedForFloatingWindow()
+                return
+            }
         }
 
         val density = resources.displayMetrics.density

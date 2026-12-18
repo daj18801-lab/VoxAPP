@@ -742,8 +742,73 @@ private fun LockScreenAudioRouteSegment(
 }
 
 /**
+ * Single circular audio-route icon button positioned directly above the Live PTT action.
+ * Tapping cycles between Loudspeaker, Phone Speaker, and Bluetooth.
+ */
+@Composable
+internal fun LockScreenAudioRouteToggleButton(
+    state: LockScreenStageUiState,
+    actions: LockScreenStageActions,
+    glassStyle: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalLockScreenPalette.current
+    val vox = VoxTheme.colors
+    val accentColor = when (state.audioOutputRoute) {
+        AudioOutputRoute.SPEAKER -> vox.signatureGradientStart
+        AudioOutputRoute.EARPIECE -> SafetyEmerald
+        AudioOutputRoute.BLUETOOTH -> vox.primaryButtonStart
+    }
+    val routeIcon = when (state.audioOutputRoute) {
+        AudioOutputRoute.SPEAKER -> Icons.AutoMirrored.Filled.VolumeUp
+        AudioOutputRoute.EARPIECE -> Icons.Filled.PhoneInTalk
+        AudioOutputRoute.BLUETOOTH -> Icons.Filled.BluetoothAudio
+    }
+    val routeDescription = when (state.audioOutputRoute) {
+        AudioOutputRoute.SPEAKER -> "Audio output: Loudspeaker. Tap to switch audio output"
+        AudioOutputRoute.EARPIECE -> "Audio output: Phone Speaker. Tap to switch audio output"
+        AudioOutputRoute.BLUETOOTH -> "Audio output: Bluetooth. Tap to switch audio output"
+    }
+    val containerColor = if (palette.isDarkCanvas) {
+        accentColor.copy(alpha = 0.24f)
+    } else if (glassStyle) {
+        palette.glassCardSurface
+    } else {
+        palette.cardSurface
+    }
+    val borderColor = if (palette.isDarkCanvas) {
+        accentColor.copy(alpha = 0.78f)
+    } else {
+        accentColor.copy(alpha = 0.45f)
+    }
+    val iconTint = if (palette.isDarkCanvas) Color.White else accentColor
+
+    Surface(
+        onClick = actions.onCycleAudioOutputRoute,
+        enabled = !state.isControlsLocked,
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (palette.isDarkCanvas) 0.dp else 3.dp,
+        modifier = modifier
+            .size(48.dp)
+            .testTag("lock_screen_audio_route_toggle_button")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = routeIcon,
+                contentDescription = routeDescription,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+/**
  * Unified, clearly labeled 3-action dock placed in the natural thumb zone across all layouts:
  * [ Voice Note ]  ·  [ Call ]  ·  [ Live PTT ]
+ * Includes a single audio-route toggle icon positioned directly above the Live PTT button.
  * Morphs cleanly into a live recording bar with timer & Cancel button while recording a voice note.
  */
 @Composable
@@ -769,10 +834,35 @@ internal fun LockScreenActionDock(
     val dockBg = if (glassStyle) palette.glassCardSurface else palette.cardSurface
     val dockBorder = if (glassStyle) palette.glassCardBorder else palette.cardBorder
 
-    if (state.isRecordingVoiceNote) {
-        // Dedicated, unmistakable live voice note recording bar
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Single audio output route toggle icon aligned directly above the Live PTT button
         Row(
-            modifier = modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(Modifier.weight(2f))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                LockScreenAudioRouteToggleButton(
+                    state = state,
+                    actions = actions,
+                    glassStyle = glassStyle
+                )
+            }
+        }
+
+        if (state.isRecordingVoiceNote) {
+            // Dedicated, unmistakable live voice note recording bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -862,25 +952,23 @@ internal fun LockScreenActionDock(
                     )
                 }
             }
-        }
-        return
-    }
+            }
+        } else {
+            val candidate = state.connectPttCandidate
+            val isInOrRingingCall = state.isVoiceCallActive || state.isVoiceCallRinging
+            val switchedTarget = state.hasLivePttConnection &&
+                candidate != null &&
+                !state.effectivePttThreadId.isNullOrBlank() &&
+                candidate.first != state.effectivePttThreadId
+            val isConnectedToTarget = state.hasLivePttConnection && !switchedTarget
 
-    val candidate = state.connectPttCandidate
-    val isInOrRingingCall = state.isVoiceCallActive || state.isVoiceCallRinging
-    val switchedTarget = state.hasLivePttConnection &&
-        candidate != null &&
-        !state.effectivePttThreadId.isNullOrBlank() &&
-        candidate.first != state.effectivePttThreadId
-    val isConnectedToTarget = state.hasLivePttConnection && !switchedTarget
-
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = dockBg,
-        border = BorderStroke(1.dp, dockBorder),
-        shadowElevation = if (palette.isDarkCanvas) 0.dp else 3.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = dockBg,
+                border = BorderStroke(1.dp, dockBorder),
+                shadowElevation = if (palette.isDarkCanvas) 0.dp else 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1094,6 +1182,8 @@ internal fun LockScreenActionDock(
                     )
                 }
             }
+        }
+    }
         }
     }
 }
@@ -1615,14 +1705,6 @@ internal fun CleanStudioGlassLockScreenStage(
 
             Spacer(Modifier.height(6.dp))
 
-            LockScreenAudioRouteBar(
-                state = state,
-                actions = actions,
-                glassStyle = true
-            )
-
-            Spacer(Modifier.height(6.dp))
-
             LockScreenActionDock(
                 context = context,
                 state = state,
@@ -1968,14 +2050,6 @@ internal fun ExecutiveCompactLockScreenStage(
                 LockScreenStageFeedbackBanners(state = state)
             }
         }
-
-        Spacer(Modifier.height(6.dp))
-
-        LockScreenAudioRouteBar(
-            state = state,
-            actions = actions,
-            glassStyle = false
-        )
 
         Spacer(Modifier.height(6.dp))
 

@@ -4594,14 +4594,6 @@ private fun LockScreenPttContent(
 
                 Spacer(Modifier.height(6.dp))
 
-                LockScreenAudioRouteBar(
-                    state = stageUiState,
-                    actions = stageActions,
-                    glassStyle = false
-                )
-
-                Spacer(Modifier.height(6.dp))
-
                 LockScreenActionDock(
                     context = context,
                     state = stageUiState,

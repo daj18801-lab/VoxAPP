@@ -12,6 +12,9 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 
 import android.content.Context
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.notifications.KeepAliveNotificationService
 
 class VoxStageApplication : Application() {
@@ -56,6 +59,46 @@ class VoxStageApplication : Application() {
             com.example.media.LivePttSessionManager.registerProcessLockScreenReceiver(this)
         } catch (t: Throwable) {
             Log.e("VoxStageApp", "Notification channel setup failed", t)
+        }
+
+        // Tie foreground/background detection cleanly to ProcessLifecycleOwner (onStart/onStop)
+        // to avoid flicker during individual activity pauses or in-app activity transitions.
+        runCatching {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) {
+                    runCatching {
+                        val isOnlyLockScreenSurface = startedActivityIds.isEmpty() &&
+                            (com.example.media.LivePttSessionManager.isLockScreenOpen.value ||
+                                VoxStageNotificationState.isLockScreenOpen)
+                        if (isOnlyLockScreenSurface) return@runCatching
+                        VoxStageNotificationState.isAppInForeground = true
+                        com.example.media.LivePttSessionManager.onAppForegrounded(this@VoxStageApplication)
+                        if (com.example.media.PrivateCallForegroundService.isRunning) {
+                            com.example.media.PrivateCallForegroundService.hideFloatingPttOverlay(this@VoxStageApplication)
+                            com.example.media.PrivateCallForegroundService.refreshOverlayVisibility(this@VoxStageApplication)
+                        }
+                    }.onFailure { err ->
+                        Log.w("VoxStageApp", "ProcessLifecycleOwner onStart hook handled safely", err)
+                    }
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    runCatching {
+                        if (com.example.media.LivePttSessionManager.isLockScreenOpen.value ||
+                            VoxStageNotificationState.isLockScreenOpen
+                        ) {
+                            return@runCatching
+                        }
+                        VoxStageNotificationState.isAppInForeground = false
+                        VoxStageNotificationState.isMainActivityForeground = false
+                        com.example.media.LivePttSessionManager.onAppBackgrounded(this@VoxStageApplication)
+                    }.onFailure { err ->
+                        Log.w("VoxStageApp", "ProcessLifecycleOwner onStop hook handled safely", err)
+                    }
+                }
+            })
+        }.onFailure { err ->
+            Log.w("VoxStageApp", "ProcessLifecycleOwner observer registration failed safely", err)
         }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {

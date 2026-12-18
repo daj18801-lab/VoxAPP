@@ -436,14 +436,23 @@ fun FriendsScreen(
 
     val discoverPeople = remember(directoryEntries, connectedUserIds, searchQuery) {
         val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
         directoryEntries.filter { entry ->
+            val effectiveTier = entry.effectiveStaffRole().takeIf { it.isStaff() }
+                ?: entry.tierEnum()
             !connectedUserIds.contains(entry.userId) &&
-                !entry.hiddenFromDiscovery &&
-                !StaffTier.fromRaw(entry.staffTier).isStaff() &&
-                !entry.tierEnum().isStaff() && (
+                !entry.isBannedOrDeleted() &&
+                !entry.isHiddenFromPeopleDiscovery() && (
                 q.isEmpty() ||
+                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
                     entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true)
+                    (qNoAt.isNotEmpty() && (
+                        entry.effectiveDisplayName().contains(qNoAt, ignoreCase = true) ||
+                            entry.displayName.contains(qNoAt, ignoreCase = true) ||
+                            entry.handle.contains(qNoAt, ignoreCase = true)
+                        )) ||
+                    (effectiveTier == StaffTier.SUPPORT && "support".contains(qNoAt.ifEmpty { q }, ignoreCase = true)) ||
+                    (effectiveTier == StaffTier.ADMIN && "admin".contains(qNoAt.ifEmpty { q }, ignoreCase = true))
                 )
         }
     }

@@ -106,8 +106,8 @@ class LivePttBannerAndOverlayTest {
     }
 
     @Test
-    fun backgroundLivePtt_requiresOptInSettingToShowFloatingBubble() {
-        assertFalse(
+    fun backgroundLivePtt_showsFloatingBubbleWheneverActiveInBackground() {
+        assertTrue(
             PttOverlayPolicy.shouldShowFloatingCircleButton(
                 threadId = "dm_123",
                 isVolumeDownPttEnabled = true,
@@ -123,7 +123,7 @@ class LivePttBannerAndOverlayTest {
         assertTrue(
             PttOverlayPolicy.shouldShowFloatingCircleButton(
                 threadId = "dm_123",
-                isVolumeDownPttEnabled = true,
+                isVolumeDownPttEnabled = false,
                 isListenOnlyMode = false,
                 isFloatingPttEnabled = false,
                 floatingButtonDockedThreadId = "dm_123",
@@ -136,11 +136,11 @@ class LivePttBannerAndOverlayTest {
     }
 
     @Test
-    fun systemBackgroundFloatingBubble_requiresAllThreeConditionsAndHidesInForegroundOrWhenEnded() {
-        // All 3 conditions met: opt-in enabled, overlay granted, active PTT in background -> show
+    fun systemBackgroundFloatingBubble_showsInBackgroundWhenOverlayPermittedAndHidesInForegroundOrWhenEnded() {
+        // Rule 3: Active PTT in background + overlay granted -> show (even if legacy opt-in flag is false)
         assertTrue(
             PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
-                isBackgroundFloatingBubbleEnabled = true,
+                isBackgroundFloatingBubbleEnabled = false,
                 canDrawOverlays = true,
                 isPttMode = true,
                 threadId = "dm_123",
@@ -152,21 +152,7 @@ class LivePttBannerAndOverlayTest {
                 isDismissedForCurrentBackgroundCycle = false
             )
         )
-        // Setting OFF -> hide
-        assertFalse(
-            PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
-                isBackgroundFloatingBubbleEnabled = false,
-                canDrawOverlays = true,
-                isPttMode = true,
-                threadId = "dm_123",
-                isConnectedOrConnecting = true,
-                isListenOnlyMode = false,
-                isAppInBackground = true,
-                isLockScreenOpen = false,
-                isKeyguardOrScreenLocked = false
-            )
-        )
-        // Overlay permission denied -> hide
+        // Overlay permission denied -> safely hide
         assertFalse(
             PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
                 isBackgroundFloatingBubbleEnabled = true,
@@ -180,7 +166,7 @@ class LivePttBannerAndOverlayTest {
                 isKeyguardOrScreenLocked = false
             )
         )
-        // VOX returned to foreground -> hide immediately
+        // Rule 4: VOX returned to foreground -> hide immediately
         assertFalse(
             PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
                 isBackgroundFloatingBubbleEnabled = true,
@@ -194,7 +180,7 @@ class LivePttBannerAndOverlayTest {
                 isKeyguardOrScreenLocked = false
             )
         )
-        // PTT session ended -> hide immediately
+        // Guardrail: PTT session ended -> hide immediately
         assertFalse(
             PttOverlayPolicy.shouldShowSystemBackgroundFloatingPttBubble(
                 isBackgroundFloatingBubbleEnabled = true,
@@ -256,8 +242,103 @@ class LivePttBannerAndOverlayTest {
     }
 
     @Test
-    fun backgroundUnlocked_allowsBackgroundVolumeDownCaptureWhenLivePttAndEnabled() {
+    fun rule1_foregroundViewingActiveDm_controlsInlineAndFloatingButtons() {
+        // Volume Key Down PTT NOT selected: show bottom inline DM PTT button, hide floating button.
         assertTrue(
+            PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
+                isMyPttEnabled = true,
+                canMyAccountUsePtt = true,
+                isVolumeDownPttEnabled = false
+            )
+        )
+        assertFalse(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = "dm_123",
+                isVolumeDownPttEnabled = false,
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+        // Volume Key Down PTT IS selected: hide bottom inline & floating button (Volume Down stays active).
+        assertFalse(
+            PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
+                isMyPttEnabled = true,
+                canMyAccountUsePtt = true,
+                isVolumeDownPttEnabled = true
+            )
+        )
+        assertFalse(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = "dm_123",
+                isVolumeDownPttEnabled = true,
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+    }
+
+    @Test
+    fun rule2And4_foregroundNotViewingActiveDm_showsInAppFloatingOnlyWhenVolumeDownNotSelected() {
+        // On Chats / Discovery / Profile (currentViewedDmThreadId = null) with Volume Down OFF -> show
+        assertTrue(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = null,
+                isVolumeDownPttEnabled = false,
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+        // Viewing a different DM with Volume Down OFF -> show
+        assertTrue(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = "dm_999",
+                isVolumeDownPttEnabled = false,
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+        // Rule 4: Returning to app with Volume Down ON -> hide floating button even on another tab
+        assertFalse(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = null,
+                isVolumeDownPttEnabled = true,
+                isConnectedOrConnecting = true,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+        // Session ended -> hide floating button
+        assertFalse(
+            PttOverlayPolicy.shouldShowInAppFloatingPttButton(
+                threadId = "dm_123",
+                currentViewedDmThreadId = null,
+                isVolumeDownPttEnabled = false,
+                isConnectedOrConnecting = false,
+                isListenOnlyMode = false,
+                isLockScreenOpen = false,
+                isAppInBackground = false
+            )
+        )
+    }
+
+    @Test
+    fun rule3_backgroundUnlocked_disablesBackgroundVolumeDownInterception() {
+        // Home screen / another app: Volume Down must behave normally (never intercepted).
+        assertFalse(
             PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
                 isVolumeDownPttEnabled = true,
                 isPttSessionLive = true,
@@ -270,7 +351,6 @@ class LivePttBannerAndOverlayTest {
                 isSystemKeyboardOpen = false
             )
         )
-        // Must immediately release capture once PTT disconnects or Volume Down PTT is disabled.
         assertFalse(
             PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
                 isVolumeDownPttEnabled = true,

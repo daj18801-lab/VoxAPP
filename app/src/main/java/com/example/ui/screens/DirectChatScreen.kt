@@ -6013,9 +6013,15 @@ private fun DmMessagesAreaBox(
                     val latestMyMessageId = remember(visibleMessages, viewModel.currentUserId) {
                         visibleMessages.lastOrNull { it.senderId == viewModel.currentUserId }?.id
                     }
+                    val showBottomInlinePttForLog = com.example.media.PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
+                        isMyPttEnabled = isMyPttEnabled,
+                        canMyAccountUsePtt = canMyAccountUsePtt,
+                        isVolumeDownPttEnabled = isVolumeDownPttEnabled
+                    )
                     val isDockedCirclePttShown = isMyPttEnabled &&
                         canMyAccountUsePtt &&
                         thread != null &&
+                        !showBottomInlinePttForLog &&
                         isFloatingPttEnabled &&
                         floatingDockedThreadId == thread.id
                     val unheardIncomingClips = remember(visibleMessages, viewModel.currentUserId, heardClipIds) {
@@ -6364,9 +6370,15 @@ private fun DmMessagesAreaBox(
         }
 
         val dockedThread = thread
+        val showBottomInlinePttHere = com.example.media.PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
+            isMyPttEnabled = isMyPttEnabled,
+            canMyAccountUsePtt = canMyAccountUsePtt,
+            isVolumeDownPttEnabled = isVolumeDownPttEnabled
+        )
         if (dockedThread != null &&
             isMyPttEnabled &&
             canMyAccountUsePtt &&
+            !showBottomInlinePttHere &&
             !isVolumeDownPttEnabled &&
             isFloatingPttEnabled &&
             floatingDockedThreadId == dockedThread.id &&
@@ -6453,6 +6465,7 @@ private fun DmMessagesAreaBox(
         val isDockedPttOverlayShowing = dockedThread != null &&
             isMyPttEnabled &&
             canMyAccountUsePtt &&
+            !showBottomInlinePttHere &&
             !isVolumeDownPttEnabled &&
             isFloatingPttEnabled &&
             floatingDockedThreadId == dockedThread.id &&
@@ -9306,12 +9319,11 @@ private fun DmBottomPttControlsSection(
             }
 
             if (isMyPttEnabled && canMyAccountUsePtt && thread != null) {
-                val hasActiveFloatingOrDockedPtt = !isVolumeDownPttEnabled &&
-                    isFloatingPttEnabled &&
-                    isMyPttEnabled &&
-                    (isThisThreadLivePttConnected || isThisThreadLivePttConnecting)
-                val hideBottomPttForVolumeDown = isVolumeDownPttEnabled && isMyPttEnabled
-                val showBottomBigPttButton = !hasActiveFloatingOrDockedPtt && !hideBottomPttForVolumeDown
+                val showBottomBigPttButton = com.example.media.PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
+                    isMyPttEnabled = isMyPttEnabled,
+                    canMyAccountUsePtt = canMyAccountUsePtt,
+                    isVolumeDownPttEnabled = isVolumeDownPttEnabled
+                )
                 val showBottomPttSection =
                     blockedByGroupAdminTalking || showBottomBigPttButton
                 if (showBottomPttSection) {

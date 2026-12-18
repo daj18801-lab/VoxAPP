@@ -1646,6 +1646,7 @@ object LivePttSessionManager {
     internal fun syncBackgroundStateIfUnlockedAndNotForeground(): Boolean {
         if (!_isLockScreenOpen.value &&
             !com.example.notifications.VoxStageNotificationState.isMainActivityForeground &&
+            !com.example.notifications.VoxStageNotificationState.isAppInForeground &&
             !_isAppInBackground.value
         ) {
             _isAppInBackground.value = true
@@ -4548,7 +4549,12 @@ object LivePttSessionManager {
     fun onAppForegrounded(context: Context) {
         val appContext = context.applicationContext
         _isAppInBackground.value = false
-        val hasLive = _isConnected.value || _isConnecting.value
+        // Rule 4: Immediately hide/remove any background SYSTEM_ALERT_WINDOW floating PTT button
+        // upon returning to foreground.
+        if (PrivateCallForegroundService.isRunning) {
+            PrivateCallForegroundService.hideFloatingPttOverlay(appContext)
+        }
+        val hasLive = _isConnected.value || _isConnecting.value || _isReconnectingAudio.value
         val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
         val peer = _activePeerName.value.ifBlank { "Private Chat" }
         if (!activeTid.isNullOrBlank()) {
@@ -4559,6 +4565,7 @@ object LivePttSessionManager {
                 isTransmitting = _isTransmitting.value,
                 showFloatingOverlay = shouldShowFloatingOverlayFor(activeTid)
             )
+            PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value) {
             PrivateCallForegroundService.refreshOverlayVisibility(appContext)
         } else if (_isLockScreenPttEnabled.value) {
@@ -4577,12 +4584,15 @@ object LivePttSessionManager {
             return@runCatching
         }
         _isAppInBackground.value = true
+        // Rule 3: Immediately stop any held hardware Volume Down PTT press when entering background
+        // so KEYCODE_VOLUME_DOWN behaves normally outside the app.
+        handleHardwarePttKey(appContext, pressed = false)
+        isForegroundKeyVolumeDownHeld = false
         val hasActiveMediaSession = hasAnyActiveAudioOrVideoSession()
         if (!hasActiveMediaSession) {
             // No active audio or video sessions while backgrounded on the main phone screen:
             // disable background Volume Down capture and release AudioManager back to MODE_NORMAL
             // so hardware Volume Down controls speaker volume and videos/music play on loudspeaker.
-            handleHardwarePttKey(appContext, pressed = false)
             if (PrivateCallForegroundService.isRunning) {
                 PrivateCallForegroundService.stop(appContext)
             }
@@ -4590,7 +4600,7 @@ object LivePttSessionManager {
             return@runCatching
         }
 
-        val hasLive = _isConnected.value || _isConnecting.value
+        val hasLive = _isConnected.value || _isConnecting.value || _isReconnectingAudio.value
         val activeTid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
         val peer = _activePeerName.value.ifBlank { "Private Chat" }
         if (!activeTid.isNullOrBlank()) {
@@ -4602,6 +4612,7 @@ object LivePttSessionManager {
                     isTransmitting = _isTransmitting.value,
                     showFloatingOverlay = shouldShowFloatingOverlayFor(activeTid)
                 )
+                PrivateCallForegroundService.refreshOverlayVisibility(appContext)
             }
         } else if (PrivateVoiceCallSessionManager.isVoiceCallActive.value && PrivateCallForegroundService.isRunning) {
             PrivateCallForegroundService.refreshOverlayVisibility(appContext)
@@ -7036,9 +7047,11 @@ object LivePttSessionManager {
                 appContext,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        if (PrivateCallForegroundService.isRunning) {
+            PrivateCallForegroundService.hideFloatingPttOverlay(appContext)
+        }
         if (stopService && PrivateCallForegroundService.isPttMode) {
             if (keepLockScreenStandby) {
-                PrivateCallForegroundService.hideFloatingPttOverlay(appContext)
                 PrivateCallForegroundService.startPtt(
                     context = appContext,
                     threadId = "",
