@@ -92,6 +92,8 @@ import com.example.notifications.FriendCustomizationPrefs
 import com.example.resolveFirestoreInstance
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
+import com.example.ui.theme.DisplayScalePreferences
+import com.example.ui.theme.LocalDisplayScale
 import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.VoxStageTheme
 import com.example.ui.theme.VoxTheme
@@ -146,6 +148,7 @@ class VoxPttWidgetConfigActivity : ComponentActivity() {
             return
         }
 
+        DisplayScalePreferences.ensureLoaded(this)
         val activeTheme = AppThemePreferences.getLastResolvedTheme(this)
         runCatching {
             enableEdgeToEdge(
@@ -551,7 +554,7 @@ private fun VoxPttWidgetConfigScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 520.dp)
-                                .height(50.dp)
+                                .height(LocalDisplayScale.current.actionButtonHeight(50.dp, maxHeight = 64.dp))
                                 .testTag("widget_config_confirm_button")
                         ) {
                             if (isSaving) {

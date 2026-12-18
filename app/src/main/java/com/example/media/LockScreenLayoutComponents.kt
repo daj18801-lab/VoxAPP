@@ -120,6 +120,7 @@ import com.example.notifications.LockScreenRecentDm
 import com.example.ui.components.LocalLiveDisplayNamesByUserId
 import com.example.ui.components.StaffTierBadge
 import com.example.ui.components.usernameColor
+import com.example.ui.theme.LocalDisplayScale
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxTheme
 import com.example.ui.theme.contrastingForeground
@@ -791,7 +792,7 @@ internal fun LockScreenAudioRouteToggleButton(
         border = BorderStroke(1.dp, borderColor),
         shadowElevation = if (palette.isDarkCanvas) 0.dp else 3.dp,
         modifier = modifier
-            .size(48.dp)
+            .size(LocalDisplayScale.current.actionButtonHeight(48.dp, maxHeight = 56.dp))
             .testTag("lock_screen_audio_route_toggle_button")
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -831,6 +832,9 @@ internal fun LockScreenActionDock(
     }
     val palette = LocalLockScreenPalette.current
     val vox = VoxTheme.colors
+    val displayScale = LocalDisplayScale.current
+    val recordingBarHeight = displayScale.actionButtonHeight(54.dp, maxHeight = 64.dp)
+    val dockButtonHeight = displayScale.actionButtonHeight(48.dp, maxHeight = 60.dp)
     val dockBg = if (glassStyle) palette.glassCardSurface else palette.cardSurface
     val dockBorder = if (glassStyle) palette.glassCardBorder else palette.cardBorder
 
@@ -870,7 +874,7 @@ internal fun LockScreenActionDock(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(54.dp)
+                    .height(recordingBarHeight)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (palette.isDarkCanvas) Color(0xFFEF4444).copy(alpha = 0.28f) else vox.dangerBadge.container)
                     .border(
@@ -940,7 +944,7 @@ internal fun LockScreenActionDock(
                 color = palette.cardSurface,
                 border = BorderStroke(1.dp, palette.cardBorder),
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(recordingBarHeight)
                     .testTag("lock_screen_voice_note_cancel_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -991,7 +995,7 @@ internal fun LockScreenActionDock(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(dockButtonHeight)
                     .clip(RoundedCornerShape(999.dp))
                     .background(vnBg)
                     .testTag("lock_screen_voice_note_button")
@@ -1083,7 +1087,7 @@ internal fun LockScreenActionDock(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(dockButtonHeight)
                     .testTag("lock_screen_voice_call_icon_button")
             ) {
                 Row(
@@ -1132,7 +1136,7 @@ internal fun LockScreenActionDock(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(dockButtonHeight)
                     .clip(RoundedCornerShape(999.dp))
                     .then(
                         if (pttUseDarkPill) {
@@ -1553,10 +1557,16 @@ internal fun CleanStudioGlassLockScreenStage(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                            val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
-                                (!state.voiceReplyModeActive && state.isActiveThreadGroup)
-                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                            val studioDisplayDm = when {
+                                state.voiceReplyModeActive && state.recentDm != null -> state.recentDm
+                                !state.hasLivePttConnection -> state.recentDm?.takeIf { !it.voxOfficial && it.threadId.isNotBlank() } ?: state.activeHeaderDm
+                                else -> state.activeHeaderDm
+                            }
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(studioDisplayDm, state.currentUserId)
+                            val studioHeaderTier = studioDisplayDm?.peerTierEnum() ?: activeHeaderTier
+                            val activeHeaderIsGroup = (studioDisplayDm?.isGroupConversation() == true) ||
+                                (!state.voiceReplyModeActive && state.hasLivePttConnection && state.isActiveThreadGroup)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(studioDisplayDm, treatGroupAsSpecial = true) ||
                                 activeHeaderIsGroup
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1571,42 +1581,25 @@ internal fun CleanStudioGlassLockScreenStage(
                                     )
                                 }
                                 Text(
-                                    text = if (state.voiceReplyModeActive && state.recentDm != null) {
-                                        "Reply to ${
-                                            resolveLockScreenDmTitle(
-                                                dm = state.recentDm,
-                                                currentUserId = state.currentUserId,
-                                                liveNamesMap = liveNamesMap,
-                                                friendNicknames = friendNicknames,
-                                                fallbackLabel = if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
-                                            )
-                                        }"
-                                    } else if (!state.hasLivePttConnection) {
-                                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() }
-                                            ?: "VOX Studio"
-                                    } else {
-                                        state.activeHeaderDm?.let {
-                                            resolveLockScreenDmTitle(
-                                                dm = it,
-                                                currentUserId = state.currentUserId,
-                                                liveNamesMap = liveNamesMap,
-                                                friendNicknames = friendNicknames,
-                                                fallbackLabel = state.effectivePeerName.ifBlank {
-                                                    if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                                }
-                                            )
-                                        } ?: state.effectivePeerName.ifBlank {
-                                            if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                        }
-                                    },
+                                    text = buildLockScreenDmTitleAnnotated(
+                                        dm = studioDisplayDm,
+                                        currentUserId = state.currentUserId,
+                                        liveNamesMap = liveNamesMap,
+                                        friendNicknames = friendNicknames,
+                                        fallbackLabel = when {
+                                            state.voiceReplyModeActive && state.recentDm != null ->
+                                                if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                                            !state.hasLivePttConnection ->
+                                                state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Studio"
+                                            else -> state.effectivePeerName.ifBlank {
+                                                if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                            }
+                                        },
+                                        defaultColor = palette.primaryText,
+                                        prefix = if (state.voiceReplyModeActive && state.recentDm != null) "Reply to " else ""
+                                    ),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = resolveLockScreenUsernameColor(
-                                        tier = activeHeaderTier,
-                                        userId = activeHeaderUid,
-                                        isSpecialThread = activeHeaderSpecial,
-                                        defaultColor = palette.primaryText
-                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
@@ -1615,7 +1608,7 @@ internal fun CleanStudioGlassLockScreenStage(
                                     LockScreenGroupBadge()
                                 } else {
                                     LockScreenUserBadges(
-                                        tier = activeHeaderTier,
+                                        tier = studioHeaderTier,
                                         userId = activeHeaderUid,
                                         isSpecialThread = activeHeaderSpecial
                                     )
@@ -1792,10 +1785,16 @@ internal fun ExecutiveCompactLockScreenStage(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            val activeHeaderUid = resolveLockScreenDmTargetUserId(state.activeHeaderDm, state.currentUserId)
-                            val activeHeaderIsGroup = (state.activeHeaderDm?.isGroupConversation() == true) ||
-                                (!state.voiceReplyModeActive && state.isActiveThreadGroup)
-                            val activeHeaderSpecial = isSpecialLockScreenDm(state.activeHeaderDm, treatGroupAsSpecial = true) ||
+                            val compactDisplayDm = when {
+                                state.voiceReplyModeActive && state.recentDm != null -> state.recentDm
+                                !state.hasLivePttConnection -> state.recentDm?.takeIf { !it.voxOfficial && it.threadId.isNotBlank() } ?: state.activeHeaderDm
+                                else -> state.activeHeaderDm
+                            }
+                            val activeHeaderUid = resolveLockScreenDmTargetUserId(compactDisplayDm, state.currentUserId)
+                            val compactHeaderTier = compactDisplayDm?.peerTierEnum() ?: activeHeaderTier
+                            val activeHeaderIsGroup = (compactDisplayDm?.isGroupConversation() == true) ||
+                                (!state.voiceReplyModeActive && state.hasLivePttConnection && state.isActiveThreadGroup)
+                            val activeHeaderSpecial = isSpecialLockScreenDm(compactDisplayDm, treatGroupAsSpecial = true) ||
                                 activeHeaderIsGroup
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1810,42 +1809,25 @@ internal fun ExecutiveCompactLockScreenStage(
                                     )
                                 }
                                 Text(
-                                    text = if (state.voiceReplyModeActive && state.recentDm != null) {
-                                        "Reply · ${
-                                            resolveLockScreenDmTitle(
-                                                dm = state.recentDm,
-                                                currentUserId = state.currentUserId,
-                                                liveNamesMap = liveNamesMap,
-                                                friendNicknames = friendNicknames,
-                                                fallbackLabel = if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
-                                            )
-                                        }"
-                                    } else if (!state.hasLivePttConnection) {
-                                        state.connectPttCandidate?.second?.takeIf { it.isNotBlank() }
-                                            ?: "Standby"
-                                    } else {
-                                        state.activeHeaderDm?.let {
-                                            resolveLockScreenDmTitle(
-                                                dm = it,
-                                                currentUserId = state.currentUserId,
-                                                liveNamesMap = liveNamesMap,
-                                                friendNicknames = friendNicknames,
-                                                fallbackLabel = state.effectivePeerName.ifBlank {
-                                                    if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                                }
-                                            )
-                                        } ?: state.effectivePeerName.ifBlank {
-                                            if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                        }
-                                    },
+                                    text = buildLockScreenDmTitleAnnotated(
+                                        dm = compactDisplayDm,
+                                        currentUserId = state.currentUserId,
+                                        liveNamesMap = liveNamesMap,
+                                        friendNicknames = friendNicknames,
+                                        fallbackLabel = when {
+                                            state.voiceReplyModeActive && state.recentDm != null ->
+                                                if (state.recentDm.isGroupConversation()) "Group DM" else "Private Chat"
+                                            !state.hasLivePttConnection ->
+                                                state.connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "Standby"
+                                            else -> state.effectivePeerName.ifBlank {
+                                                if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                            }
+                                        },
+                                        defaultColor = palette.primaryText,
+                                        prefix = if (state.voiceReplyModeActive && state.recentDm != null) "Reply · " else ""
+                                    ),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = resolveLockScreenUsernameColor(
-                                        tier = activeHeaderTier,
-                                        userId = activeHeaderUid,
-                                        isSpecialThread = activeHeaderSpecial,
-                                        defaultColor = palette.primaryText
-                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
@@ -1854,7 +1836,7 @@ internal fun ExecutiveCompactLockScreenStage(
                                     LockScreenGroupBadge()
                                 } else {
                                     LockScreenUserBadges(
-                                        tier = activeHeaderTier,
+                                        tier = compactHeaderTier,
                                         userId = activeHeaderUid,
                                         isSpecialThread = activeHeaderSpecial
                                     )

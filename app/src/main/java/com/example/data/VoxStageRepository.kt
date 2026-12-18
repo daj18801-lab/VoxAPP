@@ -6816,6 +6816,25 @@ class VoxStageRepository(
         val uid = requireUserId()
         require(uid == userId) { "Cross-user safety reports query denied." }
 
+        val filedFlow = db.collection("safetyReports")
+            .whereEqualTo("reporterId", userId)
+            .snapshots()
+            .map { snap ->
+                snap.safeToObjects(
+                    SafetyReport::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error)
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, "safetyReports(reporterId)")
+                }
+                throw error
+            }
+
         if (isBootstrappedAdmin) {
             emitAll(
                 db.collection("safetyReports")
@@ -6828,39 +6847,28 @@ class VoxStageRepository(
                     }
                     .catch { error ->
                         val unwrapped = unwrapFirestoreError(error)
-                        if (auth.currentUser?.uid == uid) {
-                            handleFirestoreError(unwrapped, OperationType.LIST, "safetyReports")
+                        val isPermissionDenied =
+                            (unwrapped as? FirebaseFirestoreException)?.code ==
+                                FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        if (isPermissionDenied) {
+                            Log.w(
+                                TAG,
+                                "Staff safetyReports query denied; falling back to reporter-scoped query for $uid",
+                                unwrapped
+                            )
+                            emitAll(filedFlow)
+                        } else {
+                            if (auth.currentUser?.uid == uid) {
+                                handleFirestoreError(unwrapped, OperationType.LIST, "safetyReports")
+                            }
+                            throw error
                         }
-                        throw error
                     }
             )
             return@flow
         }
 
-        val filedFlow = db.collection("safetyReports")
-            .whereEqualTo("reporterId", userId)
-            .snapshots()
-            .map { snap ->
-                snap.safeToObjects(
-                    SafetyReport::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-            .catch { error ->
-                val unwrapped = unwrapFirestoreError(error)
-                if (auth.currentUser?.uid == uid) {
-                    handleFirestoreError(unwrapped, OperationType.LIST, "safetyReports(reporterId)")
-                }
-                throw error
-            }
-
-        emitAll(
-            filedFlow.map { filed ->
-                filed
-                    .distinctBy { it.id }
-                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            }
-        )
+        emitAll(filedFlow)
     }
 
     suspend fun submitSafetyReport(
@@ -11713,15 +11721,35 @@ class VoxStageRepository(
     fun observeSupportTickets(userId: String, isStaff: Boolean): Flow<List<SupportTicket>> = flow {
         val uid = requireUserId()
         val path = "supportTickets"
-        val query = if (isStaff) {
-            db.collection("supportTickets").limit(100)
-        } else {
-            db.collection("supportTickets")
-                .whereEqualTo("requesterId", userId)
-                .limit(50)
+        val userScopedFlow = db.collection("supportTickets")
+            .whereEqualTo("requesterId", userId)
+            .limit(50)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.safeToObject(
+                        SupportTicket::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error)
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, "supportTickets(requesterId)")
+                }
+                throw error
+            }
+
+        if (!isStaff) {
+            emitAll(userScopedFlow)
+            return@flow
         }
+
         emitAll(
-            query.snapshots()
+            db.collection("supportTickets")
+                .limit(100)
+                .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
                         doc.safeToObject(
@@ -11732,10 +11760,22 @@ class VoxStageRepository(
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(unwrapped, OperationType.LIST, path)
+                    val isPermissionDenied =
+                        (unwrapped as? FirebaseFirestoreException)?.code ==
+                            FirebaseFirestoreException.Code.PERMISSION_DENIED
+                    if (isPermissionDenied) {
+                        Log.w(
+                            TAG,
+                            "Staff supportTickets query denied; falling back to requester-scoped query for $uid",
+                            unwrapped
+                        )
+                        emitAll(userScopedFlow)
+                    } else {
+                        if (auth.currentUser?.uid == uid) {
+                            handleFirestoreError(unwrapped, OperationType.LIST, path)
+                        }
+                        throw error
                     }
-                    throw error
                 }
         )
     }

@@ -120,6 +120,7 @@ private fun VoxAppCoreAndBillingEffects(state: VoxAppState) {
     LaunchedEffect(Unit) {
         AppThemePreferences.ensureLoaded(context)
         AppLayoutPreferences.ensureLoaded(context)
+        com.example.ui.theme.DisplayScalePreferences.ensureLoaded(context)
     }
 
     val profileHiddenNavTabs = state.userProfile?.hiddenNavTabs.orEmpty()

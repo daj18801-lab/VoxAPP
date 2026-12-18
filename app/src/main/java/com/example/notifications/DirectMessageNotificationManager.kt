@@ -58,6 +58,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import com.example.media.LivePttSessionManager
 import com.example.media.PttChirpSoundEngine
 
+data class LockScreenGroupMember(
+    val userId: String = "",
+    val displayName: String = "",
+    val staffTier: String = StaffTier.USER.name
+) {
+    fun staffTierEnum(): StaffTier = StaffTier.fromRaw(staffTier)
+}
+
 /**
  * Snapshot of the most recent incoming Private Message shown on the lock screen when enabled.
  */
@@ -73,11 +81,44 @@ data class LockScreenRecentDm(
     val senderTier: String = StaffTier.USER.name,
     val peerUserId: String = "",
     val participantCount: Int = 2,
-    val peerTier: String = senderTier
+    val peerTier: String = senderTier,
+    val groupMembers: List<LockScreenGroupMember> = emptyList(),
+    val hasCustomGroupName: Boolean = false
 ) {
     fun senderTierEnum(): StaffTier = StaffTier.fromRaw(senderTier)
     fun peerTierEnum(): StaffTier = StaffTier.fromRaw(peerTier)
     fun isGroupConversation(): Boolean = isGroup || participantCount > 2
+}
+
+fun DirectThread.buildLockScreenGroupMembers(
+    context: Context,
+    myUid: String,
+    directoryByUid: Map<String, DirectoryEntry> = emptyMap()
+): List<LockScreenGroupMember> {
+    if (!isGroupConversation() || voxOfficial || isGiftReceivedThread() || hasCustomGroupTitle(myUid)) {
+        return emptyList()
+    }
+    return otherGroupParticipantIds(myUid)
+        .take(12)
+        .mapNotNull { pid ->
+            val dirEntry = directoryByUid[pid]
+            val baseName = dirEntry?.effectiveDisplayName()?.trim()?.takeIf { it.isNotBlank() }
+                ?: LiveDisplayNameRegistry.resolve(pid, resolveParticipantName(pid)).trim()
+            if (baseName.isBlank()) return@mapNotNull null
+            val resolvedName = FriendCustomizationPrefs.resolveDisplayName(context, pid, baseName)
+            val tier = when {
+                dirEntry != null && dirEntry.isAdminIdentityDisguised() -> dirEntry.tierEnum()
+                dirEntry != null && dirEntry.tierEnum() != StaffTier.USER -> dirEntry.tierEnum()
+                pid == userAId -> LiveDisplayNameRegistry.resolveTier(pid, StaffTier.fromRaw(userATier))
+                pid == userBId -> LiveDisplayNameRegistry.resolveTier(pid, StaffTier.fromRaw(userBTier))
+                else -> LiveDisplayNameRegistry.resolveTier(pid, StaffTier.USER)
+            }
+            LockScreenGroupMember(
+                userId = pid,
+                displayName = resolvedName,
+                staffTier = tier.name
+            )
+        }
 }
 
 const val DND_MISSED_VOICE_CALL_PREFIX = "📞 Missed voice call (Do Not Disturb)"
@@ -397,6 +438,8 @@ object DirectMessageNotificationPrefs {
     private const val KEY_RECENT_DM_PEER_TIER = "lock_recent_dm_peer_tier"
     private const val KEY_RECENT_DM_PEER_USER_ID = "lock_recent_dm_peer_user_id"
     private const val KEY_RECENT_DM_PARTICIPANT_COUNT = "lock_recent_dm_participant_count"
+    private const val KEY_RECENT_DM_GROUP_MEMBERS_JSON = "lock_recent_dm_group_members_json"
+    private const val KEY_RECENT_DM_HAS_CUSTOM_GROUP_NAME = "lock_recent_dm_has_custom_group_name"
     private const val KEY_PTT_LOUDSPEAKER_ENABLED = "ptt_loudspeaker_enabled"
     private const val KEY_PTT_SILENT_MODE_ENABLED = "ptt_silent_mode_enabled"
     private const val KEY_PTT_BEEP_SILENCED = "ptt_beep_silenced"
@@ -773,6 +816,17 @@ object DirectMessageNotificationPrefs {
     }
 
     fun saveLastRecentDm(context: Context, dm: LockScreenRecentDm) {
+        val groupMembersJson = runCatching {
+            val arr = org.json.JSONArray()
+            dm.groupMembers.take(12).forEach { member ->
+                val obj = org.json.JSONObject()
+                obj.put("uid", member.userId)
+                obj.put("name", member.displayName)
+                obj.put("tier", member.staffTier)
+                arr.put(obj)
+            }
+            arr.toString()
+        }.getOrDefault("[]")
         prefs(context).edit()
             .putString(KEY_RECENT_DM_THREAD_ID, dm.threadId)
             .putString(KEY_RECENT_DM_SENDER_ID, dm.senderId)
@@ -786,6 +840,8 @@ object DirectMessageNotificationPrefs {
             .putString(KEY_RECENT_DM_PEER_TIER, dm.peerTier)
             .putString(KEY_RECENT_DM_PEER_USER_ID, dm.peerUserId)
             .putInt(KEY_RECENT_DM_PARTICIPANT_COUNT, dm.participantCount)
+            .putString(KEY_RECENT_DM_GROUP_MEMBERS_JSON, groupMembersJson)
+            .putBoolean(KEY_RECENT_DM_HAS_CUSTOM_GROUP_NAME, dm.hasCustomGroupName)
             .apply()
     }
 
@@ -798,6 +854,25 @@ object DirectMessageNotificationPrefs {
         val savedCount = p.getInt(KEY_RECENT_DM_PARTICIPANT_COUNT, if (savedIsGroup) 3 else 2)
         val savedSenderTier = p.getString(KEY_RECENT_DM_SENDER_TIER, StaffTier.USER.name).orEmpty()
         val savedPeerTier = p.getString(KEY_RECENT_DM_PEER_TIER, "").orEmpty().ifBlank { savedSenderTier }
+        val savedGroupMembers = runCatching {
+            val rawJson = p.getString(KEY_RECENT_DM_GROUP_MEMBERS_JSON, "").orEmpty()
+            if (rawJson.isBlank()) return@runCatching emptyList<LockScreenGroupMember>()
+            val arr = org.json.JSONArray(rawJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("name", "").trim()
+                    if (name.isBlank()) continue
+                    add(
+                        LockScreenGroupMember(
+                            userId = obj.optString("uid", "").trim(),
+                            displayName = name,
+                            staffTier = obj.optString("tier", StaffTier.USER.name).ifBlank { StaffTier.USER.name }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
         return LockScreenRecentDm(
             threadId = threadId,
             senderId = p.getString(KEY_RECENT_DM_SENDER_ID, "").orEmpty(),
@@ -810,7 +885,9 @@ object DirectMessageNotificationPrefs {
             senderTier = savedSenderTier,
             peerUserId = p.getString(KEY_RECENT_DM_PEER_USER_ID, "").orEmpty(),
             participantCount = savedCount,
-            peerTier = savedPeerTier
+            peerTier = savedPeerTier,
+            groupMembers = savedGroupMembers,
+            hasCustomGroupName = p.getBoolean(KEY_RECENT_DM_HAS_CUSTOM_GROUP_NAME, false)
         )
     }
 
@@ -828,6 +905,8 @@ object DirectMessageNotificationPrefs {
             .remove(KEY_RECENT_DM_PEER_TIER)
             .remove(KEY_RECENT_DM_PEER_USER_ID)
             .remove(KEY_RECENT_DM_PARTICIPANT_COUNT)
+            .remove(KEY_RECENT_DM_GROUP_MEMBERS_JSON)
+            .remove(KEY_RECENT_DM_HAS_CUSTOM_GROUP_NAME)
             .apply()
     }
 
@@ -2047,7 +2126,13 @@ object DirectMessageNotificationHelper {
             senderTier = effectiveTier.name,
             peerUserId = peerUid,
             participantCount = participantCount,
-            peerTier = effectivePeerTier.name
+            peerTier = effectivePeerTier.name,
+            groupMembers = if (isGroupThread) {
+                thread.buildLockScreenGroupMembers(context, currentUserId)
+            } else {
+                emptyList()
+            },
+            hasCustomGroupName = isGroupThread && thread.hasCustomGroupTitle(currentUserId)
         )
         if (dm == current) return
         _recentDmForLockScreen.value = dm

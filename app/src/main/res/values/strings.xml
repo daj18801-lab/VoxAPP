@@ -151,4 +151,15 @@
     <string name="refund_clawback_dialog_subtitle">Revokes Pro/VIP, freezes remaining Points &amp; downstream gifted perks/paid DMs, and flags this account.</string>
     <string name="refund_clawback_wallet_hold_title">Wallet &amp; Gifting Temporarily Frozen</string>
     <string name="refund_clawback_wallet_hold_body">A recent Google Play purchase was refunded or disputed. Points spending and gifting are paused pending Admin Billing review.</string>
+    <string name="accessibility_display_section_title">Accessibility &amp; Display Size</string>
+    <string name="accessibility_display_section_expanded_subtitle">Scale text size and button touch targets across VOX</string>
+    <string name="accessibility_display_text_size_label">Display Size</string>
+    <string name="accessibility_display_text_size_hint">Enlarges text and chat rows cleanly across Chats, DMs, Lock Screen, and Widgets.</string>
+    <string name="accessibility_bigger_buttons_title">Bigger Buttons &amp; Touch Targets</string>
+    <string name="accessibility_bigger_buttons_subtitle">Expands PTT, reply, send, and settings buttons to 56–64 dp height with extra padding.</string>
+    <string name="accessibility_live_preview_label">Live Preview</string>
+    <string name="accessibility_preview_sample_message">Hold to talk or send a quick reply without squinting.</string>
+    <string name="accessibility_preview_sample_button">Hold to Talk</string>
+    <string name="accessibility_reset_button">Reset to Standard</string>
+    <string name="accessibility_clamped_note">Safety cap active so Android system font scaling does not crowd buttons.</string>
 </resources>

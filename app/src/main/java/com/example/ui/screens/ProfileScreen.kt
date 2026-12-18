@@ -225,11 +225,13 @@ import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.resolveConnectionItemsFromUserIds
 import com.example.ui.components.usernameColor
 import com.example.widget.VoxPttWidgetHelper
+import com.example.ui.components.AccessibilityDisplaySettingsCard
 import com.example.ui.theme.AvatarAccentHexPalette
 import com.example.ui.theme.AppLayoutOption
 import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
+import com.example.ui.theme.LocalDisplayScale
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.RoomLeaderPurpleDark
@@ -2859,15 +2861,26 @@ fun ProfileScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(50.dp)
+                                            .height(LocalDisplayScale.current.actionButtonHeight(50.dp, maxHeight = 64.dp))
                                             .testTag("save_profile_button")
                                     ) {
                                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Save Profile Preferences")
+                                        Text(
+                                            text = "Save Profile Preferences",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
+                        }
+
+                        item(key = "accessibility_display_size_card") {
+                            AccessibilityDisplaySettingsCard(
+                                context = context,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
                         // VERIFICATION & DEVICE READINESS CARD (grouped cleanly)

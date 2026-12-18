@@ -203,6 +203,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import com.example.ui.components.PresenceStatusDot
+import com.example.ui.theme.LocalDisplayScale
 import com.example.ui.theme.contrastingForeground
 import com.example.ui.components.QuickCreateMode
 import com.example.ui.components.QuickCreatePostSheet
@@ -223,6 +224,7 @@ import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.openReportUsernameBorder
 import com.example.util.shareVoxInvite
+import com.example.ui.components.buildDirectThreadGroupTitleAnnotated
 import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.resolveEffectiveStaffTier
 import com.example.ui.components.usernameColor
@@ -2556,6 +2558,7 @@ fun ChatsHomeScreen(
                                             thread = thread,
                                             currentUserId = currentUserId,
                                             otherDirectoryEntry = null,
+                                            directoryByUid = directoryByUid,
                                             otherPhotoBase64 = "",
                                             otherStatus = PresenceStatus.OFFLINE,
                                             typingLabel = null,
@@ -2769,6 +2772,7 @@ fun ChatsHomeScreen(
                                         thread = thread,
                                         currentUserId = currentUserId,
                                         otherDirectoryEntry = otherDirEntry,
+                                        directoryByUid = directoryByUid,
                                         otherPhotoBase64 = if (thread.isGroup) "" else directoryPhotoByUid[otherUid].orEmpty(),
                                         otherStatus = if (thread.isGroup) {
                                             PresenceStatus.OFFLINE
@@ -3259,6 +3263,7 @@ private fun SnapChatFeedRow(
     thread: DirectThread,
     currentUserId: String,
     otherDirectoryEntry: DirectoryEntry? = null,
+    directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
     otherPhotoBase64: String,
     otherStatus: PresenceStatus,
     typingLabel: String? = null,
@@ -3279,7 +3284,7 @@ private fun SnapChatFeedRow(
     onAvatarClick: () -> Unit,
     onRemoveClick: (() -> Unit)? = null
 ) {
-    val isGroup = thread.isGroup
+    val isGroup = thread.isGroupConversation()
     val isVoxOfficial = thread.voxOfficial
     val isGiftReceived = thread.isGiftReceivedThread()
     val isActiveVoiceOrPtt = !isVoxOfficial && (isActivePtt || isActiveVoiceCall || isActiveVideo)
@@ -3373,6 +3378,7 @@ private fun SnapChatFeedRow(
                 }
             )
     ) {
+        val displayScale = LocalDisplayScale.current
         Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -3381,7 +3387,12 @@ private fun SnapChatFeedRow(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
-                .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                .padding(
+                    start = 12.dp,
+                    end = 6.dp,
+                    top = displayScale.chatRowVerticalPadding,
+                    bottom = displayScale.chatRowVerticalPadding
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isVoxOfficial) {
@@ -3502,25 +3513,50 @@ private fun SnapChatFeedRow(
                             modifier = Modifier.testTag("chat_row_presence_${thread.id}")
                         )
                     }
-                    Text(
-                        text = displayUsername,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 18.sp,
-                            fontWeight = if (isUnread || isVoxOfficial || effectiveOtherTier != StaffTier.USER) {
-                                FontWeight.Bold
-                            } else {
-                                FontWeight.SemiBold
-                            }
-                        ),
-                        color = resolvedNameColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .openReportUsernameBorder(otherUid)
-                    )
+                    if (isGroup && !isVoxOfficial) {
+                        val groupAnnotatedTitle = buildDirectThreadGroupTitleAnnotated(
+                            thread = thread,
+                            currentUserId = currentUserId,
+                            directoryByUid = directoryByUid,
+                            friendNicknames = friendNicknames,
+                            defaultColor = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = groupAnnotatedTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = displayScale.usernameVerticalPadding)
+                        )
+                    } else {
+                        Text(
+                            text = displayUsername,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = if (isUnread || isVoxOfficial || effectiveOtherTier != StaffTier.USER) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.SemiBold
+                                }
+                            ),
+                            color = resolvedNameColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = displayScale.usernameVerticalPadding)
+                                .openReportUsernameBorder(otherUid)
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

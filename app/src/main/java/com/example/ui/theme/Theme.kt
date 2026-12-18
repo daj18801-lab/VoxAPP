@@ -13,14 +13,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -819,6 +825,11 @@ object VoxTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalAppLayout.current.popupStyle()
+
+    val displayScale: DisplayScaleConfig
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalDisplayScale.current
 }
 
 /**
@@ -1137,8 +1148,51 @@ fun VoxStageTheme(
     themeOption: AppThemeOption? = null,
     appLayoutOption: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
     forceDarkStatusBarBackground: Boolean = false,
+    displayScaleOverride: DisplayScalePreferencesState? = null,
+    maxCombinedFontScale: Float = MAX_APP_EFFECTIVE_FONT_SCALE,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    remember(context) {
+        DisplayScalePreferences.ensureLoaded(context)
+        true
+    }
+    val persistedDisplayPrefs by DisplayScalePreferences.state.collectAsStateWithLifecycle()
+    val resolvedDisplayPrefs = displayScaleOverride ?: persistedDisplayPrefs
+    val currentDensity = LocalDensity.current
+    val rawSystemFontScale = LocalUnscaledSystemFontScale.current ?: currentDensity.fontScale
+    val (effectiveFontScale, wasClamped) = remember(
+        rawSystemFontScale,
+        resolvedDisplayPrefs.mode,
+        maxCombinedFontScale
+    ) {
+        computeClampedFontScale(
+            systemFontScale = rawSystemFontScale,
+            mode = resolvedDisplayPrefs.mode,
+            maxCombinedScale = maxCombinedFontScale
+        )
+    }
+    val scaledDensity = remember(currentDensity.density, effectiveFontScale) {
+        Density(
+            density = currentDensity.density,
+            fontScale = effectiveFontScale
+        )
+    }
+    val displayScaleConfig = remember(
+        resolvedDisplayPrefs,
+        rawSystemFontScale,
+        effectiveFontScale,
+        wasClamped
+    ) {
+        DisplayScaleConfig(
+            mode = resolvedDisplayPrefs.mode,
+            biggerButtonsEnabled = resolvedDisplayPrefs.biggerButtonsEnabled,
+            systemFontScale = rawSystemFontScale,
+            effectiveFontScale = effectiveFontScale,
+            wasClamped = wasClamped
+        )
+    }
+
     val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
     val effectiveDark = resolvedOption.isDark
     val colorScheme = resolvedOption.colorScheme
@@ -1158,6 +1212,9 @@ fun VoxStageTheme(
         }
     }
     CompositionLocalProvider(
+        LocalUnscaledSystemFontScale provides rawSystemFontScale,
+        LocalDensity provides scaledDensity,
+        LocalDisplayScale provides displayScaleConfig,
         LocalVoxColors provides extendedColors,
         LocalAppLayout provides appLayoutOption
     ) {

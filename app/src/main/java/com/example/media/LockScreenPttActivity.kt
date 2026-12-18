@@ -141,6 +141,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -168,6 +169,7 @@ import com.example.notifications.FriendCustomizationPrefs
 import com.example.notifications.LockScreenBackgroundPreset
 import com.example.notifications.LockScreenLayoutOption
 import com.example.notifications.LockScreenRecentDm
+import com.example.notifications.buildLockScreenGroupMembers
 import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.LocalCustomNameColors
 import com.example.ui.components.LocalDisguisedAdminUserIds
@@ -177,11 +179,17 @@ import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.LocalVipBadgeUserIds
 import com.example.ui.components.ProMemberBadge
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.StyledParticipantTitleItem
+import com.example.ui.components.buildGroupParticipantsAnnotatedTitle
+import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.AppLayoutOption
 import com.example.ui.theme.AppLayoutPreferences
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppThemePreferences
+import com.example.ui.theme.DisplayScalePreferences
+import com.example.ui.theme.LocalDisplayScale
+import com.example.ui.theme.MAX_LOCKSCREEN_EFFECTIVE_FONT_SCALE
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoxStageTheme
 import com.example.ui.theme.VoxTheme
@@ -888,6 +896,7 @@ class LockScreenPttActivity : ComponentActivity() {
         isLockScreenLayoutsUnlocked = DirectMessageNotificationPrefs.isLockScreenLayoutsUnlocked(this)
         matchedAppTheme = AppThemePreferences.getLastResolvedTheme(this)
         matchedAppLayout = AppLayoutPreferences.getLastResolvedLayout(this)
+        DisplayScalePreferences.ensureLoaded(this)
     }
 
     private fun isInCommunicationOrPtt(): Boolean {
@@ -1382,7 +1391,8 @@ class LockScreenPttActivity : ComponentActivity() {
             }
             VoxStageTheme(
                 themeOption = matchedAppTheme,
-                forceDarkStatusBarBackground = isDarkLockCanvas
+                forceDarkStatusBarBackground = isDarkLockCanvas,
+                maxCombinedFontScale = MAX_LOCKSCREEN_EFFECTIVE_FONT_SCALE
             ) {
                 val playingVoiceMessageId by lockScreenVoicePlayer.playingMessageId.collectAsStateWithLifecycle()
                 val voicePlaybackProgress by lockScreenVoicePlayer.progressFraction.collectAsStateWithLifecycle()
@@ -2167,7 +2177,13 @@ class LockScreenPttActivity : ComponentActivity() {
                             senderTier = resolvedSenderTier.name,
                             peerTier = resolvedPeerTier.name,
                             peerUserId = peerUid,
-                            participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2)
+                            participantCount = thread.participantIds.size.coerceAtLeast(if (isGroupThread) 3 else 2),
+                            groupMembers = if (isGroupThread) {
+                                thread.buildLockScreenGroupMembers(appContext, uid, directoryByUid)
+                            } else {
+                                emptyList()
+                            },
+                            hasCustomGroupName = isGroupThread && thread.hasCustomGroupTitle(uid)
                         )
                     }
 
@@ -4482,11 +4498,13 @@ private fun LockScreenPttContent(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
+                    val displayScale = LocalDisplayScale.current
                     val isTallStage = maxHeight >= 240.dp
                     val titleToPillGap = if (isTallStage) 6.dp else 4.dp
                     val pillToPttGap = if (isTallStage) 14.dp else 8.dp
+                    val enlargedHeaderAllowance = if (displayScale.isEnlarged) 12.dp else 0.dp
                     val reservedForHeaderAndBanners = (if (hasStageFeedbackBanner) 104.dp else 64.dp) +
-                        titleToPillGap + pillToPttGap
+                        titleToPillGap + pillToPttGap + enlargedHeaderAllowance
                     val pttOuterSize = (maxHeight - reservedForHeaderAndBanners).coerceIn(88.dp, 168.dp)
 
                     // Subtle atmospheric radial spotlight behind the primary PTT dial
@@ -4516,11 +4534,16 @@ private fun LockScreenPttContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        val activeHeaderIsGroup = (activeHeaderDm?.isGroupConversation() == true) ||
-                            activeThreadIsGroup
-                        val activeHeaderTier = activeHeaderDm?.peerTierEnum() ?: StaffTier.USER
-                        val activeHeaderUid = resolveLockScreenDmTargetUserId(activeHeaderDm, currentUserId)
-                        val activeHeaderSpecial = isSpecialLockScreenDm(activeHeaderDm, treatGroupAsSpecial = true) ||
+                        val classicDisplayDm = if (!hasLivePttConnection) {
+                            recentDm?.takeIf { !it.voxOfficial && it.threadId.isNotBlank() } ?: activeHeaderDm
+                        } else {
+                            activeHeaderDm
+                        }
+                        val activeHeaderIsGroup = (classicDisplayDm?.isGroupConversation() == true) ||
+                            (hasLivePttConnection && activeThreadIsGroup)
+                        val activeHeaderTier = classicDisplayDm?.peerTierEnum() ?: StaffTier.USER
+                        val activeHeaderUid = resolveLockScreenDmTargetUserId(classicDisplayDm, currentUserId)
+                        val activeHeaderSpecial = isSpecialLockScreenDm(classicDisplayDm, treatGroupAsSpecial = true) ||
                             activeHeaderIsGroup
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -4535,31 +4558,22 @@ private fun LockScreenPttContent(
                                 )
                             }
                             Text(
-                                text = if (!hasLivePttConnection) {
-                                    connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Walkie"
-                                } else {
-                                    activeHeaderDm?.let {
-                                        resolveLockScreenDmTitle(
-                                            dm = it,
-                                            currentUserId = currentUserId,
-                                            liveNamesMap = stageLiveNamesMap,
-                                            friendNicknames = stageFriendNicknames,
-                                            fallbackLabel = sanitizedEffectivePeerName.ifBlank {
-                                                if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                            }
-                                        )
-                                    } ?: sanitizedEffectivePeerName.ifBlank {
-                                        if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
-                                    }
-                                },
-                                style = if (isTallStage) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = resolveLockScreenUsernameColor(
-                                    tier = activeHeaderTier,
-                                    userId = activeHeaderUid,
-                                    isSpecialThread = activeHeaderSpecial,
+                                text = buildLockScreenDmTitleAnnotated(
+                                    dm = classicDisplayDm,
+                                    currentUserId = currentUserId,
+                                    liveNamesMap = stageLiveNamesMap,
+                                    friendNicknames = stageFriendNicknames,
+                                    fallbackLabel = if (!hasLivePttConnection) {
+                                        connectPttCandidate?.second?.takeIf { it.isNotBlank() } ?: "VOX Walkie"
+                                    } else {
+                                        sanitizedEffectivePeerName.ifBlank {
+                                            if (activeHeaderIsGroup) "Group Channel" else "Private Channel"
+                                        }
+                                    },
                                     defaultColor = lockPalette.primaryText
                                 ),
+                                style = if (isTallStage) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -4960,6 +4974,125 @@ internal fun resolveLockScreenUsernameColor(
 }
 
 @Composable
+internal fun buildLockScreenDmTitleAnnotated(
+    dm: LockScreenRecentDm?,
+    currentUserId: String,
+    liveNamesMap: Map<String, String> = LocalLiveDisplayNamesByUserId.current,
+    friendNicknames: Map<String, String> = emptyMap(),
+    fallbackLabel: String = "Private Chat",
+    defaultColor: Color = LocalLockScreenPalette.current.primaryText,
+    prefix: String = "",
+    maxGroupMembers: Int = 3
+): AnnotatedString {
+    if (dm == null) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(prefix)
+                append(fallbackLabel)
+            }
+        }
+    }
+    if (DirectThread.isGiftReceivedThreadId(dm.threadId)) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(prefix)
+                append(DirectThread.GIFT_RECEIVED_TITLE)
+            }
+        }
+    }
+    if (dm.voxOfficial) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(prefix)
+                append("VOX")
+            }
+        }
+    }
+    if (dm.isGroupConversation()) {
+        if (!dm.hasCustomGroupName && dm.groupMembers.isNotEmpty()) {
+            val items = dm.groupMembers.map { member ->
+                val resolvedName = if (member.userId.isNotBlank()) {
+                    FriendCustomizationPrefs.resolveDisplayName(
+                        nicknamesMap = friendNicknames,
+                        friendUserId = member.userId,
+                        fallbackName = member.displayName
+                    )
+                } else {
+                    member.displayName
+                }
+                StyledParticipantTitleItem(
+                    userId = member.userId,
+                    displayName = resolvedName,
+                    fallbackTier = member.staffTierEnum()
+                )
+            }
+            val groupAnnotated = buildGroupParticipantsAnnotatedTitle(
+                participants = items,
+                defaultColor = defaultColor,
+                separator = ", ",
+                pairSeparator = " & ",
+                maxDisplayed = maxGroupMembers,
+                totalOtherCount = (dm.participantCount - 1).coerceAtLeast(items.size),
+                fallbackText = fallbackLabel.ifBlank { "Group DM" }
+            )
+            return if (prefix.isEmpty()) {
+                groupAnnotated
+            } else {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = defaultColor)) {
+                        append(prefix)
+                    }
+                    append(groupAnnotated)
+                }
+            }
+        }
+        val plainGroupTitle = resolveLockScreenDmTitle(
+            dm = dm,
+            currentUserId = currentUserId,
+            liveNamesMap = liveNamesMap,
+            friendNicknames = friendNicknames,
+            fallbackLabel = fallbackLabel.ifBlank { "Group DM" }
+        )
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(prefix)
+                append(plainGroupTitle)
+            }
+        }
+    }
+    val peerUid = resolveLockScreenDmTargetUserId(dm, currentUserId)
+    val effectiveTier = resolveLockScreenEffectiveTier(dm.peerTierEnum(), peerUid)
+    val baseName = resolveLockScreenDmTitle(
+        dm = dm,
+        currentUserId = currentUserId,
+        liveNamesMap = liveNamesMap,
+        friendNicknames = friendNicknames,
+        fallbackLabel = fallbackLabel
+    )
+    val formattedName = formatStaffPrefixedUsername(
+        name = baseName,
+        tier = effectiveTier,
+        userId = peerUid.ifBlank { null }
+    )
+    val nameColor = resolveLockScreenUsernameColor(
+        tier = effectiveTier,
+        userId = peerUid,
+        isSpecialThread = false,
+        defaultColor = defaultColor
+    )
+    return buildAnnotatedString {
+        if (prefix.isNotEmpty()) {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(prefix)
+            }
+        }
+        withStyle(SpanStyle(color = nameColor)) {
+            append(formattedName)
+        }
+    }
+}
+
+@Composable
 internal fun LockScreenUserBadges(
     tier: StaffTier,
     userId: String?,
@@ -5343,16 +5476,15 @@ internal fun LockScreenRecentDmCard(
                             pillViewedSenderId == currentUserId
                         )
                     if (pillShowContactPill) {
-                        val pillTitle = resolveLockScreenDmTitle(
+                        val pillTitleAnnotated = buildLockScreenDmTitleAnnotated(
                             dm = recentDm,
                             currentUserId = currentUserId,
                             liveNamesMap = pillLiveNames,
                             friendNicknames = pillFriendNicknames,
-                            fallbackLabel = if (pillIsGroup) "Group DM" else "Private Chat"
+                            fallbackLabel = if (pillIsGroup) "Group DM" else "Private Chat",
+                            defaultColor = palette.primaryText,
+                            maxGroupMembers = 3
                         )
-                        val pillPeerUid = resolveLockScreenDmTargetUserId(recentDm, currentUserId)
-                        val pillPeerTier = recentDm.peerTierEnum()
-                        val pillSpecial = isSpecialLockScreenDm(recentDm, treatGroupAsSpecial = true)
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = palette.accentSoftBg,
@@ -5375,18 +5507,12 @@ internal fun LockScreenRecentDmCard(
                                     )
                                 }
                                 Text(
-                                    text = pillTitle,
+                                    text = pillTitleAnnotated,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = resolveLockScreenUsernameColor(
-                                        tier = pillPeerTier,
-                                        userId = pillPeerUid,
-                                        isSpecialThread = pillSpecial,
-                                        defaultColor = palette.primaryText
-                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 136.dp)
+                                    modifier = Modifier.widthIn(max = 172.dp)
                                 )
                             }
                         }
@@ -5418,12 +5544,19 @@ internal fun LockScreenRecentDmCard(
                         val chipTier = dmItem.peerTierEnum()
                         val chipUserId = resolveLockScreenDmTargetUserId(dmItem, currentUserId)
                         val chipSpecial = isSpecialLockScreenDm(dmItem, treatGroupAsSpecial = true)
-                        val chipLabel = resolveLockScreenDmTitle(
+                        val chipDefaultColor = if (chipSelected || chipHasNewMsg) {
+                            palette.primaryText
+                        } else {
+                            palette.secondaryText
+                        }
+                        val chipLabelAnnotated = buildLockScreenDmTitleAnnotated(
                             dm = dmItem,
                             currentUserId = currentUserId,
                             liveNamesMap = liveNamesMap,
                             friendNicknames = friendNicknames,
-                            fallbackLabel = if (chipIsGroup) "Group DM" else "Private Chat"
+                            fallbackLabel = if (chipIsGroup) "Group DM" else "Private Chat",
+                            defaultColor = chipDefaultColor,
+                            maxGroupMembers = 3
                         )
                         Surface(
                             onClick = { onSelectDm(dmItem) },
@@ -5469,22 +5602,12 @@ internal fun LockScreenRecentDmCard(
                                     )
                                 }
                                 Text(
-                                    text = chipLabel,
+                                    text = chipLabelAnnotated,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (chipSelected || chipHasNewMsg) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    color = resolveLockScreenUsernameColor(
-                                        tier = chipTier,
-                                        userId = chipUserId,
-                                        isSpecialThread = chipSpecial,
-                                        defaultColor = if (chipSelected || chipHasNewMsg) {
-                                            palette.primaryText
-                                        } else {
-                                            palette.secondaryText
-                                        }
-                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 148.dp)
+                                    modifier = Modifier.widthIn(max = 176.dp)
                                 )
                                 if (!chipIsGroup) {
                                     LockScreenUserBadges(
@@ -5576,12 +5699,29 @@ internal fun LockScreenRecentDmCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
+                        val resolvedActualSenderTier = if (actualSenderSpecial) {
+                            StaffTier.USER
+                        } else {
+                            resolveLockScreenEffectiveTier(actualSenderTier, actualSenderUid)
+                        }
+                        val displayActualSenderName = if (
+                            actualSenderSpecial ||
+                            actualSenderName.equals("You", ignoreCase = true)
+                        ) {
+                            actualSenderName
+                        } else {
+                            formatStaffPrefixedUsername(
+                                name = actualSenderName,
+                                tier = resolvedActualSenderTier,
+                                userId = actualSenderUid.ifBlank { null }
+                            )
+                        }
                         Text(
-                            text = actualSenderName,
+                            text = displayActualSenderName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = resolveLockScreenUsernameColor(
-                                tier = actualSenderTier,
+                                tier = resolvedActualSenderTier,
                                 userId = actualSenderUid,
                                 isSpecialThread = actualSenderSpecial,
                                 defaultColor = palette.primaryText
@@ -5739,11 +5879,12 @@ internal fun LockScreenRecentDmCard(
                                         .focusRequester(replyFocusRequester)
                                         .testTag("lock_screen_typed_reply_input")
                                 )
+                                val replyDisplayScale = LocalDisplayScale.current
                                 FilledTonalIconButton(
                                     onClick = onSendTypedReply,
                                     enabled = typedReplyText.isNotBlank() && !isSendingReply,
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(replyDisplayScale.actionButtonHeight(48.dp, maxHeight = 58.dp))
                                         .testTag("lock_screen_typed_reply_send_button"),
                                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                                         containerColor = vox.primaryButtonStart,
@@ -6190,10 +6331,13 @@ internal fun LockScreenRecentDmCard(
                     !isEditingOwnMessageOpen &&
                     !isOwnMessageActionsOpen &&
                     !isReactionPickerOpen
+                val footerDisplayScale = LocalDisplayScale.current
+                val pingReplyHeight = footerDisplayScale.actionButtonHeight(40.dp, maxHeight = 56.dp)
+                val footerChipMinHeight = footerDisplayScale.compactChipHeight
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (showIncomingPingReplyRow) 38.dp else 32.dp),
+                        .heightIn(min = if (showIncomingPingReplyRow) pingReplyHeight else footerChipMinHeight),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     when {
@@ -6209,13 +6353,13 @@ internal fun LockScreenRecentDmCard(
                                 Box(
                                     modifier = Modifier
                                         .weight(1.15f)
-                                        .height(36.dp)
+                                        .heightIn(min = pingReplyHeight)
                                         .clip(goAheadShape)
                                         .background(vox.primaryButtonBrush, goAheadShape)
                                         .clickable(enabled = !isSendingReply) {
                                             onReplyToPingKnock(true)
                                         }
-                                        .padding(horizontal = 12.dp)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
                                         .testTag("lock_screen_ping_go_ahead_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -6247,7 +6391,7 @@ internal fun LockScreenRecentDmCard(
                                     border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
                                         .weight(0.95f)
-                                        .height(36.dp)
+                                        .heightIn(min = pingReplyHeight)
                                         .testTag("lock_screen_ping_busy_button")
                                 ) {
                                     Row(
@@ -6297,11 +6441,11 @@ internal fun LockScreenRecentDmCard(
                                     color = palette.pillSurface,
                                     border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
-                                        .height(26.dp)
+                                        .heightIn(min = footerChipMinHeight)
                                         .testTag("lock_screen_typed_reply_close")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -6315,7 +6459,9 @@ internal fun LockScreenRecentDmCard(
                                             text = "Cancel",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = palette.primaryText
+                                            color = palette.primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -6348,18 +6494,20 @@ internal fun LockScreenRecentDmCard(
                                         color = palette.pillSurface,
                                         border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
-                                            .height(26.dp)
+                                            .heightIn(min = footerChipMinHeight)
                                             .testTag("lock_screen_edit_own_cancel")
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             Text(
                                                 text = "Cancel",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = palette.primaryText
+                                                color = palette.primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -6369,11 +6517,11 @@ internal fun LockScreenRecentDmCard(
                                         shape = RoundedCornerShape(999.dp),
                                         color = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonStart else palette.subtleSurface,
                                         modifier = Modifier
-                                            .height(26.dp)
+                                            .heightIn(min = footerChipMinHeight)
                                             .testTag("lock_screen_edit_own_save")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -6395,7 +6543,9 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Save",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonContent else palette.mutedText
+                                                color = if (editOwnDraftText.trim().isNotEmpty()) vox.primaryButtonContent else palette.mutedText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -6430,11 +6580,11 @@ internal fun LockScreenRecentDmCard(
                                     color = palette.pillSurface,
                                     border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
-                                        .height(26.dp)
+                                        .heightIn(min = footerChipMinHeight)
                                         .testTag("lock_screen_own_actions_close")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -6448,7 +6598,9 @@ internal fun LockScreenRecentDmCard(
                                             text = "Close",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = palette.primaryText
+                                            color = palette.primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -6477,11 +6629,11 @@ internal fun LockScreenRecentDmCard(
                                     color = palette.pillSurface,
                                     border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
-                                        .height(26.dp)
+                                        .heightIn(min = footerChipMinHeight)
                                         .testTag("lock_screen_reaction_picker_close")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -6495,7 +6647,9 @@ internal fun LockScreenRecentDmCard(
                                             text = "Close",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = palette.primaryText
+                                            color = palette.primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -6572,18 +6726,20 @@ internal fun LockScreenRecentDmCard(
                                         color = vox.onlineBadge.container,
                                         border = BorderStroke(1.dp, vox.onlineBadge.border),
                                         modifier = Modifier
-                                            .height(28.dp)
+                                            .heightIn(min = footerChipMinHeight)
                                             .testTag("lock_screen_quick_reply_$idx")
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             Text(
                                                 text = preset,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = vox.onlineBadge.content
+                                                color = vox.onlineBadge.content,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -6612,11 +6768,11 @@ internal fun LockScreenRecentDmCard(
                                         color = palette.pillSurface,
                                         border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
-                                            .height(30.dp)
+                                            .heightIn(min = footerChipMinHeight)
                                             .testTag("lock_screen_dm_action_quick_reply")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
@@ -6630,7 +6786,9 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Quick Reply",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = palette.primaryText
+                                                color = palette.primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -6640,11 +6798,11 @@ internal fun LockScreenRecentDmCard(
                                         color = palette.pillSurface,
                                         border = BorderStroke(1.dp, palette.pillBorder),
                                         modifier = Modifier
-                                            .height(30.dp)
+                                            .heightIn(min = footerChipMinHeight)
                                             .testTag("lock_screen_dm_action_type_reply")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
@@ -6658,7 +6816,9 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Type",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = palette.primaryText
+                                                color = palette.primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -6669,11 +6829,11 @@ internal fun LockScreenRecentDmCard(
                                     color = palette.pillSurface,
                                     border = BorderStroke(1.dp, palette.pillBorder),
                                     modifier = Modifier
-                                        .height(30.dp)
+                                        .heightIn(min = footerChipMinHeight)
                                         .testTag("lock_screen_dm_action_react")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -6688,7 +6848,9 @@ internal fun LockScreenRecentDmCard(
                                                 text = "Options",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = palette.primaryText
+                                                color = palette.primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }

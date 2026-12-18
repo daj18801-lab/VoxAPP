@@ -30,6 +30,7 @@ import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.data.VoxStageRepository
 import com.example.notifications.DirectMessageNotificationPrefs
+import com.example.notifications.buildLockScreenGroupMembers
 import com.example.widget.VoxPttWidgetProvider
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -2316,7 +2317,13 @@ object LivePttSessionManager {
                 senderTier = senderTier.name,
                 peerTier = resolvedPeerTier.name,
                 peerUserId = peerUid,
-                participantCount = participantCount
+                participantCount = participantCount,
+                groupMembers = if (isGroupThread) {
+                    thread.buildLockScreenGroupMembers(appContext, uid)
+                } else {
+                    emptyList()
+                },
+                hasCustomGroupName = isGroupThread && thread.hasCustomGroupTitle(uid)
             )
             runCatching {
                 com.example.notifications.DirectMessageNotificationHelper.updateRecentDmWithSentMessage(appContext, updatedRecentDm)

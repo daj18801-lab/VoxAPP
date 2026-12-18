@@ -286,6 +286,7 @@ import com.example.ui.theme.contrastingForeground
 import com.example.ui.components.rememberBase64ImageBitmap
 import com.example.ui.components.rememberPresenceClockMillis
 import com.example.ui.components.showTopMessage
+import com.example.ui.components.buildDirectThreadGroupTitleAnnotated
 import com.example.ui.components.formatStaffPrefixedUsername
 import com.example.ui.components.resolveEffectiveStaffTier
 import com.example.ui.components.usernameColor
@@ -295,6 +296,7 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.SnapBlue
 import com.example.ui.theme.VoiceCyan
+import com.example.ui.theme.LocalDisplayScale
 import com.example.ui.theme.VoxTheme
 import com.example.viewmodel.DirectChatViewModel
 import com.example.viewmodel.DmVideoJoinMode
@@ -5247,6 +5249,7 @@ private fun DmChatTopHeaderBar(
     onRequestHelpOrAdmin: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
+    val displayScale = LocalDisplayScale.current
     val showToolbarActions = !isVoxOfficial && !amIKicked && !isBlockedThread
 
     Row(
@@ -5258,7 +5261,7 @@ private fun DmChatTopHeaderBar(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(width = 38.dp, height = 48.dp)
+                .size(width = if (displayScale.isEnlarged) 48.dp else 38.dp, height = displayScale.minTouchTarget)
                 .clip(CircleShape)
                 .clickable(onClick = onBack)
                 .testTag("dm_back_button")
@@ -5277,7 +5280,7 @@ private fun DmChatTopHeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp)
+                .heightIn(min = displayScale.minTouchTarget)
                 .combinedClickable(
                     enabled = headerProfileEnabled,
                     onClick = { onHeaderProfileClick() },
@@ -5352,6 +5355,7 @@ private fun DmChatTopHeaderBar(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
+                val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
                 val effectiveHeaderTier = if (isGroup || isVoxOfficial) {
                     StaffTier.USER
                 } else {
@@ -5366,25 +5370,49 @@ private fun DmChatTopHeaderBar(
                         userId = otherUid
                     )
                 }
-                Text(
-                    text = displayHeaderName,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.5.sp
-                    ),
-                    color = when {
-                        isGiftReceived -> ModAmber
-                        isVoxOfficial -> SnapBlue
-                        isGroup -> MaterialTheme.colorScheme.onSurface
-                        else -> usernameColor(effectiveHeaderTier, userId = otherUid)
-                    },
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .openReportUsernameBorder(if (!isGroup && !isVoxOfficial) otherUid else null)
-                        .testTag("dm_header_username")
-                )
+                if (isGroup && !isVoxOfficial && thread != null) {
+                    val groupHeaderAnnotated = buildDirectThreadGroupTitleAnnotated(
+                        thread = thread,
+                        currentUserId = currentUserId,
+                        directoryByUid = directoryByUid,
+                        friendNicknames = friendNicknames,
+                        defaultColor = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = groupHeaderAnnotated,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(vertical = displayScale.usernameVerticalPadding)
+                            .testTag("dm_header_username")
+                    )
+                } else {
+                    Text(
+                        text = displayHeaderName,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp
+                        ),
+                        color = when {
+                            isGiftReceived -> ModAmber
+                            isVoxOfficial -> SnapBlue
+                            isGroup -> MaterialTheme.colorScheme.onSurface
+                            else -> usernameColor(effectiveHeaderTier, userId = otherUid)
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(vertical = displayScale.usernameVerticalPadding)
+                            .openReportUsernameBorder(if (!isGroup && !isVoxOfficial) otherUid else null)
+                            .testTag("dm_header_username")
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -8938,10 +8966,11 @@ private fun DmChatBottomBar(
                         )
 
                         if (canSend) {
+                            val sendDisplayScale = LocalDisplayScale.current
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(sendDisplayScale.actionButtonHeight(48.dp, maxHeight = 60.dp))
                                     .clip(CircleShape)
                                     .clickable(enabled = canSend && !isSending) {
                                         val rawSend = composerText.trim()
@@ -8986,7 +9015,7 @@ private fun DmChatBottomBar(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(sendDisplayScale.scaledControlDp(42.dp, maxDp = 54.dp))
                                         .shadow(
                                             elevation = if (vox.isDark) 4.dp else 3.dp,
                                             shape = CircleShape,
@@ -9393,7 +9422,7 @@ private fun DmBottomPttControlsSection(
                                     shadowElevation = if (blockedByGroupAdminTalking) 0.dp else 4.dp,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(52.dp)
+                                        .height(LocalDisplayScale.current.actionButtonHeight(52.dp, maxHeight = 64.dp))
                                         .then(
                                             if (pttGradientBrush != null) {
                                                 Modifier.background(pttGradientBrush, RoundedCornerShape(999.dp))

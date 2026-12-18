@@ -58,10 +58,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DirectThread
+import com.example.data.DirectoryEntry
 import com.example.data.ParticipantRole
 import com.example.data.PresenceStatus
 import com.example.data.RoomCoverKey
@@ -283,6 +289,149 @@ fun usernameColor(
         return if (isDark) VipProNamePurpleDark else VipProNamePurpleLight
     }
     return if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface
+}
+
+data class StyledParticipantTitleItem(
+    val userId: String = "",
+    val displayName: String,
+    val fallbackTier: StaffTier = StaffTier.USER
+)
+
+/**
+ * Builds an [AnnotatedString] listing group DM participants where each member receives their
+ * individual username color (Admin Red, Support Green, Admin-assigned custom color, VIP Pro Purple,
+ * or [defaultColor]) and the `@` staff prefix for Admins and Support staff.
+ */
+@Composable
+fun buildGroupParticipantsAnnotatedTitle(
+    participants: List<StyledParticipantTitleItem>,
+    defaultColor: Color = if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface,
+    separatorColor: Color = defaultColor.copy(alpha = 0.72f),
+    separator: String = ", ",
+    pairSeparator: String = separator,
+    maxDisplayed: Int = 3,
+    totalOtherCount: Int = participants.size,
+    fallbackText: String = "Group Chat"
+): AnnotatedString {
+    val customColors = LocalCustomNameColors.current
+    val vipIds = LocalVipBadgeUserIds.current
+    val seenKeys = LinkedHashSet<String>()
+    val deduped = buildList {
+        participants.forEach { item ->
+            val cleanUid = item.userId.trim()
+            val liveName = resolveLiveDisplayName(cleanUid.ifBlank { null }, item.displayName).trim()
+            if (liveName.isBlank()) return@forEach
+            val dedupeKey = if (cleanUid.isNotBlank()) "uid:$cleanUid" else "name:${liveName.lowercase()}"
+            if (seenKeys.add(dedupeKey)) {
+                add(item.copy(userId = cleanUid, displayName = liveName))
+            }
+        }
+    }
+    if (deduped.isEmpty()) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(fallbackText)
+            }
+        }
+    }
+
+    val visible = deduped.take(maxDisplayed.coerceAtLeast(1))
+    val overflowCount = (totalOtherCount.coerceAtLeast(deduped.size) - visible.size).coerceAtLeast(0)
+    val joiner = if (visible.size == 2 && overflowCount == 0) pairSeparator else separator
+
+    val resolvedEntries = visible.map { item ->
+        val uidOrNull = item.userId.ifBlank { null }
+        val effectiveTier = resolveEffectiveStaffTier(tier = item.fallbackTier, userId = uidOrNull)
+        val formattedName = formatStaffPrefixedUsername(
+            name = item.displayName,
+            tier = effectiveTier,
+            userId = uidOrNull
+        )
+        val hasSpecialColor = effectiveTier.isStaff() ||
+            (uidOrNull != null && (!customColors[uidOrNull].isNullOrBlank() || uidOrNull in vipIds))
+        val color = if (hasSpecialColor) {
+            usernameColor(tier = effectiveTier, userId = uidOrNull)
+        } else {
+            defaultColor
+        }
+        Triple(formattedName, color, effectiveTier.isStaff())
+    }
+
+    return buildAnnotatedString {
+        resolvedEntries.forEachIndexed { index, (formattedName, color, isStaff) ->
+            if (index > 0) {
+                withStyle(SpanStyle(color = separatorColor, fontWeight = FontWeight.Medium)) {
+                    append(joiner)
+                }
+            }
+            withStyle(
+                SpanStyle(
+                    color = color,
+                    fontWeight = if (isStaff) FontWeight.Bold else null
+                )
+            ) {
+                append(formattedName)
+            }
+        }
+        if (overflowCount > 0) {
+            withStyle(SpanStyle(color = separatorColor, fontWeight = FontWeight.Medium)) {
+                append(" +$overflowCount")
+            }
+        }
+    }
+}
+
+@Composable
+fun buildDirectThreadGroupTitleAnnotated(
+    thread: DirectThread,
+    currentUserId: String,
+    directoryByUid: Map<String, DirectoryEntry> = emptyMap(),
+    friendNicknames: Map<String, String> = emptyMap(),
+    defaultColor: Color = if (LocalBadgeOnDarkSurface.current == true) Color.White else MaterialTheme.colorScheme.onSurface,
+    separator: String = ", ",
+    pairSeparator: String = separator,
+    maxDisplayed: Int = 3
+): AnnotatedString {
+    if (thread.hasCustomGroupTitle(currentUserId)) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = defaultColor)) {
+                append(thread.groupName.trim())
+            }
+        }
+    }
+    val candidateIds = thread.otherGroupParticipantIds(currentUserId)
+    val participants = candidateIds.mapNotNull { pid ->
+        val dirEntry = directoryByUid[pid]
+        val rawName = dirEntry?.effectiveDisplayName()?.trim()?.takeIf { it.isNotBlank() }
+            ?: thread.resolveParticipantName(pid).trim()
+        if (rawName.isBlank()) return@mapNotNull null
+        val displayName = com.example.notifications.FriendCustomizationPrefs.resolveDisplayName(
+            nicknamesMap = friendNicknames,
+            friendUserId = pid,
+            fallbackName = rawName
+        )
+        val fallbackTier = when {
+            dirEntry != null && dirEntry.isAdminIdentityDisguised() -> dirEntry.tierEnum()
+            dirEntry != null && dirEntry.tierEnum() != StaffTier.USER -> dirEntry.tierEnum()
+            pid == thread.userAId -> StaffTier.fromRaw(thread.userATier)
+            pid == thread.userBId -> StaffTier.fromRaw(thread.userBTier)
+            else -> StaffTier.USER
+        }
+        StyledParticipantTitleItem(
+            userId = pid,
+            displayName = displayName,
+            fallbackTier = fallbackTier
+        )
+    }
+    return buildGroupParticipantsAnnotatedTitle(
+        participants = participants,
+        defaultColor = defaultColor,
+        separator = separator,
+        pairSeparator = pairSeparator,
+        maxDisplayed = maxDisplayed,
+        totalOtherCount = candidateIds.size,
+        fallbackText = "Group Chat (${thread.participantIds.size})"
+    )
 }
 
 @Composable

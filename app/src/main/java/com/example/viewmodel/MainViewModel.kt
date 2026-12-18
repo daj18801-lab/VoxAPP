@@ -607,22 +607,29 @@ class MainViewModel(
         )
 
     val safetyReportsState: StateFlow<UiState<List<SafetyReport>>> =
-        isStaffFlow.flatMapLatest { isStaffNow ->
-            repository.observeSafetyReports(currentUserId, isStaffNow)
-                .map { reports ->
-                    if (isStaffNow) reports else reports.filter { it.reporterId == currentUserId }
-                }
-                .map<List<SafetyReport>, UiState<List<SafetyReport>>> { UiState.Success(it) }
-                .catch { error ->
-                    val root = unwrapFirestoreError(error)
-                    Log.w(TAG, "Error observing safety reports", root)
-                    emit(UiState.Error(root.message ?: "Failed to load safety reports"))
-                }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
-            initialValue = UiState.Loading
-        )
+        combine(
+            isStaffFlow,
+            staffCapabilities.map { it.isStaff }.distinctUntilChanged()
+        ) { realStaff, effectiveStaff ->
+            realStaff && effectiveStaff
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { isStaffNow ->
+                repository.observeSafetyReports(currentUserId, isStaffNow)
+                    .map { reports ->
+                        if (isStaffNow) reports else reports.filter { it.reporterId == currentUserId }
+                    }
+                    .map<List<SafetyReport>, UiState<List<SafetyReport>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val root = unwrapFirestoreError(error)
+                        Log.w(TAG, "Error observing safety reports", root)
+                        emit(UiState.Error(root.message ?: "Failed to load safety reports"))
+                    }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
 
     val businessHelpThreadsState: StateFlow<List<DirectThread>> =
         combine(isStaffFlow, deferredStartupReady) { isStaffNow, ready -> isStaffNow && ready }

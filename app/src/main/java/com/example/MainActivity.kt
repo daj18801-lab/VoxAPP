@@ -261,6 +261,7 @@ class MainActivity : ComponentActivity() {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         runCatching {
+            com.example.ui.theme.DisplayScalePreferences.ensureLoaded(this)
             LivePttSessionManager.syncAudioPrefs(this)
         }.onFailure { err ->
             Log.e("MainActivity", "syncAudioPrefs failed in onCreate", err)
