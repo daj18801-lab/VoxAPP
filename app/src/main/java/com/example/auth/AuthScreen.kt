@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,13 +62,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AppConfig
+import com.example.security.CrashDiagnosticsStore
 import com.example.security.DeviceBanManager
+import com.example.security.RecordedAuthDiagnostic
 import com.example.ui.components.LegalPolicyConfig
 import com.example.ui.components.LegalPolicyModalSheet
 import com.example.ui.components.LegalPolicyType
@@ -113,9 +118,14 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAutoSignIn by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var hasAcceptedPolicies by remember { mutableStateOf(false) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasAcceptedPolicies by rememberSaveable { mutableStateOf(false) }
     var activeLegalPolicySheet by remember { mutableStateOf<LegalPolicyType?>(null) }
+    val latestAuthDiagnostic by CrashDiagnosticsStore.lastAuthEvent.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        CrashDiagnosticsStore.loadAuthEvent(context)
+    }
 
     LaunchedEffect(credentialManagerInitError) {
         credentialManagerInitError?.let { err ->
@@ -148,6 +158,12 @@ fun AuthScreen(
 
     LaunchedEffect(pendingAdminRelogin) {
         if (pendingAdminRelogin) {
+            CrashDiagnosticsStore.recordAuthEvent(
+                context = context,
+                tag = "AuthScreen.pendingAdminRelogin",
+                exceptionName = "AdminReloginStarted",
+                message = "Starting automatic admin Google Sign-In."
+            )
             isCheckingAutoSignIn = false
             isLoading = true
             onAdminReloginHandled()
@@ -157,24 +173,34 @@ fun AuthScreen(
                     context = context,
                     credentialManager = activeCredentialManager,
                     onAuthSuccess = {
-                        isLoading = false
                         try {
                             TesterSessionManager.logOffAndDeleteAll(context)
+                            CrashDiagnosticsStore.recordAuthEvent(
+                                context = context,
+                                tag = "AuthScreen.pendingAdminRelogin.onAuthSuccess",
+                                exceptionName = "AuthSuccessNavigation",
+                                message = "Admin relogin completed; proceeding to app."
+                            )
+                            isLoading = false
                             onAuthSuccess()
                         } catch (e: GetCredentialException) {
                             reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: ApiException) {
                             reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: FirebaseAuthException) {
                             reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: Exception) {
                             reportAuthException(context, "AuthScreen.pendingAdminRelogin.onAuthSuccess", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         }
@@ -185,28 +211,42 @@ fun AuthScreen(
                     },
                     scope = scope,
                     onAuthCancelled = {
+                        CrashDiagnosticsStore.recordAuthEvent(
+                            context = context,
+                            tag = "AuthScreen.pendingAdminRelogin",
+                            exceptionName = "AuthCancelled",
+                            message = "Admin relogin Google Sign-In was cancelled."
+                        )
                         isLoading = false
                     }
                 )
             } catch (e: GetCredentialException) {
-                isLoading = false
                 reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    isLoading = false
                     errorMessage = msg
                 }
             } catch (e: ApiException) {
-                isLoading = false
                 reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    isLoading = false
                     errorMessage = msg
                 }
             } catch (e: FirebaseAuthException) {
-                isLoading = false
                 reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    isLoading = false
                     errorMessage = msg
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
+            } catch (e: CancellationException) {
+                CrashDiagnosticsStore.recordAuthEvent(
+                    context = context,
+                    tag = "AuthScreen.pendingAdminRelogin",
+                    exceptionName = e::class.simpleName ?: "CancellationException",
+                    message = e.localizedMessage ?: "Admin relogin coroutine cancelled."
+                )
                 isLoading = false
+                throw e
+            } catch (e: Exception) {
                 reportAuthException(context, "AuthScreen.pendingAdminRelogin", e) { msg ->
+                    isLoading = false
                     errorMessage = msg
                 }
             }
@@ -477,6 +517,12 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
+                        CrashDiagnosticsStore.recordAuthEvent(
+                            context = context,
+                            tag = "AuthScreen.onGoogleSignInClick",
+                            exceptionName = "SignInButtonTapped",
+                            message = "Starting Google Sign-In flow."
+                        )
                         errorMessage = null
                         try {
                             SubAccountLoginPrefs.clearAll(context)
@@ -490,28 +536,38 @@ fun AuthScreen(
                                 context = context,
                                 credentialManager = activeCredentialManager,
                                 onAuthSuccess = {
-                                    isLoading = false
                                     try {
                                         PolicyAcceptancePrefs.markPendingAcceptance(
                                             context,
                                             LegalPolicyConfig.CURRENT_POLICY_VERSION
                                         )
                                         TesterSessionManager.logOffAndDeleteAll(context)
+                                        CrashDiagnosticsStore.recordAuthEvent(
+                                            context = context,
+                                            tag = "AuthScreen.onAuthSuccess",
+                                            exceptionName = "AuthSuccessNavigation",
+                                            message = "Google Sign-In completed; proceeding to app."
+                                        )
+                                        isLoading = false
                                         onAuthSuccess()
                                     } catch (e: GetCredentialException) {
                                         reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            isLoading = false
                                             errorMessage = msg
                                         }
                                     } catch (e: ApiException) {
                                         reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            isLoading = false
                                             errorMessage = msg
                                         }
                                     } catch (e: FirebaseAuthException) {
                                         reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            isLoading = false
                                             errorMessage = msg
                                         }
                                     } catch (e: Exception) {
                                         reportAuthException(context, "AuthScreen.onAuthSuccess", e) { msg ->
+                                            isLoading = false
                                             errorMessage = msg
                                         }
                                     }
@@ -522,27 +578,33 @@ fun AuthScreen(
                                 },
                                 scope = scope,
                                 onAuthCancelled = {
+                                    CrashDiagnosticsStore.recordAuthEvent(
+                                        context = context,
+                                        tag = "AuthScreen.onGoogleSignInClick",
+                                        exceptionName = "AuthCancelled",
+                                        message = "Google Sign-In was cancelled before completion."
+                                    )
                                     isLoading = false
                                 }
                             )
                         } catch (e: GetCredentialException) {
-                            isLoading = false
                             reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: ApiException) {
-                            isLoading = false
                             reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: FirebaseAuthException) {
-                            isLoading = false
                             reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         } catch (e: Exception) {
-                            isLoading = false
                             reportAuthException(context, "AuthScreen.onGoogleSignInClick", e) { msg ->
+                                isLoading = false
                                 errorMessage = msg
                             }
                         }
@@ -757,6 +819,13 @@ fun AuthScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                AuthDiagnosticsCard(
+                    diagnostic = latestAuthDiagnostic,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -767,5 +836,122 @@ fun AuthScreen(
             onSwitchPolicy = { activeLegalPolicySheet = it },
             onDismiss = { activeLegalPolicySheet = null }
         )
+    }
+}
+
+@Composable
+private fun AuthDiagnosticsCard(
+    diagnostic: RecordedAuthDiagnostic?,
+    modifier: Modifier = Modifier
+) {
+    val isSuccessOutcome = diagnostic?.exceptionName in setOf(
+        "SignInSuccess",
+        "AutoSignInSuccess",
+        "AlreadySignedIn",
+        "AuthSuccessNavigation",
+        "SignInButtonTapped",
+        "CredentialRequestStarted",
+        "FirebaseAuthRequested",
+        "AutoSignInRequested",
+        "AdminReloginStarted",
+        "FallbackToSignInWithGoogle",
+        "ClearingStaleCredentialState"
+    )
+    val isErrorOutcome = diagnostic != null && !isSuccessOutcome
+    val containerColor = if (isErrorOutcome) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+    }
+    val contentColor = if (isErrorOutcome) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = if (isErrorOutcome) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.testTag("auth_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "Auth Diagnostics",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = contentColor
+            )
+            if (diagnostic == null) {
+                Text(
+                    text = "No auth/sign-in outcome recorded yet.",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = contentColor.copy(alpha = 0.85f)
+                )
+            } else {
+                Text(
+                    text = "Tag: ${diagnostic.tag}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = contentColor
+                )
+                Text(
+                    text = "Exception: ${diagnostic.exceptionName}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = contentColor
+                )
+                if (diagnostic.errorCode.isNotBlank()) {
+                    Text(
+                        text = "Code: ${diagnostic.errorCode}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = contentColor
+                    )
+                }
+                if (diagnostic.serverClientId.isNotBlank()) {
+                    Text(
+                        text = "serverClientId: ${diagnostic.serverClientId}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = contentColor
+                    )
+                }
+                if (diagnostic.signingSha1.isNotBlank()) {
+                    Text(
+                        text = "SHA-1: ${diagnostic.signingSha1}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = contentColor
+                    )
+                }
+                Text(
+                    text = "Message: ${diagnostic.message.ifBlank { "(no message)" }}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = contentColor
+                )
+                Text(
+                    text = "Time: ${diagnostic.formattedTimestamp()}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = contentColor.copy(alpha = 0.85f)
+                )
+            }
+        }
     }
 }
