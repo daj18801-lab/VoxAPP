@@ -23,12 +23,11 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.VOX_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p app/keystore
-          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/vox-release.jks
+          echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
 
       - name: Build signed app-release.aab
         env:
-          ORG_GRADLE_PROJECT_VOX_STORE_FILE: keystore/vox-release.jks
+          ORG_GRADLE_PROJECT_VOX_STORE_FILE: my-upload-key.jks
           ORG_GRADLE_PROJECT_VOX_STORE_PASSWORD: ${{ secrets.VOX_STORE_PASSWORD }}
           ORG_GRADLE_PROJECT_VOX_KEY_ALIAS: ${{ secrets.VOX_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_VOX_KEY_PASSWORD: ${{ secrets.VOX_KEY_PASSWORD }}
