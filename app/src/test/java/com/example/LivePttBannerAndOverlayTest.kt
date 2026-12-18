@@ -394,7 +394,7 @@ class LivePttBannerAndOverlayTest {
                 isSystemKeyboardOpen = false
             )
         )
-        // When LockScreenPttActivity is actively open, its dispatchKeyEvent handles Volume Down directly.
+        // When LockScreenPttActivity is actively open and the screen is ON, its dispatchKeyEvent handles Volume Down directly.
         assertFalse(
             PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
                 isVolumeDownPttEnabled = true,
@@ -405,7 +405,24 @@ class LivePttBannerAndOverlayTest {
                 isAppInBackground = true,
                 isLockScreenOpen = true,
                 isKeyguardOrScreenLocked = true,
-                isSystemKeyboardOpen = false
+                isSystemKeyboardOpen = false,
+                isScreenOff = false
+            )
+        )
+        // When the screen is OFF, no Activity receives dispatchKeyEvent—even if LockScreenPttActivity
+        // was pre-launched—so the service's Volume Down monitor MUST remain armed.
+        assertTrue(
+            PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
+                isVolumeDownPttEnabled = true,
+                isPttSessionLive = true,
+                isBlockedByMode = false,
+                isVolumeAdjustActive = false,
+                isPttMode = true,
+                isAppInBackground = false,
+                isLockScreenOpen = true,
+                isKeyguardOrScreenLocked = true,
+                isSystemKeyboardOpen = false,
+                isScreenOff = true
             )
         )
     }

@@ -114,12 +114,18 @@ object PttOverlayPolicy {
         isAppInBackground: Boolean,
         isLockScreenOpen: Boolean,
         isKeyguardOrScreenLocked: Boolean,
-        isSystemKeyboardOpen: Boolean = false
+        isSystemKeyboardOpen: Boolean = false,
+        isScreenOff: Boolean = false
     ): Boolean {
         if (!isVolumeDownPttEnabled || !isPttSessionLive || isBlockedByMode || isVolumeAdjustActive || !isPttMode) {
             return false
         }
         if (isSystemKeyboardOpen) return false
+        // While the screen is OFF, Android does not deliver dispatchKeyEvent to any Activity
+        // (even if LockScreenPttActivity was pre-launched on ACTION_SCREEN_OFF). The foreground
+        // service's MediaSessionCompat + stream monitor MUST remain armed so hardware Volume Down
+        // works reliably with the screen off.
+        if (isScreenOff) return true
         if (isLockScreenOpen) return false
         if (isAppInBackground && !isKeyguardOrScreenLocked) return false
         return isKeyguardOrScreenLocked

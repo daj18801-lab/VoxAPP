@@ -4928,7 +4928,11 @@ class DirectMessageNotificationMonitor(
                             }
                             // Keep LivePttSessionManager synced with Group DM Admin priority talk-over state
                             // so Floating PTT / Lock-Screen PTT / Hardware PTT also yield immediately.
-                            if (thread.id == LivePttSessionManager.activeThreadId.value) {
+                            if (thread.id == LivePttSessionManager.activeThreadId.value ||
+                                LivePttSessionManager.isThreadActiveOrConnected(thread.id) ||
+                                thread.isPttEnabledFor(uid) ||
+                                thread.isPttListenOnlyEnabledFor(uid)
+                            ) {
                                 LivePttSessionManager.setThreadGroupAdminState(
                                     threadId = thread.id,
                                     isGroupAdmin = thread.isGroupAdmin(uid),
@@ -4994,7 +4998,11 @@ class DirectMessageNotificationMonitor(
                         ) {
                             val thread = runCatching { change.document.toSafeDirectThreadNotification() }.getOrNull()
                                 ?: continue
-                            if (thread.id == LivePttSessionManager.activeThreadId.value) {
+                            if (thread.id == LivePttSessionManager.activeThreadId.value ||
+                                LivePttSessionManager.isThreadActiveOrConnected(thread.id) ||
+                                thread.isPttEnabledFor(uid) ||
+                                thread.isPttListenOnlyEnabledFor(uid)
+                            ) {
                                 LivePttSessionManager.setThreadGroupAdminState(
                                     threadId = thread.id,
                                     isGroupAdmin = thread.isGroupAdmin(uid),

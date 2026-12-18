@@ -178,6 +178,9 @@ class PrivateCallForegroundService : Service() {
     private val isSystemKeyboardOpenFlow = MutableStateFlow(false)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val isDeviceLockedOrOffFlow = MutableStateFlow(false)
+    private val isScreenOffFlow = MutableStateFlow(false)
+    @Volatile
+    private var screenOffByBroadcast: Boolean = false
     private var currentThreadId: String = ""
     private var currentPeerName: String = "Private Chat"
     private var overlayDismissedByUserForBackgroundCycle: Boolean = false
@@ -225,15 +228,32 @@ class PrivateCallForegroundService : Service() {
             runCatching {
                 val action = intent?.action ?: return
                 if (action == Intent.ACTION_SCREEN_OFF) {
+                    screenOffByBroadcast = true
+                    isScreenOffFlow.value = true
+                    isDeviceLockedOrOffFlow.value = true
+                    LivePttSessionManager.isDeviceScreenOff = true
+                    LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                     unlockOverlaySyncJob?.cancel()
                     unlockOverlaySyncJob = null
+                } else if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                    screenOffByBroadcast = false
+                    val screenOffNow = computeIsScreenOff()
+                    isScreenOffFlow.value = screenOffNow
+                    LivePttSessionManager.isDeviceScreenOff = screenOffNow
                 }
-                val lockedNow = computeIsDeviceLockedOrScreenOff()
+                val lockedNow = if (action == Intent.ACTION_SCREEN_OFF) {
+                    true
+                } else {
+                    computeIsDeviceLockedOrScreenOff()
+                }
                 isDeviceLockedOrOffFlow.value = lockedNow
                 if (!lockedNow && !LivePttSessionManager.isLockScreenOpen.value) {
                     LivePttSessionManager.syncBackgroundStateIfUnlockedAndNotForeground()
                 }
                 syncOverlaysNow()
+                if (action == Intent.ACTION_SCREEN_OFF && isPttMode) {
+                    ensureBackgroundVolumePttArmedForFloatingWindow()
+                }
                 if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
                     scheduleUnlockOverlaySettleChecks()
                     if (isBackgroundOrScreenOffVolumeAllowedNow() &&
@@ -650,6 +670,10 @@ class PrivateCallForegroundService : Service() {
 
         syncKeepAwakeLocks()
 
+        val initialScreenOff = (getSystemService(POWER_SERVICE) as? PowerManager)?.isInteractive == false
+        screenOffByBroadcast = initialScreenOff
+        isScreenOffFlow.value = initialScreenOff
+        LivePttSessionManager.isDeviceScreenOff = initialScreenOff
         if (pttMode) {
             isDeviceLockedOrOffFlow.value = computeIsDeviceLockedOrScreenOff()
             registerScreenOffReceiver()
@@ -831,6 +855,13 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun isBackgroundOrScreenOffVolumeAllowedNow(): Boolean {
+        val screenOffNow = isScreenOffFlow.value || computeIsScreenOff()
+        if (screenOffNow) {
+            // While the screen is OFF, no Activity receives dispatchKeyEvent (even if
+            // LockScreenPttActivity was pre-launched on ACTION_SCREEN_OFF). Keep the service's
+            // MediaSessionCompat + stream guard armed so Volume Down PTT always works screen-off.
+            return true
+        }
         if (LivePttSessionManager.isLockScreenOpen.value) return false
         val lockedNow = isDeviceLockedOrOffFlow.value || computeIsDeviceLockedOrScreenOff()
         // Rule 3: Disable KEYCODE_VOLUME_DOWN PTT interception while the app is in the background
@@ -848,7 +879,9 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun isForegroundKeyAlreadyHandlingVolumeDown(nowMs: Long): Boolean {
-        if (LivePttSessionManager.isAppInBackground.value) return false
+        if (isScreenOffFlow.value || computeIsScreenOff() || LivePttSessionManager.isAppInBackground.value) {
+            return false
+        }
         return LivePttSessionManager.isForegroundKeyVolumeDownHeld ||
             (nowMs - LivePttSessionManager.lastForegroundKeyVolumeDownMs) < 180L
     }
@@ -1214,9 +1247,10 @@ class PrivateCallForegroundService : Service() {
             }
             val lockStateFlow = combine(
                 LivePttSessionManager.isLockScreenOpen,
-                isDeviceLockedOrOffFlow
-            ) { lockScreenOpen, deviceLockedOrOff ->
-                lockScreenOpen to deviceLockedOrOff
+                isDeviceLockedOrOffFlow,
+                isScreenOffFlow
+            ) { lockScreenOpen, deviceLockedOrOff, screenOff ->
+                Triple(lockScreenOpen, deviceLockedOrOff, screenOff)
             }
             combine(
                 LivePttSessionManager.isAppInBackground,
@@ -1224,7 +1258,7 @@ class PrivateCallForegroundService : Service() {
                 isSystemKeyboardOpenFlow,
                 foregroundRouteFallbackNeededFlow,
                 lockStateFlow
-            ) { inBackground, eligibleWithoutIme, keyboardOpen, foregroundFallbackNeeded, (lockScreenOpen, deviceLockedOrOff) ->
+            ) { inBackground, eligibleWithoutIme, keyboardOpen, foregroundFallbackNeeded, (lockScreenOpen, deviceLockedOrOff, screenOff) ->
                 val allowBgLockScreenCapture = eligibleWithoutIme &&
                     PttOverlayPolicy.shouldAllowBackgroundVolumeDownCapture(
                         isVolumeDownPttEnabled = true,
@@ -1235,7 +1269,8 @@ class PrivateCallForegroundService : Service() {
                         isAppInBackground = inBackground,
                         isLockScreenOpen = lockScreenOpen,
                         isKeyguardOrScreenLocked = deviceLockedOrOff,
-                        isSystemKeyboardOpen = keyboardOpen
+                        isSystemKeyboardOpen = keyboardOpen,
+                        isScreenOff = screenOff
                     )
                 // Keep overlays strictly non-focusable and avoid attaching extra resize probes
                 // so Android soft keyboards in every foreground app remain completely undisturbed.
@@ -1243,7 +1278,7 @@ class PrivateCallForegroundService : Service() {
                 val mode = when {
                     !eligibleWithoutIme || keyboardOpen -> 0
                     allowBgLockScreenCapture -> 2
-                    !inBackground && !lockScreenOpen && !deviceLockedOrOff && foregroundFallbackNeeded -> 1
+                    !inBackground && !lockScreenOpen && !deviceLockedOrOff && !screenOff && foregroundFallbackNeeded -> 1
                     else -> 0
                 }
                 needImeProbe to mode
@@ -1452,11 +1487,9 @@ class PrivateCallForegroundService : Service() {
                 while (isActive && volumePttReceiverRegistered) {
                     delay(6_000L)
                     if (!volumePttReceiverRegistered) break
-                    if (!isBackgroundVolumeDownPttHeld &&
-                        !isSystemKeyboardOpenFlow.value &&
-                        powerManager?.isInteractive != false
-                    ) {
-                        reassertBackgroundVolumeMediaSession(forcePromote = true)
+                    if (!isBackgroundVolumeDownPttHeld && !isSystemKeyboardOpenFlow.value) {
+                        val interactive = powerManager?.isInteractive != false
+                        reassertBackgroundVolumeMediaSession(forcePromote = interactive)
                     }
                 }
             }
@@ -1748,17 +1781,25 @@ class PrivateCallForegroundService : Service() {
     private fun startBackgroundVolumeModeCoordinator() {
         backgroundVolumeModeJob?.cancel()
         backgroundVolumeModeJob = serviceScope.launch {
+            val screenAndLockFlow = combine(
+                isScreenOffFlow,
+                isDeviceLockedOrOffFlow,
+                LivePttSessionManager.isLockScreenOpen
+            ) { screenOff, lockedOrOff, lockOpen ->
+                Triple(screenOff, lockedOrOff, lockOpen)
+            }
             combine(
                 AudioOutputRouteManager.currentRoute,
                 AudioOutputRouteManager.isBluetoothAvailable,
                 LivePttSessionManager.isConnected,
-                LivePttSessionManager.isConnecting
-            ) { route, btAvailable, connected, _ ->
+                LivePttSessionManager.isConnecting,
+                screenAndLockFlow
+            ) { route, btAvailable, connected, _, (screenOff, lockedOrOff, lockOpen) ->
                 // Hold MODE_NORMAL for Speaker so Android routes hardware Volume Down directly
                 // to our MediaSession VolumeProvider without changing ringer/media volume.
                 // Whenever Bluetooth or Earpiece is selected, keep MODE_IN_COMMUNICATION cleanly.
                 val preferNormal = shouldPreferNormalModeForBgVolumePtt(route)
-                listOf<Any>(preferNormal, route, btAvailable, connected)
+                listOf<Any>(preferNormal, route, btAvailable, connected, screenOff, lockedOrOff, lockOpen)
             }.distinctUntilChanged().collect { state ->
                 val preferNormal = state[0] as Boolean
                 val route = state[1] as AudioOutputRoute
@@ -1806,6 +1847,7 @@ class PrivateCallForegroundService : Service() {
         postReleaseRestoreJob = null
         isBackgroundVolumeDownHeldFlow.value = false
         isBackgroundVolumeDownPttHeld = false
+        isBackgroundVolumeDownHeld = false
         observerFirstVolumeDownPulseMs = 0L
         observerVolumeDownPulseCount = 0
         LivePttSessionManager.cancelActiveHardwarePttForVolumeAdjust(this)
@@ -1877,7 +1919,7 @@ class PrivateCallForegroundService : Service() {
                     scanMonitoredStreamsForVolumeChange()
                 }
                 val screenInteractive = powerManager?.isInteractive != false
-                delay(if (screenInteractive) 20L else 200L)
+                delay(if (screenInteractive) 20L else 60L)
             }
         }
     }
@@ -1897,13 +1939,15 @@ class PrivateCallForegroundService : Service() {
             releaseBackgroundVolumeDownPttIfHeld()
             return
         }
-        if (!LivePttSessionManager.isAppInBackground.value && LivePttSessionManager.isForegroundKeyVolumeDownHeld) return
+        val screenOffNow = isScreenOffFlow.value || computeIsScreenOff()
+        if (!screenOffNow && !LivePttSessionManager.isAppInBackground.value && LivePttSessionManager.isForegroundKeyVolumeDownHeld) return
         postReleaseRestoreJob?.cancel()
         postReleaseRestoreJob = null
         val wasHeld = isBackgroundVolumeDownPttHeld
         val inFullBackgroundMode = isBackgroundOrScreenOffVolumeAllowedNow() && !isForegroundBluetoothVolumeFallback
         if (!wasHeld) {
             isBackgroundVolumeDownHeldFlow.value = true
+            isBackgroundVolumeDownHeld = true
             if (inFullBackgroundMode) {
                 LivePttSessionManager.suppressInCommModeForBgVolumePtt = shouldPreferNormalModeForBgVolumePtt()
                 enforceNormalAudioModeNow()
@@ -1911,6 +1955,7 @@ class PrivateCallForegroundService : Service() {
             val started = LivePttSessionManager.handleHardwarePttKey(this, pressed = true)
             if (!started) {
                 isBackgroundVolumeDownHeldFlow.value = false
+                isBackgroundVolumeDownHeld = false
                 return
             }
             isBackgroundVolumeDownPttHeld = true
@@ -1948,6 +1993,7 @@ class PrivateCallForegroundService : Service() {
         volumeModeGuardJob?.cancel()
         volumeModeGuardJob = null
         isBackgroundVolumeDownHeldFlow.value = false
+        isBackgroundVolumeDownHeld = false
         observerFirstVolumeDownPulseMs = 0L
         observerVolumeDownPulseCount = 0
         if (isBackgroundVolumeDownPttHeld) {
@@ -2054,10 +2100,14 @@ class PrivateCallForegroundService : Service() {
         }
     }
 
+    private fun computeIsScreenOff(): Boolean {
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        return screenOffByBroadcast || (pm?.isInteractive == false)
+    }
+
     private fun computeIsDeviceLockedOrScreenOff(): Boolean {
         val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
-        val pm = getSystemService(POWER_SERVICE) as? PowerManager
-        return (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+        return (km?.isKeyguardLocked == true) || computeIsScreenOff()
     }
 
     private fun startOverlayPolicyObserver() {
@@ -2104,6 +2154,11 @@ class PrivateCallForegroundService : Service() {
     }
 
     private fun syncOverlaysNow() = runCatching {
+        val screenOffNow = computeIsScreenOff()
+        if (isScreenOffFlow.value != screenOffNow) {
+            isScreenOffFlow.value = screenOffNow
+        }
+        LivePttSessionManager.isDeviceScreenOff = screenOffNow
         val deviceLockedOrOff = computeIsDeviceLockedOrScreenOff()
         if (isDeviceLockedOrOffFlow.value != deviceLockedOrOff) {
             isDeviceLockedOrOffFlow.value = deviceLockedOrOff
@@ -4967,6 +5022,10 @@ class PrivateCallForegroundService : Service() {
 
         @Volatile
         var activeThreadId: String? = null
+            private set
+
+        @Volatile
+        var isBackgroundVolumeDownHeld: Boolean = false
             private set
 
         private val _endCallEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)

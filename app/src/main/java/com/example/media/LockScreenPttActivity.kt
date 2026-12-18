@@ -3079,7 +3079,9 @@ class LockScreenPttActivity : ComponentActivity() {
             isVolumeDownPttHeld = false
             LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
             LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
-        } else if (LivePttSessionManager.isTransmitting.value) {
+        } else if (LivePttSessionManager.isTransmitting.value &&
+            !PrivateCallForegroundService.isBackgroundVolumeDownHeld
+        ) {
             LivePttSessionManager.setTransmitting(this, false, fromHardwareKey = true)
         }
         lockScreenVoicePlayer.stop()
