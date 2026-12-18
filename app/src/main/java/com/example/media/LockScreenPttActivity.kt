@@ -278,6 +278,7 @@ class LockScreenPttActivity : ComponentActivity() {
     private var activeLockScreenViewOnceItem by mutableStateOf<LockScreenDmMessageItem?>(null)
     private var volumeDownVoiceNotePressedAtMs = 0L
     private var volumeDownVoiceNoteStoppedOnDown = false
+    private var isVolumeDownPttHeld = false
     private var pendingLockScreenVoiceNoteMic = false
 
     private fun resolveDmDisplayLabel(
@@ -2935,7 +2936,11 @@ class LockScreenPttActivity : ComponentActivity() {
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.onVolumeUpHardwarePressCheckQuickVolume(this, nowMs)) {
                             volumeDownVoiceNoteStoppedOnDown = false
-                            cancelLockScreenVoiceNoteRecording()
+                            isVolumeDownPttHeld = false
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                            if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                                cancelLockScreenVoiceNoteRecording()
+                            }
                         }
                     } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
                         LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
@@ -2951,15 +2956,23 @@ class LockScreenPttActivity : ComponentActivity() {
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && volumeDownPttOn) {
+            val nowMs = SystemClock.elapsedRealtime()
+            LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
             // Quick double-press Volume Down (or ongoing quick volume grace window) cancels any
             // capture started by press #1 and steps phone volume down instead of sending/transmitting.
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    val nowMs = SystemClock.elapsedRealtime()
+                    if (isVolumeDownPttHeld) {
+                        return true
+                    }
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(this, nowMs)) {
                             volumeDownVoiceNoteStoppedOnDown = false
-                            cancelLockScreenVoiceNoteRecording()
+                            isVolumeDownPttHeld = false
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                            if (LivePttSessionManager.isRecordingVolVoiceNote.value) {
+                                cancelLockScreenVoiceNoteRecording()
+                            }
                             stepPhoneVolume(AudioManager.ADJUST_LOWER)
                             return true
                         }
@@ -2970,17 +2983,20 @@ class LockScreenPttActivity : ComponentActivity() {
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    if (LivePttSessionManager.isQuickVolumeAdjustWindowActive()) {
+                    if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
                         volumeDownVoiceNoteStoppedOnDown = false
+                        isVolumeDownPttHeld = false
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         return true
                     }
                 }
             }
             val hasPinnedVoiceNote = !LivePttSessionManager.volumeDownVoiceNoteTargetThreadId.value.isNullOrBlank()
             val isGlobalVolVoiceNote = DirectMessageNotificationPrefs.isVolumeDownVoiceNoteEnabled(this)
-            val isAnyLiveSession = LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
+            val hasActiveLivePtt = LivePttSessionManager.hasActiveOrConnectingLivePttSession()
+            val isAnyLiveSession = hasActiveLivePtt || LivePttSessionManager.isAnyPttVoiceOrVideoSessionLive()
             val isVoiceCallActive = PrivateVoiceCallSessionManager.isVoiceCallActive.value
-            if (!isVoiceCallActive && (isGlobalVolVoiceNote || (!isAnyLiveSession && hasPinnedVoiceNote))) {
+            if (!isVoiceCallActive && !isAnyLiveSession && (isGlobalVolVoiceNote || hasPinnedVoiceNote)) {
                 when (event.action) {
                     KeyEvent.ACTION_DOWN -> {
                         if (event.repeatCount == 0) {
@@ -3011,18 +3027,38 @@ class LockScreenPttActivity : ComponentActivity() {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
                     if (event.repeatCount == 0) {
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = true
                         if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
+                            isVolumeDownPttHeld = true
                             LivePttSessionManager.triggerPttHaptic(this)
                             return true
+                        } else {
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         }
-                    } else if (!LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
+                    } else if (isVolumeDownPttHeld ||
+                        hasActiveLivePtt ||
+                        LivePttSessionManager.isHardwarePttTargetActive() ||
+                        LivePttSessionManager.isTransmitting.value ||
+                        !LivePttSessionManager.activeThreadId.value.isNullOrBlank() ||
                         LivePttSessionManager.getSavedLastThreadId(this).isNotBlank()
                     ) {
                         return true
                     }
                 }
                 KeyEvent.ACTION_UP -> {
-                    if (LivePttSessionManager.handleHardwarePttKey(this, pressed = false)) {
+                    if (isVolumeDownPttHeld) {
+                        isVolumeDownPttHeld = false
+                        LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                        return true
+                    } else if (LivePttSessionManager.isHardwarePttTargetActive() ||
+                        (hasActiveLivePtt && LivePttSessionManager.isTransmitting.value)
+                    ) {
+                        LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+                        return true
+                    } else if (LivePttSessionManager.handleHardwarePttKey(this, pressed = false)) {
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         return true
                     }
                 }
@@ -3039,8 +3075,12 @@ class LockScreenPttActivity : ComponentActivity() {
             isVolumeAdjustMode = false
             LivePttSessionManager.setLockScreenVolumeAdjustActive(false)
         }
-        if (LivePttSessionManager.isTransmitting.value) {
-            LivePttSessionManager.setTransmitting(this, false)
+        if (isVolumeDownPttHeld) {
+            isVolumeDownPttHeld = false
+            LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
+        } else if (LivePttSessionManager.isTransmitting.value) {
+            LivePttSessionManager.setTransmitting(this, false, fromHardwareKey = true)
         }
         lockScreenVoicePlayer.stop()
         if (LivePttSessionManager.isRecordingVolVoiceNote.value) {

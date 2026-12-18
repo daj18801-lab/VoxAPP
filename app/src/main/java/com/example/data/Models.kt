@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
@@ -2364,6 +2365,7 @@ data class DirectThread(
     fun isUnreadFor(myUid: String): Boolean = unreadByUserIds.contains(myUid)
     fun isBroadcastingVideo(uid: String): Boolean = videoBroadcasterIds.contains(uid)
     fun isUserKicked(uid: String): Boolean = kickedUserIds.contains(uid)
+    @Exclude
     fun isLivePttInviteSignal(): Boolean =
         voiceCallId.startsWith(LIVE_PTT_INVITE_ID_PREFIX)
 
@@ -2387,6 +2389,7 @@ data class DirectThread(
         if (voiceCallCallerId != uid) return false
         return voiceCallStartedAtMillis <= 0L || (nowMs - voiceCallStartedAtMillis) <= VOICE_CALL_RING_TIMEOUT_MS
     }
+    @Exclude
     fun isVoiceCallActiveSignal(): Boolean =
         !isLivePttInviteSignal() && voiceCallState == VOICE_CALL_ACTIVE && voiceCallId.isNotBlank()
 
@@ -2453,8 +2456,10 @@ data class DirectThread(
             (modIds.contains(uid) || groupSupportIds.contains(uid))
     fun isGroupSupport(uid: String): Boolean = isGroupMod(uid)
     fun isGroupSupervisor(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupervisorIds.contains(uid)
+    @Exclude
     fun isCompanyThread(): Boolean = isGroup && companyOwnerId.isNotBlank()
     fun hasStaffAccessOpen(): Boolean = staffHelpRequested || reportStaffAccessOpen
+    @Exclude
     fun isAdminEscalationRequested(): Boolean =
         staffHelpRequested && staffHelpReason.startsWith("[ADMIN REQUESTED", ignoreCase = true)
     fun inviterOf(targetUid: String): String =
@@ -2534,6 +2539,7 @@ data class DirectThread(
         !isTypingRestrictedInGroup(uid, staffTier)
     fun canMemberCall(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
         !isCallingRestrictedInGroup(uid, staffTier)
+    @Exclude
     fun isTargetedPttActiveNow(): Boolean =
         isGroupConversation() && targetedPttActive && targetedPttHostId.isNotBlank() && targetedPttUserIds.isNotEmpty()
     fun isIncludedInTargetedPtt(uid: String): Boolean =
@@ -2548,6 +2554,7 @@ data class DirectThread(
     fun isBlockedByGroupAdminTalking(uid: String, isAppAdmin: Boolean = false): Boolean =
         isGroup && groupAdminTalking && !isGroupAdmin(uid) && !isAppAdmin
     fun hasAnonymousModeDisabled(): Boolean = isGroup && anonymousModeDisabled
+    @Exclude
     fun isBroadcastOnlyEnabled(): Boolean = isGroup && isBroadcastOnly
     fun canPostInBroadcast(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean {
         if (!isBroadcastOnlyEnabled()) return true
@@ -2560,6 +2567,7 @@ data class DirectThread(
     }
     fun isBroadcastRestrictedFor(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean =
         isBroadcastOnlyEnabled() && !canPostInBroadcast(uid, staffTier)
+    @Exclude
     fun isGroupAlwaysPttEnabled(): Boolean = isGroupConversation() && groupAlwaysPttEnabled
     fun isMemberSelfDisabledGroupAlwaysPtt(uid: String): Boolean =
         isGroupConversation() && uid.isNotBlank() && groupAlwaysPttDisabledByUserIds.contains(uid)
@@ -2623,6 +2631,7 @@ data class DirectThread(
         val others = participantIds.filter { it.isNotBlank() && it != senderUid }
         return others.isNotEmpty() && others.all { pttDndUserIds.contains(it) }
     }
+    @Exclude
     fun isDisappearingEnabled(): Boolean = disappearingDurationSec > 0L
     fun disappearingLabel(): String = formatDisappearingDuration(disappearingDurationSec)
     fun isReadReceiptsEnabledFor(uid: String): Boolean = !readReceiptsDisabledByUserIds.contains(uid)
@@ -2704,9 +2713,11 @@ data class DirectThread(
         formatUrgentBannerDateTimeLine(bannerEffectiveCreatedAtMillis())
     fun bannerRemainingLabel(nowMs: Long = System.currentTimeMillis()): String =
         formatRemainingHoursLabel(bannerExpiresAtMillis, nowMs)
+    @Exclude
     fun isGiftReceivedThread(): Boolean =
         voxOfficial && isGiftReceivedThreadId(id)
 
+    @Exclude
     fun isGroupConversation(): Boolean = isGroup || participantIds.size > 2
 
     fun effectiveLastSenderId(): String = lastMessageSenderId.ifBlank { lastSenderId }
@@ -2854,6 +2865,7 @@ data class DirectThread(
         }
         return if (names.isNotEmpty()) names.joinToString(" · ") else "${participantIds.size} members"
     }
+    @Exclude
     fun isCompanySubOneOnOne(): Boolean = !isGroup && companyOwnerId.isNotBlank()
 
     companion object {

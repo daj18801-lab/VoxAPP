@@ -91,7 +91,6 @@ fun GroupDmAdminControlsSheet(
     onToggleSupervisor: (userId: String, displayName: String, makeSupervisor: Boolean) -> Unit = { _, _, _ -> },
     onSendWorkOrderClick: (userId: String, displayName: String) -> Unit = { _, _ -> },
     onTogglePttAllowed: (userId: String, displayName: String, allowed: Boolean) -> Unit = { _, _, _ -> },
-    onToggleAnonymousModeDisabled: (disabled: Boolean) -> Unit = {},
     canToggleBroadcastOnly: Boolean = false,
     onToggleBroadcastOnly: (enabled: Boolean) -> Unit = {},
     isGroupCreatorOrOwner: Boolean = false,
@@ -242,55 +241,6 @@ fun GroupDmAdminControlsSheet(
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                    }
-                }
-
-                // Disable Anonymous Mode ("Hide Name") Toggle Card
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (thread.anonymousModeDisabled) ModAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (thread.anonymousModeDisabled) ModAmber else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (thread.anonymousModeDisabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "Anonymous Mode setting",
-                            tint = if (thread.anonymousModeDisabled) ModAmber else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Disable Anonymous Mode",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (thread.anonymousModeDisabled) {
-                                    "ON — Members cannot hide their name or send anonymous messages."
-                                } else {
-                                    "OFF — Members can toggle Hide Name to send anonymous messages."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = thread.anonymousModeDisabled,
-                            onCheckedChange = { disableAnon ->
-                                onToggleAnonymousModeDisabled(disableAnon)
-                            },
-                            modifier = Modifier.testTag("group_dm_disable_anonymous_switch")
-                        )
                     }
                 }
 

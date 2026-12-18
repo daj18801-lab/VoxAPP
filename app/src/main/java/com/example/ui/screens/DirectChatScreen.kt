@@ -443,7 +443,6 @@ fun DirectChatScreen(
     var staffHelpReasonDraft by remember { mutableStateOf("") }
     var showReportUserPickerDialog by remember { mutableStateOf(false) }
     var reportTargetUser by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var hideMyNameInGroup by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
     var reactStripMessageId by remember(viewModel.threadId) { mutableStateOf<String?>(null) }
     var replyingToMessage by remember(viewModel.threadId) { mutableStateOf<DirectMessage?>(null) }
@@ -577,7 +576,6 @@ fun DirectChatScreen(
                     text = caption,
                     audioBase64 = note.audioBase64,
                     audioDurationSec = note.durationSec,
-                    hideSenderName = hideMyNameInGroup && ((threadState as? UiState.Success)?.data?.let { it.isGroup && !it.anonymousModeDisabled } == true),
                     displayedSenderTier = myDisplayedStaffTier
                 )
             } else {
@@ -1991,7 +1989,6 @@ fun DirectChatScreen(
     val isMyGroupDndOn = isGroup && isMyThreadDndOn
 
     val suppressTypingBroadcast = isInvisibleOwnerMode ||
-        (isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup) ||
         isMessagingDisabledByStaff || subMsgDisabled
     LaunchedEffect(suppressTypingBroadcast) {
         if (suppressTypingBroadcast) {
@@ -2100,8 +2097,6 @@ fun DirectChatScreen(
         isPttPausedForCall = isPttPausedForCall,
         blockedByGroupAdminTalking = blockedByGroupAdminTalking,
         pttActiveThreadId = pttActiveThreadId,
-        hideMyNameInGroup = hideMyNameInGroup,
-        onClearHideMyNameInGroup = { hideMyNameInGroup = false },
         snackbarHostState = snackbarHostState
     )
 
@@ -2600,8 +2595,6 @@ fun DirectChatScreen(
                     composerFocusRequester = composerFocusRequester,
                     draftSnapBase64 = draftSnapBase64,
                     onDraftSnapBase64Change = { draftSnapBase64 = it },
-                    hideMyNameInGroup = hideMyNameInGroup,
-                    onHideMyNameInGroupChange = { hideMyNameInGroup = it },
                     replyingToMessage = replyingToMessage,
                     onReplyingToMessageChange = { replyingToMessage = it },
                     snackbarHostState = snackbarHostState,
@@ -3052,7 +3045,6 @@ fun DirectChatScreen(
                     senderName = myEffectiveName,
                     senderTier = myStaffTier,
                     imageBase64 = base64,
-                    hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true),
                     displayedSenderTier = myDisplayedStaffTier
                 )
             },
@@ -3064,7 +3056,6 @@ fun DirectChatScreen(
                     videoChunk1Base64 = chunk1,
                     videoChunk2Base64 = chunk2,
                     durationSec = durationSec,
-                    hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true),
                     displayedSenderTier = myDisplayedStaffTier
                 )
             },
@@ -3083,8 +3074,7 @@ fun DirectChatScreen(
                         reactionEmoji = selectedReaction,
                         myDisplayName = myEffectiveName,
                         myStaffTier = myStaffTier,
-                        myDisplayedTier = myDisplayedStaffTier,
-                        hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true)
+                        myDisplayedTier = myDisplayedStaffTier
                     )
                 }
             }
@@ -3102,8 +3092,7 @@ fun DirectChatScreen(
                         reactionEmoji = selectedReaction,
                         myDisplayName = myEffectiveName,
                         myStaffTier = myStaffTier,
-                        myDisplayedTier = myDisplayedStaffTier,
-                        hideSenderName = hideMyNameInGroup && (thread?.let { it.isGroup && !it.anonymousModeDisabled } == true)
+                        myDisplayedTier = myDisplayedStaffTier
                     )
                 }
             }
@@ -3129,7 +3118,6 @@ fun DirectChatScreen(
         otherUid = otherUid,
         otherName = otherName,
         baseOtherName = baseOtherName,
-        hideMyNameInGroup = hideMyNameInGroup,
         globalReadReceiptsEnabled = globalReadReceiptsEnabled,
         directoryEntries = directoryEntries,
         directoryByUid = directoryByUid,
@@ -3514,8 +3502,6 @@ private fun DmChatPttSyncEffects(
     isPttPausedForCall: Boolean,
     blockedByGroupAdminTalking: Boolean,
     pttActiveThreadId: String?,
-    hideMyNameInGroup: Boolean,
-    onClearHideMyNameInGroup: () -> Unit,
     snackbarHostState: SnackbarHostState
 ) {
     val context = LocalContext.current
@@ -3696,12 +3682,6 @@ private fun DmChatPttSyncEffects(
             !isMyLiveAudioListenOn
         ) {
             LivePttSessionManager.disconnectThread(context, currentThread.id)
-        }
-    }
-
-    LaunchedEffect(thread?.anonymousModeDisabled) {
-        if (thread?.anonymousModeDisabled == true && hideMyNameInGroup) {
-            onClearHideMyNameInGroup()
         }
     }
 }
@@ -4518,7 +4498,6 @@ private fun DmChatModalsPartTwo(
     otherUid: String,
     otherName: String,
     baseOtherName: String,
-    hideMyNameInGroup: Boolean,
     globalReadReceiptsEnabled: Boolean,
     directoryEntries: List<DirectoryEntry>,
     directoryByUid: Map<String, DirectoryEntry>,
@@ -4830,7 +4809,6 @@ private fun DmChatModalsPartTwo(
                     senderName = myEffectiveName,
                     senderTier = myStaffTier,
                     text = emoji,
-                    hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
                     displayedSenderTier = myDisplayedStaffTier
                 )
             },
@@ -5014,9 +4992,6 @@ private fun DmChatModalsPartTwo(
             },
             onTogglePttAllowed = { uid, name, allowed ->
                 viewModel.setGroupPttAllowed(uid, name, allowed)
-            },
-            onToggleAnonymousModeDisabled = { disableAnon ->
-                viewModel.setGroupAnonymousModeDisabled(disableAnon, userProfile.effectiveDisplayName())
             },
             canToggleBroadcastOnly = isGroup &&
                 (isGroupAdminOrAppAdmin || isAppStaff) &&
@@ -7937,8 +7912,6 @@ private fun DmChatBottomBar(
     composerFocusRequester: FocusRequester,
     draftSnapBase64: String,
     onDraftSnapBase64Change: (String) -> Unit,
-    hideMyNameInGroup: Boolean,
-    onHideMyNameInGroupChange: (Boolean) -> Unit,
     replyingToMessage: DirectMessage?,
     onReplyingToMessageChange: (DirectMessage?) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -8554,7 +8527,6 @@ private fun DmChatBottomBar(
                                             senderTier = myStaffTier,
                                             text = toSend,
                                             imageBase64 = snapToSend,
-                                            hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
                                             displayedSenderTier = myDisplayedStaffTier
                                         )
                                     }
@@ -8680,70 +8652,6 @@ private fun DmChatBottomBar(
                         }
                     }
                 } else {
-                    if (isGroup && !isKeyboardOpen) {
-                        val anonDisabled = thread?.anonymousModeDisabled == true
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (anonDisabled) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = "Anonymous Mode disabled",
-                                    tint = ModAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Anonymous Mode (Hide Name) disabled by Group Admin",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = ModAmber,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("dm_anonymous_disabled_notice")
-                                )
-                            } else {
-                                FilterChip(
-                                    selected = hideMyNameInGroup,
-                                    onClick = { onHideMyNameInGroupChange(!hideMyNameInGroup) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.VisibilityOff,
-                                            contentDescription = "Hide my name",
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = if (hideMyNameInGroup) "Hide Name: ON" else "Hide Name",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ),
-                                    modifier = Modifier.testTag("dm_hide_name_toggle")
-                                )
-                                Text(
-                                    text = if (hideMyNameInGroup) {
-                                        "Others won't see your name (still reportable)"
-                                    } else {
-                                        "Tap Hide Name to send anonymously"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
                     AnimatedVisibility(
                         visible = replyingToMessage != null,
                         enter = expandVertically() + fadeIn(),
@@ -9055,7 +8963,6 @@ private fun DmChatBottomBar(
                                                 senderTier = myStaffTier,
                                                 text = toSend,
                                                 imageBase64 = snapToSend,
-                                                hideSenderName = !sendAsUrgent && isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
                                                 displayedSenderTier = myDisplayedStaffTier,
                                                 isUrgent = sendAsUrgent
                                             )
@@ -9121,7 +9028,6 @@ private fun DmChatBottomBar(
                                                 senderName = myEffectiveName,
                                                 senderTier = myStaffTier,
                                                 text = "👍",
-                                                hideSenderName = isGroup && (thread?.anonymousModeDisabled != true) && hideMyNameInGroup,
                                                 displayedSenderTier = myDisplayedStaffTier
                                             )
                                         },

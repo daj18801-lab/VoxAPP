@@ -7987,10 +7987,6 @@ class VoxStageRepository(
             if (thread.isBroadcastRestrictedFor(uid, senderTier)) {
                 throw IllegalArgumentException("Announcement Mode is active — only Admins and Mods can post in this Group DM.")
             }
-            if (hideSenderName && thread.isGroup && thread.anonymousModeDisabled) {
-                throw IllegalArgumentException("Anonymous Mode (Hide Name) has been disabled by the Group DM Administrator.")
-            }
-            val effectiveHideName = !effectiveUrgent && hideSenderName && thread.isGroup && !thread.anonymousModeDisabled && safeType == DirectMessage.TYPE_TEXT
             val payload = mutableMapOf<String, Any>(
                 "threadId" to thread.id,
                 "participantIds" to thread.participantIds,
@@ -8007,9 +8003,6 @@ class VoxStageRepository(
             }
             if (thread.companyOwnerId.isNotBlank()) {
                 payload["companyOwnerId"] = thread.companyOwnerId
-            }
-            if (effectiveHideName) {
-                payload["hideSenderName"] = true
             }
             if (cleanImage.isNotEmpty()) {
                 payload["imageBase64"] = cleanImage
@@ -8034,14 +8027,14 @@ class VoxStageRepository(
                 cleanImage.isNotEmpty() -> "📷 Sent a snap"
                 else -> cleanText
             }
-            val previewText = when {
-                effectiveUrgent -> "🚨 URGENT: $rawPreview"
-                effectiveHideName -> "Hidden Member: $rawPreview"
-                else -> rawPreview
+            val previewText = if (effectiveUrgent) {
+                "🚨 URGENT: $rawPreview"
+            } else {
+                rawPreview
             }.take(300)
 
             val unreadRecipients = thread.participantIds.filter { it != uid }
-            val senderLabelForThread = if (effectiveHideName) "Hidden Member" else safeName.take(40)
+            val senderLabelForThread = safeName.take(40)
             val threadUpdate = mutableMapOf<String, Any>(
                 "lastMessageText" to previewText,
                 "lastMessageSenderId" to uid,
@@ -18612,43 +18605,6 @@ class VoxStageRepository(
     }
 
     /**
-     * Group DM Admin (or VOX Staff) toggle to disable or re-enable Anonymous Mode ("Hide Name")
-     * inside a Group DM. When disabled, members cannot hide their name on sent messages.
-     */
-    suspend fun setGroupDmAnonymousModeDisabled(
-        thread: DirectThread,
-        disabled: Boolean,
-        actorName: String
-    ): Result<Unit> {
-        val uid = auth.currentUser?.uid
-            ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "directThreads/${thread.id}"
-        return try {
-            require(thread.isGroupConversation()) { "Anonymous Mode settings are only available in Group DMs." }
-            val safeActor = actorName.trim().ifBlank { "Group Admin" }.take(40)
-            val statusSummary = if (disabled) {
-                "🔒 $safeActor disabled Anonymous Mode in this Group DM."
-            } else {
-                "🔓 $safeActor enabled Anonymous Mode in this Group DM."
-            }.take(300)
-            db.collection("directThreads").document(thread.id).update(
-                mapOf(
-                    "anonymousModeDisabled" to disabled,
-                    "lastMessageText" to statusSummary,
-                    "lastMessageSenderId" to uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    /**
      * VIP Pro Group DM Admin (or VOX Staff) toggle for Broadcast-Only (Announcement Mode).
      * When enabled, only Admins, Mods/Supervisors, and Staff can send text, voice notes, or PTT;
      * existing per-member granular restrictions are preserved untouched.
@@ -22880,7 +22836,8 @@ class VoxStageRepository(
                                 .whereArrayContains("participantIds", callerUid)
                                 .get()
                                 .await()
-                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .documents
+                                .mapNotNull { it.toSafeDirectThread(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                                 .filter { targetUserId in it.participantIds }
                                 .forEach { candidateThreads += it.id }
                         }
@@ -22889,7 +22846,8 @@ class VoxStageRepository(
                                 .whereEqualTo("staffHelpRequested", true)
                                 .get()
                                 .await()
-                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .documents
+                                .mapNotNull { it.toSafeDirectThread(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                                 .filter { targetUserId in it.participantIds }
                                 .forEach { candidateThreads += it.id }
                         }
@@ -22898,7 +22856,8 @@ class VoxStageRepository(
                                 .whereEqualTo("reportStaffAccessOpen", true)
                                 .get()
                                 .await()
-                                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                .documents
+                                .mapNotNull { it.toSafeDirectThread(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                                 .filter { targetUserId in it.participantIds }
                                 .forEach { candidateThreads += it.id }
                         }
@@ -23232,7 +23191,8 @@ class VoxStageRepository(
                         .whereArrayContains("participantIds", cleanUid)
                         .get()
                         .await()
-                        .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .documents
+                        .mapNotNull { it.toSafeDirectThread(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 }
                 val liveRoomsDef = async {
                     runCatching {
@@ -23397,7 +23357,8 @@ class VoxStageRepository(
                 .whereArrayContains("participantIds", cleanUid)
                 .get()
                 .await()
-                .toObjects(DirectThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .documents
+                .mapNotNull { it.toSafeDirectThread(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .sortedByDescending { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
             Result.success(threads)
         } catch (e: CancellationException) {

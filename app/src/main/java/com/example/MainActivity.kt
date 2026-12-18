@@ -425,14 +425,18 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val volumeDownPttOn = DirectMessageNotificationPrefs.isVolumeDownPttEnabled(this)
+        val hasActiveLivePtt = LivePttSessionManager.hasActiveOrConnectingLivePttSession()
         val canHandleQuickVolume = volumeDownPttOn &&
             !LivePttSessionManager.isLockScreenVolumeAdjustActive.value &&
-            !isSoftKeyboardVisible()
+            (!isSoftKeyboardVisible() || hasActiveLivePtt)
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && canHandleQuickVolume) {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> {
                     val nowMs = SystemClock.elapsedRealtime()
                     LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
+                    if (isVolumeDownPttHeld) {
+                        return true
+                    }
                     if (event.repeatCount == 0) {
                         if (LivePttSessionManager.onVolumeDownHardwarePressCheckQuickVolume(this, nowMs)) {
                             isVolumeDownPttHeld = false
@@ -443,11 +447,13 @@ class MainActivity : ComponentActivity() {
                             )
                             return true
                         }
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = true
                         if (LivePttSessionManager.handleHardwarePttKey(this, pressed = true)) {
                             isVolumeDownPttHeld = true
-                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = true
                             LivePttSessionManager.triggerPttHaptic(this)
                             return true
+                        } else {
+                            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         }
                     } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
                         LivePttSessionManager.extendQuickVolumeAdjustWindow(nowMs)
@@ -456,7 +462,10 @@ class MainActivity : ComponentActivity() {
                             android.media.AudioManager.ADJUST_LOWER
                         )
                         return true
-                    } else if (isVolumeDownPttHeld) {
+                    } else if (hasActiveLivePtt ||
+                        LivePttSessionManager.isHardwarePttTargetActive() ||
+                        LivePttSessionManager.isTransmitting.value
+                    ) {
                         return true
                     }
                 }
@@ -465,10 +474,16 @@ class MainActivity : ComponentActivity() {
                     LivePttSessionManager.lastForegroundKeyVolumeDownMs = nowMs
                     if (isVolumeDownPttHeld) {
                         isVolumeDownPttHeld = false
-                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         return true
                     } else if (LivePttSessionManager.isQuickVolumeAdjustWindowActive(nowMs)) {
+                        return true
+                    } else if (LivePttSessionManager.isHardwarePttTargetActive() ||
+                        (hasActiveLivePtt && LivePttSessionManager.isTransmitting.value)
+                    ) {
+                        LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+                        LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
                         return true
                     }
                 }
@@ -504,6 +519,9 @@ class MainActivity : ComponentActivity() {
             }
         } else if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && isVolumeDownPttHeld) {
             releaseVolumeDownPttIfHeld()
+            if (event.action == KeyEvent.ACTION_UP) {
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -511,8 +529,8 @@ class MainActivity : ComponentActivity() {
     private fun releaseVolumeDownPttIfHeld() {
         if (isVolumeDownPttHeld) {
             isVolumeDownPttHeld = false
-            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
             LivePttSessionManager.handleHardwarePttKey(this, pressed = false)
+            LivePttSessionManager.isForegroundKeyVolumeDownHeld = false
         }
     }
 

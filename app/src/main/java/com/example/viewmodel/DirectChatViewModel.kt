@@ -1138,7 +1138,7 @@ class DirectChatViewModel(
                 imageBase64 = cleanImage,
                 audioBase64 = cleanAudio,
                 audioDurationSec = audioDurationSec,
-                hideSenderName = hideSenderName,
+                hideSenderName = false,
                 displayedSenderTier = displayedSenderTier,
                 isUrgent = isUrgent
             ).onSuccess {
@@ -1300,7 +1300,7 @@ class DirectChatViewModel(
         myDisplayName: String,
         myStaffTier: StaffTier,
         myDisplayedTier: StaffTier,
-        hideSenderName: Boolean
+        hideSenderName: Boolean = false
     ) {
         if (message.id.isBlank()) return
         val thread = (threadState.value as? UiState.Success)?.data
@@ -1325,7 +1325,7 @@ class DirectChatViewModel(
                             senderName = myDisplayName,
                             senderTier = myStaffTier,
                             text = reactText,
-                            hideSenderName = hideSenderName,
+                            hideSenderName = false,
                             displayedSenderTier = myDisplayedTier
                         )
                     }
@@ -3209,22 +3209,6 @@ class DirectChatViewModel(
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not update PTT speaker permissions")
-                }
-        }
-    }
-
-    fun setGroupAnonymousModeDisabled(disabled: Boolean, actorName: String) {
-        val thread = (threadState.value as? UiState.Success)?.data ?: return
-        viewModelScope.launch {
-            repository.setGroupDmAnonymousModeDisabled(thread, disabled, actorName)
-                .onSuccess {
-                    _snackbarEvents.tryEmit(
-                        if (disabled) "Anonymous Mode (Hide Name) disabled for this Group DM."
-                        else "Anonymous Mode (Hide Name) enabled for this Group DM."
-                    )
-                }
-                .onFailure { err ->
-                    _snackbarEvents.tryEmit(err.message ?: "Could not update Anonymous Mode setting")
                 }
         }
     }
