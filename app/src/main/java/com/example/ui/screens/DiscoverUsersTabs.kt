@@ -1390,7 +1390,7 @@ private fun DiscoverIncomingRequestCard(
                     StaffTierBadge(tier = tier, userId = otherId)
                 }
                 Text(
-                    text = if (tier == StaffTier.ADMIN) "Wants to be friends" else "@$handle · Friend request",
+                    text = if (tier == StaffTier.ADMIN) "Wants to be friends" else "Friend request",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1551,7 +1551,7 @@ private fun DiscoverAcceptedFriendCard(
                     StaffTierBadge(tier = tier, userId = otherId)
                 }
                 Text(
-                    text = if (tier == StaffTier.ADMIN) presenceStatus.label else "@$handle · ${presenceStatus.label}",
+                    text = presenceStatus.label,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = when (presenceStatus) {
                         PresenceStatus.ONLINE -> PresenceOnlineGreen
@@ -1707,7 +1707,7 @@ private fun DiscoverOutgoingRequestCard(
                     StaffTierBadge(tier = tier, userId = otherId)
                 }
                 Text(
-                    text = if (tier == StaffTier.ADMIN) "Pending" else "@$handle · Pending",
+                    text = "Pending",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2723,75 +2723,72 @@ internal fun DiscoverUserCard(
                     if (entry.effectiveAge() >= 18) add("${entry.effectiveAge()}")
                     if (entry.sexEnum() != UserSex.UNSPECIFIED) add(entry.sexEnum().label)
                 }
-                val metaText = buildString {
-                    if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
-                        append("@${entry.handle} · ")
-                    }
-                    append("${entry.postCount} ${if (entry.postCount == 1L) "post" else "posts"}")
-                    if (demoParts.isNotEmpty()) {
-                        append(" · ${demoParts.joinToString(" · ")}")
-                    }
-                }
+                val metaText = demoParts.joinToString(" · ")
+                val dmPolicy = entry.dmPolicyEnum()
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = metaText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    when (entry.dmPolicyEnum()) {
-                        DmPolicy.FRIENDS_ONLY -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "Friends DM",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 9.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                )
-                            }
+                if (metaText.isNotBlank() || dmPolicy != DmPolicy.OPEN) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (metaText.isNotBlank()) {
+                            Text(
+                                text = metaText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
                         }
-                        DmPolicy.PAID -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = ModAmber.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = "\$5 DM",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    ),
-                                    color = ModAmber,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                )
+                        when (dmPolicy) {
+                            DmPolicy.FRIENDS_ONLY -> {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "Friends DM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                    )
+                                }
                             }
-                        }
-                        DmPolicy.DISABLED -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "DMs Off",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
-                                )
+                            DmPolicy.PAID -> {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = ModAmber.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "\$5 DM",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp
+                                        ),
+                                        color = ModAmber,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                    )
+                                }
                             }
+                            DmPolicy.DISABLED -> {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = "DMs Off",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                    )
+                                }
+                            }
+                            DmPolicy.OPEN -> Unit
                         }
-                        DmPolicy.OPEN -> Unit
                     }
                 }
 

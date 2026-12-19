@@ -236,21 +236,23 @@ object BellNotificationFirestoreStore {
         if (cleanUid.isBlank() || !isSignedInAs(cleanUid)) {
             return Result.failure(IllegalStateException("Sign in to view notifications."))
         }
-        val safeLimit = pageSize.coerceAtLeast(1).toLong()
+        val safeLimit = pageSize.coerceAtLeast(1)
         return try {
             val db = resolveDb(context)
             val snapshot = notificationsCollection(db, cleanUid)
                 .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(safeLimit)
+                .limit((safeLimit + 1).toLong())
                 .get()
                 .await()
-            val items = snapshot.documents.mapNotNull { doc -> parseFeedItem(doc) }
-            val lastDoc = snapshot.documents.lastOrNull()
+            val hasMore = snapshot.documents.size > safeLimit
+            val pageDocs = if (hasMore) snapshot.documents.take(safeLimit) else snapshot.documents
+            val items = pageDocs.mapNotNull { doc -> parseFeedItem(doc) }
+            val lastDoc = pageDocs.lastOrNull()
             Result.success(
                 BellNotificationPageResult(
                     items = items,
                     lastVisibleDoc = lastDoc,
-                    hasMore = snapshot.size() == safeLimit.toInt()
+                    hasMore = hasMore && lastDoc != null
                 )
             )
         } catch (ce: CancellationException) {
@@ -277,22 +279,25 @@ object BellNotificationFirestoreStore {
         if (cleanUid.isBlank() || !isSignedInAs(cleanUid)) {
             return Result.failure(IllegalStateException("Sign in to load more notifications."))
         }
-        val safeLimit = pageSize.coerceAtLeast(1).toLong()
+        val safeLimit = pageSize.coerceAtLeast(1)
         return try {
             val db = resolveDb(context)
             val snapshot = notificationsCollection(db, cleanUid)
                 .orderBy("timestamp", Query.Direction.DESCENDING)
                 .startAfter(lastVisibleDoc)
-                .limit(safeLimit)
+                .limit((safeLimit + 1).toLong())
                 .get()
                 .await()
-            val items = snapshot.documents.mapNotNull { doc -> parseFeedItem(doc) }
-            val nextLastDoc = snapshot.documents.lastOrNull() ?: lastVisibleDoc
+            val hasMoreRaw = snapshot.documents.size > safeLimit
+            val pageDocs = if (hasMoreRaw) snapshot.documents.take(safeLimit) else snapshot.documents
+            val items = pageDocs.mapNotNull { doc -> parseFeedItem(doc) }
+            val nextLastDoc = pageDocs.lastOrNull() ?: lastVisibleDoc
+            val cursorAdvanced = pageDocs.isNotEmpty() && nextLastDoc.id != lastVisibleDoc.id
             Result.success(
                 BellNotificationPageResult(
                     items = items,
                     lastVisibleDoc = nextLastDoc,
-                    hasMore = snapshot.size() == safeLimit.toInt()
+                    hasMore = hasMoreRaw && cursorAdvanced
                 )
             )
         } catch (ce: CancellationException) {

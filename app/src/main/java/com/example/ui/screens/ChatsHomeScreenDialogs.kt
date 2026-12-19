@@ -47,6 +47,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -1130,114 +1132,133 @@ internal fun ChatsHomeBellAndSupportDialogs(
             if (isLoadingMore || !hasMore || isInitialLoading) return
             isLoadingMore = true
             loadMoreErrorMessage = null
-            val nextResult = BellNotificationFirestoreStore.fetchNextPage(
-                context = dialogContext,
-                userId = currentUserId,
-                lastVisibleDoc = cursor,
-                pageSize = BELL_FIRESTORE_PAGE_SIZE
-            )
-            nextResult.fold(
-                onSuccess = { nextPage ->
-                    pagedItems = mergePaginatedBellFeedItems(
-                        existing = pagedItems,
-                        incoming = nextPage.items
-                    )
-                    lastVisibleDoc = nextPage.lastVisibleDoc
-                    hasMore = nextPage.hasMore
-                    markUnseenBatchSeen(nextPage.items)
-                },
-                onFailure = { err: Throwable ->
-                    loadMoreErrorMessage = err.localizedMessage
-                        ?.takeIf { msg: String -> msg.isNotBlank() }
-                        ?: "Couldn't load older notifications. Tap to retry."
+            var newlyLoadedItems: List<BellNotificationFeedItem> = emptyList()
+            try {
+                val nextResult = BellNotificationFirestoreStore.fetchNextPage(
+                    context = dialogContext,
+                    userId = currentUserId,
+                    lastVisibleDoc = cursor,
+                    pageSize = BELL_FIRESTORE_PAGE_SIZE
+                )
+                nextResult.fold(
+                    onSuccess = { nextPage ->
+                        pagedItems = mergePaginatedBellFeedItems(
+                            existing = pagedItems,
+                            incoming = nextPage.items
+                        )
+                        lastVisibleDoc = nextPage.lastVisibleDoc
+                        hasMore = nextPage.hasMore
+                        newlyLoadedItems = nextPage.items
+                    },
+                    onFailure = { err: Throwable ->
+                        loadMoreErrorMessage = err.localizedMessage
+                            ?.takeIf { msg: String -> msg.isNotBlank() }
+                            ?: "Couldn't load older notifications. Tap to retry."
+                    }
+                )
+            } finally {
+                isLoadingMore = false
+            }
+            if (newlyLoadedItems.isNotEmpty()) {
+                coroutineScope.launch {
+                    markUnseenBatchSeen(newlyLoadedItems)
                 }
-            )
-            isLoadingMore = false
+            }
         }
 
         LaunchedEffect(modalState.showPostActivityNotifSheet, currentUserId, retryAttempt) {
             isInitialLoading = true
             loadErrorMessage = null
             loadMoreErrorMessage = null
-            val directoryNames = directoryByUid.mapValues { entry: Map.Entry<String, DirectoryEntry> ->
-                entry.value.effectiveDisplayName()
-            }
-            var initialResult = BellNotificationFirestoreStore.fetchInitialPage(
-                context = dialogContext,
-                userId = currentUserId,
-                pageSize = BELL_FIRESTORE_PAGE_SIZE
-            )
-            // If users/{uid}/notifications has no synced docs yet, run backfill once and re-query
-            val firstSuccess = initialResult.getOrNull()
-            if (firstSuccess != null && firstSuccess.items.isEmpty()) {
-                BellNotificationSync.syncForUserNow(
-                    context = dialogContext,
-                    userId = currentUserId,
-                    directoryNamesByUid = directoryNames,
-                    forceRefresh = true
-                )
-                initialResult = BellNotificationFirestoreStore.fetchInitialPage(
+            var initialLoadedItems: List<BellNotificationFeedItem> = emptyList()
+            try {
+                val directoryNames = directoryByUid.mapValues { entry: Map.Entry<String, DirectoryEntry> ->
+                    entry.value.effectiveDisplayName()
+                }
+                var initialResult = BellNotificationFirestoreStore.fetchInitialPage(
                     context = dialogContext,
                     userId = currentUserId,
                     pageSize = BELL_FIRESTORE_PAGE_SIZE
                 )
-            } else if (firstSuccess != null) {
-                BellNotificationSync.syncForUserAsync(
-                    context = dialogContext,
-                    userId = currentUserId,
-                    directoryNamesByUid = directoryNames,
-                    forceRefresh = true
-                )
-            }
-
-            initialResult.fold(
-                onSuccess = { page ->
-                    pagedItems = page.items
-                    lastVisibleDoc = page.lastVisibleDoc
-                    hasMore = page.hasMore
-                    markUnseenBatchSeen(page.items)
-                },
-                onFailure = { err: Throwable ->
-                    loadErrorMessage = err.localizedMessage
-                        ?.takeIf { msg: String -> msg.isNotBlank() }
-                        ?: "Couldn't load notifications right now."
-                    // Graceful fallback to locally cached history so a query failure never silently shows empty
-                    if (recentPostActivities.isNotEmpty()) {
-                        val seenLocal = DirectMessageNotificationHelper.seenBellNotificationIds.value
-                        pagedItems = recentPostActivities
-                            .take(BELL_FIRESTORE_PAGE_SIZE)
-                            .map { event: PostActivityNotificationEvent ->
-                                BellNotificationFeedItem(
-                                    event = event,
-                                    seen = event.id in seenLocal
-                                )
-                            }
-                        hasMore = false
-                        lastVisibleDoc = null
-                    }
+                // If users/{uid}/notifications has no synced docs yet, run backfill once and re-query
+                val firstSuccess = initialResult.getOrNull()
+                if (firstSuccess != null && firstSuccess.items.isEmpty()) {
+                    BellNotificationSync.syncForUserNow(
+                        context = dialogContext,
+                        userId = currentUserId,
+                        directoryNamesByUid = directoryNames,
+                        forceRefresh = true
+                    )
+                    initialResult = BellNotificationFirestoreStore.fetchInitialPage(
+                        context = dialogContext,
+                        userId = currentUserId,
+                        pageSize = BELL_FIRESTORE_PAGE_SIZE
+                    )
+                } else if (firstSuccess != null) {
+                    BellNotificationSync.syncForUserAsync(
+                        context = dialogContext,
+                        userId = currentUserId,
+                        directoryNamesByUid = directoryNames,
+                        forceRefresh = true
+                    )
                 }
-            )
-            isInitialLoading = false
+
+                initialResult.fold(
+                    onSuccess = { page ->
+                        pagedItems = page.items
+                        lastVisibleDoc = page.lastVisibleDoc
+                        hasMore = page.hasMore
+                        initialLoadedItems = page.items
+                    },
+                    onFailure = { err: Throwable ->
+                        loadErrorMessage = err.localizedMessage
+                            ?.takeIf { msg: String -> msg.isNotBlank() }
+                            ?: "Couldn't load notifications right now."
+                        // Graceful fallback to locally cached history so a query failure never silently shows empty
+                        if (recentPostActivities.isNotEmpty()) {
+                            val seenLocal = DirectMessageNotificationHelper.seenBellNotificationIds.value
+                            pagedItems = recentPostActivities
+                                .take(BELL_FIRESTORE_PAGE_SIZE)
+                                .map { event: PostActivityNotificationEvent ->
+                                    BellNotificationFeedItem(
+                                        event = event,
+                                        seen = event.id in seenLocal
+                                    )
+                                }
+                            hasMore = false
+                            lastVisibleDoc = null
+                        }
+                    }
+                )
+            } finally {
+                isInitialLoading = false
+            }
+            if (initialLoadedItems.isNotEmpty()) {
+                coroutineScope.launch {
+                    markUnseenBatchSeen(initialLoadedItems)
+                }
+            }
         }
 
-        val shouldLoadMore: Boolean by remember(listState) {
-            derivedStateOf {
+        LaunchedEffect(listState, currentUserId, modalState.showPostActivityNotifSheet) {
+            snapshotFlow {
                 val layoutInfo = listState.layoutInfo
                 val totalItemsCount = layoutInfo.totalItemsCount
                 val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                shouldTriggerBellLoadMore(
+                val ready = shouldTriggerBellLoadMore(
                     lastVisibleIndex = lastVisibleIndex,
                     totalItemsCount = totalItemsCount,
                     isLoadingMore = isLoadingMore,
                     hasMore = hasMore
-                )
+                ) && !isInitialLoading && loadMoreErrorMessage == null && lastVisibleDoc != null
+                if (ready) lastVisibleDoc?.id else null
             }
-        }
-
-        LaunchedEffect(shouldLoadMore, isLoadingMore, hasMore, lastVisibleDoc, isInitialLoading, loadMoreErrorMessage) {
-            if (shouldLoadMore && !isInitialLoading && loadMoreErrorMessage == null && lastVisibleDoc != null) {
-                loadNextNotificationsPage()
-            }
+                .distinctUntilChanged()
+                .collect { cursorDocId ->
+                    if (cursorDocId != null) {
+                        loadNextNotificationsPage()
+                    }
+                }
         }
 
         Dialog(

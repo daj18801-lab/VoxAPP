@@ -347,15 +347,6 @@ internal fun SuggestedFriendCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) {
-                        Text(
-                            text = "@${entry.handle} ·",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     Icon(
                         imageVector = Icons.Rounded.Group,
                         contentDescription = null,
