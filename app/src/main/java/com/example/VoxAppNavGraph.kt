@@ -929,6 +929,9 @@ private fun SafetyRouteContent(state: VoxAppState) {
     val officialVoxChatRoom by mainViewModel.officialVoxChatRoomState.collectAsStateWithLifecycle()
     val usageLimitHits by mainViewModel.usageLimitHitsState.collectAsStateWithLifecycle()
     val staffActionLogs by mainViewModel.staffActionLogsState.collectAsStateWithLifecycle()
+    val playPendingOrFailedMinutePackCount by state.playBillingManager
+        .pendingOrFailedMinutePackReceiptsCount
+        .collectAsStateWithLifecycle()
 
     val liveRoomsList = (state.publicRoomsState as? UiState.Success)?.data.orEmpty()
     val resolvedVoxRoom = officialVoxChatRoom ?: liveRoomsList.firstOrNull { it.isOfficialVoxChatRoom() }
@@ -1152,7 +1155,24 @@ private fun SafetyRouteContent(state: VoxAppState) {
             mainViewModel.startOwnerInvisiblePttListenIn(context = context, threadId = threadId, title = title)
         },
         onLoadUserDirectThreadsInvisible = mainViewModel::loadUserDirectThreadsInvisible,
-        onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible
+        onLoadDirectThreadMessagesInvisible = mainViewModel::loadDirectThreadMessagesInvisible,
+        playPendingOrFailedMinutePackCount = playPendingOrFailedMinutePackCount,
+        activeStories = state.activeStories,
+        allDirectThreads = state.allDirectThreads,
+        onOpenLiveRoom = { roomId ->
+            if (roomId.isNotBlank()) {
+                state.navigateForward("room/$roomId")
+            }
+        },
+        onRunOwnerGreenLightCheck = {
+            com.example.ui.components.OwnerGreenLightChecker.runAllChecks(
+                context = context,
+                playBillingManager = state.playBillingManager
+            )
+        },
+        onReconnectPlayBilling = {
+            state.playBillingManager.startConnection()
+        }
     )
 }
 

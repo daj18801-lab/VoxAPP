@@ -97,13 +97,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -119,6 +116,7 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.formatCompactViewCount
 import com.example.media.ReelVideoHelper
+import com.example.ui.components.LinkifiedText
 import com.example.ui.components.LocalBadgeOnDarkSurface
 import com.example.ui.components.LocalProUserIds
 import com.example.ui.components.ReelCreativeOverlays
@@ -127,12 +125,15 @@ import com.example.ui.components.ReelStudioEditorDialog
 import com.example.ui.components.ReportContentDialog
 import com.example.ui.components.SpeakingAvatarCircle
 import com.example.ui.components.StaffTierBadge
+import com.example.ui.components.UrlLinkHelper
+import com.example.ui.components.buildLinkifiedAnnotatedString
 import com.example.ui.components.formatTimestampShort
 import com.example.ui.components.reelFilterColorMatrix
 import com.example.ui.components.usernameColor
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SnapBlue
+import com.example.ui.theme.UserNameBlueDark
 import com.example.ui.theme.VoxTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -1048,7 +1049,15 @@ private fun ReelMediaPage(
     val isBoosted = reel.isCurrentlyBoosted()
     val proIds = LocalProUserIds.current
     val authorIsPro = reel.authorId in proIds
-    val formattedCaption = remember(reel.caption) { buildHashtagCaption(reel.caption) }
+    val formattedCaption = remember(reel.caption, context) {
+        buildLinkifiedAnnotatedString(
+            text = reel.caption,
+            linkColor = UserNameBlueDark,
+            highlightHashtags = true,
+            hashtagColor = Color.White,
+            onOpenUrl = { url -> UrlLinkHelper.openUrlInBrowser(context, url) }
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -1490,20 +1499,6 @@ private fun ReelMediaPage(
     }
 }
 
-private fun buildHashtagCaption(caption: String) = buildAnnotatedString {
-    val words = caption.split(" ")
-    words.forEachIndexed { index, word ->
-        if (index > 0) append(" ")
-        if (word.startsWith("#") && word.length > 1) {
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                append(word)
-            }
-        } else {
-            append(word)
-        }
-    }
-}
-
 @Composable
 private fun ShadowedReelIcon(
     imageVector: ImageVector,
@@ -1793,9 +1788,10 @@ private fun ReelCommentsSheetContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
+                            LinkifiedText(
                                 text = comment.text,
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         if (canRemove) {

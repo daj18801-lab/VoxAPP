@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -1528,6 +1529,54 @@ class LiveKitRoomManager(
         )
         private val _isAnyAudioReconnectingFlow = MutableStateFlow(false)
         val isAnyAudioReconnectingFlow: StateFlow<Boolean> = _isAnyAudioReconnectingFlow.asStateFlow()
+
+        /**
+         * Performs a lightweight live probe against the LiveKit Audio Relay token server
+         * to verify the audio relay is reachable and issuing valid room tokens.
+         */
+        suspend fun probeAudioRelayHealth(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+            val startedMs = System.currentTimeMillis()
+            try {
+                val url = URL(TOKEN_ENDPOINT_URL)
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("X-Sandbox-ID", SANDBOX_ID)
+                    doOutput = true
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                }
+                val payload = JSONObject().apply {
+                    put("room_name", "vox_owner_health_probe")
+                    put("roomName", "vox_owner_health_probe")
+                    put("participant_name", "HealthProbe")
+                    put("participantName", "HealthProbe")
+                    put("participant_identity", "owner_health_probe")
+                    put("participantIdentity", "owner_health_probe")
+                }.toString()
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                if (code !in 200..299) {
+                    return@withContext false to "Relay HTTP $code (${elapsedMs}ms)"
+                }
+                val body = conn.inputStream.bufferedReader().readText()
+                val json = JSONObject(body)
+                val token = json.optString("participantToken").ifBlank { json.optString("token") }
+                val serverUrl = json.optString("serverUrl").ifBlank { LIVEKIT_URL }
+                if (token.isBlank() || serverUrl.isBlank()) {
+                    false to "Relay returned empty token (${elapsedMs}ms)"
+                } else {
+                    true to "LiveKit relay online · ${elapsedMs}ms"
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                false to "Relay error (${elapsedMs}ms): ${e.message?.take(60) ?: "Unreachable"}"
+            }
+        }
 
         fun hasAnyActiveSession(): Boolean = activeConnectedManagers.isNotEmpty()
     }

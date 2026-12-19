@@ -996,6 +996,45 @@ class MainViewModel(
                 Log.w(TAG, "MainViewModel init coroutine failed safely", err)
             }
         }
+
+        // Keep userDirectory/{uid}.acceptedFriendIds in sync so Discovery Suggested Friends
+        // can reliably compute mutual-friend connections across members.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + vmExceptionHandler) {
+            kotlinx.coroutines.delay(1_200L)
+            var lastSyncedIds: List<String>? = null
+            friendshipsState
+                .map { list ->
+                    list.asSequence()
+                        .filter { it.isAccepted() }
+                        .map { it.otherUserId(currentUserId) }
+                        .filter { it.isNotBlank() && it != currentUserId }
+                        .distinct()
+                        .sorted()
+                        .take(200)
+                        .toList()
+                }
+                .distinctUntilChanged()
+                .collect { acceptedIds ->
+                    val currentDirIds = userDirectoryState.value
+                        .firstOrNull { it.userId == currentUserId }
+                        ?.acceptedFriendIds
+                        ?.filter { it.isNotBlank() && it != currentUserId }
+                        ?.distinct()
+                        ?.sorted()
+                    if (acceptedIds == lastSyncedIds) return@collect
+                    if (currentDirIds != null && currentDirIds == acceptedIds) {
+                        lastSyncedIds = acceptedIds
+                        return@collect
+                    }
+                    runCatching {
+                        repository.syncAcceptedFriendIdsToDirectory(acceptedIds)
+                    }.onSuccess { result ->
+                        if (result.isSuccess) {
+                            lastSyncedIds = acceptedIds
+                        }
+                    }
+                }
+        }
     }
 
     fun setOnlinePresence(online: Boolean) {
@@ -1366,6 +1405,9 @@ class MainViewModel(
                 currentProfile = effectiveMyProfile(),
                 currentStaffTier = staffCapabilities.value.tier
             ).onSuccess {
+                com.example.media.UsageQuotaManager.recordFeatureAdopted(
+                    com.example.media.UsageQuotaManager.FEATURE_BIT_STORIES
+                )
                 _snackbarEvents.tryEmit(
                     if (enabled) "Stories set to Friends Only (hidden from public Discovery)."
                     else "Stories are now Public (visible to everyone in Discovery)."
@@ -2155,6 +2197,9 @@ class MainViewModel(
                 preparedVideo = preparedVideo
             ).onSuccess {
                 _isPublishingPost.value = false
+                com.example.media.UsageQuotaManager.recordFeatureAdopted(
+                    com.example.media.UsageQuotaManager.FEATURE_BIT_STORIES
+                )
                 _snackbarEvents.tryEmit(
                     if (friendsOnly) "Friends-only Story shared! Auto-deletes after 24 hours."
                     else "Story shared! Visible in Discovery & Chats for 24 hours."
@@ -4802,6 +4847,9 @@ class MainViewModel(
                 giftNote = giftNote
             ).onSuccess { giftedName ->
                 _isProcessingWallet.value = false
+                com.example.media.UsageQuotaManager.recordFeatureAdopted(
+                    com.example.media.UsageQuotaManager.FEATURE_BIT_GIFTING
+                )
                 _snackbarEvents.tryEmit(
                     "Gifted a 1-Month VOX Pro Pass to $giftedName! (-${UserProfile.PRO_GIFT_POINTS} pts)"
                 )
@@ -4905,6 +4953,9 @@ class MainViewModel(
                 playProductId = playProductId
             ).onSuccess { giftedName ->
                 _isProcessingWallet.value = false
+                com.example.media.UsageQuotaManager.recordFeatureAdopted(
+                    com.example.media.UsageQuotaManager.FEATURE_BIT_GIFTING
+                )
                 val costSuffix = when {
                     playOrderId.isNotBlank() -> "(Google Play ${pack.priceLabel})"
                     caps.isStaff -> "(Free Staff Gift)"

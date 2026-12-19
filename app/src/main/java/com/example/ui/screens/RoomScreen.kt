@@ -4239,7 +4239,7 @@ private fun ChatMessageBubble(
                         bubbleColors = bubbleColors,
                         onTogglePlay = onToggleVoicePlay
                     )
-                } else {
+                } else if (message.deletedByMod || isStandaloneReaction) {
                     Text(
                         text = message.text,
                         style = if (isStandaloneReaction) {
@@ -4252,6 +4252,27 @@ private fun ChatMessageBubble(
                         },
                         fontStyle = if (message.deletedByMod) FontStyle.Italic else FontStyle.Normal,
                         color = bubbleTextColor
+                    )
+                } else {
+                    val linkColor = if (isMine) {
+                        bubbleTextColor
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    com.example.ui.components.LinkifiedText(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 22.sp
+                        ),
+                        color = bubbleTextColor,
+                        linkColor = linkColor
+                    )
+                    com.example.ui.components.ChatLinkActionChips(
+                        text = message.text,
+                        messageId = message.id,
+                        isOutgoing = isMine,
+                        contentColor = bubbleTextColor
                     )
                 }
             }

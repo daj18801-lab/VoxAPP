@@ -126,6 +126,7 @@ enum class AdminUserSortOption(
     val testTag: String
 ) {
     ONLINE_FIRST("Online", "admin_users_sort_online"),
+    NEWEST("Newest", "admin_users_sort_newest"),
     NAME_ASC("A–Z", "admin_users_sort_az"),
     RESTRICTED("Flagged", "admin_users_sort_flagged"),
     MOST_ACTIVE("Active", "admin_users_sort_active")
@@ -184,7 +185,18 @@ fun AdminConsoleCommandChrome(
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
-    staffTier: StaffTier = StaffTier.ADMIN
+    staffTier: StaffTier = StaffTier.ADMIN,
+    pulseMetrics: AdminPulseHealthMetrics = AdminPulseHealthMetrics(),
+    onTapLiveRooms: () -> Unit = {},
+    onTapOpenReports: () -> Unit = {},
+    onTapNewSignups24h: () -> Unit = {},
+    onTapMinutePackReceipts: () -> Unit = {},
+    isAppOwner: Boolean = false,
+    greenLightPills: List<OwnerSystemHealthPill> = emptyList(),
+    isGreenLightChecking: Boolean = false,
+    greenLightLastCheckedAtMillis: Long = 0L,
+    onRefreshGreenLightCheck: () -> Unit = {},
+    onReconnectPlayBilling: () -> Unit = {}
 ) {
     val vox = VoxTheme.colors
     val adminAccent = vox.adminBadge.content
@@ -383,6 +395,27 @@ fun AdminConsoleCommandChrome(
                     }
                 }
             }
+
+            // Daily 60-Second "Green-Light" Check (5 Critical Systems)
+            if (greenLightPills.isNotEmpty()) {
+                OwnerGreenLightCheckStrip(
+                    pills = greenLightPills,
+                    isChecking = isGreenLightChecking,
+                    lastCheckedAtMillis = greenLightLastCheckedAtMillis,
+                    isAppOwner = isAppOwner,
+                    onRefreshCheck = onRefreshGreenLightCheck,
+                    onReconnectBilling = onReconnectPlayBilling
+                )
+            }
+
+            // Compact 4-Stat Live "Pulse" Health Strip
+            AdminLivePulseHealthStrip(
+                metrics = pulseMetrics,
+                onTapLiveRooms = onTapLiveRooms,
+                onTapOpenReports = onTapOpenReports,
+                onTapNewSignups24h = onTapNewSignups24h,
+                onTapMinutePackReceipts = onTapMinutePackReceipts
+            )
 
             // Collapsible Action Queue (collapsed by default for fast navigation)
             AnimatedVisibility(visible = totalAdminNeedsAttention > 0 && attentionExpanded) {
@@ -651,6 +684,7 @@ fun AdminUsersSortBar(
             val selected = option == selectedSort
             val accent = when (option) {
                 AdminUserSortOption.ONLINE_FIRST -> PresenceOnlineGreen
+                AdminUserSortOption.NEWEST -> VoiceCyan
                 AdminUserSortOption.NAME_ASC -> MaterialTheme.colorScheme.primary
                 AdminUserSortOption.RESTRICTED -> ModAmber
                 AdminUserSortOption.MOST_ACTIVE -> VoiceCyan

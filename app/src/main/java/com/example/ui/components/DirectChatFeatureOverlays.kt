@@ -76,11 +76,15 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -125,6 +129,7 @@ fun DmScrollingBannerBar(
         thread.bannerDateTimeLine()
     }
 
+    val context = LocalContext.current
     val vox = VoxTheme.colors
     val popup = VoxTheme.popupStyle
     Surface(
@@ -198,25 +203,58 @@ fun DmScrollingBannerBar(
                     }
                 }
 
-                Text(
-                    text = buildAnnotatedString {
+                val bannerTextColor = MaterialTheme.colorScheme.onSurface
+                val bannerLinkColor = MaterialTheme.colorScheme.primary
+                val bannerAnnotated = remember(author, thread.bannerText, accent, bannerTextColor, bannerLinkColor, context) {
+                    val prefix = "$author: "
+                    val detectedUrls = UrlLinkHelper.detectUrls(thread.bannerText)
+                    val linkStyles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = bannerLinkColor,
+                            fontWeight = FontWeight.Bold,
+                            textDecoration = TextDecoration.Underline
+                        ),
+                        pressedStyle = SpanStyle(
+                            color = bannerLinkColor,
+                            fontWeight = FontWeight.ExtraBold,
+                            textDecoration = TextDecoration.Underline,
+                            background = bannerLinkColor.copy(alpha = 0.16f)
+                        )
+                    )
+                    buildAnnotatedString {
                         withStyle(
                             SpanStyle(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = accent
                             )
                         ) {
-                            append("$author: ")
+                            append(prefix)
                         }
                         withStyle(
                             SpanStyle(
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = bannerTextColor
                             )
                         ) {
                             append(thread.bannerText)
                         }
-                    },
+                        detectedUrls.forEachIndexed { idx, detected ->
+                            addLink(
+                                clickable = LinkAnnotation.Clickable(
+                                    tag = "banner_url_$idx",
+                                    styles = linkStyles,
+                                    linkInteractionListener = {
+                                        UrlLinkHelper.openUrlInBrowser(context, detected.launchUrl)
+                                    }
+                                ),
+                                start = prefix.length + detected.start,
+                                end = prefix.length + detected.end
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = bannerAnnotated,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
@@ -1044,13 +1082,19 @@ fun PriorityChirpMessageCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = LiveCoral
                     )
-                    Text(
+                    LinkifiedText(
                         text = message.text,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
+            ChatLinkActionChips(
+                text = message.text,
+                messageId = message.id,
+                isOutgoing = false,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
 
             if (onToggleReaction != null || onQuickReply != null) {
                 Row(
@@ -1272,13 +1316,19 @@ fun GroupUrgentAlertMessageCard(
             }
 
             if (alertBody.isNotBlank()) {
-                Text(
+                LinkifiedText(
                     text = alertBody,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 20.sp
                     ),
                     color = MaterialTheme.colorScheme.onSurface
+                )
+                ChatLinkActionChips(
+                    text = alertBody,
+                    messageId = message.id,
+                    isOutgoing = false,
+                    contentColor = MaterialTheme.colorScheme.onSurface
                 )
             }
 

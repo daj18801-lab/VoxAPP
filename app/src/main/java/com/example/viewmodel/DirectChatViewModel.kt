@@ -2062,6 +2062,12 @@ class DirectChatViewModel(
                     } else {
                         thread.pttDndUserIds.filter { it != currentUserId }
                     }
+                    if (enabled) {
+                        com.example.media.UsageQuotaManager.recordFeatureAdopted(
+                            featureBit = com.example.media.UsageQuotaManager.FEATURE_BIT_VOICE_TO_TEXT,
+                            context = appContext
+                        )
+                    }
                     LivePttSessionManager.syncActiveThreadPttFlags(
                         context = appContext,
                         thread = thread.copy(pttDndUserIds = updatedList),

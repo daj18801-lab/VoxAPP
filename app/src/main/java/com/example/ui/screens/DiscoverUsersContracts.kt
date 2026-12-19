@@ -157,7 +157,7 @@ class DiscoverUsersActions(
 )
 
 internal const val DISCOVER_PAGE_SIZE = 10
-internal const val DISCOVER_PEOPLE_PAGE_SIZE = 50
+internal const val DISCOVER_PEOPLE_PAGE_SIZE = 10
 
 @Stable
 internal class DiscoverUsersUiState {
@@ -167,7 +167,7 @@ internal class DiscoverUsersUiState {
     var selectedTop10Mode by mutableIntStateOf(0) // 0=Most Followed, 1=PTT Minutes Used, 2=Newest Users
     val subTabHistory = mutableStateListOf<Int>()
 
-    // Infinite-scroll pagination state for People (50/page) and Posts/Stories (10/page)
+    // Infinite-scroll pagination state for People, Posts, and Stories (10/page)
     var visiblePeopleCount by mutableIntStateOf(DISCOVER_PEOPLE_PAGE_SIZE)
     var visiblePostsCount by mutableIntStateOf(DISCOVER_PAGE_SIZE)
     var visibleStoriesCount by mutableIntStateOf(DISCOVER_PAGE_SIZE)

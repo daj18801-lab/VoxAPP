@@ -681,7 +681,7 @@ private fun SavedChatItemCard(
 
                 // Text / Caption body
                 if (displayText.isNotBlank()) {
-                    Text(
+                    LinkifiedText(
                         text = displayText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,

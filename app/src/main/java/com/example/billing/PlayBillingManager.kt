@@ -133,6 +133,15 @@ class PlayBillingManager(
     val productDetailsByMinutePack: StateFlow<Map<MinutePackType, ProductDetails>> = _productDetailsByMinutePack.asStateFlow()
 
     private var pendingMinutePackGiftTarget: Pair<String, String>? = null
+    private var inFlightMinutePackSku: String? = null
+    private val pendingOrFailedMinutePackKeys = linkedSetOf<String>()
+    private val _pendingOrFailedMinutePackReceiptsCount = MutableStateFlow(0)
+    val pendingOrFailedMinutePackReceiptsCount: StateFlow<Int> =
+        _pendingOrFailedMinutePackReceiptsCount.asStateFlow()
+
+    private fun refreshPendingMinutePackCount() {
+        _pendingOrFailedMinutePackReceiptsCount.value = pendingOrFailedMinutePackKeys.size
+    }
 
     private val _proSubscriptionDetails = MutableStateFlow<ProductDetails?>(null)
     val proSubscriptionDetails: StateFlow<ProductDetails?> = _proSubscriptionDetails.asStateFlow()
@@ -418,11 +427,15 @@ class PlayBillingManager(
         val flowParams = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productParams))
             .build()
+        inFlightMinutePackSku = pack.playProductId
         _isPurchaseInFlight.value = true
         val launchResult = client.launchBillingFlow(activity, flowParams)
         if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
             pendingMinutePackGiftTarget = null
+            inFlightMinutePackSku = null
             _isPurchaseInFlight.value = false
+            pendingOrFailedMinutePackKeys.add("launch_failed_${pack.playProductId}")
+            refreshPendingMinutePackCount()
             _events.tryEmit(
                 PlayBillingEvent.Message(
                     "Could not open Google Play checkout: ${launchResult.debugMessage.ifBlank { "Error ${launchResult.responseCode}" }}"
@@ -497,6 +510,7 @@ class PlayBillingManager(
                 }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> {
+                inFlightMinutePackSku = null
                 _isPurchaseInFlight.value = false
                 _events.tryEmit(PlayBillingEvent.Message("Google Play purchase canceled."))
             }
@@ -507,6 +521,12 @@ class PlayBillingManager(
                 }
             }
             else -> {
+                val failedMinuteSku = inFlightMinutePackSku
+                inFlightMinutePackSku = null
+                if (!failedMinuteSku.isNullOrBlank()) {
+                    pendingOrFailedMinutePackKeys.add("failed_${failedMinuteSku}_${billingResult.responseCode}")
+                    refreshPendingMinutePackCount()
+                }
                 _isPurchaseInFlight.value = false
                 _events.tryEmit(
                     PlayBillingEvent.Message(
@@ -521,6 +541,12 @@ class PlayBillingManager(
         val client = billingClient ?: return
         when (purchase.purchaseState) {
             Purchase.PurchaseState.PENDING -> {
+                val pendingProductId = purchase.products.firstOrNull().orEmpty()
+                if (MinutePackType.fromProductId(pendingProductId) != null) {
+                    val key = purchase.purchaseToken.ifBlank { "pending_$pendingProductId" }
+                    pendingOrFailedMinutePackKeys.add(key)
+                    refreshPendingMinutePackCount()
+                }
                 _events.tryEmit(
                     PlayBillingEvent.Message(
                         "Google Play payment is pending confirmation. Points will be credited automatically once cleared."
@@ -569,6 +595,10 @@ class PlayBillingManager(
                         val orderId = purchase.orderId.orEmpty().ifBlank { token.take(36) }
                         val giftTarget = pendingMinutePackGiftTarget
                         pendingMinutePackGiftTarget = null
+                        inFlightMinutePackSku = null
+                        pendingOrFailedMinutePackKeys.remove(token)
+                        pendingOrFailedMinutePackKeys.removeAll { it.contains(productId) }
+                        refreshPendingMinutePackCount()
                         _events.tryEmit(
                             PlayBillingEvent.MinutePackVerifiedAndConsumed(
                                 pack = minutePack,
@@ -580,6 +610,8 @@ class PlayBillingManager(
                         )
                     } else {
                         processedTokens.remove(token)
+                        pendingOrFailedMinutePackKeys.add(token)
+                        refreshPendingMinutePackCount()
                         _events.tryEmit(
                             PlayBillingEvent.Message(
                                 "Google Play could not finalize your minute pack (${consumeResult.billingResult.debugMessage}). Please retry."

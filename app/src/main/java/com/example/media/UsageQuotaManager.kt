@@ -57,7 +57,8 @@ data class UsageQuotaSnapshot(
     val unlimitedVoiceUntilMs: Long = 0L,
     val unlimitedVideoUntilMs: Long = 0L,
     val bonusPttSec: Long = 0L,
-    val bonusVoiceSec: Long = 0L
+    val bonusVoiceSec: Long = 0L,
+    val featureAdoptionMask: Long = 0L
 ) {
     val isUnlimitedStaff: Boolean
         get() = staffTier.isStaff()
@@ -142,6 +143,13 @@ object UsageQuotaManager {
     private const val KEY_VIDEO_DAY = "videoDaySec"
     private const val KEY_VIDEO_MONTH = "videoMonthSec"
     const val KEY_VOICE_NOTES_MONTH = "voiceNotesMonthCount"
+    const val KEY_FEATURE_ADOPTION_MASK = "featureAdoptionMask"
+
+    const val FEATURE_BIT_LOCKSCREEN_PTT = 1L shl 0
+    const val FEATURE_BIT_VOLUME_DOWN_TRIGGER = 1L shl 1
+    const val FEATURE_BIT_VOICE_TO_TEXT = 1L shl 2
+    const val FEATURE_BIT_STORIES = 1L shl 3
+    const val FEATURE_BIT_GIFTING = 1L shl 4
 
     private val exceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
         Log.w(TAG, "Suppressed unhandled UsageQuotaManager coroutine error", throwable)
@@ -168,6 +176,8 @@ object UsageQuotaManager {
     private var ticksSinceFlush: Int = 0
     private var hasDirtyUsage: Boolean = false
     private var hasSyncedRemoteForUserId: String = ""
+    @Volatile
+    private var pendingFeatureAdoptionMask: Long = 0L
     private var cachedAppContext: Context? = null
     private var cachedDisplayName: String = "VOX User"
     @Volatile
@@ -281,11 +291,13 @@ object UsageQuotaManager {
         val remoteVoiceDay = if (remoteDay == nowDay) (remote[KEY_VOICE_DAY] ?: 0L).coerceAtLeast(0L) else 0L
         val remoteVideoDay = if (remoteDay == nowDay) (remote[KEY_VIDEO_DAY] ?: 0L).coerceAtLeast(0L) else 0L
         val remoteVoiceNotesMonth = if (remoteMonth == nowMonth) (remote[KEY_VOICE_NOTES_MONTH] ?: 0L).coerceAtLeast(0L).toInt() else 0
+        val remoteAdoptionMask = (remote[KEY_FEATURE_ADOPTION_MASK] ?: 0L).coerceAtLeast(0L)
 
         val prev = _snapshot.value
         val sameUser = prev.userId == userId && userId.isNotBlank()
         if (!sameUser) {
             loggedTodayDocIds.clear()
+            pendingFeatureAdoptionMask = 0L
         }
         val localPttMonth = if (sameUser && prev.monthKey == nowMonth) prev.pttMonthSec else 0L
         val localVoiceMonth = if (sameUser && prev.monthKey == nowMonth) prev.voiceMonthSec else 0L
@@ -293,6 +305,8 @@ object UsageQuotaManager {
         val localVoiceDay = if (sameUser && prev.dayKey == nowDay) prev.voiceDaySec else 0L
         val localVideoDay = if (sameUser && prev.dayKey == nowDay) prev.videoDaySec else 0L
         val localVoiceNotesMonth = if (sameUser && prev.monthKey == nowMonth) prev.voiceNotesMonthCount else 0
+        val localAdoptionMask = (if (sameUser) prev.featureAdoptionMask else 0L) or pendingFeatureAdoptionMask
+        val mergedAdoptionMask = remoteAdoptionMask or localAdoptionMask
 
         if (userId.isNotBlank() && profile != null) {
             hasSyncedRemoteForUserId = userId
@@ -318,8 +332,39 @@ object UsageQuotaManager {
             unlimitedVoiceUntilMs = profile?.unlimitedVoiceUntilMillis() ?: 0L,
             unlimitedVideoUntilMs = profile?.unlimitedVideoUntilMillis() ?: 0L,
             bonusPttSec = mergedBonusPtt,
-            bonusVoiceSec = mergedBonusVoice
+            bonusVoiceSec = mergedBonusVoice,
+            featureAdoptionMask = mergedAdoptionMask
         )
+        if (mergedAdoptionMask != remoteAdoptionMask && userId.isNotBlank() && profile != null) {
+            hasDirtyUsage = true
+            flushNow()
+        }
+    }
+
+    /**
+     * Records lifetime adoption of a major app feature in `users/{uid}.usageQuota.featureAdoptionMask`
+     * so the Admin Console Feature Adoption Meter reflects real usage across devices.
+     */
+    fun recordFeatureAdopted(featureBit: Long, context: Context? = null) {
+        if (featureBit == 0L) return
+        if (context != null && cachedAppContext == null) {
+            cachedAppContext = context.applicationContext
+        }
+        val uid = Firebase.auth.currentUser?.uid.orEmpty()
+        if (uid.isBlank()) return
+        pendingFeatureAdoptionMask = pendingFeatureAdoptionMask or featureBit
+        val cur = _snapshot.value
+        val currentMask = if (cur.userId == uid || cur.userId.isBlank()) cur.featureAdoptionMask else 0L
+        if ((currentMask and featureBit) == featureBit) return
+        val updatedMask = currentMask or featureBit
+        _snapshot.value = cur.copy(
+            userId = cur.userId.ifBlank { uid },
+            monthKey = if (cur.monthKey > 0L) cur.monthKey else currentUtcMonthKey(),
+            dayKey = if (cur.dayKey > 0L) cur.dayKey else currentUtcDayKey(),
+            featureAdoptionMask = updatedMask
+        )
+        hasDirtyUsage = true
+        flushNow()
     }
 
     fun setRoomMicActive(active: Boolean) {
@@ -989,12 +1034,15 @@ object UsageQuotaManager {
                 val dbId = ctx.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(dbId)
                 val userRef = db.collection("users").document(uid)
-                var mergedPttMonth = localSnap.pttMonthSec
-                var mergedVoiceDay = localSnap.voiceDaySec
-                var mergedVoiceMonth = localSnap.voiceMonthSec
-                var mergedVideoDay = localSnap.videoDaySec
-                var mergedVideoMonth = localSnap.videoMonthSec
-                var mergedVoiceNotesMonth = localSnap.voiceNotesMonthCount.toLong()
+                val nowMonthKey = currentUtcMonthKey()
+                val nowDayKey = currentUtcDayKey()
+                var mergedPttMonth = if (localSnap.monthKey == nowMonthKey) localSnap.pttMonthSec else 0L
+                var mergedVoiceDay = if (localSnap.dayKey == nowDayKey) localSnap.voiceDaySec else 0L
+                var mergedVoiceMonth = if (localSnap.monthKey == nowMonthKey) localSnap.voiceMonthSec else 0L
+                var mergedVideoDay = if (localSnap.dayKey == nowDayKey) localSnap.videoDaySec else 0L
+                var mergedVideoMonth = if (localSnap.monthKey == nowMonthKey) localSnap.videoMonthSec else 0L
+                var mergedVoiceNotesMonth = if (localSnap.monthKey == nowMonthKey) localSnap.voiceNotesMonthCount.toLong() else 0L
+                var mergedAdoptionMask = localSnap.featureAdoptionMask or pendingFeatureAdoptionMask
 
                 // If we haven't synced this user's remote usageQuota yet (e.g. LockScreen launch),
                 // read existing totals first so we never overwrite previously recorded minutes/counts.
@@ -1004,40 +1052,45 @@ object UsageQuotaManager {
                     val remote = existingProfile?.usageQuota.orEmpty()
                     val remoteMonth = remote[KEY_MONTH] ?: 0L
                     val remoteDay = remote[KEY_DAY] ?: 0L
-                    if (remoteMonth == localSnap.monthKey) {
-                        mergedPttMonth = maxOf(mergedPttMonth, (remote[KEY_PTT_MONTH] ?: 0L) + localSnap.pttMonthSec)
-                        mergedVoiceMonth = maxOf(mergedVoiceMonth, (remote[KEY_VOICE_MONTH] ?: 0L) + localSnap.voiceMonthSec)
-                        mergedVideoMonth = maxOf(mergedVideoMonth, (remote[KEY_VIDEO_MONTH] ?: 0L) + localSnap.videoMonthSec)
+                    mergedAdoptionMask = mergedAdoptionMask or (remote[KEY_FEATURE_ADOPTION_MASK] ?: 0L).coerceAtLeast(0L)
+                    if (remoteMonth == nowMonthKey) {
+                        mergedPttMonth = maxOf(mergedPttMonth, (remote[KEY_PTT_MONTH] ?: 0L) + mergedPttMonth)
+                        mergedVoiceMonth = maxOf(mergedVoiceMonth, (remote[KEY_VOICE_MONTH] ?: 0L) + mergedVoiceMonth)
+                        mergedVideoMonth = maxOf(mergedVideoMonth, (remote[KEY_VIDEO_MONTH] ?: 0L) + mergedVideoMonth)
                         mergedVoiceNotesMonth = maxOf(
                             mergedVoiceNotesMonth,
-                            (remote[KEY_VOICE_NOTES_MONTH] ?: 0L) + localSnap.voiceNotesMonthCount.toLong()
+                            (remote[KEY_VOICE_NOTES_MONTH] ?: 0L) + mergedVoiceNotesMonth
                         )
                     }
-                    if (remoteDay == localSnap.dayKey) {
-                        mergedVoiceDay = maxOf(mergedVoiceDay, (remote[KEY_VOICE_DAY] ?: 0L) + localSnap.voiceDaySec)
-                        mergedVideoDay = maxOf(mergedVideoDay, (remote[KEY_VIDEO_DAY] ?: 0L) + localSnap.videoDaySec)
+                    if (remoteDay == nowDayKey) {
+                        mergedVoiceDay = maxOf(mergedVoiceDay, (remote[KEY_VOICE_DAY] ?: 0L) + mergedVoiceDay)
+                        mergedVideoDay = maxOf(mergedVideoDay, (remote[KEY_VIDEO_DAY] ?: 0L) + mergedVideoDay)
                     }
                     hasSyncedRemoteForUserId = uid
                     _snapshot.value = _snapshot.value.copy(
                         userId = uid,
+                        monthKey = nowMonthKey,
+                        dayKey = nowDayKey,
                         pttMonthSec = maxOf(_snapshot.value.pttMonthSec, mergedPttMonth),
                         voiceDaySec = maxOf(_snapshot.value.voiceDaySec, mergedVoiceDay),
                         voiceMonthSec = maxOf(_snapshot.value.voiceMonthSec, mergedVoiceMonth),
                         videoDaySec = maxOf(_snapshot.value.videoDaySec, mergedVideoDay),
                         videoMonthSec = maxOf(_snapshot.value.videoMonthSec, mergedVideoMonth),
-                        voiceNotesMonthCount = maxOf(_snapshot.value.voiceNotesMonthCount, mergedVoiceNotesMonth.toInt())
+                        voiceNotesMonthCount = maxOf(_snapshot.value.voiceNotesMonthCount, mergedVoiceNotesMonth.toInt()),
+                        featureAdoptionMask = _snapshot.value.featureAdoptionMask or mergedAdoptionMask
                     )
                 }
 
                 val payload = mapOf(
-                    KEY_MONTH to localSnap.monthKey,
-                    KEY_DAY to localSnap.dayKey,
+                    KEY_MONTH to nowMonthKey,
+                    KEY_DAY to nowDayKey,
                     KEY_PTT_MONTH to mergedPttMonth,
                     KEY_VOICE_DAY to mergedVoiceDay,
                     KEY_VOICE_MONTH to mergedVoiceMonth,
                     KEY_VIDEO_DAY to mergedVideoDay,
                     KEY_VIDEO_MONTH to mergedVideoMonth,
-                    KEY_VOICE_NOTES_MONTH to mergedVoiceNotesMonth
+                    KEY_VOICE_NOTES_MONTH to mergedVoiceNotesMonth,
+                    KEY_FEATURE_ADOPTION_MASK to mergedAdoptionMask
                 )
                 val updateMap = mutableMapOf<String, Any>(
                     "usageQuota" to payload,

@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,12 +88,15 @@ fun DiscoverUsersScreen(
     )
 
     LaunchedEffect(
+        uiState.selectedTab,
         uiState.searchQuery,
         uiState.peopleSexFilter,
         uiState.peopleAgeFilter,
         uiState.peoplePresenceFilter
     ) {
-        uiState.visiblePeopleCount = DISCOVER_PEOPLE_PAGE_SIZE
+        if (uiState.selectedTab == 0) {
+            uiState.visiblePeopleCount = DISCOVER_PEOPLE_PAGE_SIZE
+        }
     }
     LaunchedEffect(
         uiState.searchQuery,
@@ -130,35 +134,69 @@ fun DiscoverUsersScreen(
             ) {
                 key(uiState.selectedTab) {
                     val tabListState = rememberLazyListState()
+                    val currentBrowseUsersSize by rememberUpdatedState(derived.browseUsers.size)
+                    val currentFilteredPostsSize by rememberUpdatedState(derived.filteredPosts.size)
+                    val currentStoryGroupsSize by rememberUpdatedState(derived.discoveryStoryGroups.size)
                     LaunchedEffect(
                         tabListState,
                         uiState.selectedTab,
-                        derived.browseUsers.size,
-                        uiState.visiblePeopleCount,
-                        derived.filteredPosts.size,
-                        derived.discoveryStoryGroups.size
+                        uiState.searchQuery,
+                        uiState.peopleSexFilter,
+                        uiState.peopleAgeFilter,
+                        uiState.peoplePresenceFilter,
+                        uiState.postsFriendsOnly,
+                        uiState.postsSexFilter
                     ) {
+                        var lastLoadedAtTotalItems = -1
                         snapshotFlow {
                             val layoutInfo = tabListState.layoutInfo
                             val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                             val totalItems = layoutInfo.totalItemsCount
-                            lastVisibleIndex to totalItems
-                        }.collect { (lastVisibleIndex, totalItems) ->
-                            if (totalItems <= 0 || lastVisibleIndex < 0) return@collect
-                            val nearBottom = lastVisibleIndex >= totalItems - 3
-                            if (!nearBottom) return@collect
+                            DiscoverScrollProgress(
+                                lastVisibleIndex = lastVisibleIndex,
+                                totalItems = totalItems,
+                                isScrollInProgress = tabListState.isScrollInProgress,
+                                hasScrolledDown = tabListState.canScrollBackward
+                            )
+                        }.collect { progress ->
+                            if (progress.totalItems <= 0 || progress.lastVisibleIndex < 0) return@collect
                             when (uiState.selectedTab) {
-                                0 -> if (uiState.visiblePeopleCount < derived.browseUsers.size) {
-                                    uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PEOPLE_PAGE_SIZE)
-                                        .coerceAtMost(derived.browseUsers.size)
+                                0 -> {
+                                    // Show 10 users initially; only load 10 more once the user scrolls down
+                                    // near the bottom, and prevent double-firing before layout updates.
+                                    val userScrolledDown = progress.hasScrolledDown || progress.isScrollInProgress
+                                    val nearBottom = progress.lastVisibleIndex >= progress.totalItems - 2
+                                    if (userScrolledDown &&
+                                        nearBottom &&
+                                        progress.totalItems != lastLoadedAtTotalItems &&
+                                        uiState.visiblePeopleCount < currentBrowseUsersSize
+                                    ) {
+                                        lastLoadedAtTotalItems = progress.totalItems
+                                        uiState.visiblePeopleCount = (uiState.visiblePeopleCount + DISCOVER_PEOPLE_PAGE_SIZE)
+                                            .coerceAtMost(currentBrowseUsersSize)
+                                    }
                                 }
-                                2 -> if (uiState.visiblePostsCount < derived.filteredPosts.size) {
-                                    uiState.visiblePostsCount = (uiState.visiblePostsCount + DISCOVER_PAGE_SIZE)
-                                        .coerceAtMost(derived.filteredPosts.size)
+                                2 -> {
+                                    val nearBottom = progress.lastVisibleIndex >= progress.totalItems - 3
+                                    if (nearBottom &&
+                                        progress.totalItems != lastLoadedAtTotalItems &&
+                                        uiState.visiblePostsCount < currentFilteredPostsSize
+                                    ) {
+                                        lastLoadedAtTotalItems = progress.totalItems
+                                        uiState.visiblePostsCount = (uiState.visiblePostsCount + DISCOVER_PAGE_SIZE)
+                                            .coerceAtMost(currentFilteredPostsSize)
+                                    }
                                 }
-                                7 -> if (uiState.visibleStoriesCount < derived.discoveryStoryGroups.size) {
-                                    uiState.visibleStoriesCount = (uiState.visibleStoriesCount + DISCOVER_PAGE_SIZE)
-                                        .coerceAtMost(derived.discoveryStoryGroups.size)
+                                7 -> {
+                                    val nearBottom = progress.lastVisibleIndex >= progress.totalItems - 3
+                                    if (nearBottom &&
+                                        progress.totalItems != lastLoadedAtTotalItems &&
+                                        uiState.visibleStoriesCount < currentStoryGroupsSize
+                                    ) {
+                                        lastLoadedAtTotalItems = progress.totalItems
+                                        uiState.visibleStoriesCount = (uiState.visibleStoriesCount + DISCOVER_PAGE_SIZE)
+                                            .coerceAtMost(currentStoryGroupsSize)
+                                    }
                                 }
                             }
                         }
@@ -437,21 +475,53 @@ private fun rememberDiscoverUsersDerived(
     }
 
     val suggestedFriends = remember(
+        normalizedDirectoryEntries,
         acceptedFriends,
+        acceptedFriendUidSet,
         friendshipByOtherUid,
         directoryByUid,
         effectiveStaffTiers,
         disguisedAdminIds,
         data.blockedUserIds,
+        data.followerCountsByUserId,
+        data.joinedAtMillisByUserId,
+        data.staffCapabilities.isStaff,
         data.currentUserId,
-        searchQuery
+        searchQuery,
+        nowMillis
     ) {
         val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
+
+        fun isEligibleCandidate(entry: DirectoryEntry): Boolean {
+            val uid = entry.userId
+            return uid.isNotBlank() &&
+                uid != data.currentUserId &&
+                uid !in friendshipByOtherUid.keys &&
+                uid !in data.blockedUserIds &&
+                !entry.hiddenFromDiscovery &&
+                !entry.isBannedOrDeleted() &&
+                !entry.isHiddenFromPeopleDiscovery()
+        }
+
+        val acceptedFriendNameByUid = buildMap<String, String> {
+            acceptedFriends.forEach { friend ->
+                val fid = friend.otherUserId(data.currentUserId)
+                if (fid.isNotBlank()) {
+                    val dirName = directoryByUid[fid]?.effectiveDisplayName().orEmpty()
+                    put(fid, dirName.ifBlank { friend.otherName(data.currentUserId) })
+                }
+            }
+        }
+
+        // 1. Bidirectional mutual-friend detection:
+        //    - Forward: friendEntry.acceptedFriendIds -> candidate
+        //    - Reverse: candidate.acceptedFriendIds intersecting my acceptedFriendUidSet
         val candidateToMutuals = linkedMapOf<String, MutableList<String>>()
         acceptedFriends.forEach { friend ->
             val friendId = friend.otherUserId(data.currentUserId)
             val friendEntry = directoryByUid[friendId] ?: return@forEach
-            val friendName = friendEntry.effectiveDisplayName().ifBlank { friend.otherName(data.currentUserId) }
+            val friendName = acceptedFriendNameByUid[friendId].orEmpty()
             friendEntry.acceptedFriendIds.forEach { fofId ->
                 if (fofId.isNotBlank() &&
                     fofId != data.currentUserId &&
@@ -463,24 +533,114 @@ private fun rememberDiscoverUsersDerived(
                 }
             }
         }
-        candidateToMutuals.entries
+        if (acceptedFriendUidSet.isNotEmpty()) {
+            normalizedDirectoryEntries.forEach { candidate ->
+                if (!isEligibleCandidate(candidate)) return@forEach
+                candidate.acceptedFriendIds.forEach { theirFriendId ->
+                    if (theirFriendId in acceptedFriendUidSet) {
+                        val list = candidateToMutuals.getOrPut(candidate.userId) { mutableListOf() }
+                        val friendName = acceptedFriendNameByUid[theirFriendId].orEmpty()
+                        if (friendName.isNotBlank() && friendName !in list) list.add(friendName)
+                    }
+                }
+            }
+        }
+
+        val mutualSuggestions = candidateToMutuals.entries
             .mapNotNull { (candidateUid, mutualNames) ->
                 val entry = directoryByUid[candidateUid] ?: return@mapNotNull null
-                if (entry.hiddenFromDiscovery || entry.isBannedOrDeleted()) return@mapNotNull null
+                if (!isEligibleCandidate(entry)) return@mapNotNull null
                 SuggestedFriend(entry = entry, mutualNames = mutualNames.toList())
-            }
-            .filter { suggestion ->
-                val entry = suggestion.entry
-                q.isEmpty() ||
-                    entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
-                    entry.displayName.contains(q, ignoreCase = true) ||
-                    entry.handle.contains(q, ignoreCase = true) ||
-                    suggestion.mutualNames.any { it.contains(q, ignoreCase = true) }
             }
             .sortedWith(
                 compareByDescending<SuggestedFriend> { it.mutualNames.size }
+                    .thenByDescending {
+                        it.entry.displayedStatusFor(
+                            viewerIsStaff = data.staffCapabilities.isStaff,
+                            nowMillis = nowMillis
+                        ) == PresenceStatus.ONLINE
+                    }
                     .thenBy { it.entry.effectiveDisplayName().lowercase() }
             )
+
+        val mutualUids = mutualSuggestions.map { it.entry.userId }.toSet()
+
+        // 2. Smart community recommendations for members you haven't added yet so Suggested Friends
+        //    is populated even before mutual friend graphs build up.
+        val recommendedPoolSize = (25 - mutualSuggestions.size).coerceAtLeast(0)
+        val recommendedSuggestions = if (recommendedPoolSize > 0) {
+            normalizedDirectoryEntries
+                .asSequence()
+                .filter { entry ->
+                    entry.userId !in mutualUids && isEligibleCandidate(entry)
+                }
+                .sortedWith(
+                    compareByDescending<DirectoryEntry> { it.isProfileBoosted(nowMillis) }
+                        .thenByDescending {
+                            it.displayedStatusFor(
+                                viewerIsStaff = data.staffCapabilities.isStaff,
+                                nowMillis = nowMillis
+                            ) == PresenceStatus.ONLINE
+                        }
+                        .thenByDescending {
+                            it.displayedStatusFor(
+                                viewerIsStaff = data.staffCapabilities.isStaff,
+                                nowMillis = nowMillis
+                            ) == PresenceStatus.IDLE
+                        }
+                        .thenByDescending { data.followerCountsByUserId[it.userId] ?: 0 }
+                        .thenByDescending { it.photoBase64.isNotBlank() }
+                        .thenByDescending { it.postCount }
+                        .thenByDescending {
+                            data.joinedAtMillisByUserId[it.userId]
+                                ?: it.createdAt?.toDate()?.time
+                                ?: 0L
+                        }
+                        .thenBy { it.effectiveDisplayName().lowercase() }
+                )
+                .map { entry ->
+                    val status = entry.displayedStatusFor(
+                        viewerIsStaff = data.staffCapabilities.isStaff,
+                        nowMillis = nowMillis
+                    )
+                    val followers = data.followerCountsByUserId[entry.userId] ?: 0
+                    val joinedMs = data.joinedAtMillisByUserId[entry.userId]
+                        ?: entry.createdAt?.toDate()?.time
+                        ?: 0L
+                    val isRecentJoin = joinedMs > 0L && (nowMillis - joinedMs) <= 7L * 24L * 60L * 60L * 1000L
+                    val reason = when {
+                        status == PresenceStatus.ONLINE -> "Active now · Suggested for you"
+                        status == PresenceStatus.IDLE -> "Recently active · Suggested for you"
+                        followers >= 2 -> "Popular on VOX · $followers followers"
+                        followers == 1 -> "Popular on VOX · 1 follower"
+                        entry.postCount >= 2 -> "Active creator · ${entry.postCount} posts"
+                        isRecentJoin -> "New to VOX"
+                        else -> "Suggested for you"
+                    }
+                    SuggestedFriend(
+                        entry = entry,
+                        mutualNames = emptyList(),
+                        reasonLabel = reason
+                    )
+                }
+                .toList()
+        } else {
+            emptyList()
+        }
+
+        val combined = if (q.isEmpty()) {
+            mutualSuggestions + recommendedSuggestions.take(recommendedPoolSize)
+        } else {
+            (mutualSuggestions + recommendedSuggestions).filter { suggestion ->
+                val entry = suggestion.entry
+                entry.effectiveDisplayName().contains(q, ignoreCase = true) ||
+                    entry.displayName.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && entry.handle.contains(qNoAt, ignoreCase = true)) ||
+                    suggestion.mutualNames.any { it.contains(q, ignoreCase = true) } ||
+                    suggestion.reasonLabel.contains(q, ignoreCase = true)
+            }
+        }
+        combined
     }
 
     val staffMembers = remember(normalizedDirectoryEntries, searchQuery, nowMillis) {
@@ -689,3 +849,10 @@ private fun rememberDiscoverUsersDerived(
         top10NewestUsers = top10NewestUsers
     )
 }
+
+private data class DiscoverScrollProgress(
+    val lastVisibleIndex: Int,
+    val totalItems: Int,
+    val isScrollInProgress: Boolean,
+    val hasScrolledDown: Boolean
+)

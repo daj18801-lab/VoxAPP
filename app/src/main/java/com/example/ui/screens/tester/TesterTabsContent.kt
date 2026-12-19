@@ -1375,7 +1375,11 @@ private fun TesterLiveRoomStage(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(msg.senderName, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                        Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                        com.example.ui.components.LinkifiedText(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }

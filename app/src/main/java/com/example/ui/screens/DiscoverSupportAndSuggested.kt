@@ -238,7 +238,8 @@ internal fun DiscoverChatStylePill(
 
 internal data class SuggestedFriend(
     val entry: DirectoryEntry,
-    val mutualNames: List<String>
+    val mutualNames: List<String> = emptyList(),
+    val reasonLabel: String = ""
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -256,13 +257,17 @@ internal fun SuggestedFriendCard(
     val mutualCount = suggestion.mutualNames.size
     val previewNames = suggestion.mutualNames.take(2).joinToString(", ")
     val extraCount = (mutualCount - 2).coerceAtLeast(0)
-    val mutualSummary = buildString {
-        append(if (mutualCount == 1) "1 mutual friend" else "$mutualCount mutual friends")
-        if (previewNames.isNotBlank()) {
-            append(" · ")
-            append(previewNames)
-            if (extraCount > 0) append(" +$extraCount")
+    val mutualSummary = if (mutualCount > 0) {
+        buildString {
+            append(if (mutualCount == 1) "1 mutual friend" else "$mutualCount mutual friends")
+            if (previewNames.isNotBlank()) {
+                append(" · ")
+                append(previewNames)
+                if (extraCount > 0) append(" +$extraCount")
+            }
         }
+    } else {
+        suggestion.reasonLabel.ifBlank { "Suggested for you" }
     }
 
     VoxChatBlockRow(

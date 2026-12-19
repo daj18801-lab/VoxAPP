@@ -38,13 +38,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -66,8 +69,10 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhonelinkErase
+import androidx.compose.material.icons.rounded.PhonelinkLock
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
@@ -101,9 +106,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +121,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxChatBlockSectionHeader
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -152,6 +160,7 @@ import com.example.data.PerkGrant
 import com.example.data.PointTransaction
 import com.example.data.PresenceStatus
 import com.example.data.ProTier
+import com.example.data.ProfilePost
 import com.example.data.RefundReport
 import com.example.data.RefundType
 import com.example.data.ReportStatus
@@ -179,18 +188,23 @@ import com.example.ui.components.AdminAlertsSubTabBar
 import com.example.ui.components.AdminAttentionShortcutItem
 import com.example.ui.components.AdminBillingControlStrip
 import com.example.ui.components.AdminConsoleCommandChrome
+import com.example.ui.components.AdminFeatureAdoptionCard
+import com.example.ui.components.AdminFeatureAdoptionMetric
 import com.example.ui.components.AdminGiftReversalCard
+import com.example.ui.components.AdminLiveRoomsPulseDialog
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
 import com.example.ui.components.AdminMembershipTallyBanner
 import com.example.ui.components.AdminMinutePacksBillingCard
 import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
+import com.example.ui.components.AdminPulseHealthMetrics
 import com.example.ui.components.AdminRefundClawbackFlagsCard
 import com.example.ui.components.AdminReverseGiftDialog
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
 import com.example.ui.components.PlayChargebackClawbackDialog
 import com.example.ui.components.AdminSandboxControlCard
+import com.example.ui.components.AdminStorageGcCard
 import com.example.ui.components.AdminUserSortOption
 import com.example.ui.components.AdminUserStaffControlsSheetDialog
 import com.example.ui.components.AdminUsersSortBar
@@ -203,8 +217,10 @@ import com.example.ui.components.FeatureRestrictionsDialog
 import com.example.ui.components.FlaggedReturningDevicesCard
 import com.example.ui.components.GrantAppPerkDialog
 import com.example.ui.components.IssueRefundDialog
+import com.example.ui.components.OwnerGreenLightChecker
 import com.example.ui.components.OwnerInvisibleDmHistoryDialog
 import com.example.ui.components.OwnerInvisibleDmListDialog
+import com.example.ui.components.OwnerSystemHealthPill
 import com.example.ui.components.PendingSuspensionRequestsCard
 import com.example.ui.components.PresenceStatusDot
 import com.example.ui.components.RefundsManagementSection
@@ -221,6 +237,8 @@ import com.example.ui.components.UserFileNotesDialog
 import com.example.ui.components.UserModerationFilesCard
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.media.LivePttSessionManager
+import com.example.media.OrphanedMediaCleanupPrefs
+import com.example.media.OrphanedMediaCleanupWorker
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Speed
 import com.example.data.UsageLimitHit
@@ -244,6 +262,7 @@ import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.contrastingForeground
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 @Composable
 fun SafetyScreen(
@@ -515,7 +534,13 @@ fun SafetyScreen(
     },
     onLoadDirectThreadMessagesInvisible: suspend (threadId: String) -> Result<List<DirectMessage>> = {
         Result.failure(IllegalStateException("DM history unavailable"))
-    }
+    },
+    playPendingOrFailedMinutePackCount: Int = 0,
+    activeStories: List<ProfilePost> = emptyList(),
+    allDirectThreads: List<DirectThread> = emptyList(),
+    onOpenLiveRoom: (String) -> Unit = {},
+    onRunOwnerGreenLightCheck: (suspend () -> List<OwnerSystemHealthPill>)? = null,
+    onReconnectPlayBilling: () -> Unit = {}
 ) {
     val rawReports = (reportsState as? UiState.Success)?.data.orEmpty()
     val reports = remember(rawReports, staffCapabilities.isStaff, currentUserId) {
@@ -654,6 +679,257 @@ fun SafetyScreen(
     var sessionsInspectTarget by remember { mutableStateOf<UserProfile?>(null) }
     var ownerDmListTarget by remember { mutableStateOf<UserProfile?>(null) }
     var ownerDmHistorySelection by remember { mutableStateOf<Pair<UserProfile, DirectThread>?>(null) }
+    var showLiveRoomsPulseDialog by remember { mutableStateOf(false) }
+
+    val activeLiveRooms = remember(liveRooms, officialVoxChatRoom) {
+        val combined = buildList {
+            addAll(liveRooms)
+            if (officialVoxChatRoom != null && liveRooms.none { it.id == officialVoxChatRoom.id }) {
+                add(officialVoxChatRoom)
+            }
+        }
+        combined
+            .filter { it.statusEnum() == RoomStatus.LIVE }
+            .sortedWith(
+                compareByDescending<ChatRoom> { it.isOfficialVoxChatRoom() }
+                    .thenByDescending { it.participantCount }
+                    .thenBy { it.displayTitle().lowercase() }
+            )
+    }
+
+    val signupCutoffMillis = nowMillis - 24L * 60L * 60L * 1000L
+    val newSignups24hCount = remember(allUsers, directoryByUid, signupCutoffMillis) {
+        allUsers.count { user ->
+            val createdMs = user.createdAt?.toDate()?.time
+                ?: directoryByUid[user.userId]?.createdAt?.toDate()?.time
+                ?: 0L
+            createdMs >= signupCutoffMillis
+        }
+    }
+
+    val failedOrPendingMinutePackReceiptsCount = remember(
+        allTransactions,
+        refundReports,
+        playPendingOrFailedMinutePackCount
+    ) {
+        val flaggedMinutePackTxs = allTransactions.filter { tx ->
+            tx.typeEnum().isMinutePackTransaction() &&
+                (tx.frozen || (tx.playProductId.isNotBlank() && tx.playOrderId.isBlank()))
+        }
+        val flaggedMinutePackTxIds = flaggedMinutePackTxs
+            .mapNotNull { it.id.takeIf(String::isNotBlank) }
+            .toSet()
+
+        val unackedMinutePackRefundReports = refundReports.count { report ->
+            val isMinutePackLabel = report.itemLabel.contains("minute", ignoreCase = true) ||
+                report.itemLabel.contains("ptt", ignoreCase = true) ||
+                report.itemLabel.contains("voice", ignoreCase = true)
+            val matchesMinutePackTx = report.transactionId.isNotBlank() &&
+                allTransactions.any { tx ->
+                    tx.id == report.transactionId && tx.typeEnum().isMinutePackTransaction()
+                }
+            val alreadyCounted = report.transactionId.isNotBlank() &&
+                flaggedMinutePackTxIds.contains(report.transactionId)
+            !report.acknowledgedByAdmin && (isMinutePackLabel || matchesMinutePackTx) && !alreadyCounted
+        }
+
+        flaggedMinutePackTxs.size + unackedMinutePackRefundReports + playPendingOrFailedMinutePackCount
+    }
+
+    val adminPulseMetrics = remember(
+        activeLiveRooms.size,
+        openCount,
+        newSignups24hCount,
+        failedOrPendingMinutePackReceiptsCount
+    ) {
+        AdminPulseHealthMetrics(
+            activeLiveRoomsCount = activeLiveRooms.size,
+            openReportsCount = openCount,
+            newSignups24hCount = newSignups24hCount,
+            failedOrPendingMinutePackReceiptsCount = failedOrPendingMinutePackReceiptsCount
+        )
+    }
+
+    val safetyContext = LocalContext.current
+    val greenLightScope = rememberCoroutineScope()
+    var greenLightPills by remember {
+        mutableStateOf(OwnerGreenLightChecker.initialCheckingPills(safetyContext))
+    }
+    var isGreenLightChecking by remember { mutableStateOf(false) }
+    var greenLightLastCheckedAtMillis by remember { mutableLongStateOf(0L) }
+
+    fun triggerOwnerGreenLightCheck() {
+        if (isGreenLightChecking) return
+        greenLightScope.launch {
+            isGreenLightChecking = true
+            greenLightPills = OwnerGreenLightChecker.initialCheckingPills(safetyContext)
+            val results = runCatching {
+                onRunOwnerGreenLightCheck?.invoke()
+                    ?: OwnerGreenLightChecker.runAllChecks(
+                        context = safetyContext,
+                        playBillingManager = null
+                    )
+            }.getOrElse {
+                OwnerGreenLightChecker.initialCheckingPills(safetyContext)
+            }
+            greenLightPills = results
+            greenLightLastCheckedAtMillis = System.currentTimeMillis()
+            isGreenLightChecking = false
+        }
+    }
+
+    LaunchedEffect(staffCapabilities.isAdmin, isAppOwner, currentUserId) {
+        if (staffCapabilities.isAdmin) {
+            triggerOwnerGreenLightCheck()
+            OrphanedMediaCleanupPrefs.ensureLoaded(safetyContext)
+            OrphanedMediaCleanupWorker.syncScheduleFromPrefs(
+                context = safetyContext,
+                replaceExisting = false
+            )
+        }
+    }
+
+    val storageGcSnapshot by OrphanedMediaCleanupPrefs.snapshotFlow.collectAsStateWithLifecycle()
+    var isStorageGcRunning by remember { mutableStateOf(false) }
+    var overviewStorageGcExpanded by remember { mutableStateOf(false) }
+
+    fun runStorageGarbageCollector(dryRun: Boolean) {
+        if (isStorageGcRunning) return
+        greenLightScope.launch {
+            isStorageGcRunning = true
+            runCatching {
+                OrphanedMediaCleanupWorker.runManualCheck(
+                    context = safetyContext,
+                    dryRun = dryRun
+                )
+            }
+            isStorageGcRunning = false
+        }
+    }
+
+    var featureAdoptionExpanded by remember { mutableStateOf(true) }
+    val lockscreenPttLabel = stringResource(R.string.admin_adoption_feature_lockscreen_ptt)
+    val volumeDownLabel = stringResource(R.string.admin_adoption_feature_volume_down)
+    val voiceToTextLabel = stringResource(R.string.admin_adoption_feature_voice_to_text)
+    val storiesLabel = stringResource(R.string.admin_adoption_feature_stories)
+    val giftingLabel = stringResource(R.string.admin_adoption_feature_gifting)
+    val lockscreenPttHint = stringResource(R.string.admin_adoption_hint_lockscreen_ptt)
+    val volumeDownHint = stringResource(R.string.admin_adoption_hint_volume_down)
+    val voiceToTextHint = stringResource(R.string.admin_adoption_hint_voice_to_text)
+    val storiesHint = stringResource(R.string.admin_adoption_hint_stories)
+    val giftingHint = stringResource(R.string.admin_adoption_hint_gifting)
+
+    val featureAdoptionMetrics = remember(
+        allUsers,
+        activeStories,
+        allDirectThreads,
+        allTransactions,
+        lockscreenPttLabel,
+        volumeDownLabel,
+        voiceToTextLabel,
+        storiesLabel,
+        giftingLabel
+    ) {
+        val validUserIds = allUsers.mapNotNull { it.userId.takeIf(String::isNotBlank) }.toSet()
+        val totalTrackedUsers = validUserIds.size
+
+        fun adoptedByMask(bit: Long): MutableSet<String> = allUsers
+            .asSequence()
+            .filter { user ->
+                val mask = user.usageQuota[UsageQuotaManager.KEY_FEATURE_ADOPTION_MASK] ?: 0L
+                user.userId.isNotBlank() && (mask and bit) != 0L
+            }
+            .map { it.userId }
+            .toMutableSet()
+
+        val lockscreenAdopters = adoptedByMask(UsageQuotaManager.FEATURE_BIT_LOCKSCREEN_PTT)
+        val volumeDownAdopters = adoptedByMask(UsageQuotaManager.FEATURE_BIT_VOLUME_DOWN_TRIGGER)
+
+        val voiceToTextAdopters = adoptedByMask(UsageQuotaManager.FEATURE_BIT_VOICE_TO_TEXT).apply {
+            allDirectThreads.forEach { thread ->
+                thread.pttVoiceToTextUserIds.forEach { uid ->
+                    if (uid in validUserIds) add(uid)
+                }
+                thread.pttDndUserIds.forEach { uid ->
+                    if (uid in validUserIds) add(uid)
+                }
+            }
+        }
+
+        val storiesAdopters = adoptedByMask(UsageQuotaManager.FEATURE_BIT_STORIES).apply {
+            activeStories.forEach { story ->
+                if (story.authorId in validUserIds) add(story.authorId)
+            }
+            allUsers.forEach { user ->
+                if (user.userId in validUserIds &&
+                    (user.storyFriendsOnly || user.discoveryPhotoTimestamps.isNotEmpty())
+                ) {
+                    add(user.userId)
+                }
+            }
+        }
+
+        val giftingAdopters = adoptedByMask(UsageQuotaManager.FEATURE_BIT_GIFTING).apply {
+            allTransactions.forEach { tx ->
+                if (tx.typeEnum().isUserGiftTransaction() && tx.buyerId in validUserIds) {
+                    add(tx.buyerId)
+                }
+            }
+        }
+
+        listOf(
+            AdminFeatureAdoptionMetric(
+                id = "lockscreen_ptt",
+                title = lockscreenPttLabel,
+                adoptedCount = lockscreenAdopters.size,
+                totalUsersCount = totalTrackedUsers,
+                settingsLocationHint = lockscreenPttHint,
+                icon = Icons.Rounded.PhonelinkLock,
+                accentColor = VoiceCyan,
+                testTag = "admin_adoption_bar_lockscreen_ptt"
+            ),
+            AdminFeatureAdoptionMetric(
+                id = "volume_down_trigger",
+                title = volumeDownLabel,
+                adoptedCount = volumeDownAdopters.size,
+                totalUsersCount = totalTrackedUsers,
+                settingsLocationHint = volumeDownHint,
+                icon = Icons.AutoMirrored.Rounded.VolumeDown,
+                accentColor = ModAmber,
+                testTag = "admin_adoption_bar_volume_down"
+            ),
+            AdminFeatureAdoptionMetric(
+                id = "voice_to_text",
+                title = voiceToTextLabel,
+                adoptedCount = voiceToTextAdopters.size,
+                totalUsersCount = totalTrackedUsers,
+                settingsLocationHint = voiceToTextHint,
+                icon = Icons.Rounded.RecordVoiceOver,
+                accentColor = SafetyEmerald,
+                testTag = "admin_adoption_bar_voice_to_text"
+            ),
+            AdminFeatureAdoptionMetric(
+                id = "stories",
+                title = storiesLabel,
+                adoptedCount = storiesAdopters.size,
+                totalUsersCount = totalTrackedUsers,
+                settingsLocationHint = storiesHint,
+                icon = Icons.Rounded.AutoStories,
+                accentColor = VoiceCyan,
+                testTag = "admin_adoption_bar_stories"
+            ),
+            AdminFeatureAdoptionMetric(
+                id = "gifting",
+                title = giftingLabel,
+                adoptedCount = giftingAdopters.size,
+                totalUsersCount = totalTrackedUsers,
+                settingsLocationHint = giftingHint,
+                icon = Icons.Rounded.CardGiftcard,
+                accentColor = LiveCoral,
+                testTag = "admin_adoption_bar_gifting"
+            )
+        )
+    }
 
     val adminTabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
     val supportTabHistory = remember { mutableStateListOf<Int>() }
@@ -704,6 +980,7 @@ fun SafetyScreen(
         sessionsInspectTarget != null ||
         ownerDmListTarget != null ||
         ownerDmHistorySelection != null ||
+        showLiveRoomsPulseDialog ||
         expandedAppSection != null ||
         blockedUsersExpanded ||
         userMembershipFilter != AdminMembershipFilter.ALL ||
@@ -718,6 +995,7 @@ fun SafetyScreen(
 
     BackHandler(enabled = hasOpenSafetyDialogOrFilter || canStepSafetyTabBack || onBack != null) {
         when {
+            showLiveRoomsPulseDialog -> showLiveRoomsPulseDialog = false
             ownerDmHistorySelection != null -> ownerDmHistorySelection = null
             ownerDmListTarget != null -> ownerDmListTarget = null
             sessionsInspectTarget != null -> sessionsInspectTarget = null
@@ -904,6 +1182,13 @@ fun SafetyScreen(
                         PresenceStatus.IDLE -> 1
                         PresenceStatus.OFFLINE -> 2
                     }
+                }.thenBy { it.displayName.lowercase() }
+            )
+            AdminUserSortOption.NEWEST -> matched.sortedWith(
+                compareByDescending<UserProfile> { user ->
+                    user.createdAt?.toDate()?.time
+                        ?: directoryByUid[user.userId]?.createdAt?.toDate()?.time
+                        ?: 0L
                 }.thenBy { it.displayName.lowercase() }
             )
             AdminUserSortOption.NAME_ASC -> matched.sortedBy { it.displayName.lowercase() }
@@ -1154,7 +1439,34 @@ fun SafetyScreen(
                         attentionShortcuts = attentionShortcuts,
                         onSelectTab = { nextTab -> navigateAdminTab(nextTab) },
                         onBack = onBack,
-                        staffTier = staffCapabilities.tier
+                        staffTier = staffCapabilities.tier,
+                        pulseMetrics = adminPulseMetrics,
+                        onTapLiveRooms = { showLiveRoomsPulseDialog = true },
+                        onTapOpenReports = {
+                            navigateAdminTab(1, 0)
+                            reportQueueFilter = 0
+                        },
+                        onTapNewSignups24h = {
+                            userSearch = ""
+                            userMembershipFilter = AdminMembershipFilter.ALL
+                            userSortOption = AdminUserSortOption.NEWEST
+                            navigateAdminTab(0)
+                        },
+                        onTapMinutePackReceipts = {
+                            billingClawbacksExpanded = true
+                            billingRevenueExpanded = true
+                            billingRefundsExpanded = true
+                            navigateAdminTab(4)
+                        },
+                        isAppOwner = isAppOwner,
+                        greenLightPills = greenLightPills,
+                        isGreenLightChecking = isGreenLightChecking,
+                        greenLightLastCheckedAtMillis = greenLightLastCheckedAtMillis,
+                        onRefreshGreenLightCheck = { triggerOwnerGreenLightCheck() },
+                        onReconnectPlayBilling = {
+                            onReconnectPlayBilling()
+                            triggerOwnerGreenLightCheck()
+                        }
                     )
                 }
 
@@ -1713,6 +2025,39 @@ fun SafetyScreen(
                     }
 
                     0 -> {
+                        item(key = "admin_users_feature_adoption") {
+                            AdminFeatureAdoptionCard(
+                                metrics = featureAdoptionMetrics,
+                                totalUsersCount = allUsers.size,
+                                expanded = featureAdoptionExpanded,
+                                onToggleExpanded = { featureAdoptionExpanded = !featureAdoptionExpanded }
+                            )
+                        }
+
+                        item(key = "admin_users_storage_gc") {
+                            AdminStorageGcCard(
+                                snapshot = storageGcSnapshot,
+                                isRunning = isStorageGcRunning,
+                                expanded = overviewStorageGcExpanded,
+                                onToggleExpanded = { overviewStorageGcExpanded = !overviewStorageGcExpanded },
+                                onUpdateSchedule = { enabled, cadence, scope ->
+                                    OrphanedMediaCleanupPrefs.saveSettings(
+                                        context = safetyContext,
+                                        scheduleEnabled = enabled,
+                                        cadence = cadence,
+                                        scope = scope
+                                    )
+                                    OrphanedMediaCleanupWorker.syncScheduleFromPrefs(
+                                        context = safetyContext,
+                                        replaceExisting = true
+                                    )
+                                },
+                                onRunDryScan = { runStorageGarbageCollector(dryRun = true) },
+                                onRunLiveCleanup = { runStorageGarbageCollector(dryRun = false) },
+                                testTagPrefix = "admin_overview_storage_gc"
+                            )
+                        }
+
                         item(key = "admin_users_monthly_revenue") {
                             var usersRevenueExpanded by remember { mutableStateOf(false) }
                             AdminMonthlyRevenueSectionCard(
@@ -2860,7 +3205,9 @@ fun SafetyScreen(
 
                     6 -> {
                         item(key = "admin_app_quick_nav") {
+                            val storageGcChipLabel = stringResource(R.string.admin_storage_gc_nav_chip)
                             val appSections = listOf(
+                                Triple("storage_gc", storageGcChipLabel, Icons.Rounded.CleaningServices),
                                 Triple("global_vip_pro", "All Perks", Icons.Rounded.CardGiftcard),
                                 Triple("vox_chat", "VOX CHAT", Icons.Rounded.Forum),
                                 Triple("login_banner", "Login & Tester", Icons.Rounded.Campaign),
@@ -2917,6 +3264,33 @@ fun SafetyScreen(
                                 }
                             }
                             }
+                        }
+
+                        item(key = "admin_app_storage_gc_card") {
+                            val isExpanded = expandedAppSection == "storage_gc"
+                            AdminStorageGcCard(
+                                snapshot = storageGcSnapshot,
+                                isRunning = isStorageGcRunning,
+                                expanded = isExpanded,
+                                onToggleExpanded = {
+                                    expandedAppSection = if (isExpanded) null else "storage_gc"
+                                },
+                                onUpdateSchedule = { enabled, cadence, scope ->
+                                    OrphanedMediaCleanupPrefs.saveSettings(
+                                        context = safetyContext,
+                                        scheduleEnabled = enabled,
+                                        cadence = cadence,
+                                        scope = scope
+                                    )
+                                    OrphanedMediaCleanupWorker.syncScheduleFromPrefs(
+                                        context = safetyContext,
+                                        replaceExisting = true
+                                    )
+                                },
+                                onRunDryScan = { runStorageGarbageCollector(dryRun = true) },
+                                onRunLiveCleanup = { runStorageGarbageCollector(dryRun = false) },
+                                testTagPrefix = "admin_settings_storage_gc"
+                            )
                         }
 
                         item(key = "admin_global_vip_pro_giveaway_app_tab") {
@@ -5785,6 +6159,24 @@ fun SafetyScreen(
                 }
             )
         }
+    }
+
+    if (showLiveRoomsPulseDialog && staffCapabilities.isAdmin) {
+        AdminLiveRoomsPulseDialog(
+            activeLiveRooms = activeLiveRooms,
+            onOpenRoom = { roomId ->
+                if (officialVoxChatRoom != null && roomId == officialVoxChatRoom.id) {
+                    onOpenOfficialVoxChat()
+                } else {
+                    onOpenLiveRoom(roomId)
+                }
+            },
+            onOpenRoomSettings = {
+                expandedAppSection = "vox_chat"
+                navigateAdminTab(6)
+            },
+            onDismiss = { showLiveRoomsPulseDialog = false }
+        )
     }
 
     if (showGrantPerkDialog && staffCapabilities.isStaff) {

@@ -1333,16 +1333,21 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = bio.ifBlank { "Write a short description about yourself…" },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (bio.isBlank()) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    modifier = Modifier.testTag("profile_bio_text")
-                                )
+                                if (bio.isBlank()) {
+                                    Text(
+                                        text = "Write a short description about yourself…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("profile_bio_text")
+                                    )
+                                } else {
+                                    com.example.ui.components.LinkifiedText(
+                                        text = bio,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("profile_bio_text")
+                                    )
+                                }
                             }
                         }
 

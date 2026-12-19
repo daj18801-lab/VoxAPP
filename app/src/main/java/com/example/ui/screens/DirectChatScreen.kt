@@ -12751,13 +12751,26 @@ private fun SnapChatMessageBlock(
                         fontSize = 36.sp
                     )
                 } else if (!isViewOnceSnap && !isQuickVideo && message.text.isNotBlank()) {
-                    Text(
+                    val linkColor = if (alignOutgoing) {
+                        bubbleTextColor
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    com.example.ui.components.LinkifiedText(
                         text = message.text,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 15.5.sp,
                             lineHeight = 22.sp
                         ),
                         color = bubbleTextColor,
+                        linkColor = linkColor,
+                        modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
+                    )
+                    com.example.ui.components.ChatLinkActionChips(
+                        text = message.text,
+                        messageId = message.id,
+                        isOutgoing = alignOutgoing,
+                        contentColor = bubbleTextColor,
                         modifier = if (snapBitmap != null) Modifier.padding(horizontal = 4.dp) else Modifier
                     )
                 }

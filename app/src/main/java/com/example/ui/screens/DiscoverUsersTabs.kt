@@ -1165,7 +1165,7 @@ internal fun LazyListScope.discoverSuggestedTabItems(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Friends of your accepted friends will appear here automatically so you can connect through mutual friends.",
+                        text = "Mutual friends and active members you haven't added yet will appear here automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -2281,10 +2281,7 @@ private fun DiscoverTop10MemberCard(
                     )
                     StaffTierBadge(tier = tier, userId = entry.userId)
                 }
-                val handleLine = buildList {
-                    if (tier != StaffTier.ADMIN && entry.handle.isNotBlank()) add("@${entry.handle}")
-                    if (entry.userId == data.currentUserId) add("You")
-                }.joinToString(" · ")
+                val isCurrentUser = entry.userId == data.currentUserId
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -2317,9 +2314,9 @@ private fun DiscoverTop10MemberCard(
                             )
                         }
                     }
-                    if (handleLine.isNotBlank()) {
+                    if (isCurrentUser) {
                         Text(
-                            text = handleLine,
+                            text = "You",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

@@ -37,5 +37,9 @@ object StoryViewTracker {
         _viewedIds.value = updated
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putStringSet(KEY_VIEWED_IDS, updated).apply()
+        UsageQuotaManager.recordFeatureAdopted(
+            featureBit = UsageQuotaManager.FEATURE_BIT_STORIES,
+            context = context
+        )
     }
 }

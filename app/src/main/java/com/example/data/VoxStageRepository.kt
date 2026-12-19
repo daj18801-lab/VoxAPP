@@ -4595,7 +4595,7 @@ class VoxStageRepository(
                 "videoEnabled" to true,
                 "autoModEnabled" to true,
                 "autoModBlockMode" to false,
-                "linksBlocked" to true,
+                "linksBlocked" to false,
                 "roomLocked" to false,
                 "pinLocked" to false,
                 "roomPinCode" to "",

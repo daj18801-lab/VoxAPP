@@ -1356,7 +1356,7 @@ private fun CreateRoomSheetContent(
     var videoEnabled by remember { mutableStateOf(true) }
     var autoModEnabled by remember { mutableStateOf(true) }
     var autoModBlockMode by remember { mutableStateOf(false) }
-    var linksBlocked by remember { mutableStateOf(true) }
+    var linksBlocked by remember { mutableStateOf(false) }
     var slowModeSeconds by remember { mutableLongStateOf(0L) }
     var pinLocked by remember { mutableStateOf(false) }
     var roomPinCode by remember { mutableStateOf("") }

@@ -349,7 +349,7 @@ internal fun SupportTicketReplyThreadSection(
                     }
 
                     if (reply.replyText.isNotBlank()) {
-                        Text(
+                        com.example.ui.components.LinkifiedText(
                             text = reply.replyText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface

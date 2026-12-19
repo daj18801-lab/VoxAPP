@@ -605,7 +605,7 @@ fun ProfilePostCard(
                             .fillMaxWidth()
                             .testTag("styled_post_body_${post.id}")
                     ) {
-                        Text(
+                        LinkifiedText(
                             text = postDisplayText,
                             style = when {
                                 compactFeed -> MaterialTheme.typography.bodyMedium.copy(
@@ -617,6 +617,7 @@ fun ProfilePostCard(
                                 else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                             },
                             color = resolvedTextColor,
+                            linkColor = resolvedTextColor,
                             textAlign = if (isFeatureTextCard) TextAlign.Center else TextAlign.Start,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -631,7 +632,7 @@ fun ProfilePostCard(
                         )
                     }
                 } else {
-                    Text(
+                    LinkifiedText(
                         text = postDisplayText,
                         style = if (compactFeed) {
                             MaterialTheme.typography.bodySmall.copy(

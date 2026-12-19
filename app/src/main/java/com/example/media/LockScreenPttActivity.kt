@@ -1264,6 +1264,10 @@ class LockScreenPttActivity : ComponentActivity() {
             finish()
             return
         }
+        UsageQuotaManager.recordFeatureAdopted(
+            featureBit = UsageQuotaManager.FEATURE_BIT_LOCKSCREEN_PTT,
+            context = applicationContext
+        )
         if (!userPresentReceiverRegistered) {
             runCatching {
                 ContextCompat.registerReceiver(

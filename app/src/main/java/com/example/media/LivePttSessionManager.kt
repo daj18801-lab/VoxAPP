@@ -1912,6 +1912,10 @@ object LivePttSessionManager {
                 _isVolumeDownPttEnabled.value = true
                 DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, true)
             }
+            UsageQuotaManager.recordFeatureAdopted(
+                featureBit = UsageQuotaManager.FEATURE_BIT_VOLUME_DOWN_TRIGGER,
+                context = appContext
+            )
             ensureVolumeDownPttStandbyIfEnabled(appContext)
         } else {
             clearVolumeDownVoiceNoteTarget(syncGlobalEnabledOff = false)
@@ -2819,6 +2823,12 @@ object LivePttSessionManager {
         }
         recomputeRemoteAudioMute()
         triggerPttHaptic(appContext)
+        if (enabled) {
+            UsageQuotaManager.recordFeatureAdopted(
+                featureBit = UsageQuotaManager.FEATURE_BIT_VOICE_TO_TEXT,
+                context = appContext
+            )
+        }
         syncSelfDoNotDisturbInFirestore(appContext, enabled)
         if (!enabled) {
             clearMyDndAcrossAllThreadsInFirestore(appContext, preferredThreadId = effectiveTid)
@@ -2994,6 +3004,10 @@ object LivePttSessionManager {
                 PrivateCallForegroundService.stop(appContext)
             }
         } else {
+            UsageQuotaManager.recordFeatureAdopted(
+                featureBit = UsageQuotaManager.FEATURE_BIT_LOCKSCREEN_PTT,
+                context = appContext
+            )
             ensureLockScreenStandbyIfEnabled(appContext)
         }
         triggerPttHaptic(appContext)
@@ -3172,6 +3186,12 @@ object LivePttSessionManager {
         val appContext = context.applicationContext
         _isVolumeDownPttEnabled.value = enabled
         DirectMessageNotificationPrefs.setVolumeDownPttEnabled(appContext, enabled)
+        if (enabled) {
+            UsageQuotaManager.recordFeatureAdopted(
+                featureBit = UsageQuotaManager.FEATURE_BIT_VOLUME_DOWN_TRIGGER,
+                context = appContext
+            )
+        }
         val hasLive = _isConnected.value || _isConnecting.value
         val tid = _activeThreadId.value?.takeIf { it.isNotBlank() && hasLive }
         val peer = if (!_activeThreadId.value.isNullOrBlank() && hasLive) {
@@ -4425,6 +4445,10 @@ object LivePttSessionManager {
         }
 
         if (pressed) {
+            UsageQuotaManager.recordFeatureAdopted(
+                featureBit = UsageQuotaManager.FEATURE_BIT_VOLUME_DOWN_TRIGGER,
+                context = appContext
+            )
             // If currently recording a Volume Down voice note (hands-free tap mode), pressing Vol- again stops & sends immediately.
             if (_isRecordingVolVoiceNote.value) {
                 hardwarePttStoppedOnDown = true
@@ -6573,6 +6597,10 @@ object LivePttSessionManager {
         if (!hasMicPermission) {
             return Result.failure(SecurityException("Microphone permission required for PTT Live."))
         }
+        UsageQuotaManager.recordFeatureAdopted(
+            featureBit = UsageQuotaManager.FEATURE_BIT_LOCKSCREEN_PTT,
+            context = appContext
+        )
 
         val currentPolicy = threadPttPolicyById[cleanThreadId]
         _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - cleanThreadId

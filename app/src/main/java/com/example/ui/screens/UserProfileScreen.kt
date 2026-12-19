@@ -694,16 +694,21 @@ fun UserProfileScreen(
                                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
-                                                Text(
-                                                    text = displayedBio.ifBlank { "No bio added yet." },
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (displayedBio.isBlank()) {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                    modifier = Modifier.testTag("user_profile_bio_text")
-                                                )
+                                                if (displayedBio.isBlank()) {
+                                                    Text(
+                                                        text = "No bio added yet.",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.testTag("user_profile_bio_text")
+                                                    )
+                                                } else {
+                                                    com.example.ui.components.LinkifiedText(
+                                                        text = displayedBio,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.testTag("user_profile_bio_text")
+                                                    )
+                                                }
                                             }
                                         }
 

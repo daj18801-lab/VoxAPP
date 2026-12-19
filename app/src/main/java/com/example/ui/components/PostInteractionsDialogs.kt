@@ -445,7 +445,7 @@ fun PostCommentsDialog(
                                                 }
                                             }
 
-                                            Text(
+                                            LinkifiedText(
                                                 text = comment.text,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurface,

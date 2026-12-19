@@ -1386,7 +1386,7 @@ data class ChatRoom(
     val videoEnabled: Boolean = true,
     val autoModEnabled: Boolean = true,
     val autoModBlockMode: Boolean = false,
-    val linksBlocked: Boolean = true,
+    val linksBlocked: Boolean = false,
     val roomLocked: Boolean = false,
     val stageMicLocked: Boolean = false,
     val adminMicPriorityActive: Boolean = false,
