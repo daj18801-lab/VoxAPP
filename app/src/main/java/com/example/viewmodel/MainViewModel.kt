@@ -52,6 +52,7 @@ import com.example.data.ReportStatus
 import com.example.data.RestrictableFeature
 import com.example.data.RoomCategory
 import com.example.data.RoomCoverKey
+import com.example.data.RoomStatus
 import com.example.data.RoomTransfer
 import com.example.data.RoomVisibility
 import com.example.data.SafetyReport
@@ -142,6 +143,9 @@ class MainViewModel(
 
     private val _isCreatingRoom = MutableStateFlow(false)
     val isCreatingRoom: StateFlow<Boolean> = _isCreatingRoom.asStateFlow()
+
+    private val _isClearingStuckRoomUsers = MutableStateFlow(false)
+    val isClearingStuckRoomUsers: StateFlow<Boolean> = _isClearingStuckRoomUsers.asStateFlow()
 
     private val _isPublishingPost = MutableStateFlow(false)
     val isPublishingPost: StateFlow<Boolean> = _isPublishingPost.asStateFlow()
@@ -1963,6 +1967,73 @@ class MainViewModel(
         
             }.onFailure { err ->
                 Log.w(TAG, "MainViewModel launch failed safely", err)
+            }
+        }
+    }
+
+    fun clearStuckUsersInRoom(room: ChatRoom) {
+        if (_isClearingStuckRoomUsers.value) return
+        _isClearingStuckRoomUsers.value = true
+        viewModelScope.launch(vmExceptionHandler) {
+            try {
+                repository.clearStuckParticipantsInRoom(
+                    room = room,
+                    actorName = currentActorName(),
+                    actorTier = staffCapabilities.value.tier
+                ).onSuccess { result ->
+                    val msg = when {
+                        result.clearedUserCount > 0 ->
+                            "Cleared ${result.clearedUserCount} stuck user${if (result.clearedUserCount == 1) "" else "s"} from \"${room.displayTitle()}\"."
+                        result.syncedRoomCount > 0 ->
+                            "Resynced user count for \"${room.displayTitle()}\" — no stuck users left."
+                        else ->
+                            "No stuck or offline users found in \"${room.displayTitle()}\"."
+                    }
+                    _snackbarEvents.tryEmit("🧹 $msg")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not clear stuck users.")
+                }
+            } finally {
+                _isClearingStuckRoomUsers.value = false
+            }
+        }
+    }
+
+    fun clearStuckUsersInAllRooms(extraRooms: List<ChatRoom> = emptyList()) {
+        if (_isClearingStuckRoomUsers.value) return
+        val publicList = (publicRoomsState.value as? UiState.Success)?.data.orEmpty()
+        val myList = (myRoomsState.value as? UiState.Success)?.data.orEmpty()
+        val combined = (publicList + myList + extraRooms)
+            .filter { it.id.isNotBlank() && it.statusEnum() == RoomStatus.LIVE }
+            .distinctBy { it.id }
+        if (combined.isEmpty()) {
+            _snackbarEvents.tryEmit("No live rooms available to scan.")
+            return
+        }
+        _isClearingStuckRoomUsers.value = true
+        viewModelScope.launch(vmExceptionHandler) {
+            try {
+                repository.clearStuckUsersAcrossRooms(
+                    rooms = combined,
+                    actorName = currentActorName(),
+                    actorTier = staffCapabilities.value.tier
+                ).onSuccess { result ->
+                    val msg = when {
+                        result.roomsScanned == 0 ->
+                            "No rooms where you have moderator permissions were found."
+                        result.clearedUserCount > 0 ->
+                            "Cleared ${result.clearedUserCount} stuck user${if (result.clearedUserCount == 1) "" else "s"} across ${result.roomsScanned} room${if (result.roomsScanned == 1) "" else "s"}."
+                        result.syncedRoomCount > 0 ->
+                            "Resynced user counts across ${result.syncedRoomCount} room${if (result.syncedRoomCount == 1) "" else "s"} — no stuck users left."
+                        else ->
+                            "Scanned ${result.roomsScanned} live room${if (result.roomsScanned == 1) "" else "s"} — no stuck or offline users found."
+                    }
+                    _snackbarEvents.tryEmit("🧹 $msg")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Could not clear stuck users.")
+                }
+            } finally {
+                _isClearingStuckRoomUsers.value = false
             }
         }
     }

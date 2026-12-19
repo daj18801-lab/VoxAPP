@@ -156,13 +156,16 @@ import com.example.data.DirectoryEntry
 import com.example.data.GlobalChatNotice
 import com.example.data.GlobalNoticeCategory
 import com.example.data.GlobalNoticeTarget
+import com.example.data.MinutePackType
 import com.example.data.PerkGrant
 import com.example.data.PointTransaction
+import com.example.data.PointTransactionType
 import com.example.data.PresenceStatus
 import com.example.data.ProTier
 import com.example.data.ProfilePost
 import com.example.data.RefundReport
 import com.example.data.RefundType
+import com.example.data.ReportCategory
 import com.example.data.ReportStatus
 import com.example.data.RoomStatus
 import com.example.data.SafetyReport
@@ -220,6 +223,7 @@ import com.example.ui.components.IssueRefundDialog
 import com.example.ui.components.OwnerGreenLightChecker
 import com.example.ui.components.OwnerInvisibleDmHistoryDialog
 import com.example.ui.components.OwnerInvisibleDmListDialog
+import com.example.ui.components.OwnerMorningCoffeeKpiMetrics
 import com.example.ui.components.OwnerSystemHealthPill
 import com.example.ui.components.PendingSuspensionRequestsCard
 import com.example.ui.components.PresenceStatusDot
@@ -539,6 +543,8 @@ fun SafetyScreen(
     activeStories: List<ProfilePost> = emptyList(),
     allDirectThreads: List<DirectThread> = emptyList(),
     onOpenLiveRoom: (String) -> Unit = {},
+    isClearingStuckRoomUsers: Boolean = false,
+    onClearStuckRoomUsers: () -> Unit = {},
     onRunOwnerGreenLightCheck: (suspend () -> List<OwnerSystemHealthPill>)? = null,
     onReconnectPlayBilling: () -> Unit = {}
 ) {
@@ -1425,6 +1431,97 @@ fun SafetyScreen(
                     }
                 }
 
+                val ownerMorningCoffeeMetrics = run {
+                    val activePttThreadsCount = allDirectThreads.count { thread ->
+                        !thread.voxOfficial &&
+                            !thread.groupDisabled &&
+                            (
+                                thread.pttEnabledUserIds.isNotEmpty() ||
+                                    thread.alwaysPttUserIds.isNotEmpty() ||
+                                    thread.groupAlwaysPttEnabled ||
+                                    thread.targetedPttActive
+                                )
+                    }
+                    val subsTxs24h = allTransactions.filter { tx ->
+                        val createdMs = tx.createdAt?.toDate()?.time ?: 0L
+                        val txType = tx.typeEnum()
+                        !tx.refunded &&
+                            !tx.frozen &&
+                            createdMs >= signupCutoffMillis &&
+                            (
+                                txType == PointTransactionType.PRO_MEMBERSHIP ||
+                                    txType == PointTransactionType.VIP_PRO_MEMBERSHIP ||
+                                    txType == PointTransactionType.BUSINESS_MEMBERSHIP ||
+                                    txType == PointTransactionType.SUBSCRIBE_CREATOR
+                                )
+                    }
+                    val subsTxRevenueCents24h = subsTxs24h.sumOf { tx ->
+                        if (tx.grossCents > 0L) tx.grossCents
+                        else when (tx.typeEnum()) {
+                            PointTransactionType.PRO_MEMBERSHIP -> 799L
+                            PointTransactionType.VIP_PRO_MEMBERSHIP -> 1599L
+                            PointTransactionType.BUSINESS_MEMBERSHIP -> 9999L
+                            PointTransactionType.SUBSCRIBE_CREATOR -> 1500L
+                            else -> 0L
+                        }
+                    }
+                    val creatorSubPairsAlreadyInTx = subsTxs24h
+                        .filter { it.typeEnum() == PointTransactionType.SUBSCRIBE_CREATOR }
+                        .map { "${it.buyerId}_${it.creatorId}" }
+                        .toSet()
+                    val extraCreatorSubsCents24h = allCreatorSubscriptions.sumOf { sub ->
+                        val createdMs = sub.createdAt?.toDate()?.time ?: 0L
+                        val key = "${sub.subscriberId}_${sub.creatorId}"
+                        if (!sub.refunded && createdMs >= signupCutoffMillis && key !in creatorSubPairsAlreadyInTx) {
+                            sub.priceCents.coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
+                    }
+                    val minutePacksRevenueCents24h = allTransactions.sumOf { tx ->
+                        val createdMs = tx.createdAt?.toDate()?.time ?: 0L
+                        if (!tx.refunded &&
+                            !tx.frozen &&
+                            createdMs >= signupCutoffMillis &&
+                            tx.typeEnum().isMinutePackTransaction()
+                        ) {
+                            if (tx.grossCents > 0L) {
+                                tx.grossCents
+                            } else {
+                                MinutePackType.fromProductId(tx.playProductId)?.priceCents
+                                    ?: MinutePackType.fromRaw(tx.postId)?.priceCents
+                                    ?: 0L
+                            }
+                        } else {
+                            0L
+                        }
+                    }
+                    val openUrgentSafetyReports = reports.count { report ->
+                        if (report.statusEnum() != ReportStatus.OPEN) return@count false
+                        when (report.categoryEnum()) {
+                            ReportCategory.HARASSMENT,
+                            ReportCategory.HATE_SPEECH,
+                            ReportCategory.INAPPROPRIATE_MEDIA -> true
+                            else -> report.details.contains("urgent", ignoreCase = true) ||
+                                report.details.contains("threat", ignoreCase = true)
+                        }
+                    }
+                    val openSafetyTickets = supportTickets.count { ticket ->
+                        ticket.statusEnum() != SupportTicketStatus.RESOLVED &&
+                            ticket.categoryEnum() == SupportTicketCategory.SAFETY
+                    }
+                    OwnerMorningCoffeeKpiMetrics(
+                        liveOnlineUsersCount = onlineUsersCount,
+                        activePttThreadsCount = activePttThreadsCount,
+                        activeLiveRoomsCount = activeLiveRooms.size,
+                        newSignups24hCount = newSignups24hCount,
+                        dailySubsRevenueCents = subsTxRevenueCents24h + extraCreatorSubsCents24h,
+                        dailyMinutePacksRevenueCents = minutePacksRevenueCents24h,
+                        openUrgentReportsCount = openUrgentSafetyReports + openSafetyTickets,
+                        totalOpenReportsCount = openCount
+                    )
+                }
+
                 item(key = "admin_console_header") {
                     AdminConsoleCommandChrome(
                         activeTab = if (adminConsoleTab == 5) 0 else adminConsoleTab,
@@ -1466,6 +1563,30 @@ fun SafetyScreen(
                         onReconnectPlayBilling = {
                             onReconnectPlayBilling()
                             triggerOwnerGreenLightCheck()
+                        },
+                        morningCoffeeMetrics = ownerMorningCoffeeMetrics,
+                        onTapCoffeeOnlineUsers = {
+                            userSearch = ""
+                            userMembershipFilter = AdminMembershipFilter.ALL
+                            userSortOption = AdminUserSortOption.ONLINE_FIRST
+                            navigateAdminTab(0)
+                        },
+                        onTapCoffeeActivePttChannels = {
+                            showLiveRoomsPulseDialog = true
+                        },
+                        onTapCoffeeNewSignups24h = {
+                            userSearch = ""
+                            userMembershipFilter = AdminMembershipFilter.ALL
+                            userSortOption = AdminUserSortOption.NEWEST
+                            navigateAdminTab(0)
+                        },
+                        onTapCoffeeDailyRevenue = {
+                            billingRevenueExpanded = true
+                            navigateAdminTab(4)
+                        },
+                        onTapCoffeeUrgentReports = {
+                            navigateAdminTab(1, 0)
+                            reportQueueFilter = 0
                         }
                     )
                 }
@@ -6175,6 +6296,8 @@ fun SafetyScreen(
                 expandedAppSection = "vox_chat"
                 navigateAdminTab(6)
             },
+            isClearingStuckUsers = isClearingStuckRoomUsers,
+            onClearStuckUsers = onClearStuckRoomUsers,
             onDismiss = { showLiveRoomsPulseDialog = false }
         )
     }

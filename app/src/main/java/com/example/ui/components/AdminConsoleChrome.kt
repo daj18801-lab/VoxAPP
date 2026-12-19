@@ -196,7 +196,13 @@ fun AdminConsoleCommandChrome(
     isGreenLightChecking: Boolean = false,
     greenLightLastCheckedAtMillis: Long = 0L,
     onRefreshGreenLightCheck: () -> Unit = {},
-    onReconnectPlayBilling: () -> Unit = {}
+    onReconnectPlayBilling: () -> Unit = {},
+    morningCoffeeMetrics: OwnerMorningCoffeeKpiMetrics? = null,
+    onTapCoffeeOnlineUsers: () -> Unit = {},
+    onTapCoffeeActivePttChannels: () -> Unit = {},
+    onTapCoffeeNewSignups24h: () -> Unit = {},
+    onTapCoffeeDailyRevenue: () -> Unit = {},
+    onTapCoffeeUrgentReports: () -> Unit = {}
 ) {
     val vox = VoxTheme.colors
     val adminAccent = vox.adminBadge.content
@@ -394,6 +400,18 @@ fun AdminConsoleCommandChrome(
                         }
                     }
                 }
+            }
+
+            // Owner "Morning Coffee" KPI Card (Admin Console only — never shown to Support Staff)
+            if (staffTier == StaffTier.ADMIN && morningCoffeeMetrics != null) {
+                OwnerMorningCoffeeKpiCard(
+                    metrics = morningCoffeeMetrics,
+                    onTapOnlineUsers = onTapCoffeeOnlineUsers,
+                    onTapActivePttChannels = onTapCoffeeActivePttChannels,
+                    onTapNewSignups24h = onTapCoffeeNewSignups24h,
+                    onTapDailyRevenue = onTapCoffeeDailyRevenue,
+                    onTapUrgentReports = onTapCoffeeUrgentReports
+                )
             }
 
             // Daily 60-Second "Green-Light" Check (5 Critical Systems)

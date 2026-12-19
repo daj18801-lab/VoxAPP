@@ -612,6 +612,7 @@ private fun LobbyRouteContent(state: VoxAppState) {
     val selectedRoomCategory by mainViewModel.selectedCategory.collectAsStateWithLifecycle()
     val showOnlyMyRooms by mainViewModel.showOnlyMyRooms.collectAsStateWithLifecycle()
     val isCreatingRoom by mainViewModel.isCreatingRoom.collectAsStateWithLifecycle()
+    val isClearingStuckRoomUsers by mainViewModel.isClearingStuckRoomUsers.collectAsStateWithLifecycle()
     val myRoomsState by mainViewModel.myRoomsState.collectAsStateWithLifecycle()
 
     LobbyScreen(
@@ -623,6 +624,7 @@ private fun LobbyRouteContent(state: VoxAppState) {
         selectedCategory = selectedRoomCategory,
         showOnlyMyRooms = showOnlyMyRooms,
         isCreatingRoom = isCreatingRoom,
+        isClearingStuckUsers = isClearingStuckRoomUsers,
         currentUserId = state.currentUserId,
         onSearchChange = mainViewModel::updateSearchQuery,
         onCategorySelected = mainViewModel::selectCategory,
@@ -656,6 +658,7 @@ private fun LobbyRouteContent(state: VoxAppState) {
         },
         safetyBadgeCount = state.safetyBadgeCount,
         onOpenSafety = state::openSafetyCenter,
+        onClearStuckUsers = { mainViewModel.clearStuckUsersInAllRooms() },
         canNavigateBackTab = state.topTabHistory.isNotEmpty() || (state.currentRoute != null && state.currentRoute != ROUTE_CHATS),
         onNavigateBackTab = { state.stepBackTopTab() }
     )
@@ -929,6 +932,7 @@ private fun SafetyRouteContent(state: VoxAppState) {
     val officialVoxChatRoom by mainViewModel.officialVoxChatRoomState.collectAsStateWithLifecycle()
     val usageLimitHits by mainViewModel.usageLimitHitsState.collectAsStateWithLifecycle()
     val staffActionLogs by mainViewModel.staffActionLogsState.collectAsStateWithLifecycle()
+    val isClearingStuckRoomUsers by mainViewModel.isClearingStuckRoomUsers.collectAsStateWithLifecycle()
     val playPendingOrFailedMinutePackCount by state.playBillingManager
         .pendingOrFailedMinutePackReceiptsCount
         .collectAsStateWithLifecycle()
@@ -1163,6 +1167,12 @@ private fun SafetyRouteContent(state: VoxAppState) {
             if (roomId.isNotBlank()) {
                 state.navigateForward("room/$roomId")
             }
+        },
+        isClearingStuckRoomUsers = isClearingStuckRoomUsers,
+        onClearStuckRoomUsers = {
+            mainViewModel.clearStuckUsersInAllRooms(
+                extraRooms = listOfNotNull(resolvedVoxRoom)
+            )
         },
         onRunOwnerGreenLightCheck = {
             com.example.ui.components.OwnerGreenLightChecker.runAllChecks(

@@ -2178,7 +2178,7 @@ service cloud.firestore {
                  'adminMicPriorityActive', 'micOverrideAtMillis', 'micOverrideByName',
                  'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
                  'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
-                 'slowModeSeconds', 'maxSpeakers',
+                 'slowModeSeconds', 'maxSpeakers', 'participantCount',
                  'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
                  'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
                  'mutedUserIds', 'blockedWords',
@@ -2196,7 +2196,7 @@ service cloud.firestore {
                  'micOverrideAtMillis', 'micOverrideByName',
                  'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
                  'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
-                 'slowModeSeconds', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
+                 'slowModeSeconds', 'participantCount', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
                  'mutedUserIds', 'blockedWords',
                  'previousTopic', 'topicChangedAtMillis',
                  'updatedAt'

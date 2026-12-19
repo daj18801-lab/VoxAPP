@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,12 +84,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.ChatMessage
 import com.example.data.ChatRoom
 import com.example.data.ModActionType
@@ -138,6 +142,8 @@ fun ModerationCenterSheetContent(
     onRemoveBounce: (userId: String, userName: String) -> Unit = { _, _ -> },
     onBanBouncedUser: (userId: String, userName: String) -> Unit = { _, _ -> },
     onUpdateRoomPinLock: (pinLocked: Boolean, pinCode: String) -> Unit = { _, _ -> },
+    isClearingStuckUsers: Boolean = false,
+    onClearStuckUsers: (() -> Unit)? = null,
     onCloseRoom: () -> Unit
 ) {
     val isMod = room.hasModPrivileges(currentUserId, staffCapabilities.tier)
@@ -388,6 +394,55 @@ fun ModerationCenterSheetContent(
                                     )
                                 }
                             )
+                            if (isMod && onClearStuckUsers != null) {
+                                HorizontalDivider(color = LiveCoral.copy(alpha = 0.22f))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.room_clear_stuck_emergency_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.room_clear_stuck_emergency_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(
+                                        onClick = onClearStuckUsers,
+                                        enabled = !isClearingStuckUsers,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.55f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ModAmber),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mod_sheet_clear_stuck_users_button")
+                                    ) {
+                                        if (isClearingStuckUsers) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = ModAmber,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CleaningServices,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isClearingStuckUsers) {
+                                                stringResource(R.string.room_clear_stuck_working)
+                                            } else {
+                                                stringResource(R.string.room_clear_stuck_button_full)
+                                            },
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -821,6 +876,9 @@ fun ParticipantsSheetContent(
     onSelectParticipant: (RoomParticipant) -> Unit,
     onLongPressParticipant: (RoomParticipant) -> Unit = {},
     onApproveSpeaker: (RoomParticipant) -> Unit,
+    stuckParticipantIds: Set<String> = emptySet(),
+    isClearingStuckUsers: Boolean = false,
+    onClearStuckUsers: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null
 ) {
     val isMod = room.hasModPrivileges(currentUserId, staffCapabilities.tier)
@@ -936,6 +994,54 @@ fun ParticipantsSheetContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+        if (isMod && onClearStuckUsers != null) {
+            val stuckCount = visibleParticipants.count { it.userId in stuckParticipantIds }
+            OutlinedButton(
+                onClick = onClearStuckUsers,
+                enabled = !isClearingStuckUsers,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (stuckCount > 0) ModAmber.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (stuckCount > 0) ModAmber.copy(alpha = 0.12f) else Color.Transparent,
+                    contentColor = if (stuckCount > 0) ModAmber else MaterialTheme.colorScheme.onSurface
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("room_drawer_clear_stuck_button")
+            ) {
+                if (isClearingStuckUsers) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = ModAmber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.CleaningServices,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        isClearingStuckUsers -> stringResource(R.string.room_clear_stuck_working)
+                        stuckCount > 0 -> "${stringResource(R.string.room_clear_stuck_button_full)} ($stuckCount)"
+                        else -> stringResource(R.string.room_clear_stuck_button_full)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         if (invisibleVisibleToViewer.isNotEmpty()) {
             val invisibleHeader = if (staffCapabilities.isAdmin) {
                 "Invisible Staff & Room Admins (${invisibleVisibleToViewer.size} · Admin View)"
@@ -952,6 +1058,7 @@ fun ParticipantsSheetContent(
                     participant = p,
                     isSelf = p.userId == currentUserId,
                     isMuted = p.mutedByMod || room.mutedUserIds.contains(p.userId),
+                    isStuckOffline = p.userId in stuckParticipantIds,
                     showApprove = false,
                     onApprove = {},
                     onClick = { onSelectParticipant(p) },
@@ -971,6 +1078,7 @@ fun ParticipantsSheetContent(
                     participant = p,
                     isSelf = p.userId == currentUserId,
                     isMuted = p.mutedByMod || room.mutedUserIds.contains(p.userId),
+                    isStuckOffline = p.userId in stuckParticipantIds,
                     showApprove = isMod,
                     onApprove = { onApproveSpeaker(p) },
                     onClick = { onSelectParticipant(p) },
@@ -989,6 +1097,7 @@ fun ParticipantsSheetContent(
                 participant = p,
                 isSelf = p.userId == currentUserId,
                 isMuted = p.mutedByMod || room.mutedUserIds.contains(p.userId),
+                isStuckOffline = p.userId in stuckParticipantIds,
                 showApprove = false,
                 onApprove = {},
                 onClick = { onSelectParticipant(p) },
@@ -1007,6 +1116,7 @@ fun ParticipantsSheetContent(
                     participant = p,
                     isSelf = p.userId == currentUserId,
                     isMuted = p.mutedByMod || room.mutedUserIds.contains(p.userId),
+                    isStuckOffline = p.userId in stuckParticipantIds,
                     showApprove = false,
                     onApprove = {},
                     onClick = { onSelectParticipant(p) },
@@ -1023,6 +1133,7 @@ private fun ParticipantRosterRow(
     participant: RoomParticipant,
     isSelf: Boolean,
     isMuted: Boolean,
+    isStuckOffline: Boolean = false,
     showApprove: Boolean,
     onApprove: () -> Unit,
     onClick: () -> Unit,
@@ -1136,7 +1247,9 @@ private fun ParticipantRosterRow(
                         )
                     }
                 }
+                val stuckLabel = stringResource(R.string.room_participant_offline_stuck_badge)
                 val statusLabel = when {
+                    isStuckOffline -> stuckLabel
                     participant.invisible && participant.micActive -> "Invisible · Speaking Live (Admin Priority)"
                     participant.invisible -> "Invisible in Room"
                     isMuted -> "Muted"
@@ -1165,7 +1278,12 @@ private fun ParticipantRosterRow(
                             Text(
                                 text = statusLabel,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isMuted) LiveCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isStuckOffline) FontWeight.SemiBold else FontWeight.Normal,
+                                color = when {
+                                    isStuckOffline -> ModAmber
+                                    isMuted -> LiveCoral
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -1220,6 +1338,8 @@ fun UserModerationActionSheet(
     onBlockUser: () -> Unit,
     onUnblockUser: (() -> Unit)? = null,
     onForceReleaseMic: (() -> Unit)? = null,
+    isTargetStuck: Boolean = false,
+    onClearStuckSession: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val isSelf = targetUserId == currentUserId
@@ -1290,6 +1410,22 @@ fun UserModerationActionSheet(
 
         // Mute / Bounce / Kick / Stage controls for Room Admin, Co-Admin, Support & App Admin
         // Room Admins and Co-Admins can never mute, remove, or change roles of Support Staff or App Admins.
+        val canClearStuckTarget = isMod &&
+            !isSelf &&
+            targetParticipant != null &&
+            (staffCapabilities.isAdmin || (!targetTier.isStaff() && (!targetIsHost || staffCapabilities.isStaff)))
+        if (canClearStuckTarget && onClearStuckSession != null) {
+            SheetActionRow(
+                icon = Icons.Rounded.CleaningServices,
+                label = if (isTargetStuck) {
+                    "${stringResource(R.string.room_clear_stuck_single_action)} (Offline)"
+                } else {
+                    stringResource(R.string.room_clear_stuck_single_action)
+                },
+                tint = ModAmber,
+                onClick = { onClearStuckSession(); onDismiss() }
+            )
+        }
         val canModerateTarget = isMod &&
             !isSelf &&
             targetTier != StaffTier.ADMIN &&

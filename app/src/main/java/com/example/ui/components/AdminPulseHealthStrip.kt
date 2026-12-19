@@ -351,6 +351,8 @@ fun AdminLiveRoomsPulseDialog(
     activeLiveRooms: List<ChatRoom>,
     onOpenRoom: (String) -> Unit,
     onOpenRoomSettings: () -> Unit,
+    isClearingStuckUsers: Boolean = false,
+    onClearStuckUsers: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val vox = VoxTheme.colors
@@ -550,6 +552,30 @@ fun AdminLiveRoomsPulseDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (onClearStuckUsers != null && activeLiveRooms.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onClearStuckUsers,
+                        enabled = !isClearingStuckUsers,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_live_rooms_pulse_clear_stuck_btn")
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isClearingStuckUsers) R.string.room_clear_stuck_working
+                                else R.string.room_clear_stuck_button_full
+                            ),
+                            color = ModAmber,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

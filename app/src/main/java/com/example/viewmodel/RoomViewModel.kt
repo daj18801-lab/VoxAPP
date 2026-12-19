@@ -542,6 +542,105 @@ class RoomViewModel(
         }
     }
 
+    private val _isClearingStuckUsers = MutableStateFlow(false)
+    val isClearingStuckUsers: StateFlow<Boolean> = _isClearingStuckUsers.asStateFlow()
+
+    /**
+     * Scans this room for stuck/offline ghost users (offline per userDirectory and absent from LiveKit),
+     * clears stale camActive video flags when no live video track exists, and resyncs participantCount.
+     */
+    fun clearStuckUsers(actorName: String) {
+        val room = (roomState.value as? UiState.Success)?.data ?: return
+        val caps = _staffCapabilities.value
+        if (!room.hasModPrivileges(currentUserId, caps.tier)) {
+            _events.tryEmit("Only Staff, Admins, or Room Moderators can clear stuck users.")
+            return
+        }
+        if (_isClearingStuckUsers.value) return
+        _isClearingStuckUsers.value = true
+        viewModelScope.launch {
+            try {
+                val lkConnected = liveKitManager.isConnected.value &&
+                    liveKitManager.room.state == io.livekit.android.room.Room.State.CONNECTED
+                val lkIdentities = if (lkConnected) {
+                    runCatching {
+                        liveKitManager.room.remoteParticipants.values
+                            .mapNotNull { it.identity?.value?.takeIf(String::isNotBlank) }
+                            .toSet()
+                    }.getOrDefault(emptySet())
+                } else {
+                    emptySet()
+                }
+                val lkVideoIdentities = if (lkConnected) {
+                    val fromStreams = liveKitManager.remoteVideoStreams.value
+                        .mapNotNull { it.identity.takeIf(String::isNotBlank) }
+                    val fromTracks = liveKitManager.remoteVideoTracks.value.keys
+                    (fromStreams + fromTracks).toSet()
+                } else {
+                    emptySet()
+                }
+
+                repository.clearStuckParticipantsInRoom(
+                    room = room,
+                    actorName = actorName,
+                    actorTier = caps.tier,
+                    liveKitConnectedIdentities = lkIdentities,
+                    liveKitVideoIdentities = lkVideoIdentities,
+                    isLiveKitRoomConnected = lkConnected
+                ).onSuccess { result ->
+                    val message = when {
+                        result.clearedUserCount > 0 || result.clearedVideoFlagCount > 0 -> {
+                            buildList {
+                                if (result.clearedUserCount > 0) {
+                                    add("Cleared ${result.clearedUserCount} stuck user${if (result.clearedUserCount == 1) "" else "s"}")
+                                }
+                                if (result.clearedVideoFlagCount > 0) {
+                                    add("reset ${result.clearedVideoFlagCount} stuck video${if (result.clearedVideoFlagCount == 1) "" else "s"}")
+                                }
+                            }.joinToString(" & ") + "."
+                        }
+                        result.syncedRoomCount > 0 -> "Room user count resynced — no stuck users left."
+                        else -> "No stuck or offline users found in this room."
+                    }
+                    _events.tryEmit("🧹 $message")
+                }.onFailure { err ->
+                    _events.tryEmit(err.message ?: "Could not clear stuck users.")
+                }
+            } finally {
+                _isClearingStuckUsers.value = false
+            }
+        }
+    }
+
+    /**
+     * Cleanly clears a single stuck/ghost user from this room without bouncing or penalizing them.
+     */
+    fun clearSingleStuckUser(
+        targetUserId: String,
+        targetName: String,
+        actorName: String
+    ) {
+        val room = (roomState.value as? UiState.Success)?.data ?: return
+        val caps = _staffCapabilities.value
+        if (!room.hasModPrivileges(currentUserId, caps.tier)) {
+            _events.tryEmit("Only Staff, Admins, or Room Moderators can clear stuck users.")
+            return
+        }
+        viewModelScope.launch {
+            repository.clearSingleStuckParticipant(
+                room = room,
+                targetUserId = targetUserId,
+                targetName = targetName,
+                actorName = actorName,
+                actorTier = caps.tier
+            ).onSuccess {
+                _events.tryEmit("🧹 Cleared stuck session for $targetName.")
+            }.onFailure { err ->
+                _events.tryEmit(err.message ?: "Could not clear stuck user.")
+            }
+        }
+    }
+
     private fun hasAnyLiveListenerInRoom(): Boolean {
         val otherFirestoreParticipant = (participantsState.value as? UiState.Success)?.data
             ?.any { it.userId != currentUserId } == true

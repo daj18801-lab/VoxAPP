@@ -1517,6 +1517,14 @@ data class RoomParticipant(
     fun onStage(): Boolean = !invisible && roleEnum() != ParticipantRole.LISTENER
 }
 
+data class StuckRoomUsersClearResult(
+    val roomsScanned: Int = 0,
+    val clearedUserCount: Int = 0,
+    val clearedVideoFlagCount: Int = 0,
+    val clearedNames: List<String> = emptyList(),
+    val syncedRoomCount: Int = 0
+)
+
 val ROOM_REACTION_EMOJIS = listOf("❤️", "👍", "😂", "🔥", "👏", "😮", "🎉", "🙌")
 
 @Keep

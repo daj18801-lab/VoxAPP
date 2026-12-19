@@ -22429,6 +22429,317 @@ class VoxStageRepository(
     }
 
     /**
+     * Scans a live room's participants, removes any user who is offline/stuck according to
+     * `userDirectory` presence (not actively connected in LiveKit), clears stuck `camActive`
+     * flags for users without an active LiveKit video stream, and reconciles `participantCount`
+     * to the exact number of remaining visible participants — without bouncing or penalizing anyone.
+     */
+    suspend fun clearStuckParticipantsInRoom(
+        room: ChatRoom,
+        actorName: String,
+        actorTier: StaffTier,
+        liveKitConnectedIdentities: Set<String> = emptySet(),
+        liveKitVideoIdentities: Set<String> = emptySet(),
+        isLiveKitRoomConnected: Boolean = false
+    ): Result<StuckRoomUsersClearResult> {
+        val path = "rooms/${room.id}"
+        return try {
+            val uid = requireUserId()
+            require(room.hasModPrivileges(uid, actorTier)) {
+                "Only Staff, Admins, or Room Moderators can clear stuck users."
+            }
+            val safeActor = actorName.trim().ifBlank { "Staff" }.take(40)
+            val nowMs = System.currentTimeMillis()
+            val roomRef = db.collection("rooms").document(room.id)
+
+            val participantsSnap = roomRef.collection("participants")
+                .whereEqualTo("roomId", room.id)
+                .get()
+                .await()
+
+            var clearedUserCount = 0
+            var clearedVideoFlagCount = 0
+            val clearedNames = mutableListOf<String>()
+            var remainingVisibleCount = 0L
+            var remainingAdminMicActive = false
+
+            for (doc in participantsSnap.documents) {
+                val p = runCatching { doc.toObject(RoomParticipant::class.java) }.getOrNull()
+                    ?: continue
+                val pUid = p.userId.ifBlank { doc.id }
+
+                // Never remove the caller themselves during a room sweep
+                if (pUid == uid) {
+                    if (!p.invisible) remainingVisibleCount++
+                    if (p.staffTierEnum() == StaffTier.ADMIN && p.micActive) {
+                        remainingAdminMicActive = true
+                    }
+                    continue
+                }
+
+                // Respect staff hierarchy: only App Admins can remove or reset an App Admin doc
+                val targetTier = p.staffTierEnum()
+                val canModifyTarget = actorTier.isAdmin() || targetTier != StaffTier.ADMIN
+                if (!canModifyTarget) {
+                    if (!p.invisible) remainingVisibleCount++
+                    if (targetTier == StaffTier.ADMIN && p.micActive) {
+                        remainingAdminMicActive = true
+                    }
+                    continue
+                }
+
+                val isLiveInKit = pUid in liveKitConnectedIdentities || "${pUid}_vid" in liveKitConnectedIdentities
+                val hasLiveVideoTrack = pUid in liveKitVideoIdentities || "${pUid}_vid" in liveKitVideoIdentities
+
+                // Check authoritative global online status (same check as Admin Console)
+                val dirSnap = runCatching {
+                    db.collection("userDirectory").document(pUid).get().await()
+                }.getOrNull()
+                val dirEntry = dirSnap?.takeIf { it.exists() }?.let {
+                    runCatching {
+                        it.toObject(
+                            DirectoryEntry::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    }.getOrNull()
+                }
+                val isTrulyOnline = dirEntry?.isCurrentlyOnline(nowMs) == true
+
+                val isStuckOffline = !isTrulyOnline && !isLiveInKit
+                if (isStuckOffline) {
+                    val deleted = runCatching {
+                        doc.reference.delete().await()
+                    }.isSuccess
+                    if (deleted) {
+                        clearedUserCount++
+                        val label = p.displayName.trim().ifBlank { "Member" }
+                        if (clearedNames.size < 10) clearedNames.add(label)
+                        continue
+                    }
+                }
+
+                // User is online, but if they show camActive=true in Firestore while our live
+                // LiveKit session has no video stream from them, clear the stuck camera flag.
+                if (p.camActive && isLiveKitRoomConnected && !hasLiveVideoTrack) {
+                    val resetOk = runCatching {
+                        doc.reference.update(
+                            mapOf(
+                                "camActive" to false,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }.isSuccess
+                    if (resetOk) {
+                        clearedVideoFlagCount++
+                    }
+                }
+
+                if (!p.invisible) remainingVisibleCount++
+                if (targetTier == StaffTier.ADMIN && p.micActive) {
+                    remainingAdminMicActive = true
+                }
+            }
+
+            // Reconcile room participantCount (and clear stale adminMicPriorityActive if orphaned)
+            val freshRoomSnap = runCatching { roomRef.get().await() }.getOrNull()
+            val currentStoredCount = freshRoomSnap?.getLong("participantCount") ?: room.participantCount
+            val currentAdminMicPriority = freshRoomSnap?.getBoolean("adminMicPriorityActive")
+                ?: room.adminMicPriorityActive
+            val needsCountSync = currentStoredCount != remainingVisibleCount
+            val needsAdminMicClear = actorTier.isAdmin() && currentAdminMicPriority && !remainingAdminMicActive
+
+            var syncedRoomCount = 0
+            if (needsCountSync || needsAdminMicClear) {
+                val roomUpdates = mutableMapOf<String, Any>(
+                    "participantCount" to remainingVisibleCount.coerceIn(0L, 1000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (needsAdminMicClear) {
+                    roomUpdates["adminMicPriorityActive"] = false
+                }
+                roomRef.update(roomUpdates).await()
+                syncedRoomCount = 1
+            }
+
+            if (clearedUserCount > 0 || clearedVideoFlagCount > 0 || syncedRoomCount > 0) {
+                val summaryParts = buildList {
+                    if (clearedUserCount > 0) {
+                        add("cleared $clearedUserCount stuck user${if (clearedUserCount == 1) "" else "s"}")
+                    }
+                    if (clearedVideoFlagCount > 0) {
+                        add("reset $clearedVideoFlagCount stuck video${if (clearedVideoFlagCount == 1) "" else "s"}")
+                    }
+                    if (syncedRoomCount > 0) {
+                        add("synced room count to $remainingVisibleCount")
+                    }
+                }.joinToString(", ")
+
+                if (clearedUserCount > 0) {
+                    runCatching {
+                        sendMessage(
+                            roomId = room.id,
+                            senderName = safeActor,
+                            senderRole = if (room.hostId == uid) ParticipantRole.HOST else ParticipantRole.MODERATOR,
+                            senderTier = actorTier,
+                            text = "🧹 $safeActor $summaryParts.",
+                            messageType = MessageType.MOD_NOTICE
+                        )
+                    }
+                }
+                runCatching {
+                    writeModLog(
+                        roomId = room.id,
+                        actorId = uid,
+                        actorName = safeActor,
+                        targetUserId = "",
+                        targetName = clearedNames.joinToString(", ").take(40),
+                        actionType = ModActionType.SETTINGS,
+                        reason = "Stuck user cleanup: $summaryParts"
+                    )
+                }
+            }
+
+            Result.success(
+                StuckRoomUsersClearResult(
+                    roomsScanned = 1,
+                    clearedUserCount = clearedUserCount,
+                    clearedVideoFlagCount = clearedVideoFlagCount,
+                    clearedNames = clearedNames,
+                    syncedRoomCount = syncedRoomCount
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Cleanly clears a single stuck/ghost participant from a room without applying any bounce,
+     * ban, or moderation penalty, and resyncs the room's participantCount to the true count.
+     */
+    suspend fun clearSingleStuckParticipant(
+        room: ChatRoom,
+        targetUserId: String,
+        targetName: String,
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<Unit> {
+        val path = "rooms/${room.id}/participants/$targetUserId"
+        return try {
+            val uid = requireUserId()
+            require(room.hasModPrivileges(uid, actorTier)) {
+                "Only Staff, Admins, or Room Moderators can clear stuck users."
+            }
+            val targetRealTier = resolveRealStaffTier(targetUserId)
+            require(!targetRealTier.isAdmin() || actorTier.isAdmin()) {
+                "Only an App Administrator can clear an Administrator session."
+            }
+            val safeActor = actorName.trim().ifBlank { "Staff" }.take(40)
+            val safeTarget = targetName.trim().ifBlank { "Member" }.take(40)
+            val roomRef = db.collection("rooms").document(room.id)
+            val participantRef = roomRef.collection("participants").document(targetUserId)
+            if (participantRef.get().await().exists()) {
+                participantRef.delete().await()
+            }
+
+            val remainingSnap = roomRef.collection("participants")
+                .whereEqualTo("roomId", room.id)
+                .get()
+                .await()
+            val remainingVisible = remainingSnap.documents.count {
+                it.getBoolean("invisible") != true
+            }.toLong().coerceIn(0L, 1000L)
+
+            roomRef.update(
+                mapOf(
+                    "participantCount" to remainingVisible,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            runCatching {
+                writeModLog(
+                    roomId = room.id,
+                    actorId = uid,
+                    actorName = safeActor,
+                    targetUserId = targetUserId,
+                    targetName = safeTarget,
+                    actionType = ModActionType.SETTINGS,
+                    reason = "Cleared stuck room session for $safeTarget (no penalty)"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Sweeps all eligible live rooms (rooms where the caller is Staff/Admin or Room Host/Co-Admin),
+     * clearing offline/stuck participants and resyncing drifted participantCount values.
+     */
+    suspend fun clearStuckUsersAcrossRooms(
+        rooms: List<ChatRoom>,
+        actorName: String,
+        actorTier: StaffTier
+    ): Result<StuckRoomUsersClearResult> {
+        return try {
+            val uid = requireUserId()
+            val eligibleRooms = rooms.filter { room ->
+                room.id.isNotBlank() &&
+                    room.statusEnum() == RoomStatus.LIVE &&
+                    room.hasModPrivileges(uid, actorTier)
+            }
+            if (eligibleRooms.isEmpty()) {
+                return Result.success(StuckRoomUsersClearResult())
+            }
+            var totalScanned = 0
+            var totalClearedUsers = 0
+            var totalClearedVideos = 0
+            var totalSyncedRooms = 0
+            val allNames = mutableListOf<String>()
+
+            for (room in eligibleRooms) {
+                val res = clearStuckParticipantsInRoom(
+                    room = room,
+                    actorName = actorName,
+                    actorTier = actorTier
+                ).getOrNull()
+                if (res != null) {
+                    totalScanned += res.roomsScanned
+                    totalClearedUsers += res.clearedUserCount
+                    totalClearedVideos += res.clearedVideoFlagCount
+                    totalSyncedRooms += res.syncedRoomCount
+                    for (name in res.clearedNames) {
+                        if (allNames.size < 10) allNames.add(name)
+                    }
+                }
+            }
+
+            Result.success(
+                StuckRoomUsersClearResult(
+                    roomsScanned = totalScanned,
+                    clearedUserCount = totalClearedUsers,
+                    clearedVideoFlagCount = totalClearedVideos,
+                    clearedNames = allNames,
+                    syncedRoomCount = totalSyncedRooms
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "rooms")
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Force-releases a stuck or noisy PTT transmission in a DM or Group DM and broadcasts
      * a mic override timestamp so connected devices drop transmission and reset audio focus cleanly.
      */

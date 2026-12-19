@@ -11296,10 +11296,153 @@ test("Group DM Always PTT: only creator/admin can toggle groupAlwaysPttEnabled, 
   );
 });
 
+test("Room stuck-user cleanup: host, co-admin, support, and admin can clear stuck participants, reset camActive, and reconcile participantCount; regular users cannot", async () => {
+  const roomId = "room_stuck_cleanup_001";
+  const modUid = "coadmin_mod_777";
+  const stuckUidA = "stuck_offline_a";
+  const stuckUidB = "stuck_offline_b";
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("staffRoles").doc(SUPPORT_UID).set({
+      userId: SUPPORT_UID,
+      email: SUPPORT_EMAIL,
+      staffTier: "SUPPORT",
+      canEnterInvisible: false,
+      updatedAt: pastDate(10000),
+    });
+    await db.collection("staffRoles").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      staffTier: "ADMIN",
+      canEnterInvisible: true,
+      updatedAt: pastDate(10000),
+    });
+    await db.collection("rooms").doc(roomId).set(
+      validRoomPayload(ALICE_UID, {
+        participantCount: 4,
+        moderatorIds: [ALICE_UID, modUid],
+      })
+    );
+    await db
+      .collection("rooms")
+      .doc(roomId)
+      .collection("participants")
+      .doc(stuckUidA)
+      .set(validParticipantPayload(stuckUidA, roomId, { camActive: true, micActive: false }));
+    await db
+      .collection("rooms")
+      .doc(roomId)
+      .collection("participants")
+      .doc(stuckUidB)
+      .set(validParticipantPayload(stuckUidB, roomId, { camActive: true, micActive: false }));
+    await db
+      .collection("rooms")
+      .doc(roomId)
+      .collection("participants")
+      .doc(ADMIN_UID)
+      .set(validParticipantPayload(ADMIN_UID, roomId, { staffTier: "ADMIN", camActive: true }));
+  });
 
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const modDb = testEnv.authenticatedContext(modUid).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const supportDb = testEnv.authenticatedContext(SUPPORT_UID, {
+    email: SUPPORT_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
 
+  // Unauthenticated cannot delete stuck participant or update participantCount
+  await assertFails(
+    unauthDb.collection("rooms").doc(roomId).collection("participants").doc(stuckUidA).delete()
+  );
+  await assertFails(
+    unauthDb.collection("rooms").doc(roomId).update({
+      participantCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
 
+  // Regular user (Bob) CANNOT delete another user's stuck participant doc or arbitrarily jump participantCount
+  await assertFails(
+    bobDb.collection("rooms").doc(roomId).collection("participants").doc(stuckUidA).delete()
+  );
+  await assertFails(
+    bobDb.collection("rooms").doc(roomId).update({
+      participantCount: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
 
+  // Co-Admin (moderator) CAN reset stuck camActive on non-admin participant and reconcile participantCount
+  await assertSucceeds(
+    modDb.collection("rooms").doc(roomId).collection("participants").doc(stuckUidA).update({
+      camActive: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    modDb.collection("rooms").doc(roomId).collection("participants").doc(stuckUidA).delete()
+  );
+  await assertSucceeds(
+    modDb.collection("rooms").doc(roomId).update({
+      participantCount: 2,
+      updatedAt: pastDate(1000),
+    })
+  );
 
+  // Non-admin (Host & Support) CANNOT delete an App Admin participant doc
+  await assertFails(
+    aliceDb.collection("rooms").doc(roomId).collection("participants").doc(ADMIN_UID).delete()
+  );
+  await assertFails(
+    supportDb.collection("rooms").doc(roomId).collection("participants").doc(ADMIN_UID).delete()
+  );
 
+  // Support CAN delete non-admin stuck participant and sync participantCount
+  await assertSucceeds(
+    supportDb.collection("rooms").doc(roomId).collection("participants").doc(stuckUidB).delete()
+  );
+  await assertSucceeds(
+    supportDb.collection("rooms").doc(roomId).update({
+      participantCount: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Host CAN reconcile participantCount to 0, but negative or > 1000 is rejected
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(roomId).update({
+      participantCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("rooms").doc(roomId).update({
+      participantCount: -1,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    adminDb.collection("rooms").doc(roomId).update({
+      participantCount: 1001,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // App Admin CAN delete even a stuck Admin participant doc and reconcile participantCount
+  await assertSucceeds(
+    adminDb.collection("rooms").doc(roomId).collection("participants").doc(ADMIN_UID).delete()
+  );
+  await assertSucceeds(
+    adminDb.collection("rooms").doc(roomId).update({
+      participantCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+});

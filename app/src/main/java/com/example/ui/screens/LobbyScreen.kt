@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -67,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -156,6 +158,8 @@ fun LobbyScreen(
     ) -> Unit,
     safetyBadgeCount: Int = 0,
     onOpenSafety: () -> Unit = {},
+    isClearingStuckUsers: Boolean = false,
+    onClearStuckUsers: () -> Unit = {},
     canNavigateBackTab: Boolean = false,
     onNavigateBackTab: (() -> Unit)? = null
 ) {
@@ -169,17 +173,20 @@ fun LobbyScreen(
     var roomBeingEdited by remember { mutableStateOf<ChatRoom?>(null) }
     var roomPendingClose by remember { mutableStateOf<ChatRoom?>(null) }
     var roomPendingPin by remember { mutableStateOf<ChatRoom?>(null) }
+    var showClearStuckDialog by remember { mutableStateOf(false) }
 
     val hasLobbyOverlayOrFilter = showCreateSheet ||
         roomBeingEdited != null ||
         roomPendingClose != null ||
         roomPendingPin != null ||
+        showClearStuckDialog ||
         selectedCategory != null ||
         showOnlyMyRooms ||
         searchQuery.isNotEmpty()
 
     BackHandler(enabled = hasLobbyOverlayOrFilter || canNavigateBackTab) {
         when {
+            showClearStuckDialog -> showClearStuckDialog = false
             roomPendingClose != null -> roomPendingClose = null
             roomBeingEdited != null -> roomBeingEdited = null
             roomPendingPin != null -> roomPendingPin = null
@@ -271,10 +278,61 @@ fun LobbyScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TopBarSafetyShieldButton(
-                                badgeCount = safetyBadgeCount,
-                                onClick = onOpenSafety
-                            )
+                            val canClearStuckInLobby = staffCapabilities.isStaff ||
+                                filteredRooms.any { it.hasModPrivileges(currentUserId, staffCapabilities.tier) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (canClearStuckInLobby) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(ModAmber.copy(alpha = 0.14f))
+                                            .clickable(enabled = !isClearingStuckUsers) {
+                                                showClearStuckDialog = true
+                                            }
+                                            .testTag("lobby_clear_stuck_users_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (isClearingStuckUsers) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 1.8.dp,
+                                                    color = ModAmber,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CleaningServices,
+                                                    contentDescription = stringResource(R.string.room_clear_stuck_desc),
+                                                    tint = ModAmber,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = stringResource(
+                                                    if (isClearingStuckUsers) R.string.room_clear_stuck_working
+                                                    else R.string.room_clear_stuck_action
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = ModAmber,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                TopBarSafetyShieldButton(
+                                    badgeCount = safetyBadgeCount,
+                                    onClick = onOpenSafety
+                                )
+                            }
                         }
                     }
 
@@ -890,6 +948,38 @@ fun LobbyScreen(
             },
             dismissButton = {
                 TextButton(onClick = { roomPendingClose = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showClearStuckDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearStuckDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.CleaningServices,
+                    contentDescription = null,
+                    tint = ModAmber
+                )
+            },
+            title = { Text(stringResource(R.string.room_clear_stuck_dialog_title)) },
+            text = { Text(stringResource(R.string.room_clear_stuck_dialog_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearStuckDialog = false
+                        onClearStuckUsers()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ModAmber, contentColor = Color.Black),
+                    modifier = Modifier.testTag("confirm_clear_stuck_users_lobby")
+                ) {
+                    Text(stringResource(R.string.room_clear_stuck_confirm), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearStuckDialog = false }) {
                     Text("Cancel")
                 }
             }

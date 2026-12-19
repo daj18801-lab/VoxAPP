@@ -57,6 +57,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddReaction
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -104,6 +105,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -125,6 +127,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -136,6 +139,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.media.PttReplayPrefs
 import com.example.media.VoiceNotePlayer
 import com.example.media.formatVoiceDuration
@@ -267,6 +271,7 @@ fun RoomScreen(
     val modLogsState by viewModel.modLogsState.collectAsStateWithLifecycle()
     val isMicActive by viewModel.isMicActive.collectAsStateWithLifecycle()
     val isCamActive by viewModel.isCamActive.collectAsStateWithLifecycle()
+    val isClearingStuckUsers by viewModel.isClearingStuckUsers.collectAsStateWithLifecycle()
     DisposableEffect(isCamActive) {
         com.example.media.ActiveRoomSessionManager.setForegroundRoomCamActive(isCamActive)
         onDispose {
@@ -481,12 +486,10 @@ fun RoomScreen(
     }
     val allMessages = (messagesState as? UiState.Success)?.data.orEmpty()
     var roomExpiryClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(allMessages.isNotEmpty()) {
-        if (allMessages.isNotEmpty()) {
-            while (true) {
-                roomExpiryClockMs = System.currentTimeMillis()
-                delay(15_000L)
-            }
+    LaunchedEffect(Unit) {
+        while (true) {
+            roomExpiryClockMs = System.currentTimeMillis()
+            delay(15_000L)
         }
     }
     val canModerateRoomForPurge = room?.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier) == true
@@ -506,10 +509,49 @@ fun RoomScreen(
     }
     val modLogs = (modLogsState as? UiState.Success)?.data.orEmpty()
 
+    val directoryByUid = remember(directoryEntries) {
+        directoryEntries.associateBy { it.userId }
+    }
+    val activeRemoteVideoIdentities = remember(remoteVideoStreams, remoteVideoTracks) {
+        buildSet {
+            remoteVideoStreams.forEach { s ->
+                if (s.identity.isNotBlank()) add(s.identity)
+                if (s.participantName.isNotBlank()) add(s.participantName.trim().lowercase())
+            }
+            remoteVideoTracks.keys.forEach { id ->
+                if (id.isNotBlank()) add(id)
+            }
+        }
+    }
+    val stuckParticipantIds = remember(
+        participants,
+        directoryByUid,
+        roomExpiryClockMs,
+        viewModel.currentUserId,
+        activeRemoteVideoIdentities
+    ) {
+        if (directoryByUid.isEmpty()) {
+            emptySet()
+        } else {
+            participants.mapNotNull { p ->
+                if (p.userId.isBlank() || p.userId == viewModel.currentUserId) return@mapNotNull null
+                val hasActiveVideo = p.userId in activeRemoteVideoIdentities ||
+                    (p.displayName.isNotBlank() && p.displayName.trim().lowercase() in activeRemoteVideoIdentities)
+                if (hasActiveVideo) return@mapNotNull null
+                val dir = directoryByUid[p.userId]
+                if (dir == null || !dir.isCurrentlyOnline(roomExpiryClockMs)) p.userId else null
+            }.toSet()
+        }
+    }
+    val visibleStuckUsersCount = remember(visibleParticipants, stuckParticipantIds) {
+        visibleParticipants.count { it.userId in stuckParticipantIds }
+    }
+
     val videoStreamEntries = remember(
         visibleParticipants,
         participants,
         directoryEntries,
+        stuckParticipantIds,
         viewModel.currentUserId,
         userProfile,
         staffCapabilities,
@@ -570,7 +612,8 @@ fun RoomScreen(
         visibleParticipants.forEach { p ->
             if (p.userId != viewModel.currentUserId) {
                 val directMatch = consumeBestStreamFor(p)
-                if (p.camActive || directMatch != null) {
+                val isOfflineStuck = p.userId in stuckParticipantIds
+                if ((p.camActive && !isOfflineStuck) || directMatch != null) {
                     val idx = entries.size
                     entries += RoomVideoStreamEntry(
                         userId = p.userId,
@@ -915,7 +958,11 @@ fun RoomScreen(
                         // Top Live Room Header Bar
                         RoomTopBar(
                             room = activeRoom,
-                            participantCount = visibleParticipants.size.coerceAtLeast(activeRoom.participantCount.toInt()),
+                            participantCount = if (participantsState is UiState.Success) {
+                                visibleParticipants.size
+                            } else {
+                                activeRoom.participantCount.toInt()
+                            },
                             isMod = isMod,
                             canEditRoom = canEditRoom,
                             hasStatusDropdown = hasStatusDropdownItems,
@@ -1173,6 +1220,11 @@ fun RoomScreen(
                                         onForceReleaseStageMic = {
                                             viewModel.forceReleaseStageMic(actorName = userProfile.effectiveDisplayName())
                                         },
+                                        stuckUsersCount = visibleStuckUsersCount,
+                                        isClearingStuckUsers = isClearingStuckUsers,
+                                        onClearStuckUsers = if (isMod) {
+                                            { viewModel.clearStuckUsers(actorName = userProfile.effectiveDisplayName()) }
+                                        } else null,
                                             onSelectParticipant = { p ->
                                                 actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
                                             },
@@ -1281,6 +1333,11 @@ fun RoomScreen(
                                         onForceReleaseStageMic = {
                                             viewModel.forceReleaseStageMic(actorName = userProfile.effectiveDisplayName())
                                         },
+                                        stuckUsersCount = visibleStuckUsersCount,
+                                        isClearingStuckUsers = isClearingStuckUsers,
+                                        onClearStuckUsers = if (isMod) {
+                                            { viewModel.clearStuckUsers(actorName = userProfile.effectiveDisplayName()) }
+                                        } else null,
                                         onSelectParticipant = { p ->
                                             actionTarget = ActionTarget(p.userId, p.displayName, p.staffTierEnum(), p, null)
                                         },
@@ -1525,6 +1582,11 @@ fun RoomScreen(
                                     ParticipantRole.SPEAKER
                                 )
                             },
+                            stuckParticipantIds = stuckParticipantIds,
+                            isClearingStuckUsers = isClearingStuckUsers,
+                            onClearStuckUsers = if (activeDrawerRoom.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier)) {
+                                { viewModel.clearStuckUsers(actorName = userProfile.effectiveDisplayName()) }
+                            } else null,
                             onClose = { showParticipants = false }
                         )
                         }
@@ -1673,6 +1735,10 @@ fun RoomScreen(
                 onUpdateRoomPinLock = { pinLocked, pinCode ->
                     viewModel.updateRoomPinLock(pinLocked, pinCode, userProfile.effectiveDisplayName())
                 },
+                isClearingStuckUsers = isClearingStuckUsers,
+                onClearStuckUsers = if (canModerateRoomForPurge) {
+                    { viewModel.clearStuckUsers(actorName = userProfile.effectiveDisplayName()) }
+                } else null,
                 onCloseRoom = {
                     showModCenter = false
                     viewModel.closeRoomAsHostOrAdmin(userProfile.effectiveDisplayName(), onExitRoom)
@@ -1960,6 +2026,16 @@ fun RoomScreen(
                             actorName = actorDisplay,
                             targetUserId = currentTarget.userId,
                             targetName = currentTarget.displayName
+                        )
+                    }
+                } else null,
+                isTargetStuck = currentTarget.userId in stuckParticipantIds,
+                onClearStuckSession = if (currentTarget.participant != null && room.hasModPrivileges(viewModel.currentUserId, staffCapabilities.tier) && currentTarget.userId != viewModel.currentUserId) {
+                    {
+                        viewModel.clearSingleStuckUser(
+                            targetUserId = currentTarget.userId,
+                            targetName = currentTarget.displayName,
+                            actorName = actorDisplay
                         )
                     }
                 } else null,
@@ -3159,6 +3235,9 @@ private fun StageSection(
     onFlipCamera: () -> Unit,
     canForceReleaseMic: Boolean = false,
     onForceReleaseStageMic: () -> Unit = {},
+    stuckUsersCount: Int = 0,
+    isClearingStuckUsers: Boolean = false,
+    onClearStuckUsers: (() -> Unit)? = null,
     onSelectParticipant: (RoomParticipant) -> Unit,
     onTapParticipantAvatar: (RoomParticipant) -> Unit = onSelectParticipant,
     modifier: Modifier = Modifier
@@ -3230,6 +3309,48 @@ private fun StageSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (canForceReleaseMic && stuckUsersCount > 0 && onClearStuckUsers != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ModAmber.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isClearingStuckUsers, onClick = onClearStuckUsers)
+                                .testTag("room_clear_stuck_users_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isClearingStuckUsers) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 1.5.dp,
+                                        color = ModAmber,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CleaningServices,
+                                        contentDescription = stringResource(R.string.room_clear_stuck_desc),
+                                        tint = ModAmber,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isClearingStuckUsers) {
+                                        stringResource(R.string.room_clear_stuck_working)
+                                    } else {
+                                        "${stringResource(R.string.room_clear_stuck_action)} ($stuckUsersCount)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ModAmber
+                                )
+                            }
+                        }
+                    }
                     if (canForceReleaseMic && hasActiveStageMic) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
