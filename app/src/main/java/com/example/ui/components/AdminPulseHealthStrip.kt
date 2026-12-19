@@ -112,10 +112,10 @@ fun AdminLivePulseHealthStrip(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = vox.subtleCardSurface,
+        color = vox.cardSurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (metrics.needsAttention) LiveCoral.copy(alpha = 0.32f) else vox.cardBorder
+            color = if (metrics.needsAttention) LiveCoral.copy(alpha = 0.36f) else vox.cardBorder
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -124,8 +124,8 @@ fun AdminLivePulseHealthStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             // Micro Pulse Header
             Row(

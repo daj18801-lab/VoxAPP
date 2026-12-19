@@ -191,9 +191,11 @@ import com.example.ui.components.AdminAlertsSubTabBar
 import com.example.ui.components.AdminAttentionShortcutItem
 import com.example.ui.components.AdminBillingControlStrip
 import com.example.ui.components.AdminConsoleCommandChrome
+import com.example.ui.components.AdminConsoleDomain
 import com.example.ui.components.AdminFeatureAdoptionCard
 import com.example.ui.components.AdminFeatureAdoptionMetric
 import com.example.ui.components.AdminGiftReversalCard
+import com.example.ui.components.AdminLivePulseHealthStrip
 import com.example.ui.components.AdminLiveRoomsPulseDialog
 import com.example.ui.components.AdminMembershipFilter
 import com.example.ui.components.AdminMembershipFilterBar
@@ -201,10 +203,13 @@ import com.example.ui.components.AdminMembershipTallyBanner
 import com.example.ui.components.AdminMinutePacksBillingCard
 import com.example.ui.components.AdminMonthlyRevenueSectionCard
 import com.example.ui.components.AdminNotificationsCard
+import com.example.ui.components.AdminOverviewActionQueueCard
+import com.example.ui.components.AdminOverviewQuickNavGrid
 import com.example.ui.components.AdminPulseHealthMetrics
 import com.example.ui.components.AdminRefundClawbackFlagsCard
 import com.example.ui.components.AdminReverseGiftDialog
 import com.example.ui.components.AdminReviewSuspensionRequestDialog
+import com.example.ui.components.AdminSectionHeaderLabel
 import com.example.ui.components.PlayChargebackClawbackDialog
 import com.example.ui.components.AdminSandboxControlCard
 import com.example.ui.components.AdminStorageGcCard
@@ -220,9 +225,11 @@ import com.example.ui.components.FeatureRestrictionsDialog
 import com.example.ui.components.FlaggedReturningDevicesCard
 import com.example.ui.components.GrantAppPerkDialog
 import com.example.ui.components.IssueRefundDialog
+import com.example.ui.components.OwnerGreenLightCheckStrip
 import com.example.ui.components.OwnerGreenLightChecker
 import com.example.ui.components.OwnerInvisibleDmHistoryDialog
 import com.example.ui.components.OwnerInvisibleDmListDialog
+import com.example.ui.components.OwnerMorningCoffeeKpiCard
 import com.example.ui.components.OwnerMorningCoffeeKpiMetrics
 import com.example.ui.components.OwnerSystemHealthPill
 import com.example.ui.components.PendingSuspensionRequestsCard
@@ -568,7 +575,7 @@ fun SafetyScreen(
         staffRoles.associate { it.userId to it.tierEnum() }
     }
 
-    var adminConsoleTab by remember { mutableIntStateOf(0) }
+    var adminConsoleTab by remember { mutableIntStateOf(AdminConsoleDomain.OVERVIEW_TAB_ID) }
     var expandedAppSection by remember { mutableStateOf<String?>(null) } // "vox_chat", "login_banner", "app_tabs"
     var adminReportsSubTab by remember { mutableIntStateOf(0) } // 0=Reports, 1=Suspensions, 2=Mod Files, 3=Devices
     var adminSupportSubFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Open, 2=Resolved, 3=Staff
@@ -994,7 +1001,7 @@ fun SafetyScreen(
         businessSearch.isNotEmpty()
 
     val canStepSafetyTabBack = when {
-        staffCapabilities.isAdmin -> adminTabHistory.isNotEmpty() || adminConsoleTab != 0 || adminReportsSubTab != 0
+        staffCapabilities.isAdmin -> adminTabHistory.isNotEmpty() || adminConsoleTab != AdminConsoleDomain.OVERVIEW_TAB_ID || adminReportsSubTab != 0
         staffCapabilities.isSupport -> supportTabHistory.isNotEmpty() || supportConsoleTab != 0
         else -> false
     }
@@ -1045,8 +1052,8 @@ fun SafetyScreen(
                 adminConsoleTab = prevTab
                 adminReportsSubTab = prevSubTab
             }
-            staffCapabilities.isAdmin && (adminConsoleTab != 0 || adminReportsSubTab != 0) -> {
-                adminConsoleTab = 0
+            staffCapabilities.isAdmin && (adminConsoleTab != AdminConsoleDomain.OVERVIEW_TAB_ID || adminReportsSubTab != 0) -> {
+                adminConsoleTab = AdminConsoleDomain.OVERVIEW_TAB_ID
                 adminReportsSubTab = 0
             }
             staffCapabilities.isSupport && !staffCapabilities.isAdmin && supportTabHistory.isNotEmpty() -> {
@@ -1537,61 +1544,182 @@ fun SafetyScreen(
                         onSelectTab = { nextTab -> navigateAdminTab(nextTab) },
                         onBack = onBack,
                         staffTier = staffCapabilities.tier,
-                        pulseMetrics = adminPulseMetrics,
-                        onTapLiveRooms = { showLiveRoomsPulseDialog = true },
-                        onTapOpenReports = {
-                            navigateAdminTab(1, 0)
-                            reportQueueFilter = 0
-                        },
-                        onTapNewSignups24h = {
-                            userSearch = ""
-                            userMembershipFilter = AdminMembershipFilter.ALL
-                            userSortOption = AdminUserSortOption.NEWEST
-                            navigateAdminTab(0)
-                        },
-                        onTapMinutePackReceipts = {
-                            billingClawbacksExpanded = true
-                            billingRevenueExpanded = true
-                            billingRefundsExpanded = true
-                            navigateAdminTab(4)
-                        },
-                        isAppOwner = isAppOwner,
-                        greenLightPills = greenLightPills,
-                        isGreenLightChecking = isGreenLightChecking,
-                        greenLightLastCheckedAtMillis = greenLightLastCheckedAtMillis,
-                        onRefreshGreenLightCheck = { triggerOwnerGreenLightCheck() },
-                        onReconnectPlayBilling = {
-                            onReconnectPlayBilling()
-                            triggerOwnerGreenLightCheck()
-                        },
-                        morningCoffeeMetrics = ownerMorningCoffeeMetrics,
-                        onTapCoffeeOnlineUsers = {
-                            userSearch = ""
-                            userMembershipFilter = AdminMembershipFilter.ALL
-                            userSortOption = AdminUserSortOption.ONLINE_FIRST
-                            navigateAdminTab(0)
-                        },
-                        onTapCoffeeActivePttChannels = {
-                            showLiveRoomsPulseDialog = true
-                        },
-                        onTapCoffeeNewSignups24h = {
-                            userSearch = ""
-                            userMembershipFilter = AdminMembershipFilter.ALL
-                            userSortOption = AdminUserSortOption.NEWEST
-                            navigateAdminTab(0)
-                        },
-                        onTapCoffeeDailyRevenue = {
-                            billingRevenueExpanded = true
-                            navigateAdminTab(4)
-                        },
-                        onTapCoffeeUrgentReports = {
-                            navigateAdminTab(1, 0)
-                            reportQueueFilter = 0
-                        }
+                        isAppOwner = isAppOwner
                     )
                 }
 
                 when (if (adminConsoleTab == 5) 0 else adminConsoleTab) {
+                    AdminConsoleDomain.OVERVIEW_TAB_ID -> {
+                        item(key = "admin_overview_top_spacer") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        if (totalAdminNeedsAttention > 0 && attentionShortcuts.isNotEmpty()) {
+                            item(key = "admin_overview_action_queue") {
+                                AdminOverviewActionQueueCard(
+                                    totalPending = totalAdminNeedsAttention,
+                                    shortcuts = attentionShortcuts,
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                )
+                            }
+                        }
+
+                        item(key = "admin_overview_kpi_header") {
+                            AdminSectionHeaderLabel(title = "Executive Snapshot")
+                        }
+
+                        item(key = "admin_overview_morning_coffee") {
+                            OwnerMorningCoffeeKpiCard(
+                                metrics = ownerMorningCoffeeMetrics,
+                                onTapOnlineUsers = {
+                                    userSearch = ""
+                                    userMembershipFilter = AdminMembershipFilter.ALL
+                                    userSortOption = AdminUserSortOption.ONLINE_FIRST
+                                    navigateAdminTab(0)
+                                },
+                                onTapActivePttChannels = {
+                                    showLiveRoomsPulseDialog = true
+                                },
+                                onTapNewSignups24h = {
+                                    userSearch = ""
+                                    userMembershipFilter = AdminMembershipFilter.ALL
+                                    userSortOption = AdminUserSortOption.NEWEST
+                                    navigateAdminTab(0)
+                                },
+                                onTapDailyRevenue = {
+                                    billingRevenueExpanded = true
+                                    navigateAdminTab(4)
+                                },
+                                onTapUrgentReports = {
+                                    navigateAdminTab(1, 0)
+                                    reportQueueFilter = 0
+                                },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        item(key = "admin_overview_quick_nav_header") {
+                            AdminSectionHeaderLabel(
+                                title = "Workspaces",
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
+
+                        item(key = "admin_overview_quick_nav") {
+                            AdminOverviewQuickNavGrid(
+                                totalUsersCount = allUsers.size,
+                                onlineUsersCount = onlineUsersCount,
+                                staffCount = staffRoles.size,
+                                reportsBadge = reportsTabBadge,
+                                commsBadge = alertsTabBadge + openSupportTicketsCount,
+                                onOpenUsers = { navigateAdminTab(0) },
+                                onOpenReports = {
+                                    navigateAdminTab(1, 0)
+                                    reportQueueFilter = 0
+                                },
+                                onOpenComms = {
+                                    if (openSupportTicketsCount > 0 && alertsTabBadge == 0) {
+                                        navigateAdminTab(10)
+                                    } else {
+                                        navigateAdminTab(3)
+                                    }
+                                },
+                                onOpenBilling = { navigateAdminTab(4) },
+                                onOpenStaff = { navigateAdminTab(2) },
+                                onOpenSettings = { navigateAdminTab(6) },
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        item(key = "admin_overview_health_header") {
+                            AdminSectionHeaderLabel(
+                                title = "System Health & Live Ops",
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
+
+                        if (greenLightPills.isNotEmpty()) {
+                            item(key = "admin_overview_green_light") {
+                                OwnerGreenLightCheckStrip(
+                                    pills = greenLightPills,
+                                    isChecking = isGreenLightChecking,
+                                    lastCheckedAtMillis = greenLightLastCheckedAtMillis,
+                                    isAppOwner = isAppOwner,
+                                    onRefreshCheck = { triggerOwnerGreenLightCheck() },
+                                    onReconnectBilling = {
+                                        onReconnectPlayBilling()
+                                        triggerOwnerGreenLightCheck()
+                                    },
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        item(key = "admin_overview_pulse_strip") {
+                            AdminLivePulseHealthStrip(
+                                metrics = adminPulseMetrics,
+                                onTapLiveRooms = { showLiveRoomsPulseDialog = true },
+                                onTapOpenReports = {
+                                    navigateAdminTab(1, 0)
+                                    reportQueueFilter = 0
+                                },
+                                onTapNewSignups24h = {
+                                    userSearch = ""
+                                    userMembershipFilter = AdminMembershipFilter.ALL
+                                    userSortOption = AdminUserSortOption.NEWEST
+                                    navigateAdminTab(0)
+                                },
+                                onTapMinutePackReceipts = {
+                                    billingClawbacksExpanded = true
+                                    billingRevenueExpanded = true
+                                    billingRefundsExpanded = true
+                                    navigateAdminTab(4)
+                                },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        item(key = "admin_overview_tools_header") {
+                            AdminSectionHeaderLabel(
+                                title = "Analytics & Maintenance",
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        }
+
+                        item(key = "admin_users_feature_adoption") {
+                            AdminFeatureAdoptionCard(
+                                metrics = featureAdoptionMetrics,
+                                totalUsersCount = allUsers.size,
+                                expanded = featureAdoptionExpanded,
+                                onToggleExpanded = { featureAdoptionExpanded = !featureAdoptionExpanded }
+                            )
+                        }
+
+                        item(key = "admin_users_storage_gc") {
+                            AdminStorageGcCard(
+                                snapshot = storageGcSnapshot,
+                                isRunning = isStorageGcRunning,
+                                expanded = overviewStorageGcExpanded,
+                                onToggleExpanded = { overviewStorageGcExpanded = !overviewStorageGcExpanded },
+                                onUpdateSchedule = { enabled, cadence, scope ->
+                                    OrphanedMediaCleanupPrefs.saveSettings(
+                                        context = safetyContext,
+                                        scheduleEnabled = enabled,
+                                        cadence = cadence,
+                                        scope = scope
+                                    )
+                                    OrphanedMediaCleanupWorker.syncScheduleFromPrefs(
+                                        context = safetyContext,
+                                        replaceExisting = true
+                                    )
+                                },
+                                onRunDryScan = { runStorageGarbageCollector(dryRun = true) },
+                                onRunLiveCleanup = { runStorageGarbageCollector(dryRun = false) },
+                                testTagPrefix = "admin_overview_storage_gc"
+                            )
+                        }
+                    }
+
                     2 -> {
                         item(key = "add_support_card") {
                             VoxChatBlockRow(
@@ -2146,59 +2274,6 @@ fun SafetyScreen(
                     }
 
                     0 -> {
-                        item(key = "admin_users_feature_adoption") {
-                            AdminFeatureAdoptionCard(
-                                metrics = featureAdoptionMetrics,
-                                totalUsersCount = allUsers.size,
-                                expanded = featureAdoptionExpanded,
-                                onToggleExpanded = { featureAdoptionExpanded = !featureAdoptionExpanded }
-                            )
-                        }
-
-                        item(key = "admin_users_storage_gc") {
-                            AdminStorageGcCard(
-                                snapshot = storageGcSnapshot,
-                                isRunning = isStorageGcRunning,
-                                expanded = overviewStorageGcExpanded,
-                                onToggleExpanded = { overviewStorageGcExpanded = !overviewStorageGcExpanded },
-                                onUpdateSchedule = { enabled, cadence, scope ->
-                                    OrphanedMediaCleanupPrefs.saveSettings(
-                                        context = safetyContext,
-                                        scheduleEnabled = enabled,
-                                        cadence = cadence,
-                                        scope = scope
-                                    )
-                                    OrphanedMediaCleanupWorker.syncScheduleFromPrefs(
-                                        context = safetyContext,
-                                        replaceExisting = true
-                                    )
-                                },
-                                onRunDryScan = { runStorageGarbageCollector(dryRun = true) },
-                                onRunLiveCleanup = { runStorageGarbageCollector(dryRun = false) },
-                                testTagPrefix = "admin_overview_storage_gc"
-                            )
-                        }
-
-                        item(key = "admin_users_monthly_revenue") {
-                            var usersRevenueExpanded by remember { mutableStateOf(false) }
-                            AdminMonthlyRevenueSectionCard(
-                                freeCount = membershipCounts.first,
-                                voxProCount = membershipCounts.second,
-                                vipProCount = membershipCounts.third,
-                                selectedFilter = userMembershipFilter,
-                                collapsible = true,
-                                expanded = usersRevenueExpanded,
-                                onToggleExpanded = { usersRevenueExpanded = !usersRevenueExpanded },
-                                onSelectFilter = { picked ->
-                                    userMembershipFilter = if (userMembershipFilter == picked) {
-                                        AdminMembershipFilter.ALL
-                                    } else {
-                                        picked
-                                    }
-                                }
-                            )
-                        }
-
                         item(key = "admin_users_membership_filter_bar") {
                             AdminMembershipFilterBar(
                                 selectedFilter = userMembershipFilter,
@@ -2247,14 +2322,12 @@ fun SafetyScreen(
                             )
                         }
 
-                        item(key = "admin_users_scrollable_container") {
-                            VoxChatBlockRow(
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                        item(key = "admin_users_directory_header") {
+                            VoxChatBlockRow(modifier = Modifier.fillMaxWidth()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
@@ -2269,69 +2342,70 @@ fun SafetyScreen(
                                                 AdminMembershipFilter.VOX_PRO -> "VOX Pro Users (${filteredUsers.size})"
                                                 AdminMembershipFilter.VIP_PRO -> "VIP Pro Users (${filteredUsers.size})"
                                             },
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 12.5.sp,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = "Tap any user to manage",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-
                                     AdminMembershipTallyBanner(
                                         filter = userMembershipFilter,
                                         matchingCount = filteredUsers.size
                                     )
+                                }
+                            }
+                        }
 
-                                    if (filteredUsers.isEmpty()) {
-                                        Text(
-                                            text = "No matching users found.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 12.dp)
-                                        )
-                                    } else {
-                                        LazyColumn(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 240.dp, max = 500.dp)
-                                                .testTag("admin_users_scrollable_list"),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            items(filteredUsers, key = { "user_${it.userId}" }) { user ->
-                                                val userTier = if (user.userId == currentUserId) {
-                                                    StaffTier.ADMIN
-                                                } else {
-                                                    staffTierByUid[user.userId] ?: StaffTier.USER
-                                                }
-                                                val isOwnerTarget = staffRoles.any {
-                                                    it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
-                                                }
-                                                val isBiz = directoryByUid[user.userId]?.isBusinessAccount(nowMillis) == true ||
-                                                    user.isBusinessAccount(userTier, nowMillis)
-                                                val paidTier = resolveAdminMemberTier(user, userTier, nowMillis)
-                                                AdminUserDirectoryCard(
-                                                    profile = user,
-                                                    directoryEntry = directoryByUid[user.userId],
-                                                    nowMillis = nowMillis,
-                                                    tier = userTier,
-                                                    paidProTier = paidTier,
-                                                    isBusinessAccount = isBiz,
-                                                    isSelf = user.userId == currentUserId,
-                                                    isPrimaryOwner = isOwnerTarget,
-                                                    onLongPressControls = {
-                                                        if (user.userId != currentUserId) {
-                                                            userControlsPopupTarget = user
-                                                        }
-                                                    }
-                                                )
+                        if (filteredUsers.isEmpty()) {
+                            item(key = "admin_users_empty") {
+                                VoxChatBlockRow(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "No matching users found.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 20.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredUsers, key = { "user_${it.userId}" }) { user ->
+                                val userTier = if (user.userId == currentUserId) {
+                                    StaffTier.ADMIN
+                                } else {
+                                    staffTierByUid[user.userId] ?: StaffTier.USER
+                                }
+                                val isOwnerTarget = staffRoles.any {
+                                    it.userId == user.userId && it.email.equals("daj18801@gmail.com", ignoreCase = true)
+                                }
+                                val isBiz = directoryByUid[user.userId]?.isBusinessAccount(nowMillis) == true ||
+                                    user.isBusinessAccount(userTier, nowMillis)
+                                val paidTier = resolveAdminMemberTier(user, userTier, nowMillis)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                                ) {
+                                    AdminUserDirectoryCard(
+                                        profile = user,
+                                        directoryEntry = directoryByUid[user.userId],
+                                        nowMillis = nowMillis,
+                                        tier = userTier,
+                                        paidProTier = paidTier,
+                                        isBusinessAccount = isBiz,
+                                        isSelf = user.userId == currentUserId,
+                                        isPrimaryOwner = isOwnerTarget,
+                                        onLongPressControls = {
+                                            if (user.userId != currentUserId) {
+                                                userControlsPopupTarget = user
                                             }
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }

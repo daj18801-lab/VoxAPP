@@ -36,6 +36,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -121,7 +122,6 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -257,7 +257,6 @@ import com.example.ui.components.DirectChatExpandableMenuCard
 import com.example.ui.components.DmHeaderCompactIconButton
 import com.example.ui.components.DmLiveStageSection
 import com.example.ui.components.DmPhotoLongPressDialog
-import com.example.ui.components.DmQuickVolumeControlCard
 import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.FullScreenStoryViewerDialog
 import com.example.ui.components.LocalOpenSafetyReportsByUserId
@@ -363,7 +362,6 @@ fun DirectChatScreen(
     var showActiveVideoBackGuardDialog by remember { mutableStateOf(false) }
     var profilePeekUserId by remember { mutableStateOf<String?>(null) }
     var peekStoryGroup by remember { mutableStateOf<UserStoryGroup?>(null) }
-    var showQuickVolumeControl by remember { mutableStateOf(false) }
     var photoLongPressMessage by remember { mutableStateOf<DirectMessage?>(null) }
 
     val context = LocalContext.current
@@ -469,7 +467,6 @@ fun DirectChatScreen(
             peekStoryGroup != null -> peekStoryGroup = null
             profilePeekUserId != null -> profilePeekUserId = null
             photoLongPressMessage != null -> photoLongPressMessage = null
-            showQuickVolumeControl -> showQuickVolumeControl = false
             activeViewOnceSnapMessage != null -> activeViewOnceSnapMessage = null
             activeQuickVideoMessage != null -> activeQuickVideoMessage = null
             showQuickSnapCameraMenu -> showQuickSnapCameraMenu = false
@@ -2310,9 +2307,7 @@ fun DirectChatScreen(
                             isOtherPttEnabled = isOtherPttEnabled,
                             canUseGroupPtt = canUseGroupPtt,
                             isThisThreadTransmitting = isThisThreadTransmitting,
-                            isVolumeDownPttEnabled = isVolumeDownPttEnabled,
                             showTopActionsPanel = showTopActionsPanel,
-                            showQuickVolumeControl = showQuickVolumeControl,
                             onBack = { handleDmBack() },
                             onHeaderProfileClick = {
                                 if (isGroup || (isVoxOfficial && isAppStaff)) {
@@ -2372,7 +2367,6 @@ fun DirectChatScreen(
                                     snackbarHostState.showTopMessage("Audio output: $label")
                                 }
                             },
-                            onToggleVolumeControl = { showQuickVolumeControl = !showQuickVolumeControl },
                             isSupportOnly = myStaffTier == StaffTier.SUPPORT,
                             onRequestHelpOrAdmin = {
                                 staffHelpReasonDraft = ""
@@ -2424,13 +2418,11 @@ fun DirectChatScreen(
                             subVideoDisabled = subVideoDisabled,
                             pinnedMessageIds = pinnedMessageIds,
                             closedBannerKey = closedBannerKey,
-                            showQuickVolumeControl = showQuickVolumeControl,
                             showTopActionsPanel = showTopActionsPanel,
                             dmPanelCategory = dmPanelCategory,
                             listState = listState,
                             snackbarHostState = snackbarHostState,
                             onOpenPinnedMessagesDialog = { showPinnedMessagesDialog = true },
-                            onDismissQuickVolumeControl = { showQuickVolumeControl = false },
                             onSetShowTopActionsPanel = { showTopActionsPanel = it },
                             onSelectDmPanelCategory = { dmPanelCategory = it },
                             onRequestMicPermissionFor = { action ->
@@ -5230,9 +5222,7 @@ private fun DmChatTopHeaderBar(
     isOtherPttEnabled: Boolean,
     canUseGroupPtt: Boolean,
     isThisThreadTransmitting: Boolean,
-    isVolumeDownPttEnabled: Boolean,
     showTopActionsPanel: Boolean,
-    showQuickVolumeControl: Boolean,
     onBack: () -> Unit,
     onHeaderProfileClick: () -> Unit,
     onHeaderProfileLongClick: (() -> Unit)? = null,
@@ -5245,7 +5235,6 @@ private fun DmChatTopHeaderBar(
     onVideoCallToggle: () -> Unit,
     onToggleDmPtt: () -> Unit,
     onAudioRouteSwitched: (String) -> Unit,
-    onToggleVolumeControl: () -> Unit,
     isSupportOnly: Boolean = false,
     onRequestHelpOrAdmin: () -> Unit = {}
 ) {
@@ -5470,55 +5459,6 @@ private fun DmChatTopHeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            if (!isGroup && showToolbarActions) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(width = 40.dp, height = 48.dp)
-                        .clip(CircleShape)
-                        .clickable { onSendPingKnock() }
-                        .testTag("dm_header_ping_knock_button")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sensors,
-                                contentDescription = "Ping friend to talk",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(width = 40.dp, height = 48.dp)
-                        .clip(CircleShape)
-                        .clickable { onOpenPriorityChirp() }
-                        .testTag("dm_header_priority_chirp_button")
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = "Priority Chirp",
-                                tint = ModAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
             if (showToolbarActions) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -5658,135 +5598,151 @@ private fun DmChatTopHeaderBar(
         HorizontalDivider(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            DmHeaderCompactIconButton(
-                icon = when {
-                    isRingingOutgoingNow -> Icons.Rounded.CallEnd
-                    isMicActive -> Icons.Rounded.Mic
-                    else -> Icons.Rounded.Call
-                },
-                contentDescription = when {
-                    isRingingOutgoingNow -> "Cancel Ringing Call"
-                    isMicActive -> "Mute Voice Call"
-                    else -> "Voice Call"
-                },
-                containerColor = when {
-                    isRingingOutgoingNow -> LiveCoral
-                    isMicActive && isGroupAdmin -> ModAmber
-                    isMicActive -> SafetyEmerald
-                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                contentColor = if (isRingingOutgoingNow || isMicActive) Color.White else MaterialTheme.colorScheme.primary,
-                enabled = !isConnectingCall,
-                circleSize = 36.dp,
-                touchWidth = 48.dp,
-                iconSize = 19.dp,
-                testTag = "dm_mic_call_button",
-                onClick = onMicCallToggle
-            )
-
-            DmHeaderCompactIconButton(
-                icon = Icons.Rounded.Videocam,
-                contentDescription = if (isCamActive) "Turn off Video Call" else "Video Call",
-                containerColor = if (isCamActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = if (isCamActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                enabled = !isConnectingCall,
-                circleSize = 36.dp,
-                touchWidth = 48.dp,
-                iconSize = 19.dp,
-                testTag = "dm_video_call_button",
-                onClick = onVideoCallToggle
-            )
-
-            DmHeaderCompactIconButton(
-                icon = if (!canUseGroupPtt && !isMyPttEnabled) Icons.Rounded.MicOff else Icons.Rounded.RecordVoiceOver,
-                contentDescription = when {
-                    isMutualPttActive -> "PTT Live — tap to leave"
-                    isMyPttEnabled -> "PTT Ready — tap to turn off"
-                    isOtherPttEnabled -> "Join PTT"
-                    else -> "Join PTT"
-                },
-                containerColor = when {
-                    !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.surfaceVariant
-                    isMutualPttActive && isGroupAdmin -> ModAmber
-                    isMutualPttActive -> SafetyEmerald
-                    isMyPttEnabled -> MaterialTheme.colorScheme.primary
-                    isOtherPttEnabled -> ModAmber.copy(alpha = 0.22f)
-                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                contentColor = when {
-                    !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    isMutualPttActive -> Color.White
-                    isMyPttEnabled -> MaterialTheme.colorScheme.onPrimary
-                    isOtherPttEnabled -> ModAmber
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                borderColor = if (isOtherPttEnabled && !isMyPttEnabled) ModAmber.copy(alpha = 0.65f) else null,
-                circleSize = 36.dp,
-                touchWidth = 48.dp,
-                iconSize = 19.dp,
-                testTag = "dm_toggle_ptt_button",
-                onClick = onToggleDmPtt
-            )
-
-            AudioOutputSwitcherButton(
-                testTag = "dm_topbar_audio_output_button",
-                isAudioSessionActive = isInCall || isListenOnlyVoiceCall || isMutualPttActive || isRingingOutgoingNow,
-                circleSize = 36.dp,
-                touchWidth = 48.dp,
-                iconSize = 19.dp,
-                onRouteSwitched = { route -> onAudioRouteSwitched(route.label) }
-            )
-
-            if (isVolumeDownPttEnabled) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val secondaryToolbarMinWidth = maxWidth
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .widthIn(min = secondaryToolbarMinWidth)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
                 DmHeaderCompactIconButton(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = if (showQuickVolumeControl) "Hide volume controls" else "Adjust volume",
-                    containerColor = if (showQuickVolumeControl) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = if (showQuickVolumeControl) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                    icon = when {
+                        isRingingOutgoingNow -> Icons.Rounded.CallEnd
+                        isMicActive -> Icons.Rounded.Mic
+                        else -> Icons.Rounded.Call
+                    },
+                    contentDescription = when {
+                        isRingingOutgoingNow -> "Cancel Ringing Call"
+                        isMicActive -> "Mute Voice Call"
+                        else -> "Voice Call"
+                    },
+                    containerColor = when {
+                        isRingingOutgoingNow -> LiveCoral
+                        isMicActive && isGroupAdmin -> ModAmber
+                        isMicActive -> SafetyEmerald
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (isRingingOutgoingNow || isMicActive) Color.White else MaterialTheme.colorScheme.primary,
+                    enabled = !isConnectingCall,
                     circleSize = 36.dp,
                     touchWidth = 48.dp,
                     iconSize = 19.dp,
-                    testTag = "dm_volume_control_toggle_button",
-                    onClick = onToggleVolumeControl
+                    testTag = "dm_mic_call_button",
+                    onClick = onMicCallToggle
                 )
-            }
 
-            if (isSupportOnly) {
-                val adminAlreadyRequested = thread?.isAdminEscalationRequested() == true
                 DmHeaderCompactIconButton(
-                    icon = Icons.Rounded.AdminPanelSettings,
-                    contentDescription = "Request Admin to DM",
-                    containerColor = if (adminAlreadyRequested) LiveCoral else LiveCoral.copy(alpha = 0.16f),
-                    contentColor = if (adminAlreadyRequested) Color.White else LiveCoral,
-                    borderColor = LiveCoral.copy(alpha = 0.65f),
+                    icon = Icons.Rounded.Videocam,
+                    contentDescription = if (isCamActive) "Turn off Video Call" else "Video Call",
+                    containerColor = if (isCamActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = if (isCamActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                    enabled = !isConnectingCall,
                     circleSize = 36.dp,
                     touchWidth = 48.dp,
                     iconSize = 19.dp,
-                    testTag = "dm_header_request_admin_button",
-                    onClick = onRequestHelpOrAdmin
+                    testTag = "dm_video_call_button",
+                    onClick = onVideoCallToggle
                 )
-            } else if (!isAppStaff) {
-                val helpActive = thread?.staffHelpRequested == true
+
                 DmHeaderCompactIconButton(
-                    icon = Icons.Rounded.SupportAgent,
-                    contentDescription = if (helpActive) "Staff & Admin Help Active" else "Request Staff & Admin Help",
-                    containerColor = if (helpActive) SafetyEmerald else ModAmber.copy(alpha = 0.16f),
-                    contentColor = if (helpActive) Color.White else ModAmber,
-                    borderColor = (if (helpActive) SafetyEmerald else ModAmber).copy(alpha = 0.65f),
+                    icon = if (!canUseGroupPtt && !isMyPttEnabled) Icons.Rounded.MicOff else Icons.Rounded.RecordVoiceOver,
+                    contentDescription = when {
+                        isMutualPttActive -> "PTT Live — tap to leave"
+                        isMyPttEnabled -> "PTT Ready — tap to turn off"
+                        isOtherPttEnabled -> "Join PTT"
+                        else -> "Join PTT"
+                    },
+                    containerColor = when {
+                        !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.surfaceVariant
+                        isMutualPttActive && isGroupAdmin -> ModAmber
+                        isMutualPttActive -> SafetyEmerald
+                        isMyPttEnabled -> MaterialTheme.colorScheme.primary
+                        isOtherPttEnabled -> ModAmber.copy(alpha = 0.22f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = when {
+                        !canUseGroupPtt && !isMyPttEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isMutualPttActive -> Color.White
+                        isMyPttEnabled -> MaterialTheme.colorScheme.onPrimary
+                        isOtherPttEnabled -> ModAmber
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    borderColor = if (isOtherPttEnabled && !isMyPttEnabled) ModAmber.copy(alpha = 0.65f) else null,
                     circleSize = 36.dp,
                     touchWidth = 48.dp,
                     iconSize = 19.dp,
-                    testTag = "dm_header_request_help_button",
-                    onClick = onRequestHelpOrAdmin
+                    testTag = "dm_toggle_ptt_button",
+                    onClick = onToggleDmPtt
                 )
+
+                AudioOutputSwitcherButton(
+                    testTag = "dm_topbar_audio_output_button",
+                    isAudioSessionActive = isInCall || isListenOnlyVoiceCall || isMutualPttActive || isRingingOutgoingNow,
+                    circleSize = 36.dp,
+                    touchWidth = 48.dp,
+                    iconSize = 19.dp,
+                    onRouteSwitched = { route -> onAudioRouteSwitched(route.label) }
+                )
+
+                if (!isGroup) {
+                    DmHeaderCompactIconButton(
+                        icon = Icons.Rounded.Sensors,
+                        contentDescription = "Ping friend to talk",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        circleSize = 36.dp,
+                        touchWidth = 48.dp,
+                        iconSize = 19.dp,
+                        testTag = "dm_header_ping_knock_button",
+                        onClick = onSendPingKnock
+                    )
+
+                    DmHeaderCompactIconButton(
+                        icon = Icons.Rounded.NotificationsActive,
+                        contentDescription = "Priority Chirp",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = ModAmber,
+                        circleSize = 36.dp,
+                        touchWidth = 48.dp,
+                        iconSize = 19.dp,
+                        testTag = "dm_header_priority_chirp_button",
+                        onClick = onOpenPriorityChirp
+                    )
+                }
+
+                if (isSupportOnly) {
+                    val adminAlreadyRequested = thread?.isAdminEscalationRequested() == true
+                    DmHeaderCompactIconButton(
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        contentDescription = "Request Admin to DM",
+                        containerColor = if (adminAlreadyRequested) LiveCoral else LiveCoral.copy(alpha = 0.16f),
+                        contentColor = if (adminAlreadyRequested) Color.White else LiveCoral,
+                        borderColor = LiveCoral.copy(alpha = 0.65f),
+                        circleSize = 36.dp,
+                        touchWidth = 48.dp,
+                        iconSize = 19.dp,
+                        testTag = "dm_header_request_admin_button",
+                        onClick = onRequestHelpOrAdmin
+                    )
+                } else if (!isAppStaff) {
+                    val helpActive = thread?.staffHelpRequested == true
+                    DmHeaderCompactIconButton(
+                        icon = Icons.Rounded.SupportAgent,
+                        contentDescription = if (helpActive) "Staff & Admin Help Active" else "Request Staff & Admin Help",
+                        containerColor = if (helpActive) SafetyEmerald else ModAmber.copy(alpha = 0.16f),
+                        contentColor = if (helpActive) Color.White else ModAmber,
+                        borderColor = (if (helpActive) SafetyEmerald else ModAmber).copy(alpha = 0.65f),
+                        circleSize = 36.dp,
+                        touchWidth = 48.dp,
+                        iconSize = 19.dp,
+                        testTag = "dm_header_request_help_button",
+                        onClick = onRequestHelpOrAdmin
+                    )
+                }
             }
         }
     }
@@ -7003,13 +6959,11 @@ private fun DmChatTopBannersAndPanel(
     subVideoDisabled: Boolean,
     pinnedMessageIds: List<String>,
     closedBannerKey: String?,
-    showQuickVolumeControl: Boolean,
     showTopActionsPanel: Boolean,
     dmPanelCategory: Int,
     listState: LazyListState,
     snackbarHostState: SnackbarHostState,
     onOpenPinnedMessagesDialog: () -> Unit,
-    onDismissQuickVolumeControl: () -> Unit,
     onSetShowTopActionsPanel: (Boolean) -> Unit,
     onSelectDmPanelCategory: (Int) -> Unit,
     onRequestMicPermissionFor: (String) -> Unit,
@@ -7037,17 +6991,6 @@ private fun DmChatTopBannersAndPanel(
     )
     val iBlockedOther = !isGroup && otherUid.isNotBlank() &&
         (userProfile.blockedUserIds.contains(otherUid) || thread?.isBlockedBy(viewModel.currentUserId) == true)
-
-    AnimatedVisibility(
-        visible = isVolumeDownPttEnabled && showQuickVolumeControl,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
-    ) {
-        DmQuickVolumeControlCard(
-            preferCallStream = isInCall || isListenOnlyVoiceCall || isMutualPttActive,
-            onDismiss = onDismissQuickVolumeControl
-        )
-    }
 
     com.example.ui.components.GlobalChatNoticeBanner(isRoomContext = false)
 

@@ -376,13 +376,13 @@ fun OwnerGreenLightCheckStrip(
 
     val containerBorderColor = when {
         redCount > 0 -> LiveCoral.copy(alpha = 0.42f)
-        allGreen -> SafetyEmerald.copy(alpha = 0.36f)
+        allGreen -> SafetyEmerald.copy(alpha = 0.30f)
         else -> vox.cardBorder
     }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = vox.subtleCardSurface,
+        color = vox.cardSurface,
         border = BorderStroke(1.dp, containerBorderColor),
         modifier = modifier
             .fillMaxWidth()
@@ -391,14 +391,12 @@ fun OwnerGreenLightCheckStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Compact Header Row
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {

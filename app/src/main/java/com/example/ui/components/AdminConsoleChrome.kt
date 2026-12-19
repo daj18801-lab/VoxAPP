@@ -2,6 +2,10 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,20 +19,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -41,6 +52,7 @@ import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SpaceDashboard
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -48,11 +60,16 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,11 +92,11 @@ import com.example.ui.theme.PresenceOnlineGreen
 import com.example.ui.theme.SafetyEmerald
 import com.example.ui.theme.VoiceCyan
 import com.example.ui.theme.VoxTheme
-import com.example.ui.theme.contrastingForeground
 
 /**
  * Top-level operational domains for the Admin Console.
- * Groups all 11 Admin workspaces into 4 clean, predictable pillars.
+ * Groups all Admin workspaces into 5 clean, predictable pillars:
+ * Overview (executive home) + People, Safety, Comms, and System.
  */
 enum class AdminConsoleDomain(
     val label: String,
@@ -87,6 +104,12 @@ enum class AdminConsoleDomain(
     val tabIds: List<Int>,
     val testTag: String
 ) {
+    OVERVIEW(
+        label = "Home",
+        icon = Icons.Rounded.SpaceDashboard,
+        tabIds = listOf(11),
+        testTag = "admin_domain_overview"
+    ),
     PEOPLE(
         label = "People",
         icon = Icons.Rounded.Groups,
@@ -113,8 +136,10 @@ enum class AdminConsoleDomain(
     );
 
     companion object {
+        const val OVERVIEW_TAB_ID = 11
+
         fun forTab(tabId: Int): AdminConsoleDomain =
-            entries.firstOrNull { tabId in it.tabIds } ?: PEOPLE
+            entries.firstOrNull { tabId in it.tabIds } ?: OVERVIEW
     }
 }
 
@@ -157,19 +182,21 @@ data class AdminAttentionShortcutItem(
 data class AdminSubTabMeta(
     val tabIndex: Int,
     val label: String,
+    val subtitle: String = "",
     val icon: ImageVector,
     val badgeCount: Int = 0,
     val testTag: String
 )
 
 /**
- * Compact, executive-grade Admin Console command header:
- * - Single unified top bar (optional back button, Admin title, live telemetry, compact Pending pill)
- * - Collapsed-by-default Action Queue so workspace content is visible immediately
- * - Sleek 4-Domain segmented bar (People | Safety | Comms | System)
- * - Crisp single-row workspace sub-tabs with compact pills
+ * Clean, executive-grade Admin Console navigation header:
+ * - Streamlined top bar (Back/emblem, title + role badge + live status, Pending Queue toggle, Workspace Switcher)
+ * - Collapsible Action Queue accessible from any workspace
+ * - 5-Pillar primary navigation bar (Home | People | Safety | Comms | System)
+ * - Clean contextual sub-tabs when inside a multi-workspace domain
+ * - Zero bulky telemetry cards stacked above workspace content (those live cleanly on Home/Overview)
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AdminConsoleCommandChrome(
     activeTab: Int,
@@ -186,31 +213,16 @@ fun AdminConsoleCommandChrome(
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     staffTier: StaffTier = StaffTier.ADMIN,
-    pulseMetrics: AdminPulseHealthMetrics = AdminPulseHealthMetrics(),
-    onTapLiveRooms: () -> Unit = {},
-    onTapOpenReports: () -> Unit = {},
-    onTapNewSignups24h: () -> Unit = {},
-    onTapMinutePackReceipts: () -> Unit = {},
-    isAppOwner: Boolean = false,
-    greenLightPills: List<OwnerSystemHealthPill> = emptyList(),
-    isGreenLightChecking: Boolean = false,
-    greenLightLastCheckedAtMillis: Long = 0L,
-    onRefreshGreenLightCheck: () -> Unit = {},
-    onReconnectPlayBilling: () -> Unit = {},
-    morningCoffeeMetrics: OwnerMorningCoffeeKpiMetrics? = null,
-    onTapCoffeeOnlineUsers: () -> Unit = {},
-    onTapCoffeeActivePttChannels: () -> Unit = {},
-    onTapCoffeeNewSignups24h: () -> Unit = {},
-    onTapCoffeeDailyRevenue: () -> Unit = {},
-    onTapCoffeeUrgentReports: () -> Unit = {}
+    isAppOwner: Boolean = false
 ) {
     val vox = VoxTheme.colors
-    val adminAccent = vox.adminBadge.content
     val activeDomain = AdminConsoleDomain.forTab(activeTab)
     var attentionExpanded by remember { mutableStateOf(false) }
+    var showWorkspaceDrawer by remember { mutableStateOf(false) }
 
     val domainBadgeCount: (AdminConsoleDomain) -> Int = { domain ->
         when (domain) {
+            AdminConsoleDomain.OVERVIEW -> 0
             AdminConsoleDomain.PEOPLE -> 0
             AdminConsoleDomain.SAFETY -> reportsTabBadge
             AdminConsoleDomain.COMMS -> alertsTabBadge + supportTicketsBadge
@@ -218,8 +230,7 @@ fun AdminConsoleCommandChrome(
         }
     }
 
-    val subTabsForDomain: List<AdminSubTabMeta> = remember(
-        activeDomain,
+    val allSubTabsByDomain: Map<AdminConsoleDomain, List<AdminSubTabMeta>> = remember(
         totalUsersCount,
         staffCount,
         reportsTabBadge,
@@ -227,280 +238,537 @@ fun AdminConsoleCommandChrome(
         alertsTabBadge,
         supportTicketsBadge
     ) {
-        when (activeDomain) {
-            AdminConsoleDomain.PEOPLE -> listOf(
-                AdminSubTabMeta(0, "Users ($totalUsersCount)", Icons.Rounded.ManageAccounts, 0, "admin_tab_users"),
-                AdminSubTabMeta(2, "Staff ($staffCount)", Icons.Rounded.SupportAgent, 0, "admin_tab_support")
+        mapOf(
+            AdminConsoleDomain.OVERVIEW to listOf(
+                AdminSubTabMeta(
+                    tabIndex = AdminConsoleDomain.OVERVIEW_TAB_ID,
+                    label = "Overview",
+                    subtitle = "Executive KPIs, system health & quick actions",
+                    icon = Icons.Rounded.SpaceDashboard,
+                    testTag = "admin_tab_overview"
+                )
+            ),
+            AdminConsoleDomain.PEOPLE to listOf(
+                AdminSubTabMeta(
+                    tabIndex = 0,
+                    label = "Users ($totalUsersCount)",
+                    subtitle = "Search accounts, memberships & restrictions",
+                    icon = Icons.Rounded.ManageAccounts,
+                    testTag = "admin_tab_users"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 2,
+                    label = "Staff ($staffCount)",
+                    subtitle = "Manage Admins, Support & staff invites",
+                    icon = Icons.Rounded.SupportAgent,
+                    testTag = "admin_tab_support"
+                )
+            ),
+            AdminConsoleDomain.SAFETY to listOf(
+                AdminSubTabMeta(
+                    tabIndex = 1,
+                    label = "Reports",
+                    subtitle = "Reports, suspensions, mod files & devices",
+                    icon = Icons.Rounded.Flag,
+                    badgeCount = reportsTabBadge,
+                    testTag = "admin_tab_reports"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 8,
+                    label = "Limits",
+                    subtitle = "Daily usage limits & unlimited passes",
+                    icon = Icons.Rounded.Speed,
+                    badgeCount = todayUniqueLimitUsers,
+                    testTag = "admin_tab_limits"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 9,
+                    label = "Audit",
+                    subtitle = "Chronological staff & moderation activity log",
+                    icon = Icons.Rounded.History,
+                    testTag = "admin_tab_audit_log"
+                )
+            ),
+            AdminConsoleDomain.COMMS to listOf(
+                AdminSubTabMeta(
+                    tabIndex = 3,
+                    label = "Alerts",
+                    subtitle = "Admin inbox, broadcasts & global notices",
+                    icon = Icons.Rounded.NotificationsActive,
+                    badgeCount = alertsTabBadge,
+                    testTag = "admin_tab_alerts"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 10,
+                    label = "Support",
+                    subtitle = "User support tickets & staff replies",
+                    icon = Icons.Rounded.SupportAgent,
+                    badgeCount = supportTicketsBadge,
+                    testTag = "admin_tab_support_desk"
+                )
+            ),
+            AdminConsoleDomain.SYSTEM to listOf(
+                AdminSubTabMeta(
+                    tabIndex = 4,
+                    label = "Billing",
+                    subtitle = "Revenue, refunds, giveaways & perks",
+                    icon = Icons.Rounded.Verified,
+                    testTag = "admin_tab_billing"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 6,
+                    label = "Settings",
+                    subtitle = "VOX Chat, banners, tabs & storage cleanup",
+                    icon = Icons.Rounded.Tune,
+                    testTag = "admin_tab_app_config"
+                ),
+                AdminSubTabMeta(
+                    tabIndex = 7,
+                    label = "Identity",
+                    subtitle = "Admin preview mode & custom staff persona",
+                    icon = Icons.Rounded.SwapHoriz,
+                    testTag = "admin_tab_identity"
+                )
             )
-            AdminConsoleDomain.SAFETY -> listOf(
-                AdminSubTabMeta(1, "Reports", Icons.Rounded.Flag, reportsTabBadge, "admin_tab_reports"),
-                AdminSubTabMeta(8, "Limits", Icons.Rounded.Speed, todayUniqueLimitUsers, "admin_tab_limits"),
-                AdminSubTabMeta(9, "Audit", Icons.Rounded.History, 0, "admin_tab_audit_log")
-            )
-            AdminConsoleDomain.COMMS -> listOf(
-                AdminSubTabMeta(3, "Alerts", Icons.Rounded.NotificationsActive, alertsTabBadge, "admin_tab_alerts"),
-                AdminSubTabMeta(10, "Support", Icons.Rounded.SupportAgent, supportTicketsBadge, "admin_tab_support_desk")
-            )
-            AdminConsoleDomain.SYSTEM -> listOf(
-                AdminSubTabMeta(4, "Billing", Icons.Rounded.Verified, 0, "admin_tab_billing"),
-                AdminSubTabMeta(6, "Settings", Icons.Rounded.Tune, 0, "admin_tab_app_config"),
-                AdminSubTabMeta(7, "Identity", Icons.Rounded.SwapHoriz, 0, "admin_tab_identity")
-            )
-        }
+        )
     }
 
-    VoxChatBlockRow(
+    val subTabsForDomain = allSubTabsByDomain[activeDomain].orEmpty()
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("admin_console_command_chrome")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Unified Executive Header Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (onBack != null) {
-                    Surface(
-                        onClick = onBack,
-                        shape = CircleShape,
-                        color = vox.iconCircleContainer,
-                        border = BorderStroke(1.dp, vox.cardBorder),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("safety_back_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = vox.iconCircleContent,
-                                modifier = Modifier.size(18.dp)
-                            )
+                // Row 1: Clean Executive Identity Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("safety_back_button")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = vox.subtleCardSurface,
+                                border = BorderStroke(1.dp, vox.cardBorder),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = "Admin console",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(vox.signatureBrush),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
-                            contentDescription = "Admin console",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Admin Console",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.2).sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        StaffTierBadge(tier = staffTier)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(PresenceOnlineGreen)
-                        )
-                        Text(
-                            text = "$onlineUsersCount online · $totalUsersCount users · $staffCount staff",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (totalAdminNeedsAttention > 0) {
-                    Surface(
-                        onClick = { attentionExpanded = !attentionExpanded },
-                        shape = RoundedCornerShape(999.dp),
-                        color = vox.dangerBadge.container,
-                        border = BorderStroke(1.dp, vox.dangerBadge.border),
-                        modifier = Modifier
-                            .height(30.dp)
-                            .testTag("admin_needs_attention_toggle_pill")
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "$totalAdminNeedsAttention Pending",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                text = if (isAppOwner) "Owner Console" else "Admin Console",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.3).sp
                                 ),
-                                color = vox.dangerBadge.content
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Icon(
-                                imageVector = if (attentionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = if (attentionExpanded) "Hide action queue" else "Show action queue",
-                                tint = vox.dangerBadge.content,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            StaffTierBadge(tier = staffTier)
                         }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = vox.onlineBadge.container,
-                        border = BorderStroke(1.dp, vox.onlineBadge.border),
-                        modifier = Modifier.height(28.dp)
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(SafetyEmerald)
+                                    .background(PresenceOnlineGreen)
                             )
                             Text(
-                                text = "Clear",
+                                text = "$onlineUsersCount online · $totalUsersCount users",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Medium
                                 ),
-                                color = vox.onlineBadge.content
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                }
-            }
 
-            // Owner "Morning Coffee" KPI Card (Admin Console only — never shown to Support Staff)
-            if (staffTier == StaffTier.ADMIN && morningCoffeeMetrics != null) {
-                OwnerMorningCoffeeKpiCard(
-                    metrics = morningCoffeeMetrics,
-                    onTapOnlineUsers = onTapCoffeeOnlineUsers,
-                    onTapActivePttChannels = onTapCoffeeActivePttChannels,
-                    onTapNewSignups24h = onTapCoffeeNewSignups24h,
-                    onTapDailyRevenue = onTapCoffeeDailyRevenue,
-                    onTapUrgentReports = onTapCoffeeUrgentReports
-                )
-            }
-
-            // Daily 60-Second "Green-Light" Check (5 Critical Systems)
-            if (greenLightPills.isNotEmpty()) {
-                OwnerGreenLightCheckStrip(
-                    pills = greenLightPills,
-                    isChecking = isGreenLightChecking,
-                    lastCheckedAtMillis = greenLightLastCheckedAtMillis,
-                    isAppOwner = isAppOwner,
-                    onRefreshCheck = onRefreshGreenLightCheck,
-                    onReconnectBilling = onReconnectPlayBilling
-                )
-            }
-
-            // Compact 4-Stat Live "Pulse" Health Strip
-            AdminLivePulseHealthStrip(
-                metrics = pulseMetrics,
-                onTapLiveRooms = onTapLiveRooms,
-                onTapOpenReports = onTapOpenReports,
-                onTapNewSignups24h = onTapNewSignups24h,
-                onTapMinutePackReceipts = onTapMinutePackReceipts
-            )
-
-            // Collapsible Action Queue (collapsed by default for fast navigation)
-            AnimatedVisibility(visible = totalAdminNeedsAttention > 0 && attentionExpanded) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = vox.dangerBadge.container,
-                    border = BorderStroke(1.dp, vox.dangerBadge.border),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_needs_attention_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Text(
-                            text = "Action Queue · Tap to jump",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = vox.dangerBadge.content
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    // Pending Action Queue Pill
+                    if (totalAdminNeedsAttention > 0) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { attentionExpanded = !attentionExpanded }
+                                .testTag("admin_needs_attention_toggle_pill")
                         ) {
-                            attentionShortcuts.forEach { shortcut ->
-                                Surface(
-                                    onClick = {
-                                        attentionExpanded = false
-                                        shortcut.onClick()
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = vox.cardSurface,
-                                    border = BorderStroke(1.dp, shortcut.severityTint.copy(alpha = 0.48f)),
-                                    modifier = Modifier
-                                        .height(28.dp)
-                                        .testTag(shortcut.testTag)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = vox.dangerBadge.container,
+                                border = BorderStroke(1.dp, vox.dangerBadge.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(LiveCoral)
+                                    )
+                                    Text(
+                                        text = "$totalAdminNeedsAttention",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = vox.dangerBadge.content
+                                    )
+                                    Icon(
+                                        imageVector = if (attentionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (attentionExpanded) "Hide pending actions" else "Show pending actions",
+                                        tint = vox.dangerBadge.content,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = vox.onlineBadge.container,
+                            border = BorderStroke(1.dp, vox.onlineBadge.border)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "All clear",
+                                    tint = SafetyEmerald,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Clear",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = vox.onlineBadge.content
+                                )
+                            }
+                        }
+                    }
+
+                    // All Workspaces Quick Switcher Button (48.dp touch target)
+                    IconButton(
+                        onClick = { showWorkspaceDrawer = true },
+                        modifier = Modifier.testTag("admin_workspace_switcher_button")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = vox.subtleCardSurface,
+                            border = BorderStroke(1.dp, vox.cardBorder),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = "All admin workspaces",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Collapsible Action Queue (accessible from any tab)
+                AnimatedVisibility(
+                    visible = totalAdminNeedsAttention > 0 && attentionExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = vox.dangerBadge.container.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, vox.dangerBadge.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_needs_attention_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "ACTION QUEUE · TAP TO JUMP",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = vox.dangerBadge.content
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                attentionShortcuts.forEach { shortcut ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                attentionExpanded = false
+                                                shortcut.onClick()
+                                            }
+                                            .testTag(shortcut.testTag)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
-                                            color = shortcut.severityTint
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, shortcut.severityTint.copy(alpha = 0.45f))
                                         ) {
-                                            Text(
-                                                text = "${shortcut.count}",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                ),
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = shortcut.severityTint
+                                                ) {
+                                                    Text(
+                                                        text = "${shortcut.count}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        ),
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = shortcut.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Row 2: 5-Pillar Primary Navigation Bar (Home | People | Safety | Comms | System)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = vox.subtleCardSurface,
+                    border = BorderStroke(1.dp, vox.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        AdminConsoleDomain.entries.forEach { domain ->
+                            val selected = domain == activeDomain
+                            val badge = domainBadgeCount(domain)
+                            val fgColor by animateColorAsState(
+                                targetValue = when {
+                                    selected -> MaterialTheme.colorScheme.onPrimary
+                                    badge > 0 -> LiveCoral
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                label = "domain_fg_${domain.name}"
+                            )
+                            val bgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.Transparent
+                                },
+                                label = "domain_bg_${domain.name}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(bgColor)
+                                    .clickable {
+                                        if (!selected) {
+                                            onSelectTab(domain.tabIds.first())
+                                        }
+                                    }
+                                    .testTag(domain.testTag),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.TopEnd) {
+                                        Icon(
+                                            imageVector = domain.icon,
+                                            contentDescription = domain.label,
+                                            tint = fgColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        if (badge > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (selected) Color.White else LiveCoral)
                                             )
                                         }
+                                    }
+                                    Text(
+                                        text = domain.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = fgColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Row 3: Contextual Sub-Navigation Tabs (clean pill chips when domain has multiple views)
+                if (subTabsForDomain.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        subTabsForDomain.forEach { tab ->
+                            val selected = activeTab == tab.tabIndex
+                            val isAlertTab = tab.badgeCount > 0 && !selected
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectTab(tab.tabIndex) }
+                                    .testTag(tab.testTag)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = when {
+                                        selected -> MaterialTheme.colorScheme.primaryContainer
+                                        isAlertTab -> vox.dangerBadge.container
+                                        else -> vox.cardSurface
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.25.dp else 1.dp,
+                                        color = when {
+                                            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                            isAlertTab -> vox.dangerBadge.border
+                                            else -> vox.cardBorder
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(36.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tab.label,
+                                            tint = when {
+                                                selected -> MaterialTheme.colorScheme.primary
+                                                isAlertTab -> vox.dangerBadge.content
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
                                         Text(
-                                            text = shortcut.label,
+                                            text = if (tab.badgeCount > 0) "${tab.label} (${tab.badgeCount})" else tab.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (selected || isAlertTab) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = when {
+                                                selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                isAlertTab -> vox.dangerBadge.content
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -509,154 +777,162 @@ fun AdminConsoleCommandChrome(
                     }
                 }
             }
+            HorizontalDivider(color = vox.cardBorder)
+        }
+    }
 
-            // Primary 4-Domain Compact Pill Segmented Bar (People | Safety | Comms | System)
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = vox.subtleCardSurface,
-                border = BorderStroke(1.dp, vox.cardBorder),
-                modifier = Modifier.fillMaxWidth()
+    // All Workspaces Quick Switcher Bottom Sheet
+    if (showWorkspaceDrawer) {
+        ModalBottomSheet(
+            onDismissRequest = { showWorkspaceDrawer = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(bottom = 20.dp)
+                    .testTag("admin_workspace_switcher_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    AdminConsoleDomain.entries.forEach { domain ->
-                        val selected = domain == activeDomain
-                        val badge = domainBadgeCount(domain)
-                        val contentColor by animateColorAsState(
-                            targetValue = when {
-                                selected -> vox.activePillContent
-                                badge > 0 -> vox.dangerBadge.content
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            label = "domain_fg_${domain.name}"
+                    Column {
+                        Text(
+                            text = "Admin Workspaces",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .then(
-                                    if (selected) Modifier.background(vox.activePillBrush)
-                                    else Modifier
-                                )
-                                .clickable {
-                                    if (!selected) {
-                                        onSelectTab(domain.tabIds.first())
-                                    }
-                                }
-                                .testTag(domain.testTag),
-                            contentAlignment = Alignment.Center
+                        Text(
+                            text = "Jump directly to any management tool",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { showWorkspaceDrawer = false },
+                        modifier = Modifier.testTag("admin_workspace_switcher_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close workspace menu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = vox.cardBorder)
+
+                AdminConsoleDomain.entries.forEach { domain ->
+                    val items = allSubTabsByDomain[domain].orEmpty()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = domain.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.9.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = vox.subtleCardSurface,
+                            border = BorderStroke(1.dp, vox.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = domain.icon,
-                                    contentDescription = domain.label,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = domain.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                    ),
-                                    color = contentColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (badge > 0) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) vox.activePillContent.copy(alpha = 0.24f) else LiveCoral
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                items.forEachIndexed { idx, item ->
+                                    val isCurrent = activeTab == item.tabIndex
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 54.dp)
+                                            .background(
+                                                if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable {
+                                                showWorkspaceDrawer = false
+                                                onSelectTab(item.tabIndex)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("workspace_jump_${item.tabIndex}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Text(
-                                            text = if (badge > 99) "99+" else "$badge",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.5.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            ),
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary else vox.cardBorder),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = item.icon,
+                                                    contentDescription = item.label,
+                                                    tint = if (isCurrent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.label,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (item.subtitle.isNotBlank()) {
+                                                Text(
+                                                    text = item.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (item.badgeCount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = LiveCoral
+                                            ) {
+                                                Text(
+                                                    text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    ),
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (idx < items.lastIndex) {
+                                        HorizontalDivider(
+                                            color = vox.cardBorder,
+                                            modifier = Modifier.padding(start = 58.dp)
                                         )
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Secondary Workspace Sub-Tabs (crisp pill buttons)
-            if (subTabsForDomain.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    subTabsForDomain.forEach { tab ->
-                        val selected = activeTab == tab.tabIndex
-                        Surface(
-                            onClick = { onSelectTab(tab.tabIndex) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = when {
-                                selected -> vox.proBadge.container
-                                tab.badgeCount > 0 -> vox.dangerBadge.container
-                                else -> vox.cardSurface
-                            },
-                            border = BorderStroke(
-                                width = if (selected || tab.badgeCount > 0) 1.dp else 1.dp,
-                                color = when {
-                                    selected -> vox.proBadge.border
-                                    tab.badgeCount > 0 -> vox.dangerBadge.border
-                                    else -> vox.cardBorder
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(32.dp)
-                                .testTag(tab.testTag)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    tint = when {
-                                        selected -> vox.proBadge.content
-                                        tab.badgeCount > 0 -> vox.dangerBadge.content
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (tab.badgeCount > 0) "${tab.label} (${tab.badgeCount})" else tab.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected || tab.badgeCount > 0) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = when {
-                                        selected -> vox.proBadge.content
-                                        tab.badgeCount > 0 -> vox.dangerBadge.content
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -676,67 +952,71 @@ fun AdminUsersSortBar(
     modifier: Modifier = Modifier
 ) {
     VoxChatBlockRow(modifier = modifier.fillMaxWidth()) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.Sort,
-            contentDescription = "Sort users",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = "Sort:",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        AdminUserSortOption.entries.forEach { option ->
-            val selected = option == selectedSort
-            val accent = when (option) {
-                AdminUserSortOption.ONLINE_FIRST -> PresenceOnlineGreen
-                AdminUserSortOption.NEWEST -> VoiceCyan
-                AdminUserSortOption.NAME_ASC -> MaterialTheme.colorScheme.primary
-                AdminUserSortOption.RESTRICTED -> ModAmber
-                AdminUserSortOption.MOST_ACTIVE -> VoiceCyan
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = if (selected) 1.dp else 0.75.dp,
-                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                contentDescription = "Sort users",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Sort",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
                 ),
-                modifier = Modifier
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable { onSelectSort(option) }
-                    .testTag(option.testTag)
-            ) {
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            AdminUserSortOption.entries.forEach { option ->
+                val selected = option == selectedSort
+                val accent = when (option) {
+                    AdminUserSortOption.ONLINE_FIRST -> PresenceOnlineGreen
+                    AdminUserSortOption.NEWEST -> VoiceCyan
+                    AdminUserSortOption.NAME_ASC -> MaterialTheme.colorScheme.primary
+                    AdminUserSortOption.RESTRICTED -> ModAmber
+                    AdminUserSortOption.MOST_ACTIVE -> VoiceCyan
+                }
                 Box(
-                    modifier = Modifier.padding(horizontal = 9.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelectSort(option) }
+                        .testTag(option.testTag)
                 ) {
-                    Text(
-                        text = option.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (selected) 1.dp else 0.85.dp,
+                            color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
-    }
     }
 }
 
@@ -758,84 +1038,85 @@ fun AdminAlertsSubTabBar(
             .fillMaxWidth()
             .testTag("admin_alerts_subtabs_bar")
     ) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = vox.subtleCardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = vox.subtleCardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            AdminAlertsSubTab.entries.forEach { tab ->
-                val selected = tab == selectedSubTab
-                val countSuffix = when (tab) {
-                    AdminAlertsSubTab.INBOX -> if (inboxUnreadCount > 0) " ($inboxUnreadCount)" else ""
-                    AdminAlertsSubTab.COMPOSE -> ""
-                    AdminAlertsSubTab.HISTORY -> if (historyTotalCount > 0) " ($historyTotalCount)" else ""
-                }
-                val isAlertHighlighted = tab == AdminAlertsSubTab.INBOX && inboxUnreadCount > 0 && !selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .then(
-                            when {
-                                selected -> Modifier.background(vox.activePillBrush)
-                                isAlertHighlighted -> Modifier.background(vox.dangerBadge.container)
-                                else -> Modifier
-                            }
-                        )
-                        .clickable { onSelectSubTab(tab) }
-                        .testTag(tab.testTag),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                AdminAlertsSubTab.entries.forEach { tab ->
+                    val selected = tab == selectedSubTab
+                    val countSuffix = when (tab) {
+                        AdminAlertsSubTab.INBOX -> if (inboxUnreadCount > 0) " ($inboxUnreadCount)" else ""
+                        AdminAlertsSubTab.COMPOSE -> ""
+                        AdminAlertsSubTab.HISTORY -> if (historyTotalCount > 0) " ($historyTotalCount)" else ""
+                    }
+                    val isAlertHighlighted = tab == AdminAlertsSubTab.INBOX && inboxUnreadCount > 0 && !selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(9.dp))
+                            .then(
+                                when {
+                                    selected -> Modifier.background(MaterialTheme.colorScheme.primary)
+                                    isAlertHighlighted -> Modifier.background(vox.dangerBadge.container)
+                                    else -> Modifier
+                                }
+                            )
+                            .clickable { onSelectSubTab(tab) }
+                            .testTag(tab.testTag),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = when {
-                                selected -> vox.activePillContent
-                                isAlertHighlighted -> vox.dangerBadge.content
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${tab.label}$countSuffix",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (selected || isAlertHighlighted) FontWeight.Bold else FontWeight.SemiBold
-                            ),
-                            color = when {
-                                selected -> vox.activePillContent
-                                isAlertHighlighted -> vox.dangerBadge.content
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = when {
+                                    selected -> MaterialTheme.colorScheme.onPrimary
+                                    isAlertHighlighted -> vox.dangerBadge.content
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "${tab.label}$countSuffix",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected || isAlertHighlighted) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = when {
+                                    selected -> MaterialTheme.colorScheme.onPrimary
+                                    isAlertHighlighted -> vox.dangerBadge.content
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
     }
-    }
 }
 
 /**
- * Executive Billing Workspace control strip with compact section pills & small action buttons.
+ * Executive Billing Workspace control strip with clean section toggles & action buttons.
  */
 @Composable
 fun AdminBillingControlStrip(
@@ -869,8 +1150,8 @@ fun AdminBillingControlStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -880,39 +1161,44 @@ fun AdminBillingControlStrip(
                 Text(
                     text = "Billing & Perks",
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Surface(
-                    onClick = { onToggleAll(!allExpanded) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = vox.subtleCardSurface,
-                    border = BorderStroke(1.dp, vox.cardBorder),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(28.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onToggleAll(!allExpanded) }
                         .testTag("admin_billing_toggle_all")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = vox.subtleCardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder)
                     ) {
-                        Icon(
-                            imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
-                            contentDescription = if (allExpanded) "Collapse all billing sections" else "Expand all billing sections",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (allExpanded) "Collapse" else "Expand",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                                contentDescription = if (allExpanded) "Collapse all billing sections" else "Expand all billing sections",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (allExpanded) "Collapse all" else "Expand all",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -978,23 +1264,23 @@ fun AdminBillingControlStrip(
 
             HorizontalDivider(color = vox.cardBorder)
 
-            // Compact Pill Quick Actions Row
+            // Quick Actions Row (48.dp touch height)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     onClick = onQuickIssueRefund,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = vox.streakBadge.container,
                     border = BorderStroke(1.dp, vox.streakBadge.border),
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("admin_billing_quick_refund")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -1002,13 +1288,12 @@ fun AdminBillingControlStrip(
                             imageVector = Icons.Rounded.CurrencyExchange,
                             contentDescription = "Issue Refund",
                             tint = vox.streakBadge.content,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Issue Refund",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
+                            style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
                             color = vox.streakBadge.content,
@@ -1017,35 +1302,33 @@ fun AdminBillingControlStrip(
                         )
                     }
                 }
-                Box(
+                Surface(
+                    onClick = onQuickGrantPerk,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(vox.primaryButtonBrush)
-                        .clickable(onClick = onQuickGrantPerk)
-                        .testTag("admin_billing_quick_perk"),
-                    contentAlignment = Alignment.Center
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_billing_quick_perk")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CardGiftcard,
                             contentDescription = "Grant Perk or Points",
-                            tint = vox.primaryButtonContent,
-                            modifier = Modifier.size(15.dp)
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Grant Perk",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
+                            style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = vox.primaryButtonContent,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1067,52 +1350,57 @@ private fun AdminBillingSectionPill(
     testTag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (expanded) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (expanded) 1.dp else 0.75.dp,
-            color = if (expanded) accent else MaterialTheme.colorScheme.outlineVariant
-        ),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .height(28.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (expanded) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = if (expanded) 1.dp else 0.85.dp,
+                color = if (expanded) accent else MaterialTheme.colorScheme.outlineVariant
+            )
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(13.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
-                    fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (expanded) accent else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-            if (!badgeText.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeTint
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
-                    )
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (expanded) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (expanded) accent else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeTint
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }

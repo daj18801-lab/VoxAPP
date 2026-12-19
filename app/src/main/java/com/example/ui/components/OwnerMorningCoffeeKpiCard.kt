@@ -28,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -95,22 +94,14 @@ fun OwnerMorningCoffeeKpiCard(
     val packsRevenueFormatted = formatUsdCompact(metrics.dailyMinutePacksRevenueCents)
 
     val cardBorderColor = if (hasUrgent) {
-        LiveCoral.copy(alpha = 0.45f)
+        LiveCoral.copy(alpha = 0.42f)
     } else {
-        ModAmber.copy(alpha = 0.36f)
+        vox.cardBorder
     }
 
-    val cardBrush = Brush.linearGradient(
-        colors = listOf(
-            ModAmber.copy(alpha = 0.11f),
-            vox.subtleCardSurface,
-            VoiceCyan.copy(alpha = 0.08f)
-        )
-    )
-
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.Transparent,
+        shape = RoundedCornerShape(14.dp),
+        color = vox.cardSurface,
         border = BorderStroke(1.dp, cardBorderColor),
         modifier = modifier
             .fillMaxWidth()
@@ -119,38 +110,37 @@ fun OwnerMorningCoffeeKpiCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(cardBrush)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Executive Briefing Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(ModAmber.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = ModAmber.copy(alpha = 0.14f),
+                    modifier = Modifier.size(28.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalCafe,
-                        contentDescription = stringResource(R.string.owner_coffee_title),
-                        tint = ModAmber,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalCafe,
+                            contentDescription = stringResource(R.string.owner_coffee_title),
+                            tint = ModAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "$greeting · ${stringResource(R.string.owner_coffee_title)}",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.1).sp
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -167,7 +157,7 @@ fun OwnerMorningCoffeeKpiCard(
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -187,8 +177,8 @@ fun OwnerMorningCoffeeKpiCard(
                                 stringResource(R.string.owner_coffee_badge_healthy)
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
                             ),
                             color = if (hasUrgent) vox.dangerBadge.content else vox.onlineBadge.content,
                             maxLines = 1
