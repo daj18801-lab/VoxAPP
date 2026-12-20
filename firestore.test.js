@@ -11446,3 +11446,230 @@ test("Room stuck-user cleanup: host, co-admin, support, and admin can clear stuc
     })
   );
 });
+
+test("pttInvites enforces DM participation, recipient-only responses, query alignment, and immutable fields", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieUid = "charlie_ptt_invite_1";
+  const charlieDb = testEnv.authenticatedContext(charlieUid).firestore();
+  const outsiderUid = "outsider_ptt_invite_1";
+  const outsiderDb = testEnv.authenticatedContext(outsiderUid).firestore();
+
+  const dm1on1Id = "dm_ptt_invite_1on1";
+  const dmGroupId = "dm_ptt_invite_group";
+  const ts = pastDate(2000);
+  const expiresAtDate = new Date(Date.now() + 60_000);
+  const expiresAtMillis = expiresAtDate.getTime();
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("directThreads").doc(dm1on1Id).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      isGroup: false,
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("directThreads").doc(dmGroupId).set({
+      participantIds: [ALICE_UID, BOB_UID, charlieUid],
+      isGroup: true,
+      groupName: "Night Crew",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const invite1Id = "inv_1on1_1";
+  const valid1on1Invite = {
+    dmId: dm1on1Id,
+    isGroup: false,
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    dmTitle: "Bob",
+    targetUserIds: [BOB_UID],
+    status: "pending",
+    responses: {},
+    responderNames: {},
+    createdAt: ts,
+    expiresAt: expiresAtDate,
+    expiresAtMillis,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated and non-participants cannot create invites
+  await assertFails(unauthDb.collection("pttInvites").doc(invite1Id).set(valid1on1Invite));
+  await assertFails(
+    outsiderDb.collection("pttInvites").doc("inv_outsider").set({
+      ...valid1on1Invite,
+      senderId: outsiderUid,
+    })
+  );
+
+  // Alice creates a 1-on-1 Live PTT invite targeting Bob
+  await assertSucceeds(aliceDb.collection("pttInvites").doc(invite1Id).set(valid1on1Invite));
+
+  // Query alignment: Bob can list where targetUserIds array-contains Bob; Alice can list where senderId == Alice
+  await assertSucceeds(
+    bobDb.collection("pttInvites").where("targetUserIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("pttInvites").where("senderId", "==", ALICE_UID).get()
+  );
+
+  // Outsider cannot read the invite
+  await assertFails(outsiderDb.collection("pttInvites").doc(invite1Id).get());
+
+  // Bob CANNOT spoof another user's response or mutate senderId
+  await assertFails(
+    bobDb.collection("pttInvites").doc(invite1Id).update({
+      [`responses.${charlieUid}`]: "accepted",
+      status: "accepted",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("pttInvites").doc(invite1Id).update({
+      senderName: "Spoofed",
+      [`responses.${BOB_UID}`]: "accepted",
+      status: "accepted",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Bob rejects 1-on-1 invite -> status transitions to rejected
+  await assertSucceeds(
+    bobDb.collection("pttInvites").doc(invite1Id).update({
+      [`responses.${BOB_UID}`]: "rejected",
+      [`responderNames.${BOB_UID}`]: "Bob",
+      status: "rejected",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Group DM invite: Bob leaves voice note (status remains pending/unchanged), Charlie accepts -> status accepted
+  const groupInvId = "inv_group_1";
+  await assertSucceeds(
+    aliceDb.collection("pttInvites").doc(groupInvId).set({
+      dmId: dmGroupId,
+      isGroup: true,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      dmTitle: "Night Crew",
+      targetUserIds: [BOB_UID, charlieUid],
+      status: "pending",
+      responses: {},
+      responderNames: {},
+      createdAt: ts,
+      expiresAt: expiresAtDate,
+      expiresAtMillis,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("pttInvites").doc(groupInvId).update({
+      [`responses.${BOB_UID}`]: "voice_note",
+      [`responderNames.${BOB_UID}`]: "Bob",
+      status: "pending",
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("pttInvites").doc(groupInvId).update({
+      [`responses.${charlieUid}`]: "accepted",
+      [`responderNames.${charlieUid}`]: "Charlie",
+      status: "accepted",
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Sender can expire their invite; non-sender cannot delete
+  await assertFails(bobDb.collection("pttInvites").doc(groupInvId).delete());
+  await assertSucceeds(
+    aliceDb.collection("pttInvites").doc(groupInvId).update({
+      status: "expired",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("pttInvites").doc(groupInvId).delete());
+});
+
+test("users/{uid}/pttRateLimit/state blocks self-reset/bypass of active cooldowns & suspensions while allowing Staff lift", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const nowMs = Date.now();
+  const ts = pastDate(2000);
+  const rateRefAlice = aliceDb.collection("users").doc(ALICE_UID).collection("pttRateLimit").doc("state");
+
+  const initialPayload = {
+    userId: ALICE_UID,
+    recentPressTimestamps: [nowMs - 5000, nowMs - 2000, nowMs],
+    violationCount: 1,
+    cooldownUntilMillis: nowMs + 30_000,
+    suspendedUntilMillis: 0,
+    lastViolationAtMillis: nowMs,
+    lastViolationReason: "Too many Live PTT requests in 30 seconds (strike #1).",
+    updatedAt: ts,
+  };
+
+  // Unauth and cross-user denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("pttRateLimit").doc("state").set(initialPayload));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("pttRateLimit").doc("state").set(initialPayload));
+
+  // Owner can create initial rate limit state
+  await assertSucceeds(rateRefAlice.set(initialPayload));
+  await assertSucceeds(rateRefAlice.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("pttRateLimit").doc("state").get());
+
+  // Owner CANNOT bypass active cooldown by resetting cooldownUntilMillis or lowering violationCount
+  await assertFails(
+    rateRefAlice.update({
+      cooldownUntilMillis: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    rateRefAlice.update({
+      violationCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner CANNOT delete their rate-limit doc to clear strikes
+  await assertFails(rateRefAlice.delete());
+
+  // Owner CAN escalate to strike #2 with longer cooldown
+  await assertSucceeds(
+    rateRefAlice.update({
+      violationCount: 2,
+      cooldownUntilMillis: nowMs + 120_000,
+      lastViolationAtMillis: nowMs + 1000,
+      lastViolationReason: "Too many Live PTT requests in 30 seconds (strike #2).",
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Admin/Staff CAN lift & reset the user's rate limit state
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).collection("pttRateLimit").doc("state").set({
+      userId: ALICE_UID,
+      recentPressTimestamps: [],
+      violationCount: 0,
+      cooldownUntilMillis: 0,
+      suspendedUntilMillis: 0,
+      lastViolationAtMillis: 0,
+      lastViolationReason: "",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+

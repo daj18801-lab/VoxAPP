@@ -217,28 +217,8 @@ object VoxPttWidgetActionHandler {
             return
         }
 
-        val currentTransient = VoxPttWidgetStore.getTransientState(appWidgetId)
-        // Tapping Live PTT while already inviting cancels the outgoing invite cleanly
-        if (currentTransient.mode == VoxWidgetModeState.INVITING_LIVE_PTT &&
-            activeOutgoingInviteWidgetId == appWidgetId
-        ) {
-            val inviteToCancel = activeOutgoingInviteId
-            val threadToCancel = activeOutgoingInviteThreadId ?: config.threadId
-            clearOutgoingInviteWatcher()
-            VoxPttWidgetStore.setTransientState(appWidgetId, VoxWidgetTransientState(VoxWidgetModeState.IDLE))
-            VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    val dbId = appContext.getString(R.string.firestore_database_id)
-                    val db = resolveFirestoreInstance(appContext, dbId)
-                    VoxStageRepository(db, Firebase.auth).cancelDirectThreadLivePttInvite(
-                        threadId = threadToCancel,
-                        expectedInviteId = inviteToCancel
-                    )
-                }
-            }
-            return
-        }
+        // Note: Re-tapping Live PTT while an invite is already pending flows into
+        // LivePttInviteCoordinator.triggerLivePtt so server-side anti-spam cooldowns are enforced.
 
         // If already connected in Live PTT for this thread, open the chat / toggle cleanly
         val isAlreadyConnectedLive = LivePttSessionManager.isConnected.value &&
@@ -301,42 +281,136 @@ object VoxPttWidgetActionHandler {
         VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
 
         scope.launch {
-            val sendResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dbId = appContext.getString(R.string.firestore_database_id)
-                    val db = resolveFirestoreInstance(appContext, dbId)
-                    val threadSnap = db.collection("directThreads").document(config.threadId).get().await()
-                    val thread = threadSnap.toObject(DirectThread::class.java)?.copy(id = threadSnap.id)
-                        ?: return@runCatching Result.failure<Pair<String, DirectThread>>(
-                            IllegalStateException("Chat not found")
-                        )
-                    val profileSnap = runCatching { db.collection("users").document(currentUid).get().await() }.getOrNull()
-                    val callerName = profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
-                        ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
-                        ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
-                        ?: "Member"
-                    val repo = VoxStageRepository(db, Firebase.auth)
-                    repo.sendDirectThreadLivePttInvite(thread = thread, callerName = callerName)
-                        .map { inviteId -> inviteId to thread }
-                }.getOrElse { err -> Result.failure(err) }
+            val triggerResult = withContext(Dispatchers.IO) {
+                val dbId = appContext.getString(R.string.firestore_database_id)
+                val db = resolveFirestoreInstance(appContext, dbId)
+                val profileSnap = runCatching { db.collection("users").document(currentUid).get().await() }.getOrNull()
+                val staffSnap = runCatching { db.collection("staffRoles").document(currentUid).get().await() }.getOrNull()
+                val staffTier = com.example.data.StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+                val callerName = profileSnap?.getString("customDisplayName")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: profileSnap?.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: Firebase.auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "Member"
+                com.example.media.LivePttInviteCoordinator.triggerLivePtt(
+                    context = appContext,
+                    threadId = config.threadId,
+                    senderUid = currentUid,
+                    senderName = callerName,
+                    isAdmin = staffTier == com.example.data.StaffTier.ADMIN,
+                    isStaffOrAdmin = staffTier.isStaff(),
+                    connectImmediately = true
+                )
             }
 
-            sendResult.onSuccess { (inviteId, _) ->
-                startWatchingOutgoingInvite(
-                    appContext = appContext,
-                    appWidgetId = appWidgetId,
-                    config = config,
-                    currentUid = currentUid,
-                    inviteId = inviteId
-                )
-            }.onFailure { err ->
-                showBriefWidgetStatus(
-                    appContext = appContext,
-                    appWidgetId = appWidgetId,
-                    mode = VoxWidgetModeState.ERROR,
-                    message = err.message?.take(22)?.ifBlank { "Invite failed" } ?: "Invite failed",
-                    onDone = {}
-                )
+            when (triggerResult) {
+                is com.example.data.PttInviteTriggerResult.StartedImmediately -> {
+                    VoxPttWidgetStore.setTransientState(
+                        appWidgetId,
+                        VoxWidgetTransientState(
+                            mode = VoxWidgetModeState.LIVE_PTT_CONNECTED,
+                            message = appContext.getString(R.string.ptt_widget_status_live_connected)
+                        )
+                    )
+                    VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+                }
+                is com.example.data.PttInviteTriggerResult.InviteSent -> {
+                    activeOutgoingInviteId = triggerResult.invite.id
+                    activeOutgoingInviteThreadId = config.threadId
+                    activeOutgoingInviteWidgetId = appWidgetId
+                    if (triggerResult.startedForAlwaysPttMembers) {
+                        VoxPttWidgetStore.setTransientState(
+                            appWidgetId,
+                            VoxWidgetTransientState(
+                                mode = VoxWidgetModeState.LIVE_PTT_CONNECTED,
+                                message = "Live • Inviting others…"
+                            )
+                        )
+                    } else {
+                        VoxPttWidgetStore.setTransientState(
+                            appWidgetId,
+                            VoxWidgetTransientState(
+                                mode = VoxWidgetModeState.INVITING_LIVE_PTT,
+                                message = appContext.getString(R.string.ptt_widget_status_inviting_live)
+                            )
+                        )
+                    }
+                    VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+                }
+                is com.example.data.PttInviteTriggerResult.BlockedByRateLimit -> {
+                    val shortLabel = when (val dec = triggerResult.decision) {
+                        is com.example.data.PttRateLimitDecision.Cooldown ->
+                            "Cooldown ${com.example.security.PttRateLimitManager.formatDurationShort(dec.remainingSeconds)}"
+                        is com.example.data.PttRateLimitDecision.Suspended ->
+                            "PTT Suspended"
+                        else -> "Slow down"
+                    }
+                    showBriefWidgetStatus(
+                        appContext = appContext,
+                        appWidgetId = appWidgetId,
+                        mode = VoxWidgetModeState.ERROR,
+                        message = shortLabel,
+                        holdMs = DECLINED_HOLD_MS,
+                        onDone = {}
+                    )
+                }
+                is com.example.data.PttInviteTriggerResult.Failed -> {
+                    showBriefWidgetStatus(
+                        appContext = appContext,
+                        appWidgetId = appWidgetId,
+                        mode = VoxWidgetModeState.ERROR,
+                        message = triggerResult.message.take(22).ifBlank { "Invite failed" },
+                        onDone = {}
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Called by [com.example.media.LivePttInviteCoordinator] whenever a recipient responds to an
+     * outgoing `pttInvites/{inviteId}` request so any bound home-screen widget updates immediately
+     * (and immediately tears down pending/active state on 1-on-1 rejection or voice-note diversion).
+     */
+    fun handleSenderInviteOutcomeOnWidget(
+        context: Context,
+        dmId: String,
+        statusMessage: String,
+        endSession: Boolean
+    ) {
+        val appContext = context.applicationContext
+        val widgetIds = buildSet {
+            if (activeOutgoingInviteThreadId == dmId &&
+                activeOutgoingInviteWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
+            ) {
+                add(activeOutgoingInviteWidgetId)
+            }
+            addAll(VoxPttWidgetStore.findWidgetIdsForThread(appContext, dmId))
+        }
+        if (endSession && activeOutgoingInviteThreadId == dmId) {
+            clearOutgoingInviteWatcher()
+        }
+        if (widgetIds.isEmpty()) return
+        scope.launch {
+            widgetIds.forEach { wid ->
+                if (endSession) {
+                    showBriefWidgetStatus(
+                        appContext = appContext,
+                        appWidgetId = wid,
+                        mode = VoxWidgetModeState.LIVE_PTT_DECLINED,
+                        message = statusMessage.take(22),
+                        holdMs = DECLINED_HOLD_MS,
+                        onDone = {}
+                    )
+                } else {
+                    VoxPttWidgetStore.setTransientState(
+                        wid,
+                        VoxWidgetTransientState(
+                            mode = VoxWidgetModeState.LIVE_PTT_CONNECTED,
+                            message = statusMessage.take(22)
+                        )
+                    )
+                    VoxPttWidgetProvider.updateSingleWidget(appContext, wid)
+                }
             }
         }
     }

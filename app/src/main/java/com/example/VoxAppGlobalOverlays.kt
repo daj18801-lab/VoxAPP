@@ -251,15 +251,126 @@ internal fun BoxScope.VoxAppGlobalOverlays(
         }
     }
 
+    val incomingPttInvitesV2 by com.example.media.LivePttInviteCoordinator.incomingInvites.collectAsStateWithLifecycle()
+    val activeIncomingPttInviteV2 = remember(
+        incomingPttInvitesV2,
+        state.currentUserId,
+        state.isClearingOnLogin,
+        state.isSuspendedNow,
+        state.isCompanySubAccountLockedOut,
+        state.isDndActive,
+        pttIsConnected,
+        pttActiveThreadId,
+        incomingVoiceCallThread
+    ) {
+        if (state.isClearingOnLogin ||
+            state.isSuspendedNow ||
+            state.isCompanySubAccountLockedOut ||
+            state.isDndActive ||
+            incomingVoiceCallThread != null
+        ) {
+            null
+        } else {
+            incomingPttInvitesV2.firstOrNull { inv ->
+                !(pttIsConnected && pttActiveThreadId == inv.dmId) &&
+                    inv.isPendingForRecipient(state.currentUserId)
+            }
+        }
+    }
+
     VoxAppIncomingCallOverlay(
         state = state,
         ringingThread = incomingVoiceCallThread
     )
     VoxAppIncomingLivePttInviteOverlay(
         state = state,
-        inviteThread = incomingLivePttInviteThread,
+        inviteThread = if (activeIncomingPttInviteV2 == null) incomingLivePttInviteThread else null,
         effectiveStaffTiersByUserId = effectiveStaffTiersByUserId
     )
+    if (activeIncomingPttInviteV2 != null) {
+        val inviteActionBusyState = remember(activeIncomingPttInviteV2.id) {
+            androidx.compose.runtime.mutableStateOf(false)
+        }
+        val myDisplayNameForInvite = state.userProfile?.effectiveDisplayName()?.ifBlank { null }
+            ?: state.initialDisplayName.ifBlank { "Member" }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .widthIn(max = 520.dp)
+        ) {
+            com.example.ui.components.LivePttIncomingInviteCard(
+                invite = activeIncomingPttInviteV2,
+                isBusy = inviteActionBusyState.value,
+                onAccept = {
+                    inviteActionBusyState.value = true
+                    state.scope.launch {
+                        com.example.media.LivePttInviteCoordinator.respondToInvite(
+                            context = state.context,
+                            inviteId = activeIncomingPttInviteV2.id,
+                            response = com.example.data.PttInvite.RESPONSE_ACCEPTED,
+                            myUid = state.currentUserId,
+                            myDisplayName = myDisplayNameForInvite
+                        ).onSuccess {
+                            if (state.currentViewedDmThreadId != activeIncomingPttInviteV2.dmId) {
+                                state.navigateForward(dmRoute(activeIncomingPttInviteV2.dmId))
+                            }
+                            state.snackbarHostState.showTopMessage(
+                                "Joined Live PTT with ${activeIncomingPttInviteV2.displayTitle()}"
+                            )
+                        }.onFailure { err ->
+                            inviteActionBusyState.value = false
+                            state.snackbarHostState.showTopMessage(
+                                err.message ?: "Could not accept Live PTT request."
+                            )
+                        }
+                    }
+                },
+                onReject = {
+                    inviteActionBusyState.value = true
+                    state.scope.launch {
+                        com.example.media.LivePttInviteCoordinator.respondToInvite(
+                            context = state.context,
+                            inviteId = activeIncomingPttInviteV2.id,
+                            response = com.example.data.PttInvite.RESPONSE_REJECTED,
+                            myUid = state.currentUserId,
+                            myDisplayName = myDisplayNameForInvite
+                        )
+                        state.snackbarHostState.showTopMessage("Declined Live PTT request.")
+                    }
+                },
+                onLeaveVoiceNote = {
+                    inviteActionBusyState.value = true
+                    state.scope.launch {
+                        com.example.media.LivePttInviteCoordinator.respondToInvite(
+                            context = state.context,
+                            inviteId = activeIncomingPttInviteV2.id,
+                            response = com.example.data.PttInvite.RESPONSE_VOICE_NOTE,
+                            myUid = state.currentUserId,
+                            myDisplayName = myDisplayNameForInvite
+                        )
+                        // Open quick voice-note recorder directly for this DM thread.
+                        if (state.currentViewedDmThreadId == activeIncomingPttInviteV2.dmId) {
+                            com.example.media.LivePttInviteCoordinator.requestInAppQuickVoiceNote(
+                                activeIncomingPttInviteV2.dmId
+                            )
+                        } else {
+                            state.context.startActivity(
+                                com.example.media.QuickVoiceNoteReplyActivity.createIntent(
+                                    context = state.context,
+                                    dmId = activeIncomingPttInviteV2.dmId,
+                                    inviteId = activeIncomingPttInviteV2.id,
+                                    recipientLabel = activeIncomingPttInviteV2.displayTitle(),
+                                    responseAlreadyRecorded = true
+                                )
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
     VoxAppIncomingLiveVideoOverlay(
         state = state,
         incomingVoiceCallThread = incomingVoiceCallThread

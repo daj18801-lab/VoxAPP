@@ -48,6 +48,18 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
             return
         }
 
+        if (intent.action == DirectMessageNotificationHelper.ACTION_ACCEPT_PTT_INVITE_V2) {
+            val inviteId = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_LIVE_PTT_INVITE_ID).orEmpty()
+            handleRespondPttInviteV2(context, inviteId, com.example.data.PttInvite.RESPONSE_ACCEPTED)
+            return
+        }
+
+        if (intent.action == DirectMessageNotificationHelper.ACTION_REJECT_PTT_INVITE_V2) {
+            val inviteId = intent.getStringExtra(DirectMessageNotificationHelper.EXTRA_LIVE_PTT_INVITE_ID).orEmpty()
+            handleRespondPttInviteV2(context, inviteId, com.example.data.PttInvite.RESPONSE_REJECTED)
+            return
+        }
+
         val remoteInput = RemoteInput.getResultsFromIntent(intent) ?: return
         val replyText = remoteInput.getCharSequence(DirectMessageNotificationHelper.KEY_QUICK_REPLY_TEXT)
             ?.toString()
@@ -288,6 +300,37 @@ class DirectMessageQuickReplyReceiver : BroadcastReceiver() {
                 }
             } catch (err: Throwable) {
                 Log.w(TAG, "Failed to reject incoming Live PTT invite for thread $threadId", err)
+            } finally {
+                runCatching { pendingResult.finish() }
+            }
+        }
+    }
+
+    private fun handleRespondPttInviteV2(
+        context: Context,
+        inviteId: String,
+        response: String
+    ) {
+        if (inviteId.isBlank()) return
+        val appContext = context.applicationContext
+        DirectMessageNotificationHelper.cancelPttInviteNotification(appContext, inviteId)
+
+        val pendingResult = goAsync()
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.w(TAG, "Suppressed pttInvite V2 response error", throwable)
+            runCatching { pendingResult.finish() }
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
+            try {
+                withTimeoutOrNull(8_000L) {
+                    com.example.media.LivePttInviteCoordinator.respondToInvite(
+                        context = appContext,
+                        inviteId = inviteId,
+                        response = response
+                    )
+                }
+            } catch (err: Throwable) {
+                Log.w(TAG, "Failed handling pttInvite V2 response=$response for $inviteId", err)
             } finally {
                 runCatching { pendingResult.finish() }
             }

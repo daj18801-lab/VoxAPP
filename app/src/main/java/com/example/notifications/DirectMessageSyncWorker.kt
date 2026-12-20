@@ -71,6 +71,32 @@ class DirectMessageSyncWorker(
             }
 
             val nowMs = System.currentTimeMillis()
+            // Also check active Live PTT approval invites (`pttInvites`) targeting this user.
+            runCatching {
+                val inviteSnap = try {
+                    db.collection(com.example.data.PttInvite.COLLECTION)
+                        .whereArrayContains("targetUserIds", currentUid)
+                        .get(Source.SERVER)
+                        .await()
+                } catch (_: Exception) {
+                    db.collection(com.example.data.PttInvite.COLLECTION)
+                        .whereArrayContains("targetUserIds", currentUid)
+                        .get()
+                        .await()
+                }
+                inviteSnap.documents.forEach { inviteDoc ->
+                    val invite = runCatching {
+                        inviteDoc.toObject(com.example.data.PttInvite::class.java)?.copy(id = inviteDoc.id)
+                    }.getOrNull() ?: return@forEach
+                    if (invite.isPendingForRecipient(currentUid, nowMs)) {
+                        DirectMessageNotificationHelper.notifyIncomingPttInviteIfNew(
+                            context = applicationContext,
+                            invite = invite,
+                            currentUserId = currentUid
+                        )
+                    }
+                }
+            }
             val installBaselineMs = DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(
                 context = applicationContext,
                 uid = currentUid,

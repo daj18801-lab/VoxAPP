@@ -85,6 +85,18 @@
             android:theme="@style/Theme.MyApplication"
             tools:ignore="LockedOrientationActivity" />
 
+        <activity
+            android:name=".media.QuickVoiceNoteReplyActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MyApplication"
+            tools:ignore="LockedOrientationActivity" />
+
         <service
             android:name=".media.PrivateCallForegroundService"
             android:exported="false"

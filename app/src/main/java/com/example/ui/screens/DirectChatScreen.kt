@@ -2193,13 +2193,75 @@ fun DirectChatScreen(
             if (!micGranted) {
                 pendingMicAction = "PTT"
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return
+            }
+            scope.launch {
+                val triggerResult = com.example.media.LivePttInviteCoordinator.triggerLivePtt(
+                    context = context,
+                    threadId = viewModel.threadId,
+                    senderUid = viewModel.currentUserId,
+                    senderName = myEffectiveName,
+                    isAdmin = myStaffTier == StaffTier.ADMIN,
+                    isStaffOrAdmin = isAppStaff || myStaffTier.isStaff(),
+                    connectImmediately = false
+                )
+                when (triggerResult) {
+                    is com.example.data.PttInviteTriggerResult.StartedImmediately -> {
+                        viewModel.setPttEnabled(
+                            enabled = true,
+                            isAdmin = myStaffTier == StaffTier.ADMIN,
+                            isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                        )
+                    }
+                    is com.example.data.PttInviteTriggerResult.InviteSent -> {
+                        if (triggerResult.startedForAlwaysPttMembers) {
+                            viewModel.setPttEnabled(
+                                enabled = true,
+                                isAdmin = myStaffTier == StaffTier.ADMIN,
+                                isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
+                            )
+                            snackbarHostState.showTopMessage(
+                                "Live PTT active — invited ${triggerResult.invite.targetUserIds.size} member(s) without Always PTT."
+                            )
+                        } else {
+                            snackbarHostState.showTopMessage(
+                                "Live PTT request sent to ${triggerResult.invite.dmTitle.ifBlank { otherName }} (expires in 60s)."
+                            )
+                        }
+                    }
+                    is com.example.data.PttInviteTriggerResult.BlockedByRateLimit -> {
+                        snackbarHostState.showTopMessage(triggerResult.message)
+                    }
+                    is com.example.data.PttInviteTriggerResult.Failed -> {
+                        snackbarHostState.showTopMessage(triggerResult.message)
+                    }
+                }
+            }
+            return
+        }
+        val activePendingInvite = com.example.media.LivePttInviteCoordinator.outgoingPendingInvitesByDmId.value[viewModel.threadId]
+        if (activePendingInvite != null) {
+            scope.launch {
+                com.example.media.LivePttInviteCoordinator.cancelOutgoingInvite(
+                    context = context,
+                    inviteId = activePendingInvite.id,
+                    dmId = viewModel.threadId
+                )
             }
         }
         viewModel.setPttEnabled(
-            enabled = next,
+            enabled = false,
             isAdmin = myStaffTier == StaffTier.ADMIN,
             isStaffOrAdmin = isAppStaff || myStaffTier.isStaff()
         )
+    }
+
+    LaunchedEffect(viewModel.threadId) {
+        com.example.media.LivePttInviteCoordinator.inAppVoiceNoteRequestDmId.collect { requestedDmId ->
+            if (requestedDmId == viewModel.threadId) {
+                startVoiceNoteRecording()
+            }
+        }
     }
 
     val density = LocalDensity.current
@@ -2373,6 +2435,28 @@ fun DirectChatScreen(
                                 showRequestStaffHelpDialog = true
                             }
                         )
+
+                        val outgoingPttInvitesByDm by com.example.media.LivePttInviteCoordinator.outgoingPendingInvitesByDmId.collectAsStateWithLifecycle()
+                        val pttRateLimitUiState by com.example.security.PttRateLimitManager.uiState.collectAsStateWithLifecycle()
+                        com.example.ui.components.LivePttRateLimitBanner(
+                            rateLimitState = pttRateLimitUiState,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                        outgoingPttInvitesByDm[viewModel.threadId]?.let { pendingOutgoingInvite ->
+                            com.example.ui.components.LivePttPendingOutgoingBanner(
+                                invite = pendingOutgoingInvite,
+                                onCancel = {
+                                    scope.launch {
+                                        com.example.media.LivePttInviteCoordinator.cancelOutgoingInvite(
+                                            context = context,
+                                            inviteId = pendingOutgoingInvite.id,
+                                            dmId = viewModel.threadId
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
 
                         DmChatTopBannersAndPanel(
                             viewModel = viewModel,

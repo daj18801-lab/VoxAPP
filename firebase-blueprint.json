@@ -1176,6 +1176,49 @@
         "picture", "story", "comment", "follower", "targetThreadId", "targetRoomId",
         "timestampMillis", "timestamp", "seen", "updatedAt"
       ]
+    },
+    "PttInvite": {
+      "title": "PttInvite",
+      "description": "Pending Live PTT approval invite sent to DM or Group DM recipients who do not have Always PTT enabled.",
+      "type": "object",
+      "properties": {
+        "dmId": { "type": "string", "description": "DirectThread document ID for this 1-on-1 or Group DM." },
+        "isGroup": { "type": "boolean", "description": "True for Group DMs, false for 1-on-1 DMs." },
+        "senderId": { "type": "string", "description": "UID of the user requesting Live PTT." },
+        "senderName": { "type": "string", "description": "Display name of the sender." },
+        "dmTitle": { "type": "string", "description": "Group name or DM display label." },
+        "targetUserIds": { "type": "array", "items": { "type": "string" }, "description": "Recipient UIDs who do not have Always PTT enabled." },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "expired"] },
+        "responses": { "type": "object", "description": "Map of recipient UID to 'accepted' | 'rejected' | 'voice_note'." },
+        "responderNames": { "type": "object", "description": "Map of recipient UID to responder display name." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "expiresAtMillis": { "type": "integer", "description": "Epoch milliseconds when the invite expires." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dmId", "isGroup", "senderId", "senderName", "dmTitle", "targetUserIds",
+        "status", "responses", "responderNames", "createdAt", "expiresAt", "expiresAtMillis", "updatedAt"
+      ]
+    },
+    "PttRateLimit": {
+      "title": "PttRateLimit",
+      "description": "Server-persisted per-user Live PTT anti-spam rate limit and escalating cooldown/suspension state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recentPressTimestamps": { "type": "array", "items": { "type": "integer" }, "description": "Rolling window epoch millisecond timestamps of recent Live PTT triggers." },
+        "violationCount": { "type": "integer", "description": "Escalating anti-spam violation counter." },
+        "cooldownUntilMillis": { "type": "integer", "description": "Epoch milliseconds until active anti-spam cooldown expires." },
+        "suspendedUntilMillis": { "type": "integer", "description": "Epoch milliseconds until active Live PTT suspension expires." },
+        "lastViolationAtMillis": { "type": "integer", "description": "Epoch milliseconds of the last recorded anti-spam violation." },
+        "lastViolationReason": { "type": "string", "description": "Human-readable reason for the latest violation." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "recentPressTimestamps", "violationCount", "cooldownUntilMillis",
+        "suspendedUntilMillis", "lastViolationAtMillis", "lastViolationReason", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1395,6 +1438,14 @@
         "required": ["userId", "deviceId", "updatedAt"]
       },
       "description": "Signed-in-only lookup mapping a user's UID to their ANDROID_ID for atomic anti-multi-account referral trial checks."
+    },
+    "/users/{userId}/pttRateLimit/{docId}": {
+      "schema": { "$ref": "#/entities/PttRateLimit" },
+      "description": "Per-user server-enforced Live PTT anti-spam rate limit, escalating cooldown, and suspension state."
+    },
+    "/pttInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PttInvite" },
+      "description": "Live PTT approval invites for DM and Group DM recipients without Always PTT enabled."
     }
   }
 }

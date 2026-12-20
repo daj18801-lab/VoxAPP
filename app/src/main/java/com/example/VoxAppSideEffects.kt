@@ -1893,6 +1893,12 @@ private fun VoxAppMediaLaunchersAndRoutingEffects(state: VoxAppState) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        com.example.media.LivePttInviteCoordinator.senderOutcomeEvents.collect { outcome ->
+            state.snackbarHostState.showTopMessage(outcome.message)
+        }
+    }
+
     val pttActiveThreadId by LivePttSessionManager.activeThreadId.collectAsStateWithLifecycle()
     val pttIsConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
     val pttIsConnecting by LivePttSessionManager.isConnecting.collectAsStateWithLifecycle()

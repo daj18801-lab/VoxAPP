@@ -542,6 +542,8 @@ object LivePttSessionManager {
      */
     fun hasStaffUnlimitedPtt(): Boolean = isStaffOrAdminUnlimitedPtt || isPttSpamExemptAdmin
 
+    fun isCurrentUserAdminExempt(): Boolean = isPttSpamExemptAdmin
+
     fun isThreadActiveOrConnected(threadId: String): Boolean {
         if (threadId.isBlank()) return false
         if (_activeThreadId.value == threadId &&
@@ -737,6 +739,29 @@ object LivePttSessionManager {
         uid = userId.ifBlank { cachedMyUserId },
         threadId = threadId
     )
+
+    /**
+     * Emits a server-backed anti-spam cooldown or suspension alert onto the global PTT alert
+     * streams so in-app dialogs, snackbars, and lockscreen status banners stay synchronized.
+     */
+    fun emitPttSpamAlert(
+        isSuspended: Boolean,
+        suspendedUntilMillis: Long,
+        message: String
+    ) {
+        if (isSuspended && suspendedUntilMillis > System.currentTimeMillis()) {
+            _pttSuspendedUntilMillis.value = suspendedUntilMillis
+        }
+        _pttSpamAlertEvents.tryEmit(
+            PttSpamAlertEvent(
+                isSuspended = isSuspended,
+                suspendedUntilMillis = suspendedUntilMillis,
+                title = if (isSuspended) "Live PTT Suspended (24 Hours)" else "Live PTT Cooldown Active",
+                message = message
+            )
+        )
+        _limitReachedEvents.tryEmit(message)
+    }
 
     /**
      * Enforces anti-spam rapid-tap protection for PTT Live button presses.

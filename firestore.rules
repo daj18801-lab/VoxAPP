@@ -182,11 +182,13 @@ service cloud.firestore {
       return a.staffTier == 'ADMIN' ||
              (a.staffTier == 'SUPPORT' && a.get('canEnterInvisible', false) == true);
     }
+    function _h(c, k) { return c.hasOnly([k, 'updatedAt']); }
+    function _ic(a, b, c, k) { return _h(c, k) && a[k] == J(b, k) + 1; }
+    function _tr(t, e) { return t == 'USER' || (t == 'ADMIN' && e == 'ADMIN') || (t == 'SUPPORT' && U(e)); }
+    function _d1(m, b, k) { return m.diff(b.get(k, {})).affectedKeys().hasOnly([A()]); }
+    function _nb(e) { return !(A() in e.bannedUserIds) && !A4(e, A()); }
     function A3(a) {
-      let b = X();
-      return a == 'USER' ||
-             (a == 'ADMIN' && b == 'ADMIN') ||
-             (a == 'SUPPORT' && U(b));
+      return _tr(a, X());
     }
     function I(a) {
       return a is string && a.size() >= 1 && a.size() <= 40;
@@ -305,16 +307,15 @@ service cloud.firestore {
              (a.bouncedUntilByUserId[b] is int) &&
              (a.bouncedUntilByUserId[b] > M());
     }
-    function Bo(a, b) {
-      let c = a.pictureUploadTimestamps;
-      return c is list &&
-             c.size() <= 10 &&
+    function _ts(a, b, k, m, w) {
+      let c = a[k];
+      return c is list && c.size() <= m &&
              ((c.size() == 0) || (c[0] is int && c[0] > 0 && c[0] <= M() + 60000)) &&
-             (!('pictureUploadTimestamps' in b) ||
-              (b.pictureUploadTimestamps.size() == 0) ||
-              b.pictureUploadTimestamps[0] <= M() - 600000 ||
-              (c.size() >= b.pictureUploadTimestamps.size() &&
-               c[0] == b.pictureUploadTimestamps[0]));
+             (!(k in b) || b[k].size() == 0 || b[k][0] <= M() - w ||
+              (c.size() >= b[k].size() && c[0] == b[k][0]));
+    }
+    function Bo(a, b) {
+      return _ts(a, b, 'pictureUploadTimestamps', 10, 600000);
     }
     function Bd(a) {
       return !('pictureUploadTimestamps' in a) ||
@@ -322,15 +323,7 @@ service cloud.firestore {
              a.pictureUploadTimestamps[0] <= M() - 600000;
     }
     function Bn(a, b) {
-      let c = a.discoveryPhotoTimestamps;
-      return c is list &&
-             c.size() <= 3 &&
-             ((c.size() == 0) || (c[0] is int && c[0] > 0 && c[0] <= M() + 60000)) &&
-             (!('discoveryPhotoTimestamps' in b) ||
-              (b.discoveryPhotoTimestamps.size() == 0) ||
-              b.discoveryPhotoTimestamps[0] <= M() - 604800000 ||
-              (c.size() >= b.discoveryPhotoTimestamps.size() &&
-               c[0] == b.discoveryPhotoTimestamps[0]));
+      return _ts(a, b, 'discoveryPhotoTimestamps', 3, 604800000);
     }
     function AR(a, b, c, d, e) {
       let f = a[c];
@@ -621,14 +614,7 @@ service cloud.firestore {
              E(a.updatedAt);
     }
     function Cu(a, b) {
-      let c = a.reactionsByUserId;
-      return c is map &&
-             c.size() <= 500 &&
-             c.diff(b.get('reactionsByUserId', {})).affectedKeys().hasOnly([A()]) &&
-             (!(A() in c) ||
-              (c[A()] is string &&
-               c[A()].size() >= 1 &&
-               c[A()].size() <= 16));
+      return a.reactionsByUserId is map && a.reactionsByUserId.size() <= 500 && Cr(a, b);
     }
     function Df(a) {
       let b = A9(a);
@@ -718,32 +704,24 @@ service cloud.firestore {
              F(a, 'adminId', 128) &&
              F(a, 'companyOwnerId', 128) &&
              N(a, 'blockedByUserIds', 50) &&
-             (!ak.hasAny([
-               'anonymousModeDisabled', 'isBroadcastOnly', 'groupAlwaysPttEnabled', 'groupAlwaysPttDisabledByUserIds',
-               'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds',
-               'pttRestrictedUserIds', 'voiceNoteRestrictedUserIds', 'typingRestrictedUserIds', 'callingRestrictedUserIds',
-               'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
-               'lastGroupAlertId', 'lastGroupAlertTargetUserIds', 'invitedByUserId', 'lastInvitedUserId', 'lastRemovedUserId'
-             ]) || (
-               G(a, 'anonymousModeDisabled') && G(a, 'isBroadcastOnly') &&
-               G(a, 'groupAlwaysPttEnabled') && N(a, 'groupAlwaysPttDisabledByUserIds', 51) &&
-               N(a, 'groupSupportIds', 50) &&
-               N(a, 'modIds', 50) &&
-               N(a, 'groupSupervisorIds', 50) &&
-               N(a, 'pttAllowedUserIds', 51) &&
-               N(a, 'pttRestrictedUserIds', 51) &&
-               N(a, 'voiceNoteRestrictedUserIds', 51) &&
-               N(a, 'typingRestrictedUserIds', 51) &&
-               N(a, 'callingRestrictedUserIds', 51) &&
-               G(a, 'targetedPttActive') &&
-               F(a, 'targetedPttHostId', 128) &&
-               N(a, 'targetedPttUserIds', 51) &&
-               F(a, 'lastGroupAlertId', 128) &&
-               N(a, 'lastGroupAlertTargetUserIds', 51) &&
-               Aa(a, 'invitedByUserId', 51) &&
-               F(a, 'lastInvitedUserId', 128) &&
-               F(a, 'lastRemovedUserId', 128)
-             )) &&
+             G(a, 'anonymousModeDisabled') && G(a, 'isBroadcastOnly') &&
+             G(a, 'groupAlwaysPttEnabled') && N(a, 'groupAlwaysPttDisabledByUserIds', 51) &&
+             N(a, 'groupSupportIds', 50) &&
+             N(a, 'modIds', 50) &&
+             N(a, 'groupSupervisorIds', 50) &&
+             N(a, 'pttAllowedUserIds', 51) &&
+             N(a, 'pttRestrictedUserIds', 51) &&
+             N(a, 'voiceNoteRestrictedUserIds', 51) &&
+             N(a, 'typingRestrictedUserIds', 51) &&
+             N(a, 'callingRestrictedUserIds', 51) &&
+             G(a, 'targetedPttActive') &&
+             F(a, 'targetedPttHostId', 128) &&
+             N(a, 'targetedPttUserIds', 51) &&
+             F(a, 'lastGroupAlertId', 128) &&
+             N(a, 'lastGroupAlertTargetUserIds', 51) &&
+             Aa(a, 'invitedByUserId', 51) &&
+             F(a, 'lastInvitedUserId', 128) &&
+             F(a, 'lastRemovedUserId', 128) &&
              a.get('voiceCallState', '') == '' &&
              a.get('disappearingDurationSec', 0) in [0, 30, 300, 3600, 43200, 86400] &&
              H(a.userAId) && H(a.userBId) &&
@@ -787,22 +765,11 @@ service cloud.firestore {
     }
     function Cr(a, b) {
       let c = a.reactionsByUserId;
-      return c.diff(b.get('reactionsByUserId', {})).affectedKeys().hasOnly([A()]) &&
-             (!(A() in c) ||
-              (c[A()] is string &&
-               c[A()].size() >= 1 &&
-               c[A()].size() <= 16));
+      return _d1(c, b, 'reactionsByUserId') &&
+             (!(A() in c) || L(c[A()], 1, 16));
     }
     function BU(a, b) {
-      let c = b.get('hiddenByUserIds', []);
-      let d = a.get('hiddenByUserIds', []);
-      return d is list &&
-             d.size() <= 51 &&
-             A() in d &&
-             d.hasAll(c) &&
-             (A() in c
-               ? d.size() == c.size()
-               : d.size() == c.size() + 1);
+      return Bz(b.get('hiddenByUserIds', []), a.get('hiddenByUserIds', []));
     }
     function B8(a, b) {
       let c = b.get('acknowledgedBy', []);
@@ -812,21 +779,9 @@ service cloud.firestore {
       let g = a.get('alertRepliesByUserId', {});
       return (b.get('isUrgent', false) == true || b.get('messageType', 'TEXT') == 'GROUP_URGENT_ALERT') &&
              e.hasOnly(['acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId']) &&
-             d is list &&
-             d.size() <= 51 &&
-             A() in d &&
-             d.hasAll(c) &&
-             (A() in c
-               ? d.size() == c.size()
-               : d.size() == c.size() + 1) &&
-             (!('acknowledgedAtByUserId' in e) ||
-              (f is map && f.size() <= 51 &&
-               f.diff(b.get('acknowledgedAtByUserId', {})).affectedKeys().hasOnly([A()]) &&
-               f[A()] is int && f[A()] > 0)) &&
-             (!('alertRepliesByUserId' in e) ||
-              (g is map && g.size() <= 51 &&
-               g.diff(b.get('alertRepliesByUserId', {})).affectedKeys().hasOnly([A()]) &&
-               K(g[A()], 300)));
+             Bz(c, d) &&
+             (!('acknowledgedAtByUserId' in e) || (f is map && f.size() <= 51 && _d1(f, b, 'acknowledgedAtByUserId') && f[A()] is int && f[A()] > 0)) &&
+             (!('alertRepliesByUserId' in e) || (g is map && g.size() <= 51 && _d1(g, b, 'alertRepliesByUserId') && K(g[A()], 300)));
     }
     function Bz(a, b) {
       return b is list &&
@@ -1083,7 +1038,7 @@ service cloud.firestore {
       let f = e - J(b, 'pointsBalance');
       let g = M();
       return e >= 0 && (
-        (c.hasOnly(['pointsBalance', 'updatedAt']) && f in [-1, -2]) ||
+        (_h(c, 'pointsBalance') && f in [-1, -2]) ||
         (c.hasOnly(['pointsBalance', 'spotlightFrameUntilMillis', 'spotlightFrameColorHex', 'updatedAt']) &&
          (f == -5 || (f == 0 && d)) &&
          a.spotlightFrameUntilMillis > g && a.spotlightFrameUntilMillis <= g + 86700000) ||
@@ -1118,24 +1073,14 @@ service cloud.firestore {
                 'text', 'imageBase64', 'locked', 'authorName', 'authorHandle',
                 'authorColorHex', 'authorPhotoBase64', 'updatedAt'
               ])) ||
-             (c.hasOnly(['likedByUserIds', 'updatedAt']) &&
-              Au(a, b, 'likedByUserIds')) ||
-             (_q(b) && AS() &&
-              c.hasOnly(['unlockedByUserIds', 'updatedAt']) &&
-              Au(a, b, 'unlockedByUserIds') &&
-              A() in a.unlockedByUserIds) ||
+             (_h(c, 'likedByUserIds') && Au(a, b, 'likedByUserIds')) ||
+             (_q(b) && AS() && _h(c, 'unlockedByUserIds') && Au(a, b, 'unlockedByUserIds') && A() in a.unlockedByUserIds) ||
              (f == 'ADMIN' && c.hasOnly(['authorName', 'authorHandle', 'updatedAt'])) ||
-             (d && c.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']) &&
-              Be(a) && Ar(5, U(f))) ||
-             (c.hasOnly(['commentCount', 'updatedAt']) &&
-              (a.commentCount == e + 1 || (e > 0 && a.commentCount == e - 1))) ||
-             (!_q(b) && c.hasOnly(['shareCount', 'updatedAt']) &&
-              a.shareCount == J(b, 'shareCount') + 1) ||
-             (c.hasOnly(['viewCount', 'updatedAt']) &&
-              a.viewCount == J(b, 'viewCount') + 1) ||
-             (c.hasOnly(['reactionsByEmoji', 'updatedAt']) &&
-              a.reactionsByEmoji is map &&
-              a.reactionsByEmoji.size() <= 8);
+             (d && c.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']) && Be(a) && Ar(5, U(f))) ||
+             (_h(c, 'commentCount') && (a.commentCount == e + 1 || (e > 0 && a.commentCount == e - 1))) ||
+             (!_q(b) && _ic(a, b, c, 'shareCount')) ||
+             _ic(a, b, c, 'viewCount') ||
+             (_h(c, 'reactionsByEmoji') && a.reactionsByEmoji is map && a.reactionsByEmoji.size() <= 8);
     }
     function Ct(a, b, c, d) {
       let e = S(A());
@@ -1144,12 +1089,10 @@ service cloud.firestore {
              b.reactionsByEmoji is map &&
              b.reactionsByEmoji.size() <= 8 &&
              b.reactionsByEmoj_4(i) &&
-             _k(b, c).hasOnly(['reactionsByEmoji', 'updatedAt']) && (
+             _h(_k(b, c), 'reactionsByEmoji') && (
                d || (
                  (!exists(e) || Az(get(e).data, false, false, false, false)) &&
-                 !At(A()) &&
-                 !(A() in a.bannedUserIds) &&
-                 !A4(a, A())
+                 !At(A()) && _nb(a)
                )
              );
     }
@@ -1175,6 +1118,7 @@ service cloud.firestore {
       let g = d == 'ADMIN';
       let h = U(d) && Ay(b);
       let i = a.get('lastRemovedUserId', '');
+      let k = Aw(b);
       return (e || h) &&
              (a.participantIds == b.participantIds ||
               (h && a.participantIds is list && (a.participantIds.size() >= 1) && b.participantIds.hasAll(a.participantIds) &&
@@ -1233,13 +1177,13 @@ service cloud.firestore {
                   'pttRestrictedUserIds', 'voiceNoteRestrictedUserIds', 'typingRestrictedUserIds', 'callingRestrictedUserIds',
                   'pttEnabledUserIds', 'lastMessageText', 'lastMessageSenderId', 'updatedAt'
                 ]) &&
-                !(Aw(b) in a.get('mutedUserIds', [])) &&
-                !(Aw(b) in a.get('bouncedUntilByUserId', {})) &&
-                !(Aw(b) in a.get('bannedUserIds', [])) &&
-                !(Aw(b) in a.get('pttRestrictedUserIds', [])) &&
-                !(Aw(b) in a.get('voiceNoteRestrictedUserIds', [])) &&
-                !(Aw(b) in a.get('typingRestrictedUserIds', [])) &&
-                !(Aw(b) in a.get('callingRestrictedUserIds', [])) &&
+                !(k in a.get('mutedUserIds', [])) &&
+                !(k in a.get('bouncedUntilByUserId', {})) &&
+                !(k in a.get('bannedUserIds', [])) &&
+                !(k in a.get('pttRestrictedUserIds', [])) &&
+                !(k in a.get('voiceNoteRestrictedUserIds', [])) &&
+                !(k in a.get('typingRestrictedUserIds', [])) &&
+                !(k in a.get('callingRestrictedUserIds', [])) &&
                 _n(a, c, 'pttEnabledUserIds', 51))
              );
     }
@@ -1326,7 +1270,7 @@ service cloud.firestore {
       return (f && (
         (!As(b) && !g && (
           (('pttEnabledUserIds' in c) &&
-           c.hasOnly(['pttEnabledUserIds', 'updatedAt']) &&
+           _h(c, 'pttEnabledUserIds') &&
            ((Au(a, b, 'pttEnabledUserIds') && (!(A() in a.pttEnabledUserIds) || Bp(b, A(), d == 'ADMIN'))) ||
             (d == 'ADMIN' && ((a.pttEnabledUserIds.size() == b.participantIds.size() && a.pttEnabledUserIds.hasAll(b.participantIds)) || (a.pttEnabledUserIds.size() == 0))))) ||
           (('lastAlertAtMillis' in c) && !e &&
@@ -1362,7 +1306,7 @@ service cloud.firestore {
              a.get('voiceCallCallerId', '') == A() && a.get('voiceCallId', '').size() >= 1 &&
              i > 0 && i <= M() + 60000
            ))) ||
-          (('disappearingDurationSec' in c) && c.hasOnly(['disappearingDurationSec', 'updatedAt']) && a.disappearingDurationSec in [0, 30, 300, 3600, 43200]) ||
+          (('disappearingDurationSec' in c) && _h(c, 'disappearingDurationSec') && a.disappearingDurationSec in [0, 30, 300, 3600, 43200]) ||
           (('lastBeepAtMillis' in c) && _v(b) != true &&
            c.hasOnly(['lastBeepAtMillis', 'lastBeepSenderId', 'lastBeepSenderName', 'updatedAt']) &&
            a.lastBeepSenderId == A() && A6(a.lastBeepSenderName) &&
@@ -1380,14 +1324,14 @@ service cloud.firestore {
         : ('pttListenOnlyUserIds' in c ? 'pttListenOnlyUserIds'
         : ('videoBroadcasterIds' in c ? 'videoBroadcasterIds'
         : (!d && 'priorityChirpOptInUserIds' in c ? 'priorityChirpOptInUserIds' : '')))))));
-      return e != '' && c.hasOnly([e, 'updatedAt']) && Au(a, b, e);
+      return e != '' && _h(c, e) && Au(a, b, e);
     }
     function Cz(a, b, c, d, e, f, g) {
       let h = As(b);
       return (g && !Ap(b, A()) && (
                (!h && _v(b) != true &&
                 c.hasOnly(['userAName', 'userAColorHex', 'userATier', 'userBName', 'userBColorHex', 'userBTier', 'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'readTimestampsByUserId', 'lastPriorityChirpAcknowledgedBy', 'talkStreakCount', 'talkStreakLastMutualDay', 'lastMessageDayByUserId', 'typingByUserId', 'updatedAt']) &&
-                (!('typingByUserId' in c) || (a.typingByUserId is map && a.typingByUserId.size() <= 51 && a.typingByUserId.diff(b.get('typingByUserId', {})).affectedKeys().hasOnly([A()])))) ||
+                (!('typingByUserId' in c) || (a.typingByUserId is map && a.typingByUserId.size() <= 51 && _d1(a.typingByUserId, b, 'typingByUserId')))) ||
                ((h || _v(b) == true) &&
                 _3(c))
              )) ||
@@ -1419,7 +1363,7 @@ service cloud.firestore {
                  ? (h && (
                      (threadId == 'vox_gift_received_' + b.userBId &&
              _v(b) == true &&
-             !Y(b) &&
+             !f &&
              b.userBId != A() &&
              (d == 'ADMIN' || AP(false)) &&
              c.hasOnly(['lastMessageText', 'lastMessageSenderId', 'unreadByUserIds', 'updatedAt']) &&
@@ -1432,18 +1376,11 @@ service cloud.firestore {
                      (g || d == 'ADMIN') && (j || d == 'ADMIN') &&
                      c.hasOnly(['groupAlwaysPttEnabled', 'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt']) &&
                      a.groupAlwaysPttEnabled is bool) ||
-                    (h && f && ('groupAlwaysPttDisabledByUserIds' in c) &&
-                     g && !As(b) && !Ap(b, A()) &&
-                     c.hasOnly(['groupAlwaysPttDisabledByUserIds', 'updatedAt']) &&
-                     Au(a, b, 'groupAlwaysPttDisabledByUserIds')) ||
                     (h
                      ? (Cz(a, b, c, d, e, f, g) ||
-                        (c.hasAny(['bannerText', 'bannerColorHex', 'lastPriorityChirpAtMillis', 'pinnedMessageId', 'pinnedMessageIds']) &&
-                         C0(a, b, c, e, f, i && !As(b) && !Ap(b, A()))) ||
-                        (c.hasAny(['pttMicOverrideAtMillis', 'voiceCallState', 'voiceCallAcceptedByIds', 'voiceCallDeclinedByIds', 'disappearingDurationSec', 'lastBeepAtMillis', 'readReceiptsDisabledByUserIds', 'alwaysPttUserIds', 'groupAlwaysPttDisabledByUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds', 'pttListenOnlyUserIds', 'videoBroadcasterIds', 'priorityChirpOptInUserIds']) &&
-                         C1(a, b, c, e, f, g, i)) ||
-                        (c.hasAny(['pttEnabledUserIds', 'lastAlertAtMillis', 'blockedByUserIds', 'kickedUserIds', 'groupName', 'participantNamesById']) &&
-                         Cw(threadId, a, b, c, d, f, i)))
+                        C0(a, b, c, e, f, i && !As(b) && !Ap(b, A())) ||
+                        C1(a, b, c, e, f, g, i) ||
+                        Cw(threadId, a, b, c, d, f, i))
                      : Cy(threadId, a, b, c, d, i, j)) ||
                     (f && Cx(a, b, c, d, g, j))
                    )
@@ -1451,23 +1388,23 @@ service cloud.firestore {
     }
     function Ck(a, b, c) {
       let d = Y(a);
+      let e = d && AW(a);
       return _v(a) != true &&
              A() in a.participantIds &&
              !Ap(a, A()) &&
              (!('hideSenderName' in b) || b.hideSenderName == false || (d && a.get('anonymousModeDisabled', false) != true)) &&
-             (!('messageType' in b) || b.messageType != 'GROUP_URGENT_ALERT' || (d && (A5(a) || c))) &&
-             (!('isUrgent' in b) || b.isUrgent == false || (d && (A5(a) || c))) &&
+             (!('messageType' in b) || b.messageType != 'GROUP_URGENT_ALERT' || (e || (d && c))) &&
+             (!('isUrgent' in b) || b.isUrgent == false || (e || (d && c))) &&
              (d
                ? (a.get('groupDisabled', false) != true &&
                   (a.get('isBroadcastOnly', false) != true ||
-                   A5(a) ||
+                   e ||
                    By(a) ||
                    c ||
                    X() == 'SUPPORT') &&
-                  !(Y(a) && ('mutedUserIds' in a) && (A() in a.mutedUserIds)) &&
-                  !Bv(a, A()) &&
-                  !(Y(a) &&
-             ('bouncedUntilByUserId' in a) &&
+                  !(('mutedUserIds' in a) && (A() in a.mutedUserIds)) &&
+                  !(('bannedUserIds' in a) && (A() in a.bannedUserIds)) &&
+                  !(('bouncedUntilByUserId' in a) &&
              (A() in a.bouncedUntilByUserId) &&
              a.bouncedUntilByUserId[A()] > M()) &&
                   (!('audioBase64' in b) || (b.audioBase64.size() == 0) || Bp(a, A(), c)))
@@ -1548,18 +1485,14 @@ service cloud.firestore {
         let h = J(b, 'halfPointsBalance');
         let i = J(b, 'pointsBalance') - J(c, 'pointsBalance');
         let j = Ah(f);
-        return (d.hasOnly(['dmStreakRewardThreadId', 'updatedAt']) &&
-                A8(f) &&
-                (e == '' || f == e) &&
-                exists(j) && (a in get(j).data.participantIds)) ||
-               (d.hasOnly(['dmStreakRewardThreadId', 'lastDmStreakRewardDayKey', 'lastDmStreakRewardMillis', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
-                A8(f) &&
-                (e == '' || f == e) &&
-                exists(j) && (a in get(j).data.participantIds) &&
-                b.get('lastDmStreakRewardDayKey', '') != '' &&
-                b.get('lastDmStreakRewardDayKey', '') != c.get('lastDmStreakRewardDayKey', '') &&
-                R(b.get('lastDmStreakRewardMillis', 0)) &&
-                ((g == 0 && h == 1 && i == 0) || (g == 1 && h == 0 && i == 1)));
+        return A8(f) && (e == '' || f == e) && (
+                 d.hasOnly(['dmStreakRewardThreadId', 'updatedAt']) ||
+                 (d.hasOnly(['dmStreakRewardThreadId', 'lastDmStreakRewardDayKey', 'lastDmStreakRewardMillis', 'halfPointsBalance', 'pointsBalance', 'updatedAt']) &&
+                  b.get('lastDmStreakRewardDayKey', '') != '' &&
+                  b.get('lastDmStreakRewardDayKey', '') != c.get('lastDmStreakRewardDayKey', '') &&
+                  R(b.get('lastDmStreakRewardMillis', 0)) &&
+                  ((g == 0 && h == 1 && i == 0) || (g == 1 && h == 0 && i == 1)))
+               ) && exists(j) && (a in get(j).data.participantIds);
       }
       function DF(a, b, c, d) {
       let f = /databases/$(database)/documents/referrals/$(A());
@@ -1709,6 +1642,7 @@ service cloud.firestore {
       }
       function DD(a, b, c) {
       let h = J(b, 'refundAbuseCount');
+      let x = J(a, 'refundAbuseCount');
       return c.hasOnly([
                  'proMember', 'proTier', 'proExpiresAtMillis', 'proLifetime',
                  'customNameColorHex', 'lastPlaySubOrderId', 'lastPlaySubProductId',
@@ -1716,27 +1650,27 @@ service cloud.firestore {
                  'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
                  'updatedAt'
                ]) &&
-               !_e(a) &&
-               _z(a) == 'FREE' &&
-               J(a, 'proExpiresAtMillis') == 0 &&
-               !_l(a) &&
-               a.get('lastPlaySubOrderId', '') == '' &&
-               a.get('lastPlaySubProductId', '') == '' &&
-               a.get('walletFrozen', false) == true &&
-               a.get('refundAbuseFlagged', false) == true &&
-               (J(a, 'pointsBalance')) <= (J(b, 'pointsBalance')) &&
-               (J(a, 'frozenPointsBalance')) >= (J(b, 'frozenPointsBalance')) &&
-               J(a, 'refundAbuseCount') >= h &&
-               J(a, 'refundAbuseCount') <= h + 1;
+               !_e(a) && _z(a) == 'FREE' && J(a, 'proExpiresAtMillis') == 0 && !_l(a) &&
+               a.get('lastPlaySubOrderId', '') == '' && a.get('lastPlaySubProductId', '') == '' &&
+               a.get('walletFrozen', false) == true && a.get('refundAbuseFlagged', false) == true &&
+               J(a, 'pointsBalance') <= J(b, 'pointsBalance') &&
+               J(a, 'frozenPointsBalance') >= J(b, 'frozenPointsBalance') &&
+               x >= h && x <= h + 1;
     }
+      function _up(b, d) {
+        return (!('displayName' in d) || I(b.displayName)) &&
+               G(b, 'doNotDisturb') &&
+               (!('handle' in d) || An(b.handle)) &&
+               (!('bio' in d) || Ba(b.bio)) &&
+               (!('avatarColorHex' in d) || Z(b.avatarColorHex)) &&
+               AF(b.get('appearanceStatus', 'ONLINE'));
+      }
       function CF(a, b, c) {
         let d = _k(b, c);
         let e = X();
         let f = U(e);
         let g = A() == a;
-        return (b.userId == c.userId &&
-             b.createdAt == c.createdAt &&
-             E(b.updatedAt)) && (
+        return (b.userId == c.userId && b.createdAt == c.createdAt && E(b.updatedAt)) && (
           (g && ((!('displayName' in d) || I(b.displayName)) &&
              (!('age13Verified' in d) || !b.get('age13Verified', false) || AE(b)) &&
              (!('adultVerified' in d) || !b.get('adultVerified', false) || AD(b)) &&
@@ -1755,15 +1689,12 @@ service cloud.firestore {
                'acceptedPolicyVersion', 'acceptedPolicyAt',
                'updatedAt'
              ]) &&
-             (!('handle' in d) || An(b.handle)) &&
-             (!('bio' in d) || Ba(b.bio)) &&
+             _up(b, d) &&
              F(b, 'previousDisplayName', 40) &&
              V(b, 'displayNameChangedAtMillis') &&
              F(b, 'previousBio', 200) &&
              V(b, 'bioChangedAtMillis') &&
-             (!('avatarColorHex' in d) || Z(b.avatarColorHex)) &&
              _1(b.get('sex', 'UNSPECIFIED')) &&
-             AF(b.get('appearanceStatus', 'ONLINE')) &&
              (!('age' in d) || (b.age is int && (b.age == 0 || (b.age >= 13 && b.age <= 120)))) &&
              (!('acceptedPolicyVersion' in d) || L(b.acceptedPolicyVersion, 1, 24)) &&
              (!('acceptedPolicyAt' in d) || E(b.acceptedPolicyAt)) &&
@@ -1772,8 +1703,8 @@ service cloud.firestore {
              N(b, 'hiddenNavTabs', 3) &&
              F(b, 'deviceId', 128) &&
              (!('usageQuota' in d) || Ch(b.usageQuota, c)) &&
-             (!('bonusPttSeconds' in d) || (b.bonusPttSeconds is int && b.bonusPttSeconds >= 0 && b.bonusPttSeconds <= _b(c))) &&
-             (!('bonusVoiceSeconds' in d) || (b.bonusVoiceSeconds is int && b.bonusVoiceSeconds >= 0 && b.bonusVoiceSeconds <= _w(c))) &&
+             (!('bonusPttSeconds' in d) || (R(b.bonusPttSeconds) && b.bonusPttSeconds <= _b(c))) &&
+             (!('bonusVoiceSeconds' in d) || (R(b.bonusVoiceSeconds) && b.bonusVoiceSeconds <= _w(c))) &&
              (!d.hasAny(['customNameColorHex', 'hiddenFromDiscovery', 'hiddenNavTabs']) || CB2(b, c, d, f)) &&
              (!('invisibleModePreferred' in d) || !b.invisibleModePreferred || (e == 'ADMIN') || (f && AA())) &&
              (!('selectedPttTheme' in d) || b.selectedPttTheme == 'CLASSIC' || f || (b.selectedPttTheme in c.get('ownedPttThemes', []))) &&
@@ -1802,24 +1733,17 @@ service cloud.firestore {
           )) ||
           (((!('pointsBalance' in d) || (R(b.pointsBalance) && b.pointsBalance <= 1000000)) &&
              (!('frozenPointsBalance' in d) || (R(b.frozenPointsBalance) && b.frozenPointsBalance <= 1000000)) &&
-             G(b, 'walletFrozen') &&
-             G(b, 'refundAbuseFlagged') &&
-             F(b, 'refundAbuseReason', 300) &&
-             V(b, 'refundAbuseFlaggedAtMillis') &&
-             V(b, 'refundAbuseCount') &&
-             F(b, 'lastPlaySubOrderId', 128) &&
-             F(b, 'lastPlaySubProductId', 64) &&
-             (!('proTier' in d) || AT(b.proTier))) && (
+             G(b, 'walletFrozen') && G(b, 'refundAbuseFlagged') &&
+             F(b, 'refundAbuseReason', 300) && V(b, 'refundAbuseFlaggedAtMillis') &&
+             V(b, 'refundAbuseCount') && F(b, 'lastPlaySubOrderId', 128) &&
+             F(b, 'lastPlaySubProductId', 64) && (!('proTier' in d) || AT(b.proTier))) && (
             (g && (
               ('lastMembershipCancelAtMillis' in d && DC(b, c, d)) ||
               ('refundAbuseFlagged' in d && DD(b, c, d)) ||
-              ((('lastLoginDayKey' in d) && DA(b, c, d)) ||
-               (('dmStreakRewardThreadId' in d || 'lastDmStreakRewardDayKey' in d) &&
-                DB(a, b, c, d)) ||
-               (d.hasAny(['referralCode', 'referredByUserId', 'referredByUid', 'referralBonusClaimed']) &&
-                DF(a, b, c, d)) ||
-               (d.hasAny(['referralMilestone10Claimed', 'referralMilestone25Claimed']) &&
-                DE(b, c, d))) ||
+              (DA(b, c, d) ||
+               (('dmStreakRewardThreadId' in d || 'lastDmStreakRewardDayKey' in d) && DB(a, b, c, d)) ||
+               (d.hasAny(['referralCode', 'referredByUserId', 'referredByUid', 'referralBonusClaimed']) && DF(a, b, c, d)) ||
+               (d.hasAny(['referralMilestone10Claimed', 'referralMilestone25Claimed']) && DE(b, c, d))) ||
               DG(b, c, d, f) ||
               DH(b, c, d, f, e == 'ADMIN')
             )) ||
@@ -1827,12 +1751,9 @@ service cloud.firestore {
              d.hasAny(['creatorEarnedPoints', 'referralEarnedPoints', 'hasClaimedInviteTrial', 'proMember', 'bonusPttSeconds', 'bonusVoiceSeconds']) &&
              Ca(a, b, c, d, f)) ||
             (f &&
-             (G(b, 'disableMessaging') &&
-             N(b, 'disabledFeatures', 20) &&
-             Aa(b, 'featureSuspensions', 20) &&
-             Aa(b, 'unlimitedMediaPasses', 6) &&
-             V(b, 'forceSessionResetAtMillis') &&
-             F(b, 'forceSessionResetByName', 40) &&
+             (G(b, 'disableMessaging') && N(b, 'disabledFeatures', 20) &&
+             Aa(b, 'featureSuspensions', 20) && Aa(b, 'unlimitedMediaPasses', 6) &&
+             V(b, 'forceSessionResetAtMillis') && F(b, 'forceSessionResetByName', 40) &&
              F(b, 'forceSessionResetReason', 200)) && (
                e == 'ADMIN'
                  ? (d.hasOnly([
@@ -1856,14 +1777,8 @@ service cloud.firestore {
                'forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason',
                'updatedAt'
              ]) &&
-             (Ad() || !Aj(a)) &&
-             (!('displayName' in d) || I(b.displayName)) &&
-             G(b, 'doNotDisturb') &&
-             (!('handle' in d) || An(b.handle)) &&
-             (!('bio' in d) || Ba(b.bio)) &&
-             (!('avatarColorHex' in d) || Z(b.avatarColorHex)) &&
-             (!('adminUsernameColor' in d) || b.adminUsernameColor == '' || Z(b.adminUsernameColor)) &&
-             AF(b.get('appearanceStatus', 'ONLINE')))
+             (Ad() || !Aj(a)) && _up(b, d) &&
+             (!('adminUsernameColor' in d) || b.adminUsernameColor == '' || Z(b.adminUsernameColor)))
                  : (!g && Cq(a, c, d) &&
                     (!('walletFrozen' in d) || b.walletFrozen == true) &&
                     (!('refundAbuseFlagged' in d) || b.refundAbuseFlagged == true))
@@ -1871,81 +1786,95 @@ service cloud.firestore {
           ))
         );
       }
+      function uC(a) {
+        return a.userId == A() &&
+               !_y(a) &&
+               !a.get('disableCreateRoom', false) &&
+               !a.get('disableEnterRoom', false) &&
+               !a.get('disableMic', false) &&
+               !a.get('disableVideo', false) &&
+               !a.get('disableMessaging', false) &&
+               _u(a) == 0 &&
+               a.get('suspensionReason', '') == '' &&
+               _p(a) == 0 &&
+               a.get('frozenPointsBalance', 0) == 0 &&
+               !a.get('walletFrozen', false) &&
+               !a.get('refundAbuseFlagged', false) &&
+               a.get('refundAbuseCount', 0) == 0 &&
+               a.get('creatorEarningsCents', 0) == 0 &&
+               _r(a) == 0 &&
+               !_e(a) &&
+               a.get('proExpiresAtMillis', 0) == 0 &&
+               _z(a) == 'FREE' &&
+               !_i(a) &&
+               (!('inviteTrialExpiresAt' in a) || a.inviteTrialExpiresAt == null) &&
+               (!('referredByUid' in a) || a.referredByUid == null || a.referredByUid == '') &&
+               a.get('selectedPttTheme', 'CLASSIC') == 'CLASSIC' &&
+               a.get('selectedPttChirp', 'STANDARD') == 'STANDARD' &&
+               a.get('totalTimeSpentSec', 0) == 0 &&
+               (!('invisibleModePreferred' in a) || !a.invisibleModePreferred || AA()) &&
+               Eq(a);
+      }
       allow get: if C() && (A() == userId || O());
       allow list: if W();
-      allow create: if (C() &&
-                       A() == userId &&
-                       B().userId == A() &&
-                       (!_y(B()) &&
-             !B().get('disableCreateRoom', false) &&
-             !B().get('disableEnterRoom', false) &&
-             !B().get('disableMic', false) &&
-             !B().get('disableVideo', false) &&
-             !B().get('disableMessaging', false) &&
-             _u(B()) == 0 &&
-             B().get('suspensionReason', '') == '' &&
-             _p(B()) == 0 &&
-             B().get('frozenPointsBalance', 0) == 0 &&
-             !B().get('walletFrozen', false) &&
-             !B().get('refundAbuseFlagged', false) &&
-             B().get('refundAbuseCount', 0) == 0 &&
-             B().get('creatorEarningsCents', 0) == 0 &&
-             _r(B()) == 0 &&
-             !_e(B()) &&
-             B().get('proExpiresAtMillis', 0) == 0 &&
-             _z(B()) == 'FREE' &&
-             !_i(B()) &&
-             (!('inviteTrialExpiresAt' in B()) || B().inviteTrialExpiresAt == null) &&
-             (!('referredByUid' in B()) || B().referredByUid == null || B().referredByUid == '') &&
-             B().get('selectedPttTheme', 'CLASSIC') == 'CLASSIC' &&
-             B().get('selectedPttChirp', 'STANDARD') == 'STANDARD' &&
-             B().get('totalTimeSpentSec', 0) == 0) &&
-                       (!('invisibleModePreferred' in B()) || !B().invisibleModePreferred || AA()) &&
-                       Eq(B()));
+      allow create: if C() && A() == userId && uC(B());
       allow update: if C() && CF(userId, B(), D());
       allow delete: if C() && (A() == userId || Av(userId));
     }
     
     match /users/{userId}/notifications/{notifId} {
+      function nC(a) {
+        return a.keys().hasOnly([
+                 'userId', 'postId', 'actorId', 'actorName', 'title', 'body',
+                 'badgeEmoji', 'picture', 'story', 'comment', 'follower',
+                 'targetThreadId', 'targetRoomId', 'timestampMillis',
+                 'timestamp', 'seen', 'updatedAt'
+               ]) &&
+               a.userId == userId &&
+               K(a.postId, 200) && K(a.actorId, 128) && K(a.actorName, 120) &&
+               L(a.title, 1, 200) && K(a.body, 600) && K(a.badgeEmoji, 16) &&
+               a.picture is bool && a.story is bool && a.comment is bool && a.follower is bool &&
+               K(a.targetThreadId, 200) && K(a.targetRoomId, 200) &&
+               R(a.timestampMillis) && E(a.timestamp) && a.seen is bool && E(a.updatedAt);
+      }
+      function nU(a, b) {
+        let c = _k(a, b);
+        return a.userId == b.userId && a.timestamp == b.timestamp && E(a.updatedAt) && a.seen is bool && (
+                 c.hasOnly(['seen', 'updatedAt']) ||
+                 (c.hasOnly(['actorName', 'title', 'body', 'seen', 'updatedAt']) &&
+                  K(a.actorName, 120) && L(a.title, 1, 200) && K(a.body, 600))
+               );
+      }
       allow read, delete: if C() && A() == userId;
-      allow create: if (C() &&
-                       A() == userId &&
-                       Q(notifId) &&
-                       B().keys().hasOnly([
-                         'userId', 'postId', 'actorId', 'actorName', 'title', 'body',
-                         'badgeEmoji', 'picture', 'story', 'comment', 'follower',
-                         'targetThreadId', 'targetRoomId', 'timestampMillis',
-                         'timestamp', 'seen', 'updatedAt'
-                       ]) &&
-                       B().userId == userId &&
-                       K(B().postId, 200) &&
-                       K(B().actorId, 128) &&
-                       K(B().actorName, 120) &&
-                       L(B().title, 1, 200) &&
-                       K(B().body, 600) &&
-                       K(B().badgeEmoji, 16) &&
-                       B().picture is bool &&
-                       B().story is bool &&
-                       B().comment is bool &&
-                       B().follower is bool &&
-                       K(B().targetThreadId, 200) &&
-                       K(B().targetRoomId, 200) &&
-                       R(B().timestampMillis) &&
-                       E(B().timestamp) &&
-                       B().seen is bool &&
-                       E(B().updatedAt));
-      allow update: if (C() &&
-                       A() == userId &&
-                       B().userId == D().userId &&
-                       B().timestamp == D().timestamp &&
-                       E(B().updatedAt) &&
-                       B().seen is bool && (
-                         P(['seen', 'updatedAt']) ||
-                         (P(['actorName', 'title', 'body', 'seen', 'updatedAt']) &&
-                          K(B().actorName, 120) &&
-                          L(B().title, 1, 200) &&
-                          K(B().body, 600))
-                       ));
+      allow create: if C() && A() == userId && Q(notifId) && nC(B());
+      allow update: if C() && A() == userId && nU(B(), D());
+    }
+
+    match /users/{userId}/pttRateLimit/{docId} {
+      function pR(a) {
+        return Ac(a, [
+          'userId', 'recentPressTimestamps', 'violationCount',
+          'cooldownUntilMillis', 'suspendedUntilMillis',
+          'lastViolationAtMillis', 'lastViolationReason', 'updatedAt'
+        ], 8) && a.userId == userId &&
+        a.recentPressTimestamps is list && a.recentPressTimestamps.size() <= 20 &&
+        R(a.violationCount) && a.violationCount <= 1000 &&
+        R(a.cooldownUntilMillis) && R(a.suspendedUntilMillis) &&
+        R(a.lastViolationAtMillis) && K(a.lastViolationReason, 240) && E(a.updatedAt);
+      }
+      function pU(a, b) {
+        let m = M();
+        let d = b.lastViolationAtMillis > 0 && (m - b.lastViolationAtMillis) >= 86400000 &&
+                b.cooldownUntilMillis <= m && b.suspendedUntilMillis <= m;
+        return (b.cooldownUntilMillis <= m || a.cooldownUntilMillis >= b.cooldownUntilMillis) &&
+               (b.suspendedUntilMillis <= m || a.suspendedUntilMillis >= b.suspendedUntilMillis) &&
+               (d || (a.violationCount >= b.violationCount && a.lastViolationAtMillis >= b.lastViolationAtMillis));
+      }
+      allow get: if C() && docId == 'state' && A() == userId;
+      allow create: if C() && docId == 'state' && A() == userId && pR(B());
+      allow update: if C() && docId == 'state' && pR(B()) && (
+        O() || (A() == userId && pU(B(), D()))
+      );
     }
     
     match /staffRoles/{userId} {
@@ -2001,19 +1930,17 @@ service cloud.firestore {
     }
     
     match /staffInvites/{inviteId} {
+      function iC(a) {
+        return a.addedByUid == A() &&
+               a.keys().hasOnly(['email', 'displayName', 'staffTier', 'addedByUid', 'addedByName', 'createdAt', 'canEnterInvisible']) &&
+               L(a.email, 3, 120) && I(a.displayName) && U(a.staffTier) &&
+               G(a, 'canEnterInvisible') && H(a.addedByUid) && I(a.addedByName) && E(a.createdAt);
+      }
       allow read: if C() && (
                      T() ||
                      (resource != null && request.auth.token.get('email_verified', false) && D().email == request.auth.token.get('email', ''))
                    );
-      allow create: if W() && Q(inviteId) && B().addedByUid == A() && (B().keys().hasOnly([
-               'email', 'displayName', 'staffTier', 'addedByUid', 'addedByName',
-               'createdAt', 'canEnterInvisible'
-             ]) &&
-             L(B().email, 3, 120) && I(B().displayName) &&
-             U(B().staffTier) &&
-             G(B(), 'canEnterInvisible') &&
-             H(B().addedByUid) && I(B().addedByName) &&
-             E(B().createdAt));
+      allow create: if W() && Q(inviteId) && iC(B());
       allow update: if W() && I(B().displayName) && G(B(), 'canEnterInvisible') && P(['displayName', 'canEnterInvisible']);
       allow delete: if W();
     }
@@ -2025,47 +1952,30 @@ service cloud.firestore {
                a.acknowledged == false &&
                ((a.senderTier == 'ADMIN' && b == 'ADMIN') ||
                 (a.senderTier == 'SUPPORT' && U(b))) &&
-               (Ac(a, [
-               'targetUserId', 'targetName', 'senderId', 'senderName', 'senderTier',
-               'roomId', 'title', 'message', 'severity', 'acknowledged',
-               'createdAt', 'updatedAt'
-             ], 12) &&
-             H(a.targetUserId) && I(a.targetName) &&
-             H(a.senderId) && I(a.senderName) &&
-             U(a.senderTier) &&
-             Ao(a.roomId) && AK(a.title) && L(a.message, 1, 300) &&
-             Bb(a.severity) &&
-             a.acknowledged is bool &&
-             E(a.createdAt) &&
-             E(a.updatedAt));
+               Ac(a, [
+                 'targetUserId', 'targetName', 'senderId', 'senderName', 'senderTier',
+                 'roomId', 'title', 'message', 'severity', 'acknowledged',
+                 'createdAt', 'updatedAt'
+               ], 12) &&
+               H(a.targetUserId) && I(a.targetName) &&
+               H(a.senderId) && I(a.senderName) &&
+               U(a.senderTier) &&
+               Ao(a.roomId) && AK(a.title) && L(a.message, 1, 300) &&
+               Bb(a.severity) && E(a.createdAt) && E(a.updatedAt);
       }
-      allow get: if C() && (
-                    resource == null ||
-                    D().targetUserId == A() ||
-                    D().senderId == A() ||
-                    W()
-                  );
-      allow list: if C() && (
-                     D().targetUserId == A() ||
-                     D().senderId == A() ||
-                     W()
-                   );
+      function aU(a, b) {
+        let c = _k(a, b);
+        return E(a.updatedAt) && (
+                 (b.acknowledged == false && a.acknowledged == true && b.targetUserId == A() && _h(c, 'acknowledged')) ||
+                 (Av(b.targetUserId) && AL(a.title) && Ai(a.message) && Bb(a.severity) && a.acknowledged is bool &&
+                  c.hasOnly(['title', 'message', 'severity', 'acknowledged', 'updatedAt']))
+               );
+      }
+      function aG() { return D().targetUserId == A() || D().senderId == A() || T(); }
+      allow get: if C() && (resource == null || aG());
+      allow list: if C() && aG();
       allow create: if C() && Q(alertId) && BQ(B());
-      allow update: if (C() &&
-                       E(B().updatedAt) && (
-                         (D().acknowledged == false &&
-                          B().acknowledged == true &&
-                          D().targetUserId == A() &&
-                          P(['acknowledged', 'updatedAt'])) ||
-                         (Av(D().targetUserId) &&
-                          AL(B().title) &&
-                          Ai(B().message) &&
-                          Bb(B().severity) &&
-                          B().acknowledged is bool &&
-                          P([
-                            'title', 'message', 'severity', 'acknowledged', 'updatedAt'
-                          ]))
-                       ));
+      allow update: if C() && aU(B(), D());
       allow delete: if C() && Av(D().targetUserId);
     }
     
@@ -2207,6 +2117,8 @@ service cloud.firestore {
       }
       function CA(a, b) {
         let c = _k(a, b);
+        let pi = a.get('pinnedMessageId', '');
+        let pa = a.get('pinnedAtMillis', 0);
         return E(a.updatedAt) && (F(a, 'pinnedMessageId', 128) &&
                F(a, 'pinnedMessageText', 300) &&
                F(a, 'pinnedMessageSenderName', 40) &&
@@ -2219,29 +2131,23 @@ service cloud.firestore {
              'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
              'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt'
            ]) &&
-           !(A() in b.bannedUserIds) && !A4(b, A()) &&
-           ((a.get('pinnedMessageId', '') == '' &&
-             a.get('pinnedMessageText', '') == '' &&
-             a.get('pinnedMessageSenderName', '') == '' &&
-             a.get('pinnedByUserId', '') == '' &&
-             a.get('pinnedByName', '') == '' &&
-             a.get('pinnedAtMillis', 0) == 0) ||
-            (a.get('pinnedMessageId', '').size() >= 1 &&
-             a.get('pinnedByUserId', '') == A() &&
-             a.get('pinnedAtMillis', 0) > 0))) ||
+           _nb(b) &&
+           ((pi == '' && a.get('pinnedMessageText', '') == '' && a.get('pinnedMessageSenderName', '') == '' &&
+             a.get('pinnedByUserId', '') == '' && a.get('pinnedByName', '') == '' && pa == 0) ||
+            (pi.size() >= 1 && a.get('pinnedByUserId', '') == A() && pa > 0))) ||
           (_c(b) != true &&
            'participantCount' in c &&
            c.hasOnly(['status', 'participantCount', 'updatedAt']) &&
            b.participantCount <= 1 &&
            a.status == 'CLOSED' &&
            a.participantCount == 0) ||
-          (c.hasOnly(['participantCount', 'updatedAt']) &&
+          (_h(c, 'participantCount') &&
            (a.participantCount == b.participantCount + 1 ||
             a.participantCount == b.participantCount - 1) &&
            (!(A() in b.bannedUserIds) || O())) ||
           (c.hasOnly(['bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash', 'updatedAt']) &&
            Aa(a, 'bouncedDevicesByHash', 100) &&
-           a.bouncedUntilByUserId.diff(b.get('bouncedUntilByUserId', {})).affectedKeys().hasOnly([A()]) &&
+           _d1(a.bouncedUntilByUserId, b, 'bouncedUntilByUserId') &&
            a.bouncedUntilByUserId[A()] > M())
         ))
         );
@@ -2259,48 +2165,37 @@ service cloud.firestore {
                         ? (participantId == A() || AZ(roomId))
                         : D().roomId == roomId);
         allow list: if C() && D().roomId == roomId;
+        function _rp(c) {
+          return I(c.displayName) &&
+                 c.role in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER'] &&
+                 c.micActive is bool && c.camActive is bool &&
+                 c.handRaised is bool && c.mutedByMod is bool &&
+                 c.speakingLevel is number && c.speakingLevel >= 0.0 && c.speakingLevel <= 1.0 &&
+                 E(c.updatedAt);
+        }
         function BI(a, b, c) {
           let d = A0(a).data;
           let e = X();
           let f = S(A());
-          return b == A() &&
-                 c.userId == A() &&
-                 c.roomId == a &&
-                 (c.keys().hasOnly([
-               'userId', 'roomId', 'displayName', 'avatarColorHex', 'role',
-               'micActive', 'camActive', 'handRaised', 'mutedByMod',
-               'speakingLevel', 'joinedAt', 'updatedAt',
-               'staffTier', 'invisible', 'enteredPin', 'deviceHash'
-             ]) &&
-             I(c.displayName) &&
-             Z(c.avatarColorHex) &&
-             c.role in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER'] &&
-             Af(c.get('staffTier', 'USER')) &&
-             G(c, 'invisible') &&
-             F(c, 'deviceHash', 128) &&
-             (c.get('enteredPin', '') == '' || c.enteredPin.matches('^[0-9]{4}$')) &&
-             c.micActive is bool &&
-             c.camActive is bool &&
-             c.handRaised is bool &&
-             c.mutedByMod is bool &&
-             (c.speakingLevel is number) && c.speakingLevel >= 0.0 && c.speakingLevel <= 1.0 &&
-             E(c.joinedAt) &&
-             E(c.updatedAt)) &&
-                 d.status == 'LIVE' &&
-                 (!('staffTier' in c) || c.staffTier == 'USER' ||
-                  (c.staffTier == 'ADMIN' && e == 'ADMIN') ||
-                  (c.staffTier == 'SUPPORT' && U(e))) &&
+          return b == A() && c.userId == A() && c.roomId == a &&
+                 c.keys().hasOnly([
+                   'userId', 'roomId', 'displayName', 'avatarColorHex', 'role',
+                   'micActive', 'camActive', 'handRaised', 'mutedByMod',
+                   'speakingLevel', 'joinedAt', 'updatedAt',
+                   'staffTier', 'invisible', 'enteredPin', 'deviceHash'
+                 ]) &&
+                 _rp(c) && Z(c.avatarColorHex) &&
+                 Af(c.get('staffTier', 'USER')) && G(c, 'invisible') && F(c, 'deviceHash', 128) &&
+                 (c.get('enteredPin', '') == '' || c.enteredPin.matches('^[0-9]{4}$')) &&
+                 E(c.joinedAt) && d.status == 'LIVE' &&
+                 (!('staffTier' in c) || _tr(c.staffTier, e)) &&
                  (c.mutedByMod == (A() in d.mutedUserIds)) &&
                  (e == 'ADMIN' || (
                    (!_x(c) || AA() || d.hostId == A()) &&
                    (!_x(c) || !c.micActive) &&
                    (!exists(f) || Az(get(f).data, false, true, c.micActive, c.camActive)) &&
-                   !(A() in d.bannedUserIds) &&
-                   !A4(d, A()) &&
-                   (_x(c) || (_c(d) == true ||
-             d.hostId == A() ||
-             d.participantCount < 25 ||
-             d.participantCount < CS(d.hostId))) &&
+                   _nb(d) &&
+                   (_x(c) || (_c(d) == true || d.hostId == A() || d.participantCount < 25 || d.participantCount < CS(d.hostId))) &&
                    (!c.mutedByMod || !c.micActive) &&
                    (!c.micActive || !d.get('adminMicPriorityActive', false)) &&
                    (
@@ -2318,12 +2213,7 @@ service cloud.firestore {
           let f = X();
           let g = _k(c, d);
           let h = S(A());
-          return E(c.updatedAt) &&
-                 I(c.displayName) &&
-                 c.role in ['HOST', 'MODERATOR', 'SPEAKER', 'LISTENER'] &&
-                 c.micActive is bool && c.camActive is bool &&
-                 c.handRaised is bool && c.mutedByMod is bool &&
-                 c.speakingLevel is number && c.speakingLevel >= 0.0 && c.speakingLevel <= 1.0 && (
+          return _rp(c) && (
                    (f == 'ADMIN' &&
                     g.hasOnly([
                       'displayName', 'avatarColorHex', 'role', 'staffTier', 'invisible',
@@ -2335,8 +2225,7 @@ service cloud.firestore {
                        (!d.mutedByMod || !c.micActive) &&
                        (!c.micActive || !e.get('adminMicPriorityActive', false)) &&
                        (!exists(h) || Az(get(h).data, false, false, c.micActive, c.camActive)) &&
-                       (!('staffTier' in c) || c.staffTier == 'USER' ||
-                        (c.staffTier == 'SUPPORT' && U(f))) &&
+                       (!('staffTier' in c) || c.staffTier == 'USER' || (c.staffTier == 'SUPPORT' && U(f))) &&
                        g.hasOnly([
                          'displayName', 'avatarColorHex', 'staffTier', 'invisible',
                          'micActive', 'camActive', 'handRaised', 'speakingLevel', 'updatedAt'
@@ -2352,13 +2241,8 @@ service cloud.firestore {
                     ))
                  );
         }
-        allow create: if C() &&
-                         Q(participantId) &&
-                         Aq(roomId) &&
-                         BI(roomId, participantId, B());
-        allow update: if C() &&
-                         Aq(roomId) &&
-                         C7(roomId, participantId, B(), D());
+        allow create: if C() && Q(participantId) && Aq(roomId) && BI(roomId, participantId, B());
+        allow update: if C() && Aq(roomId) && C7(roomId, participantId, B(), D());
         function BS(a, b) {
           let c = X();
           return A() == b ||
@@ -2375,48 +2259,24 @@ service cloud.firestore {
           let c = X();
           let d = U(c);
           let e = A0(a).data;
-          let f = b.get('senderTier', 'USER');
           let g = S(A());
           let h = exists(g);
           let i = h ? get(g).data : {};
-          return b.roomId == a &&
-                 b.senderId == A() &&
-                 b.deletedByMod == false &&
-                 e.status == 'LIVE' &&
-                 (d || b.text.size() <= 300) &&
-                 (f == 'USER' ||
-                  (f == 'SUPPORT' && d) ||
-                  (f == 'ADMIN' && c == 'ADMIN')) &&
-                 (c == 'ADMIN' || (
-                   (!h || AO(i)) &&
-                   !At(A()) &&
-                   !(A() in e.bannedUserIds) &&
-                   !A4(e, A()) &&
-                   !(A() in e.mutedUserIds)
-                 )) &&
-                 (!('audioBase64' in b) || (b.audioBase64.size() == 0) ||
-                  Bl(i, d, b.get('audioDurationSec', 0)));
+          return b.roomId == a && b.senderId == A() && b.deletedByMod == false &&
+                 e.status == 'LIVE' && (d || b.text.size() <= 300) &&
+                 _tr(b.get('senderTier', 'USER'), c) &&
+                 (c == 'ADMIN' || ((!h || AO(i)) && !At(A()) && _nb(e) && !(A() in e.mutedUserIds))) &&
+                 (!('audioBase64' in b) || (b.audioBase64.size() == 0) || Bl(i, d, b.get('audioDurationSec', 0)));
         }
         function C9(a, b, c) {
           let d = X();
           let e = A0(a).data;
           return ((e.hostId == A() || A() in e.moderatorIds || U(d)) &&
-                  b.deletedByMod == true &&
-                  K(b.text, 500) &&
-                  P(['text', 'deletedByMod', 'updatedAt'])) ||
-                 (c.senderId == A() &&
-                  c.deletedByMod == false &&
-                  c.messageType == 'TEXT' &&
-                  e.status == 'LIVE' &&
-                  b.edited == true &&
-                  L(b.text, 1, U(d) ? 500 : 300) &&
+                  b.deletedByMod == true && K(b.text, 500) && P(['text', 'deletedByMod', 'updatedAt'])) ||
+                 (c.senderId == A() && c.deletedByMod == false && c.messageType == 'TEXT' &&
+                  e.status == 'LIVE' && b.edited == true && L(b.text, 1, U(d) ? 500 : 300) &&
                   P(['text', 'edited', 'updatedAt']) &&
-                  (d == 'ADMIN' || (
-                    B7() &&
-                    !(A() in e.bannedUserIds) &&
-                    !A4(e, A()) &&
-                    !(A() in e.mutedUserIds)
-                  ))) ||
+                  (d == 'ADMIN' || (B7() && _nb(e) && !(A() in e.mutedUserIds)))) ||
                  Ct(e, b, c, d == 'ADMIN');
         }
         allow create: if C() &&
@@ -2436,24 +2296,22 @@ service cloud.firestore {
       }
       
       match /modLogs/{logId} {
+        function rL(a) {
+          return a.roomId == roomId && a.actorId == A() &&
+                 Ac(a, ['roomId', 'actorId', 'actorName', 'targetUserId', 'targetName', 'actionType', 'reason', 'createdAt'], 8) &&
+                 H(a.roomId) && H(a.actorId) && I(a.actorName) &&
+                 Ao(a.targetUserId) && A6(a.targetName) &&
+                 a.actionType in [
+                   'MUTE', 'UNMUTE', 'BOUNCE', 'UNBOUNCE', 'KICK', 'SUSPEND', 'BAN', 'UNBAN',
+                   'DELETE_MSG', 'AUTO_MOD', 'LOCK_ROOM', 'PIN_LOCK', 'STAGE_MUTE',
+                   'PROMOTE_MOD', 'DEMOTE_MOD', 'SEND_ALERT', 'STAFF_ROLE',
+                   'EDIT_USER', 'EDIT_ROOM', 'CLOSE_ROOM', 'SETTINGS'
+                 ] &&
+                 K(a.reason, 200) && E(a.createdAt) &&
+                 Aq(roomId) && (a.actionType == 'AUTO_MOD' || AZ(roomId));
+        }
         allow read: if C() && (O() || (Aq(roomId) && AJ(roomId)));
-        allow create: if (C() &&
-                         Q(logId) &&
-                         B().roomId == roomId &&
-                         B().actorId == A() &&
-                         (Ac(B(), ['roomId', 'actorId', 'actorName', 'targetUserId', 'targetName', 'actionType', 'reason', 'createdAt'], 8) &&
-             H(B().roomId) && H(B().actorId) && I(B().actorName) &&
-             Ao(B().targetUserId) && A6(B().targetName) &&
-             B().actionType in [
-               'MUTE', 'UNMUTE', 'BOUNCE', 'UNBOUNCE', 'KICK', 'SUSPEND', 'BAN', 'UNBAN',
-               'DELETE_MSG', 'AUTO_MOD', 'LOCK_ROOM', 'PIN_LOCK', 'STAGE_MUTE',
-               'PROMOTE_MOD', 'DEMOTE_MOD', 'SEND_ALERT', 'STAFF_ROLE',
-               'EDIT_USER', 'EDIT_ROOM', 'CLOSE_ROOM', 'SETTINGS'
-             ] &&
-             K(B().reason, 200) &&
-             E(B().createdAt)) &&
-                         Aq(roomId) &&
-                         (B().actionType == 'AUTO_MOD' || AZ(roomId)));
+        allow create: if C() && Q(logId) && rL(B());
       }
     }
     
@@ -2461,7 +2319,8 @@ service cloud.firestore {
       function BN(a, b) {
       let c = /databases/$(database)/documents/reportRateLimits/$(A());
       let d = Ah(b.roomId);
-      return (Ac(b, [
+      return b.reporterId == A() && b.status == 'OPEN' && b.resolutionNote == '' &&
+             Ac(b, [
                'reporterId', 'reporterName', 'roomId', 'roomTitle', 'roomHostId',
                'targetUserId', 'targetName', 'category', 'details', 'status',
                'resolutionNote', 'createdAt', 'updatedAt'
@@ -2470,11 +2329,7 @@ service cloud.firestore {
              L(b.roomId, 1, 260) && L(b.roomTitle, 1, 60) && H(b.roomHostId) &&
              H(b.targetUserId) && I(b.targetName) &&
              b.category in ['HARASSMENT', 'HATE_SPEECH', 'SPAM_SCAM', 'INAPPROPRIATE_MEDIA', 'IMPERSONATION', 'OTHER'] &&
-             L(b.details, 1, 400) &&
-             b.status in ['OPEN', 'RESOLVED', 'DISMISSED'] &&
-             K(b.resolutionNote, 200) &&
-             E(b.createdAt) &&
-             E(b.updatedAt)) && (
+             L(b.details, 1, 400) && E(b.createdAt) && E(b.updatedAt) && (
                  (b.targetUserId == A() &&
                   b.roomHostId == 'SYSTEM_AUTOMOD' &&
                   b.category in ['SPAM_SCAM', 'IMPERSONATION']) ||
@@ -2487,21 +2342,10 @@ service cloud.firestore {
                   ))
                );
     }
-      allow get: if C() && (
-                    resource == null ||
-                    D().reporterId == A() ||
-                    O()
-                  );
-      allow list: if C() && (
-                     D().reporterId == A() ||
-                     O()
-                   );
-      allow create: if (C() &&
-                       Q(reportId) &&
-                       B().reporterId == A() &&
-                       B().status == 'OPEN' &&
-                       B().resolutionNote == '' &&
-                       BN(reportId, B()));
+      function srG() { return D().reporterId == A() || O(); }
+      allow get: if C() && (resource == null || srG());
+      allow list: if C() && srG();
+      allow create: if C() && Q(reportId) && BN(reportId, B());
       allow update: if (C() &&
                        B().status in ['RESOLVED', 'DISMISSED'] &&
                        A7(B().resolutionNote) &&
@@ -2520,11 +2364,9 @@ service cloud.firestore {
         let e = d == 'ADMIN';
         let f = U(d);
         let g = A() == a;
-        let h = b.staffTier;
         return (g || e) &&
                D0(b, e) && (
-                 (g &&
-                  (h == 'USER' || (h == 'SUPPORT' && f) || (h == 'ADMIN' && e)) &&
+                 (g && _tr(b.staffTier, d) &&
                   (e ||
                    (resource == null
                      ? b.get('profileViewCount', 0) == 0 && b.get('adminUsernameColor', '') == ''
@@ -2568,67 +2410,42 @@ service cloud.firestore {
                );
       }
       allow read: if true;
-      allow create: if C() &&
-                       Q(userId) &&
-                       B().userId == userId &&
-                       Bk(userId, B());
-      allow update: if (C() && (
-                       (A() != userId &&
-                        B().userId == D().userId &&
-                        E(B().updatedAt) &&
-                        P(['profileViewCount', 'updatedAt']) &&
-                        B().profileViewCount == J(D(), 'profileViewCount') + 1) ||
+      allow create: if C() && Q(userId) && B().userId == userId && Bk(userId, B());
+      allow update: if C() && (
+                       (A() != userId && B().userId == D().userId && E(B().updatedAt) && _ic(B(), D(), _k(B(), D()), 'profileViewCount')) ||
                        (Q(userId) && B().userId == userId && Bk(userId, B())) ||
                        (A() != userId && B().userId == D().userId && Cp(B(), D()))
-                     ));
+                     );
       allow delete: if C() && (A() == userId || Av(userId));
     }
     
     match /friendships/{friendshipId} {
-      allow get, delete: if C() && (
-                             resource == null ||
-                             A() in D().userIds ||
-                             T()
-                           );
-      allow list: if C() && (
-                     A() in D().userIds ||
-                     T()
-                   );
-      allow create: if (C() &&
-                       !CY() &&
-                       B().requesterId == A() &&
-                       B().status == 'PENDING' &&
-                       A3(B().requesterTier) &&
-                       (B().keys().hasOnly([
-               'userIds', 'requesterId', 'requesterName', 'requesterHandle', 'requesterColorHex', 'requesterTier',
-               'recipientId', 'recipientName', 'recipientHandle', 'recipientColorHex', 'recipientTier',
-               'status', 'createdAt', 'updatedAt',
-               'familyFriendRequest', 'familyFriendConfirmed'
-             ]) &&
-             B().userIds is list && B().userIds.size() == 2 &&
-             H(B().requesterId) && H(B().recipientId) &&
-             B().requesterId != B().recipientId &&
-             B().requesterId in B().userIds && B().recipientId in B().userIds &&
-             I(B().requesterName) && An(B().requesterHandle) &&
-             Z(B().requesterColorHex) && Af(B().requesterTier) &&
-             I(B().recipientName) && An(B().recipientHandle) &&
-             Z(B().recipientColorHex) && Af(B().recipientTier) &&
-             B().status in ['PENDING', 'ACCEPTED'] &&
-             G(B(), 'familyFriendRequest') &&
-             G(B(), 'familyFriendConfirmed') &&
-             E(B().createdAt) &&
-             E(B().updatedAt)));
-      allow update: if (C() &&
-                       D().status == 'PENDING' &&
-                       B().status == 'ACCEPTED' &&
-                       D().recipientId == A() &&
-                       I(B().recipientName) &&
-                       (!('familyFriendConfirmed' in B()) || B().familyFriendConfirmed is bool) &&
-                       E(B().updatedAt) &&
-                       P([
-                         'status', 'recipientName', 'recipientHandle',
-                         'recipientColorHex', 'recipientTier', 'familyFriendConfirmed', 'updatedAt'
-                       ]));
+      function fC(a) {
+        return !CY() && a.requesterId == A() && a.status == 'PENDING' && A3(a.requesterTier) &&
+               a.keys().hasOnly([
+                 'userIds', 'requesterId', 'requesterName', 'requesterHandle', 'requesterColorHex', 'requesterTier',
+                 'recipientId', 'recipientName', 'recipientHandle', 'recipientColorHex', 'recipientTier',
+                 'status', 'createdAt', 'updatedAt',
+                 'familyFriendRequest', 'familyFriendConfirmed'
+               ]) &&
+               a.userIds is list && a.userIds.size() == 2 &&
+               H(a.requesterId) && H(a.recipientId) &&
+               a.requesterId != a.recipientId &&
+               a.requesterId in a.userIds && a.recipientId in a.userIds &&
+               I(a.requesterName) && An(a.requesterHandle) && Z(a.requesterColorHex) && Af(a.requesterTier) &&
+               I(a.recipientName) && An(a.recipientHandle) && Z(a.recipientColorHex) && Af(a.recipientTier) &&
+               G(a, 'familyFriendRequest') && G(a, 'familyFriendConfirmed') &&
+               E(a.createdAt) && E(a.updatedAt);
+      }
+      function fU(a, b) {
+        return b.status == 'PENDING' && a.status == 'ACCEPTED' && b.recipientId == A() &&
+               I(a.recipientName) && G(a, 'familyFriendConfirmed') && E(a.updatedAt) &&
+               _k(a, b).hasOnly(['status', 'recipientName', 'recipientHandle', 'recipientColorHex', 'recipientTier', 'familyFriendConfirmed', 'updatedAt']);
+      }
+      allow get, delete: if C() && (resource == null || A() in D().userIds || T());
+      allow list: if C() && (A() in D().userIds || T());
+      allow create: if C() && fC(B());
+      allow update: if C() && fU(B(), D());
     }
     
     match /directThreads/{threadId} {
@@ -2701,9 +2518,7 @@ service cloud.firestore {
           let h = exists(g);
           let i = h ? get(g).data : {};
           let bk = b.keys();
-          return (b.senderTier == 'USER' ||
-                  (b.senderTier == 'ADMIN' && d) ||
-                  (b.senderTier == 'SUPPORT' && e)) &&
+          return _tr(b.senderTier, c) &&
                  (d || ((!h || AO(i)) && !At(A()))) &&
                  (!('imageBase64' in b) || (b.imageBase64.size() == 0) || !h || Bd(i)) &&
                  (!('audioBase64' in b) || (b.audioBase64.size() == 0) || (b.get('imageBase64', '').size() > 0 &&
@@ -2738,21 +2553,19 @@ service cloud.firestore {
              V(b, 'audioDurationSec') && b.get('audioDurationSec', 0) <= 3600 &&
              V(b, 'expiresAtMillis') &&
              b.get('messageType', 'TEXT') in ['TEXT', 'SCREENSHOT', 'SUPPORT_HANDOFF', 'PRIORITY_CHIRP', 'GROUP_URGENT_ALERT', 'ping', 'PING'] &&
-             (!bk.hasAny(['reactionsByUserId', 'hideSenderName', 'hiddenByUserIds', 'edited', 'isSaved', 'savedBy', 'isUrgent', 'targetUserIds', 'acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId', 'seenBy', 'listenedBy']) || (
-               Aa(b, 'reactionsByUserId', 51) &&
-               G(b, 'hideSenderName') &&
-               N(b, 'hiddenByUserIds', 51) &&
-               G(b, 'edited') &&
-               G(b, 'isSaved') &&
-               (!('savedBy' in b) || b.savedBy == null || K(b.savedBy, 128)) &&
-               G(b, 'isUrgent') &&
-               N(b, 'targetUserIds', 51) &&
-               N(b, 'acknowledgedBy', 51) &&
-               Aa(b, 'acknowledgedAtByUserId', 51) &&
-               Aa(b, 'alertRepliesByUserId', 51) &&
-               N(b, 'seenBy', 51) &&
-               N(b, 'listenedBy', 51)
-             )) &&
+             Aa(b, 'reactionsByUserId', 51) &&
+             G(b, 'hideSenderName') &&
+             N(b, 'hiddenByUserIds', 51) &&
+             G(b, 'edited') &&
+             G(b, 'isSaved') &&
+             (!('savedBy' in b) || b.savedBy == null || K(b.savedBy, 128)) &&
+             G(b, 'isUrgent') &&
+             N(b, 'targetUserIds', 51) &&
+             N(b, 'acknowledgedBy', 51) &&
+             Aa(b, 'acknowledgedAtByUserId', 51) &&
+             Aa(b, 'alertRepliesByUserId', 51) &&
+             N(b, 'seenBy', 51) &&
+             N(b, 'listenedBy', 51) &&
              ((b.text.size() >= 1) ||
               b.get('imageBase64', '').size() >= 1 ||
               b.get('audioBase64', '').size() >= 1) &&
@@ -2787,34 +2600,22 @@ service cloud.firestore {
             T()
           );
         }
-        allow update: if (C() && (
-                         (A() in D().participantIds && (
-                           (P(['reactionsByUserId']) &&
-                            !Am(threadId) &&
-                            B().reactionsByUserId is map && B().reactionsByUserId.size() <= 51 &&
-                            Cr(B(), D())) ||
-                           (P(['hiddenByUserIds']) &&
-                            !Bx(get(Ah(threadId)).data, messageId) &&
-                            BU(B(), D())) ||
-                           (P(['isSaved', 'savedBy']) &&
-                            !Am(threadId) &&
-                            B().isSaved is bool &&
-                            ((B().isSaved == true && B().savedBy == A()) ||
-                             (B().isSaved == false && (!('savedBy' in B()) || B().savedBy == null || B().savedBy == '')))) ||
-                           (_k(B(), D()).hasOnly(['acknowledgedBy', 'acknowledgedAtByUserId', 'alertRepliesByUserId']) &&
-                            !Am(threadId) &&
-                            B8(B(), D())) ||
-                           ((P(['seenBy']) || P(['listenedBy']) || P(['seenBy', 'listenedBy'])) &&
-                            !Am(threadId) &&
-                            Cd(B(), D())) ||
-                           (D().senderId == A() &&
-                            D().get('messageType', 'TEXT') == 'TEXT' &&
-                            B().edited == true &&
-                            L(B().text, 1, O() ? 500 : 300) &&
-                            P(['text', 'edited']))
-                         )) ||
-                         C6(threadId, B(), D())
-                       ));
+        function dM(a, b) {
+          let c = _k(a, b);
+          let am = !Am(threadId);
+          return (A() in b.participantIds && (
+                   (am && c.hasOnly(['reactionsByUserId']) && a.reactionsByUserId is map && a.reactionsByUserId.size() <= 51 && Cr(a, b)) ||
+                   (c.hasOnly(['hiddenByUserIds']) && !Bx(get(Ah(threadId)).data, messageId) && BU(a, b)) ||
+                   (am && c.hasOnly(['isSaved', 'savedBy']) && a.isSaved is bool &&
+                    ((a.isSaved == true && a.savedBy == A()) ||
+                     (a.isSaved == false && (!('savedBy' in a) || a.savedBy == null || a.savedBy == '')))) ||
+                   (am && B8(a, b)) ||
+                   (am && c.hasOnly(['seenBy', 'listenedBy']) && Cd(a, b)) ||
+                   (b.senderId == A() && b.get('messageType', 'TEXT') == 'TEXT' && a.edited == true &&
+                    L(a.text, 1, O() ? 500 : 300) && c.hasOnly(['text', 'edited']))
+                 )) || C6(threadId, a, b);
+        }
+        allow update: if C() && dM(B(), D());
         allow delete: if C() && Q(messageId) && BR(threadId, messageId, D());
       }
     }
@@ -2832,33 +2633,21 @@ service cloud.firestore {
                   P(['active', 'updatedAt']))
                );
       }
-      allow get: if C() && (
-                     resource == null ||
-                     D().senderId == A() ||
-                     D().recipientId == A() ||
-                     O()
-                   );
-      allow list: if C() && (
-                     D().senderId == A() ||
-                     D().recipientId == A() ||
-                     O()
-                   );
-      allow create: if (C() &&
-                       B().senderId == A() &&
-                       passId == B().senderId + '_' + B().recipientId &&
-                       B().active == true &&
-                       B().kicked == false &&
-                       (Ac(B(), ['senderId', 'senderName', 'recipientId', 'recipientName', 'priceCents', 'creatorShareCents', 'platformShareCents', 'active', 'kicked', 'createdAt', 'updatedAt'], 11) &&
-             H(B().senderId) && I(B().senderName) &&
-             H(B().recipientId) && I(B().recipientName) &&
-             B().senderId != B().recipientId &&
-             B().priceCents == 500 && B().creatorShareCents == 0 && B().platformShareCents == 500 &&
-             B().active is bool && B().kicked is bool &&
-             E(B().createdAt) &&
-             E(B().updatedAt)));
+      function dC(a) {
+        return a.senderId == A() && passId == a.senderId + '_' + a.recipientId &&
+               a.active == true && a.kicked == false &&
+               Ac(a, ['senderId', 'senderName', 'recipientId', 'recipientName', 'priceCents', 'creatorShareCents', 'platformShareCents', 'active', 'kicked', 'createdAt', 'updatedAt'], 11) &&
+               H(a.senderId) && I(a.senderName) && H(a.recipientId) && I(a.recipientName) &&
+               a.senderId != a.recipientId &&
+               a.priceCents == 500 && a.creatorShareCents == 0 && a.platformShareCents == 500 &&
+               E(a.createdAt) && E(a.updatedAt);
+      }
+      function daG() { return D().senderId == A() || D().recipientId == A() || O(); }
+      allow get: if C() && (resource == null || daG());
+      allow list: if C() && daG();
+      allow create: if C() && dC(B());
       allow update: if C() && C2(B(), D());
-      allow delete: if C() &&
-                       (D().recipientId == A() || T());
+      allow delete: if C() && (D().recipientId == A() || T());
     }
     
     match /profilePosts/{postId} {
@@ -2887,7 +2676,7 @@ service cloud.firestore {
                  d.discoveryPhotoTimestamps.size() < 3 ||
                  d.discoveryPhotoTimestamps[0] <= M() - 604800000
                ))) &&
-               (a.authorTier == 'USER' || (a.authorTier == 'ADMIN' && f) || (a.authorTier == 'SUPPORT' && g)) &&
+               _tr(a.authorTier, e) &&
                (f || ((!c || Az(d, false, false, false, false)) && !At(A()))) &&
                (a.keys().hasOnly([
                'authorId', 'authorName', 'authorHandle', 'authorColorHex', 'authorTier',
@@ -2930,34 +2719,26 @@ service cloud.firestore {
                        (D().authorId == A() || O());
       
       match /comments/{commentId} {
+        function pM(a) {
+          return a.postId == postId && a.authorId == A() &&
+                 (!('reactionsByUserId' in a) || a.reactionsByUserId.size() == 0) &&
+                 A3(a.authorTier) && AQ(false, false, false, false) &&
+                 a.keys().hasOnly([
+                   'postId', 'authorId', 'authorName', 'authorHandle', 'authorColorHex',
+                   'authorTier', 'text', 'createdAt',
+                   'authorPhotoBase64', 'reactionsByUserId', 'edited',
+                   'replyToCommentId', 'replyToAuthorId', 'replyToAuthorName', 'replyToText'
+                 ]) &&
+                 H(a.postId) && H(a.authorId) && I(a.authorName) && An(a.authorHandle) &&
+                 Z(a.authorColorHex) && F(a, 'authorPhotoBase64', 140000) &&
+                 Af(a.authorTier) && Ai(a.text) && G(a, 'edited') &&
+                 Aa(a, 'reactionsByUserId', 500) &&
+                 F(a, 'replyToCommentId', 128) && F(a, 'replyToAuthorId', 128) &&
+                 F(a, 'replyToAuthorName', 40) && F(a, 'replyToText', 200) &&
+                 E(a.createdAt) && exists(A9(postId));
+        }
         allow read: if C();
-        allow create: if (C() &&
-                         Q(commentId) &&
-                         B().postId == postId &&
-                         B().authorId == A() &&
-                         (!('reactionsByUserId' in B()) || (B().reactionsByUserId.size() == 0)) &&
-                         A3(B().authorTier) &&
-                         AQ(false, false, false, false) &&
-                         (B().keys().hasOnly([
-               'postId', 'authorId', 'authorName', 'authorHandle', 'authorColorHex',
-               'authorTier', 'text', 'createdAt',
-               'authorPhotoBase64', 'reactionsByUserId', 'edited',
-               'replyToCommentId', 'replyToAuthorId', 'replyToAuthorName', 'replyToText'
-             ]) &&
-             H(B().postId) && H(B().authorId) &&
-             I(B().authorName) && An(B().authorHandle) &&
-             Z(B().authorColorHex) &&
-             F(B(), 'authorPhotoBase64', 140000) &&
-             Af(B().authorTier) &&
-             Ai(B().text) &&
-             G(B(), 'edited') &&
-             Aa(B(), 'reactionsByUserId', 500) &&
-             F(B(), 'replyToCommentId', 128) &&
-             F(B(), 'replyToAuthorId', 128) &&
-             F(B(), 'replyToAuthorName', 40) &&
-             F(B(), 'replyToText', 200) &&
-             E(B().createdAt)) &&
-                         exists(A9(postId)));
+        allow create: if C() && Q(commentId) && pM(B());
         allow update: if (C() &&
                          exists(A9(postId)) && (
                            (P(['reactionsByUserId']) &&
@@ -2972,10 +2753,7 @@ service cloud.firestore {
           let b = A9(a);
           return exists(b) && get(b).data.authorId == A();
         }
-        allow delete: if C() &&
-                         (D().authorId == A() ||
-                          Dg(postId) ||
-                          O());
+        allow delete: if C() && (D().authorId == A() || Dg(postId) || O());
       }
       
       match /storyChunks/{chunkId} {
@@ -2987,59 +2765,39 @@ service cloud.firestore {
                          B().chunkIndex < 16 &&
                          B().dataBase64 is string &&
                          B().dataBase64.size() <= 680000);
-        allow delete: if C() &&
-                         (D().authorId == A() || O());
+        allow delete: if C() && (D().authorId == A() || O());
       }
     }
     
     match /creatorSubscriptions/{subId} {
-      allow get: if C() && (
-                     resource == null ||
-                     D().subscriberId == A() ||
-                     D().creatorId == A() ||
-                     O()
-                   );
-      allow list: if C() && (
-                     D().subscriberId == A() ||
-                     D().creatorId == A() ||
-                     O()
-                   );
-      allow create: if (C() &&
-                       B().subscriberId == A() &&
-                       subId == B().subscriberId + '_' + B().creatorId &&
-                       B().active == true &&
-                       AS() &&
-                       (B().keys().hasOnly([
-               'subscriberId', 'creatorId', 'creatorName', 'priceCents', 'creatorShareCents',
-               'platformShareCents', 'active', 'expiresAtMillis', 'createdAt', 'updatedAt', 'refunded'
-             ]) &&
-             H(B().subscriberId) && H(B().creatorId) &&
-             B().subscriberId != B().creatorId && I(B().creatorName) &&
-             B().priceCents == 1500 && B().creatorShareCents == 0 && B().platformShareCents == 1500 &&
-             B().active is bool && G(B(), 'refunded') &&
-             B().expiresAtMillis is int &&
-             ((B().active == true && B().expiresAtMillis > M()) || (B().active == false && B().expiresAtMillis >= 0)) &&
-             E(B().createdAt) &&
-             E(B().updatedAt)));
-      allow update: if (C() &&
-                       E(B().updatedAt) && (
-                         (D().subscriberId == A() &&
-                          B().active is bool &&
-                          I(B().creatorName) &&
-                          B().expiresAtMillis is int && B().expiresAtMillis > M() &&
-                          P([
-                            'creatorName', 'active', 'expiresAtMillis', 'updatedAt'
-                          ])) ||
-                         (O() &&
-                          B().active == false &&
-                          B().expiresAtMillis == 0 &&
-                          B().refunded == true &&
-                          P([
-                            'active', 'expiresAtMillis', 'refunded', 'updatedAt'
-                          ]))
-                       ));
-      allow delete: if C() &&
-                       (D().subscriberId == A() || T());
+      function cC(a) {
+        return a.subscriberId == A() && subId == a.subscriberId + '_' + a.creatorId &&
+               a.active == true && AS() &&
+               a.keys().hasOnly([
+                 'subscriberId', 'creatorId', 'creatorName', 'priceCents', 'creatorShareCents',
+                 'platformShareCents', 'active', 'expiresAtMillis', 'createdAt', 'updatedAt', 'refunded'
+               ]) &&
+               H(a.subscriberId) && H(a.creatorId) && a.subscriberId != a.creatorId && I(a.creatorName) &&
+               a.priceCents == 1500 && a.creatorShareCents == 0 && a.platformShareCents == 1500 &&
+               G(a, 'refunded') && a.expiresAtMillis is int && a.expiresAtMillis > M() &&
+               E(a.createdAt) && E(a.updatedAt);
+      }
+      function cU(a, b) {
+        let c = _k(a, b);
+        return E(a.updatedAt) && (
+                 (b.subscriberId == A() && a.active is bool && I(a.creatorName) &&
+                  a.expiresAtMillis is int && a.expiresAtMillis > M() &&
+                  c.hasOnly(['creatorName', 'active', 'expiresAtMillis', 'updatedAt'])) ||
+                 (O() && a.active == false && a.expiresAtMillis == 0 && a.refunded == true &&
+                  c.hasOnly(['active', 'expiresAtMillis', 'refunded', 'updatedAt']))
+               );
+      }
+      function csG() { return D().subscriberId == A() || D().creatorId == A() || O(); }
+      allow get: if C() && (resource == null || csG());
+      allow list: if C() && csG();
+      allow create: if C() && cC(B());
+      allow update: if C() && cU(B(), D());
+      allow delete: if C() && (D().subscriberId == A() || T());
     }
     
     match /pointTransactions/{txId} {
@@ -3050,38 +2808,24 @@ service cloud.firestore {
                AE(get(b).data) ||
                T();
       }
-      allow get: if C() && (
-                     resource == null ||
-                     D().buyerId == A() ||
-                     D().creatorId == A() ||
-                     O()
-                   );
-      allow list: if C() && (
-                     D().buyerId == A() ||
-                     D().creatorId == A() ||
-                     O()
-                   );
-      allow create: if (C() &&
-                       Q(txId) &&
-                       B().buyerId == A() &&
-                       DK(B()) &&
-                       Dn(B()));
-      allow update: if (C() &&
-                       (O() ||
-                        (D().buyerId == A() &&
-                         D().type in [
-                           'PRO_MEMBERSHIP', 'VIP_PRO_MEMBERSHIP', 'ELITE_PRO_MEMBERSHIP', 'BUSINESS_MEMBERSHIP',
-                           'GIFT_PRO_PASS', 'GIFT_PTT_MINUTES', 'GIFT_VOICE_MINUTES', 'UNLOCK_DM', 'UNLOCK_PHOTO', 'SUBSCRIBE_CREATOR'
-                         ])) &&
-                       !D().get('refunded', false) &&
-                       B().refunded == true &&
-                       B().refundedById == A() &&
-                       B().refundedAtMillis is int && B().refundedAtMillis > 0 &&
-                       I(B().refundedByName) &&
-                       L(B().refundReason, 1, 300) &&
-                       G(B(), 'frozen') &&
-                       F(B(), 'frozenReason', 300) &&
-                       P(['refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason', 'frozen', 'frozenReason']));
+      function tU(a, b) {
+        return (O() ||
+                (b.buyerId == A() &&
+                 b.type in [
+                   'PRO_MEMBERSHIP', 'VIP_PRO_MEMBERSHIP', 'ELITE_PRO_MEMBERSHIP', 'BUSINESS_MEMBERSHIP',
+                   'GIFT_PRO_PASS', 'GIFT_PTT_MINUTES', 'GIFT_VOICE_MINUTES', 'UNLOCK_DM', 'UNLOCK_PHOTO', 'SUBSCRIBE_CREATOR'
+                 ])) &&
+               !b.get('refunded', false) && a.refunded == true && a.refundedById == A() &&
+               a.refundedAtMillis is int && a.refundedAtMillis > 0 &&
+               I(a.refundedByName) && L(a.refundReason, 1, 300) &&
+               G(a, 'frozen') && F(a, 'frozenReason', 300) &&
+               _k(a, b).hasOnly(['refunded', 'refundedAtMillis', 'refundedById', 'refundedByName', 'refundReason', 'frozen', 'frozenReason']);
+      }
+      function ptG() { return D().buyerId == A() || D().creatorId == A() || O(); }
+      allow get: if C() && (resource == null || ptG());
+      allow list: if C() && ptG();
+      allow create: if C() && Q(txId) && B().buyerId == A() && DK(B()) && Dn(B());
+      allow update: if C() && tU(B(), D());
     }
     
     match /appConfig/{configId} {
@@ -3092,20 +2836,17 @@ service cloud.firestore {
     }
     
     match /roomTransfers/{userId} {
-      function CN(a, b) {
-        return (O() && a.movedByAdminId == A() &&
-                (a.keys().hasOnly([
-               'userId', 'targetRoomId', 'targetRoomTitle', 'fromRoomId', 'movedByAdminId', 'movedByAdminName',
-               'reason', 'consumed', 'createdAt', 'transferType', 'targetThreadId', 'targetSupportUserId', 'targetSupportName'
-             ]) &&
-             a.userId == userId && H(a.movedByAdminId) && a.consumed is bool && E(a.createdAt)) &&
-                (b != null || (Q(userId) && a.consumed == false))) ||
-               (b != null && A() == userId &&
-                b.data.consumed == false && a.consumed == true &&
-                a.diff(b.data).affectedKeys().hasOnly(['consumed']));
+      function cn0(a) {
+        return O() && a.movedByAdminId == A() &&
+               a.keys().hasOnly([
+                 'userId', 'targetRoomId', 'targetRoomTitle', 'fromRoomId', 'movedByAdminId', 'movedByAdminName',
+                 'reason', 'consumed', 'createdAt', 'transferType', 'targetThreadId', 'targetSupportUserId', 'targetSupportName'
+               ]) &&
+               a.userId == userId && H(a.movedByAdminId) && a.consumed is bool && E(a.createdAt);
       }
       allow read, delete: if C() && (O() || A() == userId);
-      allow create, update: if C() && CN(B(), resource);
+      allow create: if C() && Q(userId) && B().consumed == false && cn0(B());
+      allow update: if C() && (cn0(B()) || (A() == userId && D().consumed == false && B().consumed == true && P(['consumed'])));
     }
     
     match /supportTickets/{ticketId} {
@@ -3121,43 +2862,29 @@ service cloud.firestore {
            d &&
            c.hasOnly(['status', 'staffResponse', 'staffResponseImageUrl', 'replies', 'assignedStaffId', 'assignedStaffName', 'category', 'subject', 'message', 'updatedAt'])) ||
           (b.requesterId == A() && (
-            (a.status == 'RESOLVED' && c.hasOnly(['status', 'updatedAt'])) ||
+            (a.status == 'RESOLVED' && _h(c, 'status')) ||
             (d && c.hasOnly(['category', 'subject', 'message', 'updatedAt']))
           ))
         );
       }
-      allow get, delete: if C() && (
-                            resource == null ||
-                            D().requesterId == A() ||
-                            O()
-                          );
-      allow list: if C() && (
-                     D().requesterId == A() ||
-                     O()
-                   );
-      allow create: if (C() &&
-                       Q(ticketId) &&
-                       B().requesterId == A() &&
-                       A3(B().requesterTier) &&
-                       B().status == 'OPEN' &&
-                       B().staffResponse == '' &&
-                       (B().keys().hasOnly([
-               'requesterId', 'requesterName', 'requesterTier', 'category', 'subject', 'message',
-               'status', 'staffResponse', 'staffResponseImageUrl', 'replies', 'createdAt', 'updatedAt',
-               'assignedStaffId', 'assignedStaffName'
-             ]) &&
-             H(B().requesterId) && I(B().requesterName) &&
-             Af(B().requesterTier) &&
-             F(B(), 'assignedStaffId', 128) &&
-             F(B(), 'assignedStaffName', 40) &&
-             B().category in ['ACCOUNT', 'BILLING', 'SAFETY', 'BUG', 'OTHER'] &&
-             L(B().subject, 2, 100) && L(B().message, 4, 600) &&
-             B().status in ['OPEN', 'IN_PROGRESS', 'RESOLVED'] &&
-             K(B().staffResponse, 600) &&
-             F(B(), 'staffResponseImageUrl', 2000) &&
-             N(B(), 'replies', 60) &&
-             E(B().createdAt) &&
-             E(B().updatedAt)));
+      function sC(a) {
+        return a.requesterId == A() && A3(a.requesterTier) && a.status == 'OPEN' && a.staffResponse == '' &&
+               a.keys().hasOnly([
+                 'requesterId', 'requesterName', 'requesterTier', 'category', 'subject', 'message',
+                 'status', 'staffResponse', 'staffResponseImageUrl', 'replies', 'createdAt', 'updatedAt',
+                 'assignedStaffId', 'assignedStaffName'
+               ]) &&
+               H(a.requesterId) && I(a.requesterName) && Af(a.requesterTier) &&
+               F(a, 'assignedStaffId', 128) && F(a, 'assignedStaffName', 40) &&
+               a.category in ['ACCOUNT', 'BILLING', 'SAFETY', 'BUG', 'OTHER'] &&
+               L(a.subject, 2, 100) && L(a.message, 4, 600) &&
+               F(a, 'staffResponseImageUrl', 2000) && N(a, 'replies', 60) &&
+               E(a.createdAt) && E(a.updatedAt);
+      }
+      function stG() { return D().requesterId == A() || O(); }
+      allow get, delete: if C() && (resource == null || stG());
+      allow list: if C() && stG();
+      allow create: if C() && Q(ticketId) && sC(B());
       allow update: if C() && CD(B(), D());
     }
     
@@ -3183,45 +2910,46 @@ service cloud.firestore {
     }
     
     match /reels/{reelId} {
-      function CK(a, b) {
-        let c = b == null;
-        let d = c ? {} : b.data;
-        let e = c ? [].toSet() : _k(a, d);
-        let f = c ? a.authorId == A() : d.authorId == A();
-        let g = c ? 0 : J(d, 'commentCount');
-        let h = c
-          ? (a.get('boostedUntilMillis', 0) != 0)
-          : (f && e.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']));
-        let i = c || (f && a.size() <= 34 && !e.hasAny([
-          'authorId', 'createdAt', 'mediaType', 'chunkCount', 'boostedAtMillis', 'boostedUntilMillis',
-          'likedByUserIds', 'savedByUserIds', 'commentCount', 'shareCount', 'viewCount'
-        ]));
-        return E(a.updatedAt) &&
-               (!i || (K(a.get('caption', ''), 300) &&
+      function ck0(a) {
+        return K(a.get('caption', ''), 300) &&
                K(a.get('overlayText', ''), 140) &&
                K(a.get('overlayImageBase64', ''), 150000) &&
-               a.durationSec is int && a.durationSec >= 1 && a.durationSec <= 30)) &&
+               a.durationSec is int && a.durationSec >= 1 && a.durationSec <= 30;
+      }
+      function ckU(a, d) {
+        let e = _k(a, d);
+        let f = d.authorId == A();
+        let g = J(d, 'commentCount');
+        let h = f && e.hasOnly(['boostedAtMillis', 'boostedUntilMillis', 'updatedAt']);
+        let i = f && a.size() <= 34 && !e.hasAny([
+          'authorId', 'createdAt', 'mediaType', 'chunkCount', 'boostedAtMillis', 'boostedUntilMillis',
+          'likedByUserIds', 'savedByUserIds', 'commentCount', 'shareCount', 'viewCount'
+        ]);
+        return E(a.updatedAt) && a.authorId == d.authorId && a.createdAt == d.createdAt &&
+               (!i || ck0(a)) &&
                (!h || (Be(a) && Ar(5, O()))) && (
-                 c
-                   ? (Q(reelId) && a.size() <= 34 && f &&
-                      L(a.authorName, 1, 64) && L(a.authorHandle, 1, 40) &&
-                      a.mediaType in ['VIDEO', 'PHOTO'] &&
-                      a.chunkCount is int && a.chunkCount >= 1 && a.chunkCount <= 16 &&
-                      a.likedByUserIds is list && (a.likedByUserIds.size() == 0) &&
-                      a.get('savedByUserIds', []).size() == 0 &&
-                      a.commentCount == 0 && a.shareCount == 0 && a.get('viewCount', 0) == 0 && E(a.createdAt))
-                   : (a.authorId == d.authorId && a.createdAt == d.createdAt && (
-                        i || h ||
-                        ((e.hasOnly(['likedByUserIds', 'updatedAt']) || e.hasOnly(['savedByUserIds', 'updatedAt'])) &&
-                         Au(a, d, 'likedByUserIds' in e ? 'likedByUserIds' : 'savedByUserIds')) ||
-                        (e.hasOnly(['commentCount', 'updatedAt']) && (a.commentCount == g + 1 || (g > 0 && a.commentCount == g - 1))) ||
-                        (e.hasOnly(['shareCount', 'updatedAt']) && a.shareCount == J(d, 'shareCount') + 1) ||
-                        (e.hasOnly(['viewCount', 'updatedAt']) && a.viewCount == J(d, 'viewCount') + 1)
-                      ))
+                 i || h ||
+                 ((_h(e, 'likedByUserIds') || _h(e, 'savedByUserIds')) &&
+                  Au(a, d, 'likedByUserIds' in e ? 'likedByUserIds' : 'savedByUserIds')) ||
+                 (_h(e, 'commentCount') && (a.commentCount == g + 1 || (g > 0 && a.commentCount == g - 1))) ||
+                 _ic(a, d, e, 'shareCount') ||
+                 _ic(a, d, e, 'viewCount')
                );
       }
+      function ckC(a) {
+        return E(a.updatedAt) && ck0(a) &&
+               (a.get('boostedUntilMillis', 0) == 0 || (Be(a) && Ar(5, O()))) &&
+               Q(reelId) && a.size() <= 34 && a.authorId == A() &&
+               L(a.authorName, 1, 64) && L(a.authorHandle, 1, 40) &&
+               a.mediaType in ['VIDEO', 'PHOTO'] &&
+               a.chunkCount is int && a.chunkCount >= 1 && a.chunkCount <= 16 &&
+               a.likedByUserIds is list && a.likedByUserIds.size() == 0 &&
+               a.get('savedByUserIds', []).size() == 0 &&
+               a.commentCount == 0 && a.shareCount == 0 && a.get('viewCount', 0) == 0 && E(a.createdAt);
+      }
       allow read: if C();
-      allow create, update: if C() && CK(B(), resource);
+      allow create: if C() && ckC(B());
+      allow update: if C() && ckU(B(), D());
       allow delete: if C() && (D().authorId == A() || O());
       match /{sub}/{docId} {
         allow read: if C() && sub in ['chunks', 'comments'];
@@ -3238,54 +2966,39 @@ service cloud.firestore {
     }
     
     match /referrals/{inviteeId} {
-      allow get: if C() && (
-                     resource == null ||
-                     D().inviteeId == A() ||
-                     D().inviterId == A() ||
-                     T()
-                   );
-      allow list: if C() && (
-                     D().inviteeId == A() ||
-                     D().inviterId == A() ||
-                     T()
-                   );
-      allow create: if (C() &&
-                       inviteeId == A() &&
-                       B().get('inviterPointCredited', false) == false &&
-                       (!B().bonusClaimed ||
-                        (A2() && B().accountVerified == true)) &&
-                       exists(AC(B().inviterId)) &&
-                       (B().keys().hasOnly([
+      function rC(a) {
+        return a.get('inviterPointCredited', false) == false &&
+               (!a.bonusClaimed || (A2() && a.accountVerified == true)) &&
+               exists(AC(a.inviterId)) &&
+               a.keys().hasOnly([
                  'inviteeId', 'inviteeName', 'inviterId', 'inviterName', 'referralCode',
                  'accountVerified', 'firstPttSent', 'bonusClaimed', 'inviterPointCredited',
                  'bonusPointsEach', 'createdAt', 'updatedAt'
                ]) &&
-               B().inviteeId == inviteeId && I(B().inviteeName) &&
-               H(B().inviterId) && B().inviterId != B().inviteeId &&
-               I(B().inviterName) && Bf(B().referralCode) && B().referralCode.size() >= 4 &&
-               B().accountVerified is bool && B().firstPttSent is bool && B().bonusClaimed is bool &&
-               G(B(), 'inviterPointCredited') &&
-               B().bonusPointsEach == 1 &&
-               E(B().createdAt) &&
-               E(B().updatedAt)));
-      allow update: if (C() &&
-                       inviteeId == A() &&
-                       E(B().updatedAt) && (
-                         (D().bonusClaimed == false &&
-                          B().accountVerified is bool &&
-                          B().firstPttSent is bool &&
-                          B().bonusClaimed is bool &&
-                          G(B(), 'inviterPointCredited') &&
-                          P([
-                            'accountVerified', 'firstPttSent', 'bonusClaimed', 'inviterPointCredited', 'updatedAt'
-                          ]) &&
-                          (!B().bonusClaimed ||
-                           (A2() && B().accountVerified == true))) ||
-                         (D().bonusClaimed == true &&
-                          D().get('inviterPointCredited', false) == false &&
-                          B().inviterPointCredited == true &&
-                          P(['inviterPointCredited', 'updatedAt']))
-                       ));
+               a.inviteeId == inviteeId && I(a.inviteeName) &&
+               H(a.inviterId) && a.inviterId != a.inviteeId &&
+               I(a.inviterName) && Bf(a.referralCode) && a.referralCode.size() >= 4 &&
+               a.accountVerified is bool && a.firstPttSent is bool && a.bonusClaimed is bool &&
+               G(a, 'inviterPointCredited') && a.bonusPointsEach == 1 &&
+               E(a.createdAt) && E(a.updatedAt);
+      }
+      function rU(a, b) {
+        let c = _k(a, b);
+        return E(a.updatedAt) && (
+                 (b.bonusClaimed == false &&
+                  a.accountVerified is bool && a.firstPttSent is bool && a.bonusClaimed is bool &&
+                  G(a, 'inviterPointCredited') &&
+                  c.hasOnly(['accountVerified', 'firstPttSent', 'bonusClaimed', 'inviterPointCredited', 'updatedAt']) &&
+                  (!a.bonusClaimed || (A2() && a.accountVerified == true))) ||
+                 (b.bonusClaimed == true && b.get('inviterPointCredited', false) == false &&
+                  a.inviterPointCredited == true && _h(c, 'inviterPointCredited'))
+               );
+      }
+      function rfG() { return D().inviteeId == A() || D().inviterId == A() || T(); }
+      allow get: if C() && (resource == null || rfG());
+      allow list: if C() && rfG();
+      allow create: if C() && inviteeId == A() && rC(B());
+      allow update: if C() && inviteeId == A() && rU(B(), D());
       allow delete: if W();
     }
     
@@ -3331,7 +3044,7 @@ service cloud.firestore {
       allow get: if C();
       allow list: if W();
       allow create, update: if C() && CL(B());
-      allow delete: if C() && (A() == userId || W());
+      allow delete: if C() && (A() == userId || T());
     }
     
     match /profileViews/{viewId} {
@@ -3352,17 +3065,9 @@ service cloud.firestore {
              Dw(a.viewedDayKey) && a.viewedDayKey.size() == 10 &&
              E(a.updatedAt));
       }
-      allow get, delete: if C() && (
-                             resource == null ||
-                             D().targetUserId == A() ||
-                             D().viewerId == A() ||
-                             T()
-                           );
-      allow list: if C() && (
-                     D().targetUserId == A() ||
-                     D().viewerId == A() ||
-                     T()
-                   );
+      function pvG() { return D().targetUserId == A() || D().viewerId == A() || T(); }
+      allow get, delete: if C() && (resource == null || pvG());
+      allow list: if C() && pvG();
       allow create, update: if C() && CJ(B());
     }
     
@@ -3411,10 +3116,16 @@ service cloud.firestore {
              existsAfter(b) &&
              CW(getAfter(b).data, userId, a);
     }
+    function _mf(a) {
+      return I(a.targetName) && R(a.reportCount) && R(a.warningCount) &&
+             a.investigationActive is bool &&
+             a.investigationStatus in ['NONE', 'INVESTIGATING', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'SUSPENDED_PENDING_ADMIN_REVIEW', 'RESOLVED'] &&
+             R(a.suspendedUntilMillis) && a.suspendedUntilInvestigationResolved is bool;
+    }
     function BH(userId, a) {
       let b = Ad();
       let c = b ? 'ADMIN' : Ab(A());
-      return (a.keys().hasOnly([
+      return a.keys().hasOnly([
                'userId', 'targetName', 'reportCount', 'warningCount',
                'investigationActive', 'investigationStatus',
                'suspendedUntilMillis', 'suspendedUntilInvestigationResolved',
@@ -3426,20 +3137,13 @@ service cloud.firestore {
                'deletedAccount', 'deletedAtMillis', 'deletedDeviceHash',
                'deletedHandle', 'deletedFileDecision'
              ]) &&
-             a.userId == userId && I(a.targetName) &&
-             R(a.reportCount) && a.reportCount <= 10000 &&
-             R(a.warningCount) && a.warningCount <= 10000 &&
-             a.investigationActive is bool &&
-             a.investigationStatus in ['NONE', 'INVESTIGATING', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'SUSPENDED_PENDING_ADMIN_REVIEW', 'RESOLVED'] &&
-             R(a.suspendedUntilMillis) && a.suspendedUntilInvestigationResolved is bool &&
-             G(a, 'pendingAdminReview') &&
-             F(a, 'pendingSuspensionRequestId', 128) &&
+             a.userId == userId && _mf(a) &&
+             a.reportCount <= 10000 && a.warningCount <= 10000 &&
+             G(a, 'pendingAdminReview') && F(a, 'pendingSuspensionRequestId', 128) &&
              K(a.suspensionReason, 240) && A7(a.lastWarningMessage) &&
              R(a.lastWarningAtMillis) && R(a.lastWarningAcknowledgedAtMillis) &&
-             Ao(a.lastReportId) &&
-             G(a, 'deletedAccount') &&
-             F(a, 'deletedFileDecision', 32) &&
-             E(a.updatedAt)) && (
+             Ao(a.lastReportId) && G(a, 'deletedAccount') &&
+             F(a, 'deletedFileDecision', 32) && E(a.updatedAt) && (
         (b || (c == 'ADMIN' && !Aj(userId))) ||
         (!Ag(userId) && (
           (c == 'SUPPORT' && (!B1(userId) || (!a.suspendedUntilInvestigationResolved && a.suspendedUntilMillis == 0))) ||
@@ -3458,19 +3162,13 @@ service cloud.firestore {
               (d == 'SUPPORT' && !Ag(userId) &&
                (!B1(userId) || (!a.suspendedUntilInvestigationResolved && a.suspendedUntilMillis == 0)) &&
                !b.get('pendingAdminReview', false))) &&
-             I(a.targetName) &&
-             R(a.reportCount) && R(a.warningCount) &&
-             a.investigationActive is bool &&
-             a.investigationStatus in ['NONE', 'INVESTIGATING', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'SUSPENDED_PENDING_ADMIN_REVIEW', 'RESOLVED'] &&
-             R(a.suspendedUntilMillis) &&
-             a.suspendedUntilInvestigationResolved is bool;
+             _mf(a);
     }
     function BY(userId, a, b) {
       let c = _k(a, b);
       return (
         (A() == userId && (
-          (R(a.lastWarningAcknowledgedAtMillis) &&
-           c.hasOnly(['lastWarningAcknowledgedAtMillis', 'updatedAt'])) ||
+          (R(a.lastWarningAcknowledgedAtMillis) && _h(c, 'lastWarningAcknowledgedAtMillis')) ||
           (c.hasOnly(['targetName', 'reportCount', 'investigationActive', 'investigationStatus', 'suspendedUntilMillis', 'suspensionReason', 'lastReportId', 'updatedAt']) &&
            a.reportCount == b.reportCount + 1 &&
            a.lastReportId != b.lastReportId &&
@@ -3504,27 +3202,22 @@ service cloud.firestore {
                         BY(userId, B(), D())));
       allow delete: if C() && Av(userId);
       match /notes/{noteId} {
+        function mN(a) {
+          return Ac(a, ['targetUserId', 'reportId', 'strikeNumber', 'actionTaken', 'category', 'reason', 'reporterId', 'reporterName', 'actorRole', 'createdAt'], 10) &&
+                 a.targetUserId == userId && Ao(a.reportId) &&
+                 R(a.strikeNumber) && a.strikeNumber <= 10000 &&
+                 a.actionTaken in ['INVESTIGATION_STARTED', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'INVESTIGATION_RESOLVED', 'SUPPORT_SUSPENSION_REQUESTED', 'ADMIN_REVIEW_COMPLETED', 'STAFF_NOTE'] &&
+                 I(a.category) && L(a.reason, 1, 450) &&
+                 H(a.reporterId) && I(a.reporterName) &&
+                 a.actorRole in ['REPORTER', 'SUPPORT', 'ADMIN'] &&
+                 E(a.createdAt) && a.reporterId == A() && (
+                   (O() && U(a.actorRole)) ||
+                   (!Ag(userId) && a.actorRole == 'REPORTER' && a.reportId == noteId && AG(noteId, userId, false))
+                 );
+        }
         allow read: if Ak();
         allow update: if Ak() && P(['reason']) && L(B().reason, 1, 450);
-        allow create: if (C() &&
-                         Q(noteId) &&
-                         (Ac(B(), ['targetUserId', 'reportId', 'strikeNumber', 'actionTaken', 'category', 'reason', 'reporterId', 'reporterName', 'actorRole', 'createdAt'], 10) &&
-             B().targetUserId == userId && Ao(B().reportId) &&
-             R(B().strikeNumber) && B().strikeNumber <= 10000 &&
-             B().actionTaken in ['INVESTIGATION_STARTED', 'WARNING_ISSUED', 'SUSPENDED_1H', 'SUSPENDED_2H', 'SUSPENDED_PENDING_REVIEW', 'INVESTIGATION_RESOLVED', 'SUPPORT_SUSPENSION_REQUESTED', 'ADMIN_REVIEW_COMPLETED', 'STAFF_NOTE'] &&
-             I(B().category) && L(B().reason, 1, 450) &&
-             H(B().reporterId) && I(B().reporterName) &&
-             B().actorRole in ['REPORTER', 'SUPPORT', 'ADMIN'] &&
-             E(B().createdAt)) && (
-                           (O() &&
-                            U(B().actorRole) &&
-                            B().reporterId == A()) ||
-                           (!Ag(userId) &&
-                            B().actorRole == 'REPORTER' &&
-                            B().reporterId == A() &&
-                            B().reportId == noteId &&
-                            AG(noteId, userId, false))
-                         ));
+        allow create: if C() && Q(noteId) && mN(B());
         allow delete: if C() && Av(userId);
       }
     }
@@ -3552,21 +3245,19 @@ service cloud.firestore {
              (d.size() <= 2 || AY(a, b, d[2], c));
     }
     match /reportRateLimits/{userId} {
-      function CM(a, b) {
+      function cm0(a) {
+        return Q(userId) && A() == userId && DU(a, userId) && AG(a.lastReportId, a.lastTargetUserId, false);
+      }
+      function cmU(a, b) {
         let c = M() - 3600000;
-        return Q(userId) &&
-               A() == userId &&
-               DU(a, userId) &&
-               AG(a.lastReportId, a.lastTargetUserId, false) &&
-               (b == null
-                 ? a.recentTargetTimestamps.size() == 1
-                 : (a.lastReportId != b.data.lastReportId &&
-                    (!(a.lastTargetUserId in b.data.recentTargetTimestamps) ||
-                     b.data.recentTargetTimestamps[a.lastTargetUserId] <= c) &&
-                    B6(b.data.recentTargetTimestamps, a.recentTargetTimestamps, c)));
+        return a.lastReportId != b.lastReportId &&
+               (!(a.lastTargetUserId in b.recentTargetTimestamps) ||
+                b.recentTargetTimestamps[a.lastTargetUserId] <= c) &&
+               B6(b.recentTargetTimestamps, a.recentTargetTimestamps, c);
       }
       allow read: if C() && (O() || A() == userId);
-      allow create, update: if C() && CM(B(), resource);
+      allow create: if C() && cm0(B()) && B().recentTargetTimestamps.size() == 1;
+      allow update: if C() && cm0(B()) && cmU(B(), D());
     }
     
     function Eh(a) {
@@ -3623,8 +3314,9 @@ service cloud.firestore {
              a.createdAtMillis is int && a.createdAtMillis > 0 && E(a.createdAt);
     }
     match /perkGrants/{grantId} {
-      allow get: if C() && (resource == null || O() || D().targetUserId == A());
-      allow list: if C() && (O() || D().targetUserId == A());
+      function pgG() { return O() || D().targetUserId == A(); }
+      allow get: if C() && (resource == null || pgG());
+      allow list: if C() && pgG();
       allow create: if C() && Q(grantId) && DJ(B());
     }
     function Dm(a) {
@@ -3687,41 +3379,38 @@ service cloud.firestore {
              ));
     }
     match /bannedDevices/{deviceHash} {
-      function CH(a, b) {
-        return (a.keys().hasOnly([
-               'deviceHash', 'bannedUserId', 'bannedUserName', 'reason',
-               'bannedByUid', 'bannedByName', 'active', 'createdAt', 'updatedAt',
-               'reportedDeviceFlag', 'deletedAccountFlagged', 'priorReportCount',
-               'returningUserId', 'returningUserName', 'returningFlagActive',
-               'suspendedUntilMillis', 'bounceEvasionFlag',
-               'staffReviewStatus', 'reviewedByUid', 'reviewedByName', 'reviewNote'
-             ])) && a.deviceHash == deviceHash &&
-               a.active is bool && E(a.updatedAt) &&
-               (b == null ? (L(a.deviceHash, 16, 128) &&
-             H(a.bannedUserId) &&
-             I(a.bannedUserName) &&
-             K(a.reason, 240) &&
-             H(a.bannedByUid) &&
-             I(a.bannedByName) &&
-             G(a, 'reportedDeviceFlag') &&
-             F(a, 'returningUserId', 128) &&
-             G(a, 'returningFlagActive') &&
-             V(a, 'suspendedUntilMillis') &&
-             G(a, 'bounceEvasionFlag') &&
-             F(a, 'staffReviewStatus', 32) &&
-             E(a.createdAt)) : a.createdAt == b.data.createdAt) &&
-               (O() || (b == null ? ((a.bannedUserId == A() && a.bannedByUid == A() && (
-                (a.active && Bw()) ||
-                (!a.active && a.get('reportedDeviceFlag', false) && Bh())
-              )) ||
-             (!a.active && a.get('returningFlagActive', false) && a.get('returningUserId', '') == A() &&
-              a.get('bounceEvasionFlag', false) &&
-              a.get('staffReviewStatus', '') == 'BOUNCE_EVASION_SUSPENDED' &&
-              _u(a) > M())) : Cg(a, b.data)));
+      function ch0(a) {
+        return a.keys().hasOnly([
+                 'deviceHash', 'bannedUserId', 'bannedUserName', 'reason',
+                 'bannedByUid', 'bannedByName', 'active', 'createdAt', 'updatedAt',
+                 'reportedDeviceFlag', 'deletedAccountFlagged', 'priorReportCount',
+                 'returningUserId', 'returningUserName', 'returningFlagActive',
+                 'suspendedUntilMillis', 'bounceEvasionFlag',
+                 'staffReviewStatus', 'reviewedByUid', 'reviewedByName', 'reviewNote'
+               ]) && a.deviceHash == deviceHash &&
+               a.active is bool && E(a.updatedAt);
+      }
+      function chC(a) {
+        return L(a.deviceHash, 16, 128) &&
+               H(a.bannedUserId) && I(a.bannedUserName) && K(a.reason, 240) &&
+               H(a.bannedByUid) && I(a.bannedByName) &&
+               G(a, 'reportedDeviceFlag') && F(a, 'returningUserId', 128) &&
+               G(a, 'returningFlagActive') && V(a, 'suspendedUntilMillis') &&
+               G(a, 'bounceEvasionFlag') && F(a, 'staffReviewStatus', 32) &&
+               E(a.createdAt) &&
+               (O() || (a.bannedUserId == A() && a.bannedByUid == A() && (
+                 (a.active && Bw()) ||
+                 (!a.active && a.get('reportedDeviceFlag', false) && Bh())
+               )) ||
+               (!a.active && a.get('returningFlagActive', false) && a.get('returningUserId', '') == A() &&
+                a.get('bounceEvasionFlag', false) &&
+                a.get('staffReviewStatus', '') == 'BOUNCE_EVASION_SUSPENDED' &&
+                _u(a) > M()));
       }
       allow get: if C();
       allow list: if Ak();
-      allow create, update: if C() && CH(B(), resource);
+      allow create: if C() && ch0(B()) && chC(B());
+      allow update: if C() && ch0(B()) && B().createdAt == D().createdAt && (O() || Cg(B(), D()));
       allow delete: if W();
     }
     
@@ -3772,23 +3461,22 @@ service cloud.firestore {
               A() in get(b).data.get('groupSupervisorIds', []));
     }
     match /companyCodes/{codeId} {
-      function CI(a, b) {
-        return (Ac(a, [
-               'ownerId', 'ownerName', 'ownerEmail', 'companyName', 'companyThreadId',
-               'companyCode', 'pin', 'maxSubAccounts', 'active', 'createdAt', 'updatedAt'
-             ], 11) &&
-             I(a.ownerName) &&
-             K(a.ownerEmail, 120) && AK(a.companyName) &&
-             A8(a.companyThreadId) && a.companyCode == codeId &&
-             L(a.companyCode, 4, 24) && L(a.pin, 4, 12) &&
-             a.maxSubAccounts is int && a.maxSubAccounts >= 1 && a.maxSubAccounts <= 50 &&
-             a.active is bool && E(a.createdAt) && E(a.updatedAt)) &&
-               (b == null ? (a.ownerId == A() && B3())
-                            : ((b.data.ownerId == A() || T()) && a.ownerId == b.data.ownerId));
+      function ci0(a) {
+        return Ac(a, [
+                 'ownerId', 'ownerName', 'ownerEmail', 'companyName', 'companyThreadId',
+                 'companyCode', 'pin', 'maxSubAccounts', 'active', 'createdAt', 'updatedAt'
+               ], 11) &&
+               I(a.ownerName) &&
+               K(a.ownerEmail, 120) && AK(a.companyName) &&
+               A8(a.companyThreadId) && a.companyCode == codeId &&
+               L(a.companyCode, 4, 24) && L(a.pin, 4, 12) &&
+               a.maxSubAccounts is int && a.maxSubAccounts >= 1 && a.maxSubAccounts <= 50 &&
+               a.active is bool && E(a.createdAt) && E(a.updatedAt);
       }
       allow get: if C();
       allow list, delete: if C() && (D().ownerId == A() || T());
-      allow create, update: if C() && CI(B(), resource);
+      allow create: if C() && ci0(B()) && B().ownerId == A() && B3();
+      allow update: if C() && ci0(B()) && (D().ownerId == A() || T()) && B().ownerId == D().ownerId;
     }
     function Cv(a, b) {
       let c = _k(a, b);
@@ -3857,20 +3545,15 @@ service cloud.firestore {
       );
     }
     match /workOrders/{orderId} {
-      allow get: if C() && (
-        resource == null || D().companyOwnerId == A() ||
-        D().targetUserId == A() || D().senderId == A() ||
-        A() in D().supervisorUids || T()
-      );
-      allow list: if C() && (
-        D().companyOwnerId == A() ||
-        D().targetUserId == A() || D().senderId == A() ||
-        A() in D().supervisorUids || T()
-      );
+      function woG() {
+        return D().companyOwnerId == A() || D().targetUserId == A() ||
+               D().senderId == A() || A() in D().supervisorUids || T();
+      }
+      allow get: if C() && (resource == null || woG());
+      allow list: if C() && woG();
       allow create: if C() && Q(orderId) && Es(B());
       allow update: if C() && CG(B(), D());
-      allow delete: if C() &&
-                       (D().companyOwnerId == A() || D().senderId == A() || T());
+      allow delete: if C() && (D().companyOwnerId == A() || D().senderId == A() || T());
     }
     
     function D2(a) {
@@ -3886,27 +3569,22 @@ service cloud.firestore {
     function C4(a, b) {
       let c = _k(a, b);
       return E(a.updatedAt) && (
-        (b.requesterId == A() && a.status == 'CANCELLED' && c.hasOnly(['status', 'updatedAt'])) ||
+        (b.requesterId == A() && a.status == 'CANCELLED' && _h(c, 'status')) ||
         (AU(b.threadId, b.companyOwnerId) &&
          a.status in ['APPROVED', 'DENIED', 'COMPLETED'] && a.reviewedById == A() &&
          c.hasOnly(['status', 'reviewedById', 'reviewedByName', 'reviewerNote', 'updatedAt']))
       );
     }
     match /employeeRequests/{requestId} {
-      allow get: if C() && (
-        resource == null || D().requesterId == A() ||
-        D().companyOwnerId == A() ||
-        A() in D().supervisorUids || T()
-      );
-      allow list: if C() && (
-        D().requesterId == A() ||
-        D().companyOwnerId == A() ||
-        A() in D().supervisorUids || T()
-      );
+      function erG() {
+        return D().requesterId == A() || D().companyOwnerId == A() ||
+               A() in D().supervisorUids || T();
+      }
+      allow get: if C() && (resource == null || erG());
+      allow list: if C() && erG();
       allow create: if C() && Q(requestId) && D2(B());
       allow update: if C() && C4(B(), D());
-      allow delete: if C() &&
-                       (D().companyOwnerId == A() || D().requesterId == A() || T());
+      allow delete: if C() && (D().companyOwnerId == A() || D().requesterId == A() || T());
     }
     
     function Ei(a, hitId) {
@@ -3923,22 +3601,17 @@ service cloud.firestore {
     }
     
     match /staffActionLogs/{logId} {
+      function lC(a) {
+        return a.keys().hasOnly([
+                 'category', 'actionType', 'actionLabel', 'actorId', 'actorName', 'actorTier',
+                 'targetUserId', 'targetName', 'roomId', 'roomTitle', 'durationLabel',
+                 'reason', 'createdAtMillis', 'createdAt'
+               ]) &&
+               a.actorId == A() && a.actorTier in ['ADMIN', 'SUPPORT', 'USER'] && E(a.createdAt) &&
+               (O() || (a.actorTier == 'USER' && a.roomId.size() >= 1 && Aq(a.roomId) && AJ(a.roomId)));
+      }
       allow read: if Ak();
-      allow create: if (C() &&
-                       Q(logId) &&
-                       (B().keys().hasOnly([
-               'category', 'actionType', 'actionLabel', 'actorId', 'actorName', 'actorTier',
-               'targetUserId', 'targetName', 'roomId', 'roomTitle', 'durationLabel',
-               'reason', 'createdAtMillis', 'createdAt'
-             ]) &&
-             B().actorId == A() &&
-             B().actorTier in ['ADMIN', 'SUPPORT', 'USER'] &&
-             E(B().createdAt)) &&
-                       (O() ||
-                        (B().actorTier == 'USER' &&
-                         (B().roomId.size() >= 1) &&
-                         Aq(B().roomId) &&
-                         AJ(B().roomId))));
+      allow create: if C() && Q(logId) && lC(B());
     }
     
     function D4(a) {
@@ -3959,18 +3632,16 @@ service cloud.firestore {
     }
     
     match /userBlocks/{blockId} {
+      function bC(a) {
+        return Ac(a, ['blockerId', 'blockedId', 'userIds', 'createdAt'], 4) &&
+               a.blockerId == A() && H(a.blockedId) && a.blockedId != A() &&
+               blockId == A() + '_' + a.blockedId &&
+               a.userIds is list && a.userIds.size() == 2 &&
+               a.userIds[0] == A() && a.userIds[1] == a.blockedId && E(a.createdAt);
+      }
       allow get: if C() && (resource == null || A() in D().userIds);
       allow list: if C() && A() in D().userIds;
-      allow create: if (C() && Q(blockId) &&
-                       Ac(B(), ['blockerId', 'blockedId', 'userIds', 'createdAt'], 4) &&
-                       B().blockerId == A() &&
-                       H(B().blockedId) &&
-                       B().blockedId != A() &&
-                       blockId == A() + '_' + B().blockedId &&
-                       B().userIds is list && B().userIds.size() == 2 &&
-                       B().userIds[0] == A() &&
-                       B().userIds[1] == B().blockedId &&
-                       E(B().createdAt));
+      allow create: if C() && Q(blockId) && bC(B());
       allow delete: if C() && D().blockerId == A();
     }
     
@@ -3984,6 +3655,45 @@ service cloud.firestore {
       allow read: if C();
       allow create, update: if C() && CO(B());
       allow delete: if C() && D().userId == A();
+    }
+
+    match /pttInvites/{inviteId} {
+      function pC(a) {
+        return Ac(a, [
+          'dmId', 'isGroup', 'senderId', 'senderName', 'dmTitle',
+          'targetUserIds', 'status', 'responses', 'responderNames',
+          'createdAt', 'expiresAt', 'expiresAtMillis', 'updatedAt'
+        ], 13) && H(a.dmId) && a.isGroup is bool && a.senderId == A() &&
+        L(a.senderName, 1, 60) && K(a.dmTitle, 120) &&
+        a.targetUserIds is list && a.targetUserIds.size() >= 1 && a.targetUserIds.size() <= 50 &&
+        !(A() in a.targetUserIds) && a.status == 'pending' &&
+        a.responses is map && a.responses.size() == 0 &&
+        a.responderNames is map && a.responderNames.size() == 0 &&
+        E(a.createdAt) && E(a.updatedAt) && R(a.expiresAtMillis) &&
+        a.expiresAt is timestamp && a.expiresAt > request.time &&
+        a.expiresAt <= request.time + duration.value(180, 's') &&
+        A() in get(Ah(a.dmId)).data.participantIds;
+      }
+      function pW(a, b) {
+        let u = A();
+        let r = a.responses.get(u, '');
+        return E(a.updatedAt) && (
+          (u == b.senderId && P(['status', 'updatedAt']) && a.status in ['expired', 'rejected']) ||
+          (u in b.targetUserIds && P(['responses', 'responderNames', 'status', 'updatedAt']) &&
+           a.responses is map && a.responses.diff(b.responses).affectedKeys().hasOnly([u]) &&
+           a.responderNames is map && a.responderNames.diff(b.responderNames).affectedKeys().hasOnly([u]) &&
+           (!(u in a.responderNames) || L(a.responderNames[u], 1, 60)) && (
+             (r == 'accepted' && a.status == 'accepted') ||
+             (r in ['rejected', 'voice_note'] && (!b.isGroup ? a.status == 'rejected' : a.status in [b.status, 'rejected']))
+           ))
+        );
+      }
+      function pG() { return D().senderId == A() || A() in D().targetUserIds; }
+      allow get: if C() && (resource == null || pG());
+      allow list: if C() && pG();
+      allow create: if C() && Q(inviteId) && pC(B());
+      allow update: if C() && pW(B(), D());
+      allow delete: if C() && A() == D().senderId;
     }
   }
 }

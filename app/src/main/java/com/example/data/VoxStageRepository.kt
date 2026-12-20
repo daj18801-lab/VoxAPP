@@ -4093,6 +4093,7 @@ class VoxStageRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            com.example.security.PttRateLimitManager.clearRateLimitByStaff(db, targetUserId)
             recordStaffActionLog(
                 category = StaffAuditCategory.MUTE,
                 actionType = "PTT_UNSUSPEND",

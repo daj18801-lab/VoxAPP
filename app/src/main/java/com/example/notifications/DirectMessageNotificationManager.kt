@@ -1496,6 +1496,8 @@ object DirectMessageNotificationHelper {
     const val ACTION_DISMISS_DM = "com.example.notifications.ACTION_DISMISS_DM"
     const val ACTION_REJECT_INCOMING_VOICE_CALL = "com.example.notifications.ACTION_REJECT_INCOMING_VOICE_CALL"
     const val ACTION_REJECT_LIVE_PTT_INVITE = "com.example.notifications.ACTION_REJECT_LIVE_PTT_INVITE"
+    const val ACTION_ACCEPT_PTT_INVITE_V2 = "com.example.notifications.ACTION_ACCEPT_PTT_INVITE_V2"
+    const val ACTION_REJECT_PTT_INVITE_V2 = "com.example.notifications.ACTION_REJECT_PTT_INVITE_V2"
     const val KEY_QUICK_REPLY_TEXT = "key_voxstage_quick_reply_text"
     private const val GROUP_KEY_DM = "com.aistudio.voxstage.PRIVATE_MESSAGES"
     private const val NOTIFICATION_ID_BASE = 41_000
@@ -1517,6 +1519,7 @@ object DirectMessageNotificationHelper {
     private const val VOICE_CALL_REJECT_REQ_BASE = 58_000
     private const val LIVE_PTT_INVITE_ACCEPT_REQ_BASE = 59_000
     private const val LIVE_PTT_INVITE_REJECT_REQ_BASE = 60_000
+    private const val LIVE_PTT_INVITE_VOICE_NOTE_REQ_BASE = 61_000
     private const val ALERT_FRESHNESS_WINDOW_MS = 3 * 60 * 1000L
     private const val GROUP_ALERT_FRESHNESS_WINDOW_MS = 20 * 60 * 1000L
     private const val HISTORICAL_REINSTALL_GRACE_MS = 60_000L
@@ -1556,6 +1559,7 @@ object DirectMessageNotificationHelper {
     private val notifiedFriendAddKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val notifiedVoiceCallIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val notifiedLivePttInviteIdByThreadId = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val notifiedPttInviteDocIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val notifiedInviteKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun clearVolVttBannerDedupeForThread(context: Context, uid: String, threadId: String) {
@@ -4338,6 +4342,20 @@ object DirectMessageNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val voiceNoteIntent = com.example.media.QuickVoiceNoteReplyActivity.createIntent(
+            context = appContext,
+            dmId = thread.id,
+            inviteId = "",
+            recipientLabel = callerName,
+            responseAlreadyRecorded = false
+        )
+        val voiceNotePendingIntent = PendingIntent.getActivity(
+            appContext,
+            LIVE_PTT_INVITE_VOICE_NOTE_REQ_BASE + reqOffset,
+            voiceNoteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_FRIEND_ALERT)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF0088FF.toInt())
@@ -4351,14 +4369,184 @@ object DirectMessageNotificationHelper {
             .setTimeoutAfter(DirectThread.VOICE_CALL_RING_TIMEOUT_MS)
             .setContentIntent(acceptPendingIntent)
             .setDeleteIntent(rejectPendingIntent)
-            .addAction(0, appContext.getString(R.string.action_reject_live_ptt), rejectPendingIntent)
             .addAction(0, appContext.getString(R.string.action_accept_live_ptt), acceptPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_reject_live_ptt), rejectPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_leave_voice_note_live_ptt), voiceNotePendingIntent)
             .build()
 
         try {
             NotificationManagerCompat.from(appContext).notify(notifId, notification)
         } catch (sec: SecurityException) {
             Log.w(TAG, "Missing POST_NOTIFICATIONS permission for live PTT invite notification", sec)
+        }
+    }
+
+    /**
+     * Posts a high-priority notification for a Firestore `pttInvites/{inviteId}` approval request
+     * with three clear action buttons: Accept, Reject, and Leave Voice Note.
+     */
+    fun notifyIncomingPttInviteIfNew(
+        context: Context,
+        invite: com.example.data.PttInvite,
+        currentUserId: String
+    ) {
+        if (invite.id.isBlank() || !invite.isPendingForRecipient(currentUserId)) return
+        if (DirectMessageNotificationPrefs.isLockScreenDndEnabled(context)) return
+        if (!notifiedPttInviteDocIds.add(invite.id)) return
+
+        // When the app is open & unlocked, VoxAppGlobalOverlays displays the live 3-action banner.
+        if (isAppOpenAndUnlocked(context)) return
+
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return
+        ensureChannel(appContext)
+
+        val senderLabel = FriendCustomizationPrefs.resolveDisplayName(
+            appContext,
+            invite.senderId,
+            invite.senderName.ifBlank { "Friend" }
+        )
+        val body = if (invite.isGroup && invite.dmTitle.isNotBlank()) {
+            "$senderLabel invited you to Live PTT in ${invite.dmTitle}"
+        } else {
+            "$senderLabel wants to start Live Push-to-Talk"
+        }
+
+        val notifId = pttInviteNotificationId(invite.id)
+        val reqOffset = invite.id.hashCode() and 0x0FFF
+
+        val acceptIntent = Intent(appContext, DirectMessageQuickReplyReceiver::class.java).apply {
+            action = ACTION_ACCEPT_PTT_INVITE_V2
+            putExtra(EXTRA_QUICK_REPLY_THREAD_ID, invite.dmId)
+            putExtra(EXTRA_LIVE_PTT_INVITE_ID, invite.id)
+        }
+        val acceptPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            LIVE_PTT_INVITE_ACCEPT_REQ_BASE + reqOffset,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val rejectIntent = Intent(appContext, DirectMessageQuickReplyReceiver::class.java).apply {
+            action = ACTION_REJECT_PTT_INVITE_V2
+            putExtra(EXTRA_QUICK_REPLY_THREAD_ID, invite.dmId)
+            putExtra(EXTRA_LIVE_PTT_INVITE_ID, invite.id)
+        }
+        val rejectPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            LIVE_PTT_INVITE_REJECT_REQ_BASE + reqOffset,
+            rejectIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val voiceNoteIntent = com.example.media.QuickVoiceNoteReplyActivity.createIntent(
+            context = appContext,
+            dmId = invite.dmId,
+            inviteId = invite.id,
+            recipientLabel = if (invite.isGroup) invite.dmTitle.ifBlank { senderLabel } else senderLabel,
+            responseAlreadyRecorded = false
+        )
+        val voiceNotePendingIntent = PendingIntent.getActivity(
+            appContext,
+            LIVE_PTT_INVITE_VOICE_NOTE_REQ_BASE + reqOffset,
+            voiceNoteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_DM_THREAD_ID, invite.dmId)
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            appContext,
+            notifId,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val timeoutMs = (invite.effectiveExpiresAtMillis() - System.currentTimeMillis())
+            .coerceIn(10_000L, com.example.data.PttInvite.INVITE_TTL_MS)
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_FRIEND_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle("Live PTT Request · $senderLabel")
+            .setContentText(body)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVibrate(BEEP_VIBRATION_PATTERN)
+            .setAutoCancel(true)
+            .setTimeoutAfter(timeoutMs)
+            .setContentIntent(openPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_accept_live_ptt), acceptPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_reject_live_ptt), rejectPendingIntent)
+            .addAction(0, appContext.getString(R.string.action_leave_voice_note_live_ptt), voiceNotePendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for PttInvite notification", sec)
+        }
+    }
+
+    fun pttInviteNotificationId(inviteId: String): Int =
+        LIVE_PTT_INVITE_NOTIFICATION_ID_BASE + (inviteId.hashCode() and 0x01FF)
+
+    fun cancelPttInviteNotification(context: Context, inviteId: String) {
+        if (inviteId.isBlank()) return
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext)
+                .cancel(pttInviteNotificationId(inviteId))
+        }
+    }
+
+    fun notifyLivePttInviteSenderOutcome(
+        context: Context,
+        title: String,
+        message: String,
+        threadId: String,
+        quiet: Boolean
+    ) {
+        if (message.isBlank()) return
+        _livePttInviteOutcomeEvents.tryEmit(message)
+
+        val appContext = context.applicationContext
+        if (isAppOpenAndUnlocked(appContext)) return
+        if (!hasNotificationPermission(appContext)) return
+        ensureChannel(appContext)
+
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (threadId.isNotBlank()) {
+                putExtra(EXTRA_DM_THREAD_ID, threadId)
+            }
+        }
+        val notifId = livePttInviteOutcomeNotificationIdForThread(threadId.ifBlank { title })
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_STANDARD)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(0xFF0088FF.toInt())
+            .setContentTitle(title)
+            .setContentText(message)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
+            .setSilent(quiet)
+            .setAutoCancel(true)
+            .setTimeoutAfter(12_000L)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(appContext).notify(notifId, notification)
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Missing POST_NOTIFICATIONS permission for sender outcome notification", sec)
         }
     }
 
@@ -4763,6 +4951,7 @@ class DirectMessageNotificationMonitor(
 
         if (uid.isNullOrBlank()) {
             LivePttSessionManager.loadAlwaysPttThreadsForUser(appContext, "")
+            com.example.media.LivePttInviteCoordinator.stopListening()
             com.example.media.VoiceNoteAutoPlayManager.clearSession()
             DirectMessageNotificationHelper.cancelAllNotifications(appContext)
             DirectMessageNotificationHelper.clearRecentDm(appContext)
@@ -4774,8 +4963,9 @@ class DirectMessageNotificationMonitor(
         // Record the install baseline timestamp for this user before attaching any Firestore listeners
         DirectMessageNotificationPrefs.getOrInitInstallBaselineMillis(appContext, uid)
 
-        // Load persisted Always PTT threads, Voice Note Auto-Play prefs & bell notification history
+        // Load persisted Always PTT threads, Live PTT Invite & anti-spam listeners, Voice Note Auto-Play prefs & bell history
         LivePttSessionManager.loadAlwaysPttThreadsForUser(appContext, uid)
+        com.example.media.LivePttInviteCoordinator.startListening(appContext, uid)
         com.example.media.VoiceNoteAutoPlayManager.loadForUser(appContext, uid)
         DirectMessageNotificationHelper.loadBellNotificationsForUser(appContext, uid)
         BellNotificationFirestoreStore.startUnseenListener(appContext, uid)

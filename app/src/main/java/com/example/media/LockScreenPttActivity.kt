@@ -838,16 +838,57 @@ class LockScreenPttActivity : ComponentActivity() {
         isDmReplySelected = false
         typingReplyTargetDm = null
         LivePttSessionManager.triggerPttHaptic(this)
-        LivePttSessionManager.connectLivePttFromLockScreen(
-            context = this,
-            threadId = cleanThreadId,
-            peerName = cleanPeer
-        ).onSuccess { msg ->
-            replyFeedbackIsError = false
-            replyFeedbackMessage = msg
-        }.onFailure { err ->
-            replyFeedbackIsError = true
-            replyFeedbackMessage = err.message ?: "Unable to connect PTT Live right now."
+        activityScope.launch {
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+            val myName = runCatching { Firebase.auth.currentUser?.displayName }.getOrNull().orEmpty()
+            val isAdminUser = LivePttSessionManager.isCurrentUserAdminExempt()
+            val isStaffUser = LivePttSessionManager.hasStaffUnlimitedPtt()
+            val triggerResult = LivePttInviteCoordinator.triggerLivePtt(
+                context = this@LockScreenPttActivity,
+                threadId = cleanThreadId,
+                senderUid = uid,
+                senderName = myName,
+                isAdmin = isAdminUser,
+                isStaffOrAdmin = isStaffUser,
+                connectImmediately = false
+            )
+            when (triggerResult) {
+                is com.example.data.PttInviteTriggerResult.StartedImmediately -> {
+                    LivePttSessionManager.connectLivePttFromLockScreen(
+                        context = this@LockScreenPttActivity,
+                        threadId = cleanThreadId,
+                        peerName = cleanPeer
+                    ).onSuccess { msg ->
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = msg
+                    }.onFailure { err ->
+                        replyFeedbackIsError = true
+                        replyFeedbackMessage = err.message ?: "Unable to connect PTT Live right now."
+                    }
+                }
+                is com.example.data.PttInviteTriggerResult.InviteSent -> {
+                    if (triggerResult.startedForAlwaysPttMembers) {
+                        LivePttSessionManager.connectLivePttFromLockScreen(
+                            context = this@LockScreenPttActivity,
+                            threadId = cleanThreadId,
+                            peerName = cleanPeer
+                        )
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = "Live PTT active · invited ${triggerResult.invite.targetUserIds.size} member(s)."
+                    } else {
+                        replyFeedbackIsError = false
+                        replyFeedbackMessage = "Live PTT request sent to ${triggerResult.invite.dmTitle.ifBlank { cleanPeer }}…"
+                    }
+                }
+                is com.example.data.PttInviteTriggerResult.BlockedByRateLimit -> {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = triggerResult.message
+                }
+                is com.example.data.PttInviteTriggerResult.Failed -> {
+                    replyFeedbackIsError = true
+                    replyFeedbackMessage = triggerResult.message
+                }
+            }
         }
     }
 
@@ -1605,8 +1646,24 @@ class LockScreenPttActivity : ComponentActivity() {
                 val observedPttConnected by LivePttSessionManager.isConnected.collectAsStateWithLifecycle()
                 val observedLockScreenDnd by LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
                 val dndMissedSummary by DirectMessageNotificationHelper.dndMissedSummaryToShow.collectAsStateWithLifecycle()
+                val incomingLockPttInvites by LivePttInviteCoordinator.incomingInvites.collectAsStateWithLifecycle()
+                val outgoingLockPttInvites by LivePttInviteCoordinator.outgoingPendingInvitesByDmId.collectAsStateWithLifecycle()
+                val lockPttRateLimitState by com.example.security.PttRateLimitManager.uiState.collectAsStateWithLifecycle()
+                val currentUidForLock = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+                val activeIncomingLockInvite = remember(incomingLockPttInvites, observedLockScreenDnd, currentUidForLock) {
+                    if (observedLockScreenDnd) null
+                    else incomingLockPttInvites.firstOrNull { it.isPendingForRecipient(currentUidForLock) }
+                }
+                val activeOutgoingLockInvite = selectedDmThreadId?.let { outgoingLockPttInvites[it] }
                 LaunchedEffect(observedLoudspeaker, observedAudioRoute, observedPttConnected) {
                     refreshPhoneVolumePercent()
+                }
+                LaunchedEffect(Unit) {
+                    LivePttInviteCoordinator.senderOutcomeEvents.collect { outcome ->
+                        replyFeedbackIsError = outcome.type == com.example.data.PttInviteOutcomeType.REJECTED_1ON1 ||
+                            outcome.type == com.example.data.PttInviteOutcomeType.EXPIRED
+                        replyFeedbackMessage = outcome.message
+                    }
                 }
                 LaunchedEffect(Unit) {
                     PingKnockManager.pingAcceptedTarget.collect { accepted ->
@@ -1622,6 +1679,105 @@ class LockScreenPttActivity : ComponentActivity() {
                         selectDmForQuickReply(matching)
                         replyFeedbackIsError = false
                         replyFeedbackMessage = "✅ ${accepted.peerName}: 10-4, go ahead — ready to talk!"
+                    }
+                }
+                if (activeIncomingLockInvite != null ||
+                    activeOutgoingLockInvite != null ||
+                    lockPttRateLimitState.remainingSeconds() > 0L
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.ui.components.LivePttRateLimitBanner(
+                                rateLimitState = lockPttRateLimitState
+                            )
+                            if (activeIncomingLockInvite != null) {
+                                var lockInviteBusy by remember(activeIncomingLockInvite.id) { mutableStateOf(false) }
+                                com.example.ui.components.LivePttIncomingInviteCard(
+                                    invite = activeIncomingLockInvite,
+                                    isBusy = lockInviteBusy,
+                                    onAccept = {
+                                        lockInviteBusy = true
+                                        activityScope.launch {
+                                            LivePttInviteCoordinator.respondToInvite(
+                                                context = this@LockScreenPttActivity,
+                                                inviteId = activeIncomingLockInvite.id,
+                                                response = com.example.data.PttInvite.RESPONSE_ACCEPTED
+                                            ).onSuccess {
+                                                replyFeedbackIsError = false
+                                                replyFeedbackMessage = "Connected to Live PTT with ${activeIncomingLockInvite.displayTitle()}"
+                                            }.onFailure { err ->
+                                                lockInviteBusy = false
+                                                replyFeedbackIsError = true
+                                                replyFeedbackMessage = err.message ?: "Could not accept Live PTT request."
+                                            }
+                                        }
+                                    },
+                                    onReject = {
+                                        lockInviteBusy = true
+                                        activityScope.launch {
+                                            LivePttInviteCoordinator.respondToInvite(
+                                                context = this@LockScreenPttActivity,
+                                                inviteId = activeIncomingLockInvite.id,
+                                                response = com.example.data.PttInvite.RESPONSE_REJECTED
+                                            )
+                                            replyFeedbackIsError = false
+                                            replyFeedbackMessage = "Declined Live PTT request."
+                                        }
+                                    },
+                                    onLeaveVoiceNote = {
+                                        lockInviteBusy = true
+                                        activityScope.launch {
+                                            LivePttInviteCoordinator.respondToInvite(
+                                                context = this@LockScreenPttActivity,
+                                                inviteId = activeIncomingLockInvite.id,
+                                                response = com.example.data.PttInvite.RESPONSE_VOICE_NOTE
+                                            )
+                                            val matchedDm = recentDms.firstOrNull { it.threadId == activeIncomingLockInvite.dmId }
+                                            if (matchedDm != null) {
+                                                selectDmForQuickReply(matchedDm)
+                                                startLockScreenVoiceNoteRecording()
+                                            } else {
+                                                startActivity(
+                                                    QuickVoiceNoteReplyActivity.createIntent(
+                                                        context = this@LockScreenPttActivity,
+                                                        dmId = activeIncomingLockInvite.dmId,
+                                                        inviteId = activeIncomingLockInvite.id,
+                                                        recipientLabel = activeIncomingLockInvite.displayTitle(),
+                                                        responseAlreadyRecorded = true
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            } else if (activeOutgoingLockInvite != null) {
+                                com.example.ui.components.LivePttPendingOutgoingBanner(
+                                    invite = activeOutgoingLockInvite,
+                                    onCancel = {
+                                        activityScope.launch {
+                                            LivePttInviteCoordinator.cancelOutgoingInvite(
+                                                context = this@LockScreenPttActivity,
+                                                inviteId = activeOutgoingLockInvite.id,
+                                                dmId = activeOutgoingLockInvite.dmId
+                                            )
+                                            replyFeedbackIsError = false
+                                            replyFeedbackMessage = "Cancelled Live PTT request."
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
                 if (!observedLockScreenDnd && dndMissedSummary.isNotEmpty()) {
