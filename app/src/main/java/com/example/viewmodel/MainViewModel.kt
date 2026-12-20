@@ -418,11 +418,68 @@ class MainViewModel(
             initialValue = emptyList()
         )
 
-    val friendshipsState: StateFlow<List<Friendship>> = repository.observeMyFriendships(currentUserId)
+    private val _friendshipsLoadedFromServer = MutableStateFlow(false)
+    private val _recoveredLegacyFriendships = MutableStateFlow<List<Friendship>>(emptyList())
+
+    private val rawFriendshipsState: StateFlow<List<Friendship>> = repository.observeMyFriendships(currentUserId)
+        .map { list ->
+            _friendshipsLoadedFromServer.value = true
+            list
+        }
         .catch { error ->
             Log.w(TAG, "Error observing friendships", unwrapFirestoreError(error))
             emit(emptyList())
         }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
+    val friendshipsState: StateFlow<List<Friendship>> = combine(
+        rawFriendshipsState,
+        _recoveredLegacyFriendships,
+        _friendshipsLoadedFromServer,
+        userDirectoryState
+    ) { liveList, recoveredList, loaded, directoryEntries ->
+        val merged = LinkedHashMap<String, Friendship>()
+        liveList.forEach { f ->
+            val other = f.otherUserId(currentUserId)
+            val key = other.ifBlank { f.id }
+            if (key.isNotBlank()) merged[key] = f
+        }
+        recoveredList.forEach { f ->
+            val other = f.otherUserId(currentUserId)
+            val key = other.ifBlank { f.id }
+            if (key.isNotBlank() && !merged.containsKey(key)) {
+                merged[key] = f
+            }
+        }
+        // Before the first live friendships snapshot arrives, hydrate accepted friends from our own
+        // userDirectory mirror so Discovery -> Friends never flashes empty while loading.
+        if (!loaded) {
+            val myDir = directoryEntries.firstOrNull { it.userId == currentUserId }
+            val dirByUid = directoryEntries.associateBy { it.userId }
+            myDir?.acceptedFriendIds.orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != currentUserId && !merged.containsKey(it) }
+                .forEach { friendUid ->
+                    val entry = dirByUid[friendUid]
+                    merged[friendUid] = Friendship(
+                        id = com.example.data.canonicalPairId(currentUserId, friendUid),
+                        userIds = listOf(currentUserId, friendUid),
+                        requesterId = currentUserId,
+                        recipientId = friendUid,
+                        recipientName = entry?.effectiveDisplayName().orEmpty(),
+                        recipientHandle = entry?.handle.orEmpty(),
+                        recipientColorHex = entry?.avatarColorHex?.ifBlank { "#0088FF" } ?: "#0088FF",
+                        recipientTier = entry?.tierEnum()?.name ?: StaffTier.USER.name,
+                        status = com.example.data.FriendshipStatus.ACCEPTED.name
+                    )
+                }
+        }
+        merged.values.toList()
+    }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -1001,13 +1058,60 @@ class MainViewModel(
             }
         }
 
+        // Recover any legacy friendship documents present in userDirectory/{uid}.acceptedFriendIds
+        // that were missed by the array-contains listener (without resurrecting deleted friendships).
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + vmExceptionHandler) {
+            val checkedMissingUids = mutableSetOf<String>()
+            combine(
+                _friendshipsLoadedFromServer,
+                rawFriendshipsState,
+                userDirectoryState
+            ) { loaded, liveList, directoryEntries ->
+                if (!loaded) return@combine emptyList<String>()
+                val liveOtherUids = liveList.map { it.otherUserId(currentUserId) }.toSet()
+                val myDirIds = directoryEntries
+                    .firstOrNull { it.userId == currentUserId }
+                    ?.acceptedFriendIds
+                    .orEmpty()
+                val reverseDirIds = directoryEntries
+                    .asSequence()
+                    .filter { entry ->
+                        entry.userId.isNotBlank() &&
+                            entry.userId != currentUserId &&
+                            entry.acceptedFriendIds.any { it.trim() == currentUserId }
+                    }
+                    .map { it.userId }
+                    .toList()
+                (myDirIds + reverseDirIds)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && it != currentUserId && it !in liveOtherUids && it !in checkedMissingUids }
+                    .distinct()
+            }
+                .distinctUntilChanged()
+                .collect { missingUids ->
+                    if (missingUids.isEmpty()) return@collect
+                    checkedMissingUids.addAll(missingUids)
+                    val found = runCatching {
+                        repository.fetchFriendshipsByPairIds(currentUserId, missingUids)
+                    }.getOrDefault(emptyList())
+                    if (found.isNotEmpty()) {
+                        val existing = _recoveredLegacyFriendships.value.associateBy { it.id }.toMutableMap()
+                        found.forEach { existing[it.id] = it }
+                        _recoveredLegacyFriendships.value = existing.values.toList()
+                    }
+                }
+        }
+
         // Keep userDirectory/{uid}.acceptedFriendIds in sync so Discovery Suggested Friends
-        // can reliably compute mutual-friend connections across members.
+        // can reliably compute mutual-friend connections across members. Wait until the first
+        // real friendships snapshot has arrived so startup's initial emptyList never wipes it.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO + vmExceptionHandler) {
             kotlinx.coroutines.delay(1_200L)
             var lastSyncedIds: List<String>? = null
-            friendshipsState
-                .map { list ->
+            combine(_friendshipsLoadedFromServer, friendshipsState) { loaded, list ->
+                if (!loaded) {
+                    null
+                } else {
                     list.asSequence()
                         .filter { it.isAccepted() }
                         .map { it.otherUserId(currentUserId) }
@@ -1017,8 +1121,10 @@ class MainViewModel(
                         .take(200)
                         .toList()
                 }
+            }
                 .distinctUntilChanged()
                 .collect { acceptedIds ->
+                    if (acceptedIds == null) return@collect
                     val currentDirIds = userDirectoryState.value
                         .firstOrNull { it.userId == currentUserId }
                         ?.acceptedFriendIds
@@ -1227,6 +1333,11 @@ class MainViewModel(
 
             repository.removeOrDeclineFriendship(friendship.id)
                 .onSuccess {
+                    val removedOtherUid = friendship.otherUserId(currentUserId)
+                    _recoveredLegacyFriendships.value = _recoveredLegacyFriendships.value.filterNot {
+                        it.id == friendship.id ||
+                            (removedOtherUid.isNotBlank() && it.otherUserId(currentUserId) == removedOtherUid)
+                    }
                     val label = if (friendship.isAccepted()) {
                         "Removed ${friendship.otherName(currentUserId)} from friends"
                     } else if (friendship.isIncomingFor(currentUserId)) {

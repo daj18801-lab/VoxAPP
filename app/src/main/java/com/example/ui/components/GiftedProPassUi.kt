@@ -111,11 +111,9 @@ fun GiftedProPassStoreCard(
             .toList()
     }
 
-    VoxChatBlockRow(
-        dividerColor = if (hasEnoughPoints) ModAmber.copy(alpha = 0.5f) else com.example.ui.theme.VoxTheme.colors.cardBorder,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("gifted_pro_pass_store_card")
+    VipCardContainer(
+        borderColor = if (hasEnoughPoints) ModAmber.copy(alpha = 0.45f) else null,
+        modifier = modifier.testTag("gifted_pro_pass_store_card")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -127,45 +125,38 @@ fun GiftedProPassStoreCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(ModAmber.copy(alpha = 0.16f)),
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ModAmber.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CardGiftcard,
                         contentDescription = "Gifted VOX Pro Passes",
                         tint = ModAmber,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Gift a 1-Month VOX Pro Pass",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        text = "Gift 1-Month VOX Pro Pass",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Points Store · Support a friend or favorite room host",
+                        text = "Support a friend or favorite room host",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (hasEnoughPoints) ModAmber else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = "$costPts PTS",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (hasEnoughPoints) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                VipStatusPill(
+                    text = "$costPts PTS",
+                    accent = if (hasEnoughPoints) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Text(
-                text = "Stack up $costPts points from streaks, referrals, or your wallet and gift a full 30-day VOX Pro pass (1-min PTT, 10-member Group DM, 50-user Public/Private Chat Rooms & Blue Pro badge) to any friend or live room host.",
+                text = "Stack up $costPts points from streaks, referrals, or your wallet and gift a full 30-day VOX Pro pass to any friend or live room host.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

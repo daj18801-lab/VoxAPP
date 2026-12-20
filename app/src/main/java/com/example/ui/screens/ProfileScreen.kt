@@ -214,8 +214,15 @@ import com.example.ui.components.TopBarSafetyShieldButton
 import com.example.ui.components.UserConnectionItem
 import com.example.ui.components.UserConnectionRowCard
 import com.example.ui.components.UserConnectionsListDialog
+import com.example.ui.components.VipAccountOverviewCard
+import com.example.ui.components.VipCardContainer
+import com.example.ui.components.VipMembershipSection
 import com.example.ui.components.VipProTabsAndDiscoveryCard
 import com.example.ui.components.VipProfileBadge
+import com.example.ui.components.VipSectionHeader
+import com.example.ui.components.VipSectionSegmentedBar
+import com.example.ui.components.VipStatusPill
+import com.example.ui.components.VipWalletSubTabBar
 import com.example.ui.components.VoxProfileCoverBanner
 import com.example.ui.components.VoxWelcomeGuideDialog
 import com.example.ui.components.encodeImageUriToBase64Jpeg
@@ -3059,97 +3066,18 @@ fun ProfileScreen(
                             }
                         }
                         item(key = "vip_points_summary_strip") {
-                            val currentTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
-                            val balancePts = userProfile?.pointsBalance ?: 0L
-                            val streakDays = userProfile?.loginStreakDays ?: 0
-                            VoxChatBlockRow(
-                                backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f).compositeOver(vox.cardSurface),
-                                dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("vip_points_summary_strip")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { vipSectionTab = 0 }
-                                    ) {
-                                        Text(
-                                            text = when (currentTier) {
-                                                ProTier.BUSINESS -> "Business"
-                                                ProTier.VIP_PRO -> "VIP Pro"
-                                                ProTier.PRO -> "VOX Pro"
-                                                ProTier.FREE -> "Free"
-                                            },
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = "Tier",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { vipSectionTab = 1 }
-                                    ) {
-                                        Text(
-                                            text = "$balancePts pts",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = SafetyEmerald
-                                        )
-                                        Text(
-                                            text = "Balance",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { vipSectionTab = 2 }
-                                    ) {
-                                        Text(
-                                            text = "${streakDays}d",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = ModAmber
-                                        )
-                                        Text(
-                                            text = "Streak",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
+                            VipAccountOverviewCard(
+                                userProfile = userProfile,
+                                staffCapabilities = staffCapabilities,
+                                selectedSectionTab = vipSectionTab,
+                                onSelectSection = { vipSectionTab = it }
+                            )
                         }
 
                         item(key = "vip_points_section_chips") {
-                            val vipTabs = listOf(
-                                Triple(0, "Membership", Icons.Rounded.CardMembership),
-                                Triple(1, "Wallet & Shop", Icons.Rounded.AccountBalanceWallet),
-                                Triple(2, "Rewards", Icons.Rounded.CardGiftcard)
-                            )
-                            ProfileCompactSegmentedBar(
-                                tabs = vipTabs,
+                            VipSectionSegmentedBar(
                                 selectedIndex = vipSectionTab,
-                                onSelect = { vipSectionTab = it },
-                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                selectedContentColor = MaterialTheme.colorScheme.onSecondary,
-                                containerTestTag = "vip_points_section_chips",
-                                itemTestTagPrefix = "vip_points_section_"
+                                onSelect = { vipSectionTab = it }
                             )
                         }
 
@@ -3192,87 +3120,10 @@ fun ProfileScreen(
                                     )
                                 }
                                 item(key = "wallet_shop_sub_tabs") {
-                                    val walletSections = listOf(
-                                        Triple(0, "Minutes & Points", Icons.Rounded.AccountBalanceWallet),
-                                        Triple(1, "Boost & Frames", Icons.Rounded.ShoppingBag),
-                                        Triple(2, "Gift Perks", Icons.Rounded.CardGiftcard),
-                                        Triple(3, "Activity", Icons.Rounded.History)
+                                    VipWalletSubTabBar(
+                                        selectedIndex = walletShopSubTab,
+                                        onSelect = { walletShopSubTab = it }
                                     )
-                                    VoxChatBlockRow(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("wallet_shop_sub_tabs")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            walletSections.chunked(2).forEach { rowItems ->
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    rowItems.forEach { (idx, label, icon) ->
-                                                        val selected = walletShopSubTab == idx
-                                                        Surface(
-                                                            onClick = { walletShopSubTab = idx },
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            color = if (selected) {
-                                                                MaterialTheme.colorScheme.primary
-                                                            } else {
-                                                                MaterialTheme.colorScheme.surface
-                                                            },
-                                                            border = if (selected) {
-                                                                null
-                                                            } else {
-                                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                                                            },
-                                                            shadowElevation = if (selected) 2.dp else 0.dp,
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .heightIn(min = 48.dp)
-                                                                .testTag("wallet_shop_sub_tab_$idx")
-                                                        ) {
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                                horizontalArrangement = Arrangement.Center,
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = icon,
-                                                                    contentDescription = label,
-                                                                    tint = if (selected) {
-                                                                        MaterialTheme.colorScheme.onPrimary
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                                    },
-                                                                    modifier = Modifier.size(17.dp)
-                                                                )
-                                                                Spacer(modifier = Modifier.width(6.dp))
-                                                                Text(
-                                                                    text = label,
-                                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                                                    ),
-                                                                    color = if (selected) {
-                                                                        MaterialTheme.colorScheme.onPrimary
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.onSurface
-                                                                    },
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                                 when (walletShopSubTab) {
                                     0 -> {
@@ -3364,27 +3215,45 @@ fun ProfileScreen(
                                             )
                                         }
                                         item(key = "gift_minute_packs_banner") {
-                                            VoxChatBlockRow(
-                                                backgroundColor = ModAmber.copy(alpha = 0.08f).compositeOver(vox.cardSurface),
-                                                dividerColor = ModAmber.copy(alpha = 0.45f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("store_gift_minute_packs_card")
+                                            VipCardContainer(
+                                                borderColor = ModAmber.copy(alpha = 0.35f),
+                                                modifier = Modifier.testTag("store_gift_minute_packs_card")
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(14.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    modifier = Modifier.padding(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                                 ) {
-                                                    Text(
-                                                        text = "Gift PTT or Voice Call Minutes",
-                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Text(
-                                                        text = "Send 100, 200, or 500 PTT/Voice minutes (+ 7-day Custom Name Color & VIP Badge bundles) to any member. You can also long-press any username anywhere in VOX!",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(38.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(ModAmber.copy(alpha = 0.14f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.CardGiftcard,
+                                                                contentDescription = "Gift minute packs",
+                                                                tint = ModAmber,
+                                                                modifier = Modifier.size(20.dp)
+                                                            )
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = "Gift PTT or Voice Minutes",
+                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = "Send 100, 200, or 500 minutes (+ 7-day perks) to any member.",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
                                                     Button(
                                                         onClick = { onOpenGiftMinutePack(MinutePackType.PTT_100) },
                                                         shape = RoundedCornerShape(12.dp),
@@ -3394,12 +3263,12 @@ fun ProfileScreen(
                                                         ),
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .heightIn(min = 48.dp)
+                                                            .height(48.dp)
                                                             .testTag("store_gift_minute_packs_button")
                                                     ) {
                                                         Icon(Icons.Rounded.CardGiftcard, contentDescription = null, modifier = Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Gift Minutes to a Member", fontWeight = FontWeight.ExtraBold)
+                                                        Text("Gift Minutes to a Member", fontWeight = FontWeight.Bold)
                                                     }
                                                 }
                                             }
@@ -5389,724 +5258,18 @@ private fun ProMembershipCard(
     onActivateVipProWithPoints: () -> Unit = {},
     onCancelOwnMembership: (reason: String, onCompleted: () -> Unit) -> Unit = { _, _ -> }
 ) {
-    val globalVipUntilMs by com.example.data.GlobalVipProEventState.untilMillis.collectAsStateWithLifecycle()
-    val isGlobalVipEventActive = globalVipUntilMs > System.currentTimeMillis()
-    val ownBaseTier = userProfile?.ownBaseProTier(staffCapabilities.tier) ?: ProTier.FREE
-    val isProSubscriber = userProfile?.isProSubscriberOnly() == true
-    val hasProAccess = userProfile?.isProActive(staffCapabilities.tier) == true
-    val activeTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
-    val daysLeft = userProfile?.proDaysRemaining() ?: 0
-    val pointsBalance = userProfile?.pointsBalance ?: 0L
-    val isPlayInFlight = playBillingManager?.isPurchaseInFlight?.collectAsStateWithLifecycle()?.value ?: false
-    val proPrice = playBillingManager?.formattedPriceForTier(ProTier.PRO) ?: ProTier.PRO.priceLabel
-    val vipProPrice = playBillingManager?.formattedPriceForTier(ProTier.VIP_PRO) ?: ProTier.VIP_PRO.priceLabel
-    val canClick = !isProcessingWallet && !isPlayInFlight
-    val proBlue = if (VoxTheme.colors.isDark) com.example.ui.theme.UserNameBlueDark else com.example.ui.theme.UserNameBlueLight
-    val vipAccent = MaterialTheme.colorScheme.secondary
-
-    VoxChatBlockRow(
-        dividerColor = proBlue.copy(alpha = if (hasProAccess) 0.65f else 0.40f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("pro_membership_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Stars,
-                    contentDescription = "VOX Pro Plans",
-                    tint = proBlue,
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "VOX Memberships",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = proBlue
-                    )
-                    Text(
-                        text = if (isRoomsTabHidden) {
-                            "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers}"
-                        } else {
-                            "Current: ${activeTier.label} · Group DM up to ${activeTier.maxGroupDmMembers} · Public/Private Chat up to ${activeTier.maxPrivateRoomUsers} users"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("active_membership_tier_label")
-                    )
-                }
-                if (staffCapabilities.isStaff) {
-                    // Staff role pills are omitted app-wide.
-                } else if (userProfile?.proLifetime == true) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = proBlue.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, proBlue.copy(alpha = 0.65f))
-                    ) {
-                        Text(
-                            text = "LIFETIME PRO",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = proBlue,
-                            modifier = Modifier
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                .testTag("lifetime_pro_badge")
-                        )
-                    }
-                } else if (isGlobalVipEventActive && ownBaseTier != ProTier.VIP_PRO) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.20f),
-                        border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.65f))
-                    ) {
-                        Text(
-                            text = "ALL PERKS · ${com.example.data.GlobalVipProEventState.remainingLabel()}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = ModAmber,
-                            modifier = Modifier
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                .testTag("global_vip_pro_active_badge")
-                        )
-                    }
-                } else if (isProSubscriber) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = proBlue.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "${activeTier.label.uppercase()} · ${daysLeft}d",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = proBlue,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = "FREE · Max 5 DM",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            if (isGlobalVipEventActive) {
-                com.example.ui.components.GlobalVipProEventBannerCard(
-                    untilMillis = globalVipUntilMs,
-                    note = com.example.data.GlobalVipProEventState.currentNote(),
-                    isOwnTierAlreadyVipOrStaff = staffCapabilities.isStaff || ownBaseTier == ProTier.VIP_PRO
-                )
-            }
-
-            if (staffCapabilities.isSupport && !staffCapabilities.isAdmin) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SafetyEmerald.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("support_staff_free_perks_banner")
-                ) {
-                    Text(
-                        text = "Support Staff Full Perks Active — Free of Charge. All VOX Pro/VIP features, boosts, Spotlight Frames & PTT Themes are unlocked for you at 0 pts. All perk usage is logged for App Admins; abuse results in Support Staff removal.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            val usageSnapshot by UsageQuotaManager.snapshot.collectAsStateWithLifecycle()
-            val storiesUsedWeek = userProfile?.recentDiscoveryPhotosCount() ?: 0
-            val hasUnlimitedStories = userProfile?.hasUnlimitedStories(staffCapabilities.tier) ?: staffCapabilities.isStaff
-
-            // Live Plan Usage Meter Card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("plan_usage_summary_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Your Current Usage",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (usageSnapshot.isUnlimitedStaff) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = SafetyEmerald.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.55f))
-                            ) {
-                                Text(
-                                    text = "UNLIMITED · STAFF",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = SafetyEmerald,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else if (usageSnapshot.hasHdMediaPriority) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = ModAmber.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.6f))
-                            ) {
-                                Text(
-                                    text = "HD PRIORITY ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = ModAmber,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (usageSnapshot.isUnlimitedStaff) {
-                        Text(
-                            text = "Admins and Support Staff get unlimited Voice Notes (duration & count), PTT Live, Phone Voice Calls, Video Calls, Stories, Custom App Themes, and HD Video/Audio Priority.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        val vnDurLabel = usageSnapshot.voiceNoteMaxDurationSec?.let { sec ->
-                            if (sec >= 60) "${sec / 60}m max" else "${sec}s max"
-                        } ?: "Unlimited"
-                        UsageQuotaProgressRow(
-                            label = "Voice Notes ($vnDurLabel)",
-                            valueLabel = usageSnapshot.voiceNotesMonthlyLimit?.let { limit ->
-                                "${usageSnapshot.voiceNotesMonthCount} / $limit this month"
-                            } ?: "Unlimited (${usageSnapshot.voiceNotesMonthCount} sent)",
-                            progress = usageSnapshot.voiceNotesMonthlyLimit?.let { limit ->
-                                (usageSnapshot.voiceNotesMonthCount.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                            },
-                            accentColor = com.example.ui.theme.VoiceCyan
-                        )
-                        UsageQuotaProgressRow(
-                            label = "PTT Live",
-                            valueLabel = usageSnapshot.pttPassLabel()?.let { rem ->
-                                "Unlimited · Pass ($rem)"
-                            } ?: usageSnapshot.pttMonthlyLimitMin?.let { limit ->
-                                "${usageSnapshot.pttMonthUsedMin} / $limit min this month"
-                            } ?: "Unlimited",
-                            progress = usageSnapshot.pttMonthlyLimitMin?.let { limit ->
-                                (usageSnapshot.pttMonthUsedMin.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
-                            },
-                            accentColor = proBlue
-                        )
-                        UsageQuotaProgressRow(
-                            label = "Phone Voice Calls",
-                            valueLabel = when {
-                                usageSnapshot.voicePassLabel() != null ->
-                                    "Unlimited · Pass (${usageSnapshot.voicePassLabel()})"
-                                usageSnapshot.voiceDailyLimitMin == null && usageSnapshot.voiceMonthlyLimitMin == null -> "Unlimited"
-                                else -> buildString {
-                                    usageSnapshot.voiceDailyLimitMin?.let { d ->
-                                        append("${usageSnapshot.voiceDayUsedMin}/${d}m today")
-                                    }
-                                    usageSnapshot.voiceMonthlyLimitMin?.let { m ->
-                                        if (isNotEmpty()) append(" · ")
-                                        append("${usageSnapshot.voiceMonthUsedMin}/${m}m month")
-                                    }
-                                }
-                            },
-                            progress = run {
-                                val dayRatio = usageSnapshot.voiceDailyLimitMin?.let {
-                                    (usageSnapshot.voiceDayUsedMin.toFloat() / it.toFloat()).coerceIn(0f, 1f)
-                                }
-                                val monthRatio = usageSnapshot.voiceMonthlyLimitMin?.let {
-                                    (usageSnapshot.voiceMonthUsedMin.toFloat() / it.toFloat()).coerceIn(0f, 1f)
-                                }
-                                listOfNotNull(dayRatio, monthRatio).maxOrNull()
-                            },
-                            accentColor = SafetyEmerald
-                        )
-                        UsageQuotaProgressRow(
-                            label = "Video Calls",
-                            valueLabel = when {
-                                usageSnapshot.videoPassLabel() != null ->
-                                    "Unlimited · Pass (${usageSnapshot.videoPassLabel()})"
-                                usageSnapshot.videoDailyLimitMin != null ->
-                                    "${usageSnapshot.videoDayUsedMin} / ${usageSnapshot.videoDailyLimitMin} min today"
-                                usageSnapshot.videoMonthlyLimitMin != null ->
-                                    "${usageSnapshot.videoMonthUsedMin} / ${usageSnapshot.videoMonthlyLimitMin} min this month"
-                                else -> "Unlimited"
-                            },
-                            progress = when {
-                                usageSnapshot.videoDailyLimitMin != null ->
-                                    (usageSnapshot.videoDayUsedMin.toFloat() / usageSnapshot.videoDailyLimitMin!!.toFloat()).coerceIn(0f, 1f)
-                                usageSnapshot.videoMonthlyLimitMin != null ->
-                                    (usageSnapshot.videoMonthUsedMin.toFloat() / usageSnapshot.videoMonthlyLimitMin!!.toFloat()).coerceIn(0f, 1f)
-                                else -> null
-                            },
-                            accentColor = vipAccent
-                        )
-                        UsageQuotaProgressRow(
-                            label = "Stories (Discovery)",
-                            valueLabel = if (hasUnlimitedStories) {
-                                "Unlimited"
-                            } else {
-                                "$storiesUsedWeek / ${UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK} this week"
-                            },
-                            progress = if (hasUnlimitedStories) {
-                                null
-                            } else {
-                                (storiesUsedWeek.toFloat() / UserProfile.FREE_MAX_DISCOVERY_PHOTOS_PER_WEEK.toFloat()).coerceIn(0f, 1f)
-                            },
-                            accentColor = ModAmber
-                        )
-                    }
-                }
-            }
-
-            // Easy Self-Cancel & Refund Card (Active paid members; 1x/month limit, frequent cancels alert Admins)
-            if (isProSubscriber && !staffCapabilities.isStaff && userProfile != null) {
-                var showCancelMembershipDialog by remember { mutableStateOf(false) }
-                var cancelReasonDraft by remember { mutableStateOf("") }
-                val canceledThisMonth = userProfile.hasCanceledMembershipThisMonth()
-                val cooldownDaysLeft = userProfile.daysUntilNextMembershipCancelAllowed()
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LiveCoral.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manage_cancel_membership_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Active ${ownBaseTier.label} Membership",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (userProfile.proLifetime) "Lifetime" else "${daysLeft}d left",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = proBlue
-                            )
-                        }
-                        Text(
-                            text = if (canceledThisMonth) {
-                                "Self-cancel & refund limit reached for this month ($cooldownDaysLeft day(s) remaining). Trying again notifies Admins for review."
-                            } else {
-                                "Need to cancel? Canceling refunds your membership and immediately removes membership perks. Limited to 1 time per month."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                cancelReasonDraft = ""
-                                showCancelMembershipDialog = true
-                            },
-                            enabled = canClick,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, LiveCoral.copy(alpha = 0.75f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("cancel_own_membership_button")
-                        ) {
-                            Text(
-                                text = if (canceledThisMonth) {
-                                    "Cancel Membership (1/mo Limit Active)"
-                                } else {
-                                    "Cancel Membership & Request Refund"
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = LiveCoral,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (showCancelMembershipDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showCancelMembershipDialog = false },
-                        title = {
-                            Text(
-                                text = "Cancel ${ownBaseTier.label} Membership?",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = if (canceledThisMonth) {
-                                        "You have already self-canceled and refunded a membership this month ($cooldownDaysLeft day(s) remaining). Submitting another request will notify Admins for review."
-                                    } else {
-                                        "Canceling will issue a refund and immediately end your ${ownBaseTier.label} membership benefits. You can only self-cancel once per month; frequent cancellations notify Admins for action."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                OutlinedTextField(
-                                    value = cancelReasonDraft,
-                                    onValueChange = { cancelReasonDraft = it.take(240) },
-                                    label = { Text("Reason (Optional)") },
-                                    placeholder = { Text("e.g., Changed my mind or signed up by mistake") },
-                                    minLines = 2,
-                                    maxLines = 3,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("cancel_membership_reason_input")
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    val reason = cancelReasonDraft
-                                    showCancelMembershipDialog = false
-                                    onCancelOwnMembership(reason) {}
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = LiveCoral,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("confirm_cancel_own_membership_button")
-                            ) {
-                                Text(
-                                    text = if (canceledThisMonth) "Submit Anyway" else "Cancel & Refund",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showCancelMembershipDialog = false }) {
-                                Text("Keep Membership")
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Free Tier Summary
-            if (!hasProAccess && !staffCapabilities.isStaff) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Free Tier (Current Plan)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "• Voice Notes: 15s max · 1,000 voice notes/month\n" +
-                                "• PTT Live: 1,000 min/month\n" +
-                                "• Phone Voice Calls: 30 min/day (150 min/month)\n" +
-                                "• Video Calls: 15 min/day\n" +
-                                "• Stories: 3 Stories per week · Standard Light & Dark themes",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Tier 1: VOX Pro ($7.99/mo or 10 pts)
-            val proButtonBg = VoxTheme.colors.primaryButtonStart
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = VoxTheme.colors.cardSurface,
-                border = BorderStroke(1.5.dp, proBlue.copy(alpha = 0.55f)),
-                shadowElevation = if (VoxTheme.colors.isDark) 0.dp else 1.5.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("vox_pro_plan_box")
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VOX Pro",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "or ${UserProfile.PRO_REDEEM_POINTS} pts / 30 days",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = proButtonBg,
-                            modifier = Modifier.testTag("vox_pro_cost_pill")
-                        ) {
-                            Text(
-                                text = proPrice,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = VoxTheme.colors.primaryButtonContent,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    val proRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 50 users"
-                    Text(
-                        text = "• Voice Notes: 1 min max · Unlimited voice notes\n" +
-                            "• Unlimited PTT Live (Free gets 1,000 min/month)\n" +
-                            "• Phone Voice Calls: 600 min/month (60 min/day)\n" +
-                            "• Video Calls: 120 min/month\n" +
-                            "• Unlimited Stories + all Custom App Themes & Lock Screen Backgrounds\n" +
-                            "• 1 Group DM up to 10 users (others max 5)$proRoomSuffix · Blue PRO badge",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onUpgradeToProPlay,
-                            enabled = canClick,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = proButtonBg,
-                                contentColor = VoxTheme.colors.primaryButtonContent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("pro_subscribe_play_button")
-                        ) {
-                            Text(
-                                text = if (activeTier == ProTier.PRO) "Renew VOX Pro · $proPrice" else "Get VOX Pro · $proPrice",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = VoxTheme.colors.primaryButtonContent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        val hasEnoughProPoints = pointsBalance >= UserProfile.PRO_REDEEM_POINTS
-                        OutlinedButton(
-                            onClick = onActivateProWithPoints,
-                            enabled = canClick && hasEnoughProPoints,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.2.dp,
-                                if (hasEnoughProPoints) proBlue else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .testTag("pro_activate_with_points_button")
-                        ) {
-                            Text(
-                                text = if (hasEnoughProPoints) {
-                                    "Activate with ${UserProfile.PRO_REDEEM_POINTS} pts (You have $pointsBalance pts)"
-                                } else {
-                                    "Use ${UserProfile.PRO_REDEEM_POINTS} pts ($pointsBalance/${UserProfile.PRO_REDEEM_POINTS} pts)"
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (hasEnoughProPoints) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Tier 2: VIP Pro ($15.99/mo or 20 pts / 30 days)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.5.dp, vipAccent.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("vip_pro_plan_box")
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "VIP Pro",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "or ${UserProfile.VIP_PRO_REDEEM_POINTS} pts / 30 days",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = vipAccent,
-                            modifier = Modifier.testTag("vip_pro_cost_pill")
-                        ) {
-                            Text(
-                                text = vipProPrice,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                    val vipRoomSuffix = if (isRoomsTabHidden) "" else " · Public/Private Chat up to 75 users"
-                    Text(
-                        text = "• Voice Notes: 2 min max · Unlimited voice notes\n" +
-                            "• Unlimited PTT Live & Phone Voice Calls\n" +
-                            "• 500 min/month of Video Calls + HD Video/Audio Priority\n" +
-                            "• 3 Lock Screen Layouts (incl. Clean Studio Glass) + Purple VIP Username & VIP Badge\n" +
-                            "• Hide Reels, Discovery & Rooms tabs + Hide Me from Discovery\n" +
-                            "• 1 Group DM up to 20 users (others max 10)$vipRoomSuffix · All VOX Pro perks",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onUpgradeToVipProPlay,
-                            enabled = canClick,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = vipAccent,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("vip_pro_subscribe_play_button")
-                        ) {
-                            Text(
-                                text = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        val hasEnoughVipPoints = pointsBalance >= UserProfile.VIP_PRO_REDEEM_POINTS
-                        OutlinedButton(
-                            onClick = onActivateVipProWithPoints,
-                            enabled = canClick && hasEnoughVipPoints,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                1.2.dp,
-                                if (hasEnoughVipPoints) vipAccent else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("vip_pro_activate_with_points_button")
-                        ) {
-                            Text(
-                                text = if (hasEnoughVipPoints) {
-                                    "Activate 30d with ${UserProfile.VIP_PRO_REDEEM_POINTS} pts ($pointsBalance pts)"
-                                } else {
-                                    "Use ${UserProfile.VIP_PRO_REDEEM_POINTS} pts for 30d ($pointsBalance/${UserProfile.VIP_PRO_REDEEM_POINTS} pts)"
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (hasEnoughVipPoints) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsageQuotaProgressRow(
-    label: String,
-    valueLabel: String,
-    progress: Float?,
-    accentColor: Color
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = valueLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = when {
-                    progress == null -> SafetyEmerald
-                    progress >= 0.95f -> LiveCoral
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
-        if (progress != null) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = if (progress >= 0.95f) LiveCoral else accentColor,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-            )
-        }
-    }
+    VipMembershipSection(
+        userProfile = userProfile,
+        staffCapabilities = staffCapabilities,
+        isProcessingWallet = isProcessingWallet,
+        playBillingManager = playBillingManager,
+        isRoomsTabHidden = isRoomsTabHidden,
+        onUpgradeToProPlay = onUpgradeToProPlay,
+        onUpgradeToVipProPlay = onUpgradeToVipProPlay,
+        onActivateProWithPoints = onActivateProWithPoints,
+        onActivateVipProWithPoints = onActivateVipProWithPoints,
+        onCancelOwnMembership = onCancelOwnMembership
+    )
 }
 
 @Composable
@@ -6116,88 +5279,69 @@ private fun WalletShopSummaryHeaderCard(
     appOwnerRevenueCents: Long,
     playBillingManager: com.example.billing.PlayBillingManager? = null
 ) {
+    val vox = VoxTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val billingState = playBillingManager?.connectionState?.collectAsStateWithLifecycle()?.value
         ?: com.example.billing.PlayBillingConnectionState.DISCONNECTED
     val billingBanner = playBillingManager?.statusBanner?.collectAsStateWithLifecycle()?.value
+    val billingAccent = when (billingState) {
+        com.example.billing.PlayBillingConnectionState.CONNECTED -> SafetyEmerald
+        com.example.billing.PlayBillingConnectionState.CONNECTING -> ModAmber
+        else -> LiveCoral
+    }
+    val billingLabel = when (billingState) {
+        com.example.billing.PlayBillingConnectionState.CONNECTED -> "Play Ready"
+        com.example.billing.PlayBillingConnectionState.CONNECTING -> "Connecting…"
+        com.example.billing.PlayBillingConnectionState.UNAVAILABLE -> "Play Unavailable"
+        com.example.billing.PlayBillingConnectionState.DISCONNECTED -> "Play Offline"
+    }
 
-    VoxChatBlockRow(
-        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("wallet_shop_summary_header_card")
+    VipCardContainer(
+        modifier = Modifier.testTag("wallet_shop_summary_header_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AccountBalanceWallet,
-                    contentDescription = "Points wallet",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = "Wallet & Shop",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = when (billingState) {
-                        com.example.billing.PlayBillingConnectionState.CONNECTED -> SafetyEmerald.copy(alpha = 0.16f)
-                        com.example.billing.PlayBillingConnectionState.CONNECTING -> ModAmber.copy(alpha = 0.16f)
-                        else -> LiveCoral.copy(alpha = 0.14f)
-                    }
-                ) {
-                    Text(
-                        text = when (billingState) {
-                            com.example.billing.PlayBillingConnectionState.CONNECTED -> "Play Ready"
-                            com.example.billing.PlayBillingConnectionState.CONNECTING -> "Connecting…"
-                            com.example.billing.PlayBillingConnectionState.UNAVAILABLE -> "Play Unavailable"
-                            com.example.billing.PlayBillingConnectionState.DISCONNECTED -> "Play Offline"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = when (billingState) {
-                            com.example.billing.PlayBillingConnectionState.CONNECTED -> SafetyEmerald
-                            com.example.billing.PlayBillingConnectionState.CONNECTING -> ModAmber
-                            else -> LiveCoral
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("wallet_shop_points_balance_card")
-            ) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(scheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Points Balance",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = userProfile?.formattedPointsBalance() ?: "0 pts",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.primary
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = "Points wallet",
+                        tint = scheme.primary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("wallet_shop_points_balance_card")
+                ) {
+                    Text(
+                        text = "Wallet & Store",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = scheme.onSurface
+                    )
+                    Text(
+                        text = "Available: ${userProfile?.formattedPointsBalance() ?: "0 pts"}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = SafetyEmerald
+                    )
+                }
+                VipStatusPill(
+                    text = billingLabel,
+                    accent = billingAccent
+                )
             }
 
             val bonusPttMin = userProfile?.bonusPttMinutesRemaining() ?: 0L
@@ -6208,8 +5352,9 @@ private fun WalletShopSummaryHeaderCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = com.example.ui.theme.VoiceCyan.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = vox.subtleCardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(
@@ -6219,18 +5364,19 @@ private fun WalletShopSummaryHeaderCard(
                             Text(
                                 text = "Bonus PTT",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant
                             )
                             Text(
                                 text = "$bonusPttMin min",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = com.example.ui.theme.VoiceCyan
                             )
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SafetyEmerald.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = vox.subtleCardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(
@@ -6240,11 +5386,11 @@ private fun WalletShopSummaryHeaderCard(
                             Text(
                                 text = "Bonus Voice",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant
                             )
                             Text(
                                 text = "$bonusVoiceMin min",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = SafetyEmerald
                             )
                         }
@@ -6254,26 +5400,26 @@ private fun WalletShopSummaryHeaderCard(
 
             if (isAdmin) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ModAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(10.dp),
+                    color = ModAmber.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_app_owner_revenue_card")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "App Owner Revenue",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = ModAmber
                         )
                         Text(
                             text = formatUsdCents(appOwnerRevenueCents),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = ModAmber
                         )
                     }
@@ -6283,15 +5429,15 @@ private fun WalletShopSummaryHeaderCard(
             if (!billingBanner.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ModAmber.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.35f)),
+                    color = ModAmber.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, ModAmber.copy(alpha = 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = billingBanner,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(8.dp)
+                        color = scheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -6314,6 +5460,8 @@ private fun PointsWalletSettingsCard(
     onBuyPoints: (Long) -> Unit,
     onBoostMyProfile: () -> Unit = {}
 ) {
+    val vox = VoxTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val isPlayInFlight = playBillingManager?.isPurchaseInFlight?.collectAsStateWithLifecycle()?.value ?: false
     val playProducts = playBillingManager?.productDetailsByPoints?.collectAsStateWithLifecycle()?.value.orEmpty()
     val buyEnabled = !isProcessingWallet && !isPlayInFlight
@@ -6323,41 +5471,50 @@ private fun PointsWalletSettingsCard(
             ?: formatUsdCents(points * 100L)
     }
 
-    VoxChatBlockRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("points_wallet_settings_card")
+    VipCardContainer(
+        modifier = Modifier.testTag("points_wallet_settings_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (sectionMode == 0) {
-                Text(
-                    text = "Buy Points",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Spend points on VOX Pro (10 pts), profile boosts, Spotlight Frames & PTT themes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Buy Points",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = scheme.onSurface
+                    )
+                    Text(
+                        text = "Use points for VOX Pro, profile boosts, Spotlight Frames, and PTT themes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
 
-                // Compact Buy Points Packages via Google Play Store Billing
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(2L, 5L, 10L, 20L, 50L).forEach { pts ->
-                        BuyPointsPackageButton(
-                            points = pts,
-                            priceLabel = priceLabelFor(pts),
-                            enabled = buyEnabled,
-                            onClick = { onBuyPoints(pts) },
-                            modifier = Modifier.testTag("buy_points_$pts")
-                        )
+                // Clean structured rows of accessible 52.dp point pack tiles
+                val pointPacks = listOf(2L, 5L, 10L, 20L, 50L)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pointPacks.chunked(3).forEach { rowPacks ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowPacks.forEach { pts ->
+                                BuyPointsPackageButton(
+                                    points = pts,
+                                    priceLabel = priceLabelFor(pts),
+                                    enabled = buyEnabled,
+                                    onClick = { onBuyPoints(pts) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("buy_points_$pts")
+                                )
+                            }
+                            repeat(3 - rowPacks.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -6370,13 +5527,13 @@ private fun PointsWalletSettingsCard(
                         .fillMaxWidth()
                         .testTag("promote_profile_card"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isProfileBoosted) SafetyEmerald.copy(alpha = 0.16f) else ModAmber.copy(alpha = 0.16f)),
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isProfileBoosted) SafetyEmerald.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -6386,47 +5543,50 @@ private fun PointsWalletSettingsCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = if (isProfileBoosted) {
-                                "Profile Boosted · ${userProfile?.profileBoostRemainingLabel()}"
+                                "Boosted · ${userProfile?.profileBoostRemainingLabel()}"
                             } else {
-                                "Boost Profile to Top (24h)"
+                                "Boost Profile (24h)"
                             },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (isProfileBoosted) SafetyEmerald else MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isProfileBoosted) SafetyEmerald else scheme.onSurface
                         )
                         Text(
                             text = if (isStaffFreePerks) {
-                                "Pin at top of Discover · FREE Staff Perk"
+                                "Pin at top of Discover · Free Staff Perk"
                             } else {
                                 "Pin at top of Discover → People (5 pts)"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
                         )
                     }
                     Button(
                         onClick = onBoostMyProfile,
                         enabled = !isProcessingWallet,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isProfileBoosted || isStaffFreePerks) SafetyEmerald else ModAmber,
-                            contentColor = Color.White
+                            contentColor = if (isProfileBoosted || isStaffFreePerks) Color.White else Color.Black
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .height(40.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("promote_profile_button")
                     ) {
                         Text(
                             text = when {
                                 isStaffFreePerks && isProfileBoosted -> "Extend · FREE"
                                 isStaffFreePerks -> "FREE"
-                                isProfileBoosted -> "Extend · 5 pts"
+                                isProfileBoosted -> "Extend"
                                 else -> "5 pts"
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold)
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
                 }
@@ -6437,181 +5597,200 @@ private fun PointsWalletSettingsCard(
                 if (activeSubscriptions.isNotEmpty()) {
                     Text(
                         text = "Active Creator Subscriptions (\$15/mo)",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = scheme.onSurface
                     )
-                    activeSubscriptions.forEach { sub ->
+                    activeSubscriptions.forEachIndexed { index, sub ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CardMembership,
                                     contentDescription = null,
                                     tint = SafetyEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Text(
                                     text = sub.creatorName,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = scheme.onSurface
                                 )
                             }
-                            Text(
+                            VipStatusPill(
                                 text = "${sub.daysRemaining()}d left",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SafetyEmerald
+                                accent = SafetyEmerald
                             )
                         }
+                        if (index < activeSubscriptions.lastIndex) {
+                            HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.55f))
+                        }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = vox.cardBorder)
                 }
 
                 // Recent Points & Earnings Activity
                 Text(
-                    text = "Recent Points Activity",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold)
+                    text = "Recent Activity",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = scheme.onSurface
                 )
                 if (recentTransactions.isEmpty()) {
                     Text(
                         text = "No points transactions yet. Buy points, keep your daily streak, or earn points from paid DMs.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = scheme.onSurfaceVariant
                     )
                 } else {
-                    recentTransactions.forEach { tx ->
-                    val isCreatorCredit = tx.creatorId == currentUserId
-                    val summary = when (tx.typeEnum()) {
-                        PointTransactionType.BUY_POINTS ->
-                            "Bought +${tx.pointsDelta} pts (${formatUsdCents(tx.grossCents)})"
-                        PointTransactionType.UNLOCK_PHOTO ->
-                            if (isCreatorCredit) {
-                                "${tx.buyerName} unlocked your photo (+1 usable point earned)"
-                            } else {
-                                "Unlocked ${tx.creatorName}'s photo (-2 pts)"
+                    recentTransactions.forEachIndexed { idx, tx ->
+                        val isCreatorCredit = tx.creatorId == currentUserId
+                        val summary = when (tx.typeEnum()) {
+                            PointTransactionType.BUY_POINTS ->
+                                "Bought +${tx.pointsDelta} pts (${formatUsdCents(tx.grossCents)})"
+                            PointTransactionType.UNLOCK_PHOTO ->
+                                if (isCreatorCredit) {
+                                    "${tx.buyerName} unlocked your photo (+1 usable point earned)"
+                                } else {
+                                    "Unlocked ${tx.creatorName}'s photo (-2 pts)"
+                                }
+                            PointTransactionType.SUBSCRIBE_CREATOR ->
+                                if (isCreatorCredit) {
+                                    "${tx.buyerName} subscribed (+8 usable points earned)"
+                                } else {
+                                    "Subscribed to ${tx.creatorName} (\$15.00/mo)"
+                                }
+                            PointTransactionType.BOOST_POST ->
+                                "Promoted photo post to top of Discovery (-5 pts)"
+                            PointTransactionType.BOOST_REEL ->
+                                "Promoted Reel video to top of Reels (-5 pts)"
+                            PointTransactionType.BOOST_PROFILE ->
+                                "Promoted profile to top of Discovery (-5 pts · 24h)"
+                            PointTransactionType.BUY_PTT_ITEM ->
+                                "Unlocked custom PTT item (${tx.postId.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }}) (${tx.pointsDelta} pts)"
+                            PointTransactionType.PRO_MEMBERSHIP ->
+                                if (tx.pointsDelta < 0) {
+                                    "Activated VOX Pro Membership (${tx.pointsDelta} pts · 30 days)"
+                                } else {
+                                    "Activated VOX Pro Membership (${formatUsdCents(tx.grossCents)}/mo)"
+                                }
+                            PointTransactionType.VIP_PRO_MEMBERSHIP ->
+                                "Activated VIP Pro Membership (${formatUsdCents(tx.grossCents)}/mo · up to 25 Group DM)"
+                            PointTransactionType.BUSINESS_MEMBERSHIP ->
+                                "Activated Business Account (${formatUsdCents(tx.grossCents)}/mo · up to 50 Sub-Accounts)"
+                            PointTransactionType.UNLOCK_DM ->
+                                if (isCreatorCredit) {
+                                    "${tx.buyerName} unlocked Private Messages (+1 usable point earned)"
+                                } else {
+                                    "Unlocked Private Messages with ${tx.creatorName} (\$5.00)"
+                                }
+                            PointTransactionType.BUY_SPOTLIGHT_FRAME ->
+                                "Activated 24-Hour Glowing Neon Spotlight Frame (-5 pts)"
+                            PointTransactionType.DAILY_STREAK_BONUS ->
+                                if (tx.pointsDelta >= 1L) {
+                                    "7-Day Login Streak Bonus (+0.5 pt → +1 full point)"
+                                } else {
+                                    "7-Day Login Streak Bonus (+0.5 pt banked)"
+                                }
+                            PointTransactionType.DM_STREAK_BONUS ->
+                                if (tx.pointsDelta >= 1L) {
+                                    "7-Day DM Streak Bonus (+0.5 pt → +1 full point · 1 DM limit)"
+                                } else {
+                                    "7-Day DM Streak Bonus (+0.5 pt banked · 1 DM limit)"
+                                }
+                            PointTransactionType.REFERRAL_BONUS -> {
+                                val pts = tx.pointsDelta.coerceAtLeast(1L)
+                                val unit = if (pts == 1L) "pt" else "pts"
+                                if (isCreatorCredit) {
+                                    "Invite-a-Friend Bonus: ${tx.buyerName} joined with your code (+$pts $unit)"
+                                } else {
+                                    "Invite-a-Friend Bonus with ${tx.creatorName} (+$pts $unit)"
+                                }
                             }
-                        PointTransactionType.SUBSCRIBE_CREATOR ->
-                            if (isCreatorCredit) {
-                                "${tx.buyerName} subscribed (+8 usable points earned)"
-                            } else {
-                                "Subscribed to ${tx.creatorName} (\$15.00/mo)"
+                            PointTransactionType.UNLOCK_PROFILE_VIEWERS ->
+                                "Unlocked Who Viewed My Profile list for 24h (-2 pts)"
+                            PointTransactionType.PRIORITY_CHIRP ->
+                                "Sent Priority Break-In Chirp to ${tx.creatorName.ifBlank { "friend" }} (${tx.pointsDelta} pts)"
+                            PointTransactionType.DM_SCROLLING_BANNER ->
+                                "Set 24-Hour DM Scrolling Banner (${tx.pointsDelta} pt)"
+                            PointTransactionType.GIFT_PRO_PASS ->
+                                if (isCreatorCredit) {
+                                    val noteSuffix = tx.postId.takeIf { it.isNotBlank() && it != "GIFT_PRO_30D" }
+                                        ?.let { " — \"$it\"" }
+                                        .orEmpty()
+                                    "${tx.buyerName} gifted you a 1-Month VOX Pro Pass!$noteSuffix"
+                                } else {
+                                    "Gifted 1-Month VOX Pro Pass to ${tx.creatorName.ifBlank { "friend" }} (${tx.pointsDelta} pts)"
+                                }
+                            PointTransactionType.BUY_PTT_MINUTES -> {
+                                val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
+                                "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
                             }
-                        PointTransactionType.BOOST_POST ->
-                            "Promoted photo post to top of Discovery (-5 pts)"
-                        PointTransactionType.BOOST_REEL ->
-                            "Promoted Reel video to top of Reels (-5 pts)"
-                        PointTransactionType.BOOST_PROFILE ->
-                            "Promoted profile to top of Discovery (-5 pts · 24h)"
-                        PointTransactionType.BUY_PTT_ITEM ->
-                            "Unlocked custom PTT item (${tx.postId.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }}) (${tx.pointsDelta} pts)"
-                        PointTransactionType.PRO_MEMBERSHIP ->
-                            if (tx.pointsDelta < 0) {
-                                "Activated VOX Pro Membership (${tx.pointsDelta} pts · 30 days)"
-                            } else {
-                                "Activated VOX Pro Membership (${formatUsdCents(tx.grossCents)}/mo)"
+                            PointTransactionType.BUY_VOICE_MINUTES -> {
+                                val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
+                                "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
                             }
-                        PointTransactionType.VIP_PRO_MEMBERSHIP ->
-                            "Activated VIP Pro Membership (${formatUsdCents(tx.grossCents)}/mo · up to 25 Group DM)"
-                        PointTransactionType.BUSINESS_MEMBERSHIP ->
-                            "Activated Business Account (${formatUsdCents(tx.grossCents)}/mo · up to 50 Sub-Accounts)"
-                        PointTransactionType.UNLOCK_DM ->
-                            if (isCreatorCredit) {
-                                "${tx.buyerName} unlocked Private Messages (+1 usable point earned)"
-                            } else {
-                                "Unlocked Private Messages with ${tx.creatorName} (\$5.00)"
+                            PointTransactionType.GIFT_PTT_MINUTES -> {
+                                val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
+                                if (isCreatorCredit) {
+                                    "${tx.buyerName} gifted you $packTitle!"
+                                } else {
+                                    "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
+                                }
                             }
-                        PointTransactionType.BUY_SPOTLIGHT_FRAME ->
-                            "Activated 24-Hour Glowing Neon Spotlight Frame (-5 pts)"
-                        PointTransactionType.DAILY_STREAK_BONUS ->
-                            if (tx.pointsDelta >= 1L) {
-                                "7-Day Login Streak Bonus (+0.5 pt → +1 full point)"
-                            } else {
-                                "7-Day Login Streak Bonus (+0.5 pt banked)"
-                            }
-                        PointTransactionType.DM_STREAK_BONUS ->
-                            if (tx.pointsDelta >= 1L) {
-                                "7-Day DM Streak Bonus (+0.5 pt → +1 full point · 1 DM limit)"
-                            } else {
-                                "7-Day DM Streak Bonus (+0.5 pt banked · 1 DM limit)"
-                            }
-                        PointTransactionType.REFERRAL_BONUS -> {
-                            val pts = tx.pointsDelta.coerceAtLeast(1L)
-                            val unit = if (pts == 1L) "pt" else "pts"
-                            if (isCreatorCredit) {
-                                "Invite-a-Friend Bonus: ${tx.buyerName} joined with your code (+$pts $unit)"
-                            } else {
-                                "Invite-a-Friend Bonus with ${tx.creatorName} (+$pts $unit)"
+                            PointTransactionType.GIFT_VOICE_MINUTES -> {
+                                val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
+                                if (isCreatorCredit) {
+                                    "${tx.buyerName} gifted you $packTitle!"
+                                } else {
+                                    "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
+                                }
                             }
                         }
-                        PointTransactionType.UNLOCK_PROFILE_VIEWERS ->
-                            "Unlocked Who Viewed My Profile list for 24h (-2 pts)"
-                        PointTransactionType.PRIORITY_CHIRP ->
-                            "Sent Priority Break-In Chirp to ${tx.creatorName.ifBlank { "friend" }} (${tx.pointsDelta} pts)"
-                        PointTransactionType.DM_SCROLLING_BANNER ->
-                            "Set 24-Hour DM Scrolling Banner (${tx.pointsDelta} pt)"
-                        PointTransactionType.GIFT_PRO_PASS ->
-                            if (isCreatorCredit) {
-                                val noteSuffix = tx.postId.takeIf { it.isNotBlank() && it != "GIFT_PRO_30D" }
-                                    ?.let { " — \"$it\"" }
-                                    .orEmpty()
-                                "${tx.buyerName} gifted you a 1-Month VOX Pro Pass!$noteSuffix"
-                            } else {
-                                "Gifted 1-Month VOX Pro Pass to ${tx.creatorName.ifBlank { "friend" }} (${tx.pointsDelta} pts)"
-                            }
-                        PointTransactionType.BUY_PTT_MINUTES -> {
-                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
-                            "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
-                        }
-                        PointTransactionType.BUY_VOICE_MINUTES -> {
-                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
-                            "Purchased $packTitle (${if (tx.pointsDelta < 0L) "${tx.pointsDelta} pts" else formatUsdCents(tx.grossCents)})"
-                        }
-                        PointTransactionType.GIFT_PTT_MINUTES -> {
-                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "PTT Minutes Pack"
-                            if (isCreatorCredit) {
-                                "${tx.buyerName} gifted you $packTitle!"
-                            } else {
-                                "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
-                            }
-                        }
-                        PointTransactionType.GIFT_VOICE_MINUTES -> {
-                            val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: "Voice Call Minutes Pack"
-                            if (isCreatorCredit) {
-                                "${tx.buyerName} gifted you $packTitle!"
-                            } else {
-                                "Gifted $packTitle to ${tx.creatorName.ifBlank { "member" }}"
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stars,
-                            contentDescription = null,
-                            tint = if (isCreatorCredit ||
-                                tx.typeEnum() == PointTransactionType.BUY_POINTS ||
-                                tx.typeEnum() == PointTransactionType.DAILY_STREAK_BONUS ||
-                                tx.typeEnum() == PointTransactionType.DM_STREAK_BONUS ||
-                                tx.typeEnum() == PointTransactionType.REFERRAL_BONUS
+                        val isPositive = isCreatorCredit ||
+                            tx.typeEnum() == PointTransactionType.BUY_POINTS ||
+                            tx.typeEnum() == PointTransactionType.DAILY_STREAK_BONUS ||
+                            tx.typeEnum() == PointTransactionType.DM_STREAK_BONUS ||
+                            tx.typeEnum() == PointTransactionType.REFERRAL_BONUS
+                        val rowAccent = if (isPositive) SafetyEmerald else scheme.primary
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(rowAccent.copy(alpha = 0.13f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                SafetyEmerald
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                                Icon(
+                                    imageVector = Icons.Rounded.Stars,
+                                    contentDescription = null,
+                                    tint = rowAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurface.copy(alpha = 0.88f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (idx < recentTransactions.lastIndex) {
+                            HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.50f))
+                        }
                     }
                 }
             }
@@ -6627,47 +5806,37 @@ private fun BuyPointsPackageButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (enabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-    }
-    val contentColor = MaterialTheme.colorScheme.onPrimary
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .height(32.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(containerColor)
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(999.dp)
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp)
+    val vox = VoxTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) vox.subtleCardSurface else vox.subtleCardSurface.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) scheme.primary.copy(alpha = 0.35f) else vox.cardBorder
+        ),
+        modifier = modifier.heightIn(min = 56.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 9.dp)
         ) {
             Text(
                 text = "$points pts",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = contentColor,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (enabled) scheme.onSurface else scheme.onSurfaceVariant,
                 maxLines = 1
             )
-            Text(
-                text = "·",
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor.copy(alpha = 0.75f),
-                maxLines = 1
-            )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = priceLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = contentColor.copy(alpha = 0.92f),
+                color = if (enabled) scheme.primary else scheme.onSurfaceVariant,
                 maxLines = 1
             )
         }
@@ -7000,60 +6169,55 @@ private fun ProfileCompactSegmentedBar(
     itemTestTagPrefix: String
 ) {
     val vox = VoxTheme.colors
-    VoxChatBlockRow(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = vox.subtleCardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(containerTestTag)
     ) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = vox.subtleCardSurface,
-            border = BorderStroke(1.dp, vox.cardBorder),
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                tabs.forEach { (idx, label, icon) ->
-                    val selected = selectedIndex == idx
-                    Surface(
-                        onClick = { onSelect(idx) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) selectedContainerColor else Color.Transparent,
-                        shadowElevation = if (selected) 2.dp else 0.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .testTag("$itemTestTagPrefix$idx")
+            tabs.forEach { (idx, label, icon) ->
+                val selected = selectedIndex == idx
+                Surface(
+                    onClick = { onSelect(idx) },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) selectedContainerColor else Color.Transparent,
+                    shadowElevation = if (selected && !vox.isDark) 1.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("$itemTestTagPrefix$idx")
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                ),
-                                color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

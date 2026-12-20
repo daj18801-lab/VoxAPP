@@ -58,8 +58,10 @@ fun DiscoverUsersScreen(
     }
     LaunchedEffect(Unit) {
         StoryViewTracker.load(context)
+        com.example.notifications.FriendCustomizationPrefs.ensureLoaded(context)
     }
     val viewedStoryIds by StoryViewTracker.viewedIds.collectAsStateWithLifecycle()
+    val friendNicknames by com.example.notifications.FriendCustomizationPrefs.nicknames.collectAsStateWithLifecycle()
 
     val pendingStoryResume by NavigationBreadcrumbManager.pendingStoryResume.collectAsStateWithLifecycle()
     LaunchedEffect(pendingStoryResume) {
@@ -84,6 +86,7 @@ fun DiscoverUsersScreen(
         data = data,
         uiState = uiState,
         viewedStoryIds = viewedStoryIds,
+        friendNicknames = friendNicknames,
         nowMillis = nowMillis
     )
 
@@ -215,7 +218,7 @@ fun DiscoverUsersScreen(
                         when (uiState.selectedTab) {
                             0 -> discoverPeopleTabItems(data, actions, uiState, derived, nowMillis)
                             1 -> discoverRecentPhotosTabItems(data, actions, uiState, derived)
-                            2 -> discoverPostsTabItems(data, actions, uiState, derived)
+                            2 -> discoverPostsTabItems(data, actions, uiState, derived, nowMillis)
                             3 -> discoverSuggestedTabItems(data, actions, uiState, derived, nowMillis)
                             4 -> discoverFriendsTabItems(context, data, actions, uiState, derived, nowMillis)
                             5 -> discoverSupportTabItems(data, actions, uiState, derived, nowMillis)
@@ -260,6 +263,7 @@ private fun rememberDiscoverUsersDerived(
     data: DiscoverUsersData,
     uiState: DiscoverUsersUiState,
     viewedStoryIds: Set<String>,
+    friendNicknames: Map<String, String>,
     nowMillis: Long
 ): DiscoverUsersDerived {
     val searchQuery = uiState.searchQuery
@@ -303,20 +307,114 @@ private fun rememberDiscoverUsersDerived(
         return false
     }
 
-    val friendshipByOtherUid = remember(data.friendships, data.currentUserId) {
-        data.friendships.associateBy { it.otherUserId(data.currentUserId) }
+    val effectiveFriendships = remember(data.friendships, directoryByUid, data.currentUserId) {
+        val byOtherUid = LinkedHashMap<String, com.example.data.Friendship>()
+        data.friendships.forEach { f ->
+            val otherUid = f.otherUserId(data.currentUserId).trim()
+            if (otherUid.isNotEmpty() && otherUid != data.currentUserId) {
+                val existing = byOtherUid[otherUid]
+                if (existing == null || (!existing.isAccepted() && f.isAccepted())) {
+                    byOtherUid[otherUid] = f
+                }
+            }
+        }
+        // Fallback when friendships snapshot hasn't populated yet: hydrate from our own
+        // userDirectory/{uid}.acceptedFriendIds mirror so Discovery -> Friends never shows empty.
+        if (data.friendships.isEmpty() && data.currentUserId.isNotBlank()) {
+            directoryByUid[data.currentUserId]?.acceptedFriendIds.orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != data.currentUserId && !byOtherUid.containsKey(it) }
+                .forEach { friendUid ->
+                    val entry = directoryByUid[friendUid]
+                    byOtherUid[friendUid] = com.example.data.Friendship(
+                        id = com.example.data.canonicalPairId(data.currentUserId, friendUid),
+                        userIds = listOf(data.currentUserId, friendUid),
+                        requesterId = data.currentUserId,
+                        recipientId = friendUid,
+                        recipientName = entry?.effectiveDisplayName().orEmpty(),
+                        recipientHandle = entry?.handle.orEmpty(),
+                        recipientColorHex = entry?.avatarColorHex?.ifBlank { "#0088FF" } ?: "#0088FF",
+                        recipientTier = entry?.tierEnum()?.name ?: StaffTier.USER.name,
+                        status = com.example.data.FriendshipStatus.ACCEPTED.name
+                    )
+                }
+        }
+        byOtherUid.values.toList()
     }
-    val incomingRequests = remember(data.friendships, data.currentUserId) {
-        data.friendships.filter { it.isIncomingFor(data.currentUserId) }
+    val friendshipByOtherUid = remember(effectiveFriendships, data.currentUserId) {
+        effectiveFriendships.associateBy { it.otherUserId(data.currentUserId) }
     }
-    val acceptedFriends = remember(data.friendships) {
-        data.friendships.filter { it.isAccepted() }
+    val incomingRequests = remember(effectiveFriendships, data.currentUserId) {
+        effectiveFriendships.filter { it.isIncomingFor(data.currentUserId) }
+    }
+    val acceptedFriends = remember(
+        effectiveFriendships,
+        directoryByUid,
+        friendNicknames,
+        data.currentUserId,
+        data.staffCapabilities.isStaff,
+        nowMillis
+    ) {
+        effectiveFriendships
+            .filter { f ->
+                val otherUid = f.otherUserId(data.currentUserId).trim()
+                f.isAccepted() && otherUid.isNotEmpty() && otherUid != data.currentUserId
+            }
+            .distinctBy { it.otherUserId(data.currentUserId) }
+            .sortedWith(
+                compareBy<com.example.data.Friendship> { f ->
+                    val otherUid = f.otherUserId(data.currentUserId)
+                    when (
+                        directoryByUid[otherUid]?.displayedStatusFor(
+                            viewerIsStaff = data.staffCapabilities.isStaff,
+                            nowMillis = nowMillis
+                        )
+                    ) {
+                        PresenceStatus.ONLINE -> 0
+                        PresenceStatus.IDLE -> 1
+                        else -> 2
+                    }
+                }.thenBy { f ->
+                    val otherUid = f.otherUserId(data.currentUserId)
+                    val dirName = directoryByUid[otherUid]?.effectiveDisplayName().orEmpty()
+                    friendNicknames[otherUid].orEmpty()
+                        .ifBlank { dirName.ifBlank { f.otherName(data.currentUserId) } }
+                        .lowercase()
+                }
+            )
+    }
+    val filteredAcceptedFriends = remember(
+        acceptedFriends,
+        directoryByUid,
+        friendNicknames,
+        data.currentUserId,
+        searchQuery
+    ) {
+        val q = searchQuery.trim()
+        val qNoAt = q.removePrefix("@").trim()
+        if (q.isEmpty()) {
+            acceptedFriends
+        } else {
+            acceptedFriends.filter { f ->
+                val otherUid = f.otherUserId(data.currentUserId)
+                val entry = directoryByUid[otherUid]
+                val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
+                    ?: f.otherName(data.currentUserId)
+                val nick = friendNicknames[otherUid].orEmpty()
+                val handle = entry?.handle?.ifBlank { null } ?: f.otherHandle(data.currentUserId)
+                val bio = entry?.bio.orEmpty()
+                liveName.contains(q, ignoreCase = true) ||
+                    nick.contains(q, ignoreCase = true) ||
+                    (qNoAt.isNotEmpty() && handle.contains(qNoAt, ignoreCase = true)) ||
+                    bio.contains(q, ignoreCase = true)
+            }
+        }
     }
     val acceptedFriendUidSet = remember(acceptedFriends, data.currentUserId) {
         acceptedFriends.map { it.otherUserId(data.currentUserId) }.toSet()
     }
-    val outgoingRequests = remember(data.friendships, data.currentUserId) {
-        data.friendships.filter { it.isOutgoingFor(data.currentUserId) }
+    val outgoingRequests = remember(effectiveFriendships, data.currentUserId) {
+        effectiveFriendships.filter { it.isOutgoingFor(data.currentUserId) }
     }
 
     val discoveryStoryGroups = remember(
@@ -696,9 +794,13 @@ private fun rememberDiscoverUsersDerived(
         val q = searchQuery.trim()
         allRecentPosts
             .filter { post ->
-                // Never hide a post when the author's profile hasn't loaded yet (null).
+                // Never hide a post when the author's profile hasn't loaded yet (null), or when
+                // explicitly viewing the Friends filter for an accepted friend.
                 val authorEntry = directoryByUid[post.authorId]
-                post.authorId == data.currentUserId || authorEntry == null || !authorEntry.hiddenFromDiscovery
+                post.authorId == data.currentUserId ||
+                    (uiState.postsFriendsOnly && post.authorId in acceptedFriendUidSet) ||
+                    authorEntry == null ||
+                    !authorEntry.hiddenFromDiscovery
             }
             .filter { post ->
                 q.isEmpty() ||
@@ -831,6 +933,7 @@ private fun rememberDiscoverUsersDerived(
         friendshipByOtherUid = friendshipByOtherUid,
         incomingRequests = incomingRequests,
         acceptedFriends = acceptedFriends,
+        filteredAcceptedFriends = filteredAcceptedFriends,
         outgoingRequests = outgoingRequests,
         discoveryStoryGroups = discoveryStoryGroups,
         unviewedDiscoveryStoriesCount = unviewedDiscoveryStoriesCount,

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -820,7 +821,8 @@ internal fun LazyListScope.discoverPostsTabItems(
     data: DiscoverUsersData,
     actions: DiscoverUsersActions,
     uiState: DiscoverUsersUiState,
-    derived: DiscoverUsersDerived
+    derived: DiscoverUsersDerived,
+    nowMillis: Long
 ) {
     item(key = "discover_posts_filters") {
         val vox = VoxTheme.colors
@@ -972,6 +974,135 @@ internal fun LazyListScope.discoverPostsTabItems(
         }
     }
 
+    if (uiState.postsFriendsOnly) {
+        item(key = "discover_posts_friends_strip") {
+            val vox = VoxTheme.colors
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Surface(
+                shape = RectangleShape,
+                color = vox.cardSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("discover_posts_friends_strip")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Group,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "My Friends (${derived.acceptedFriends.size})",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { uiState.selectDiscoverTab(4) }
+                                .padding(horizontal = 8.dp)
+                                .testTag("discover_posts_friends_see_all"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (derived.acceptedFriends.isEmpty()) "Open Friends" else "See All",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (derived.acceptedFriends.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(
+                                items = derived.acceptedFriends,
+                                key = { idx, friend -> "posts_fr_chip_${friend.id}_$idx" }
+                            ) { _, friend ->
+                                val otherId = friend.otherUserId(data.currentUserId)
+                                val entry = derived.directoryByUid[otherId]
+                                val liveName = entry?.effectiveDisplayName()?.ifBlank { null }
+                                    ?: friend.otherName(data.currentUserId).ifBlank { "Member" }
+                                val name = FriendCustomizationPrefs.resolveDisplayName(context, otherId, liveName)
+                                val color = entry?.avatarColorHex?.ifBlank { null } ?: friend.otherColorHex(data.currentUserId)
+                                val photo = entry?.photoBase64.orEmpty()
+                                val status = entry?.displayedStatusFor(
+                                    viewerIsStaff = data.staffCapabilities.isStaff,
+                                    nowMillis = nowMillis
+                                ) ?: PresenceStatus.OFFLINE
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier
+                                        .widthIn(min = 56.dp, max = 68.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { uiState.profilePeekUserId = otherId }
+                                        .padding(horizontal = 2.dp, vertical = 4.dp)
+                                        .testTag("discover_posts_friend_chip_$otherId")
+                                ) {
+                                    Box(modifier = Modifier.size(38.dp)) {
+                                        SpeakingAvatarCircle(
+                                            displayName = name,
+                                            colorHex = color,
+                                            speakingLevel = 0f,
+                                            micActive = false,
+                                            size = 38.dp,
+                                            photoBase64 = photo,
+                                            userId = otherId
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(1.5.dp)
+                                        ) {
+                                            PresenceStatusDot(status = status, size = 7.dp)
+                                        }
+                                    }
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = vox.cardBorder)
+                }
+            }
+        }
+    }
+
     when (val postsState = data.recentPostsState) {
         is UiState.Loading -> {
             item(key = "discover_posts_loading") {
@@ -1021,13 +1152,28 @@ internal fun LazyListScope.discoverPostsTabItems(
                                     modifier = Modifier.size(34.dp)
                                 )
                                 Text(
-                                    text = "No matching posts yet",
+                                    text = when {
+                                        uiState.postsFriendsOnly && derived.acceptedFriends.isEmpty() ->
+                                            "No friends added yet"
+                                        uiState.postsFriendsOnly ->
+                                            "No posts from your friends yet"
+                                        else ->
+                                            "No matching posts yet"
+                                    },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = "Try clearing your Friends/Male/Female filters, or visit your Profile tab to share a new post!",
+                                    text = when {
+                                        uiState.postsFriendsOnly && derived.acceptedFriends.isEmpty() ->
+                                            "Add friends from People to see their posts here."
+                                        uiState.postsFriendsOnly ->
+                                            "Your friends haven't posted recently. Tap any friend above or switch back to All posts."
+                                        else ->
+                                            "Try clearing your Friends/Male/Female filters, or visit your Profile tab to share a new post!"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                             HorizontalDivider(color = vox.cardBorder)
@@ -1236,7 +1382,11 @@ internal fun LazyListScope.discoverFriendsTabItems(
     item(key = "disc_friends_header") {
         VoxChatBlockSectionHeader(
             title = "My Friends",
-            count = derived.acceptedFriends.size,
+            count = if (uiState.searchQuery.isBlank()) {
+                derived.acceptedFriends.size
+            } else {
+                derived.filteredAcceptedFriends.size
+            },
             icon = Icons.Rounded.Group
         )
     }
@@ -1244,17 +1394,58 @@ internal fun LazyListScope.discoverFriendsTabItems(
     if (derived.acceptedFriends.isEmpty()) {
         item(key = "disc_friends_empty") {
             VoxChatBlockRow {
-                Text(
-                    text = "You haven't added friends yet. Switch to People to browse profiles and send friend requests!",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "You haven't added friends yet. Switch to People to browse profiles and send friend requests!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { uiState.selectDiscoverTab(0) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("discover_friends_browse_people")
+                    ) {
+                        Text("Browse People")
+                    }
+                }
+            }
+        }
+    } else if (derived.filteredAcceptedFriends.isEmpty()) {
+        item(key = "disc_friends_search_empty") {
+            VoxChatBlockRow {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "No friends match \"${uiState.searchQuery.trim()}\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { uiState.searchQuery = "" },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("discover_friends_clear_search")
+                    ) {
+                        Text("Clear")
+                    }
+                }
             }
         }
     } else {
         itemsIndexed(
-            items = derived.acceptedFriends,
+            items = derived.filteredAcceptedFriends,
             key = { idx, friend -> "disc_fr_${friend.id}_$idx" }
         ) { _, friend ->
             DiscoverAcceptedFriendCard(
@@ -1488,14 +1679,16 @@ private fun DiscoverAcceptedFriendCard(
     ) ?: PresenceStatus.OFFLINE
 
     VoxChatBlockRow(
-        modifier = Modifier.combinedClickable(
-            onClick = { uiState.profilePeekUserId = otherId },
-            onLongClick = {
-                if (otherId != data.currentUserId) {
-                    giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
+        modifier = Modifier
+            .combinedClickable(
+                onClick = { uiState.profilePeekUserId = otherId },
+                onLongClick = {
+                    if (otherId != data.currentUserId) {
+                        giftController?.onOpenGiftForUser(MinutePackGiftTarget(otherId, name, handle))
+                    }
                 }
-            }
-        )
+            )
+            .testTag("discover_friend_row_$otherId")
     ) {
         Row(
             modifier = Modifier

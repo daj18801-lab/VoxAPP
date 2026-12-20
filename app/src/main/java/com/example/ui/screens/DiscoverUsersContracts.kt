@@ -297,6 +297,7 @@ internal data class DiscoverUsersDerived(
     val friendshipByOtherUid: Map<String, Friendship>,
     val incomingRequests: List<Friendship>,
     val acceptedFriends: List<Friendship>,
+    val filteredAcceptedFriends: List<Friendship>,
     val outgoingRequests: List<Friendship>,
     val discoveryStoryGroups: List<UserStoryGroup>,
     val unviewedDiscoveryStoriesCount: Int,

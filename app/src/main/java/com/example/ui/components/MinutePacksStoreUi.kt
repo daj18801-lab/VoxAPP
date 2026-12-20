@@ -104,35 +104,43 @@ fun MinutePacksStoreCard(
     val tempColorRem = userProfile?.tempNameColorRemainingLabel().orEmpty()
     val tempVipRem = userProfile?.tempVipBadgeRemainingLabel().orEmpty()
 
-    VoxChatBlockRow(
-        dividerColor = scheme.primary.copy(alpha = 0.30f),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("minute_packs_store_card")
+    VipCardContainer(
+        modifier = modifier.testTag("minute_packs_store_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = if (selectedCategory == MinutePackCategory.PTT) Icons.Rounded.Radio else Icons.Rounded.PhoneInTalk,
-                    contentDescription = "PTT and Voice Minute Packs",
-                    tint = if (selectedCategory == MinutePackCategory.PTT) scheme.primary else scheme.secondary,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            (if (selectedCategory == MinutePackCategory.PTT) scheme.primary else scheme.secondary)
+                                .copy(alpha = 0.12f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (selectedCategory == MinutePackCategory.PTT) Icons.Rounded.Radio else Icons.Rounded.PhoneInTalk,
+                        contentDescription = "PTT and Voice Minute Packs",
+                        tint = if (selectedCategory == MinutePackCategory.PTT) scheme.primary else scheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PTT & Voice Call Minute Packs",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        text = "PTT & Voice Minute Packs",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = scheme.onSurface
                     )
                     Text(
-                        text = "Top up anytime or gift minutes & 7-day perks to any user.",
+                        text = "Top up anytime or gift minutes & 7-day perks.",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant
                     )
@@ -159,78 +167,93 @@ fun MinutePacksStoreCard(
                 }
             }
 
-            // Category switcher: PTT Minutes | Voice Call Minutes (theme-matched)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Category switcher: PTT Minutes | Voice Call Minutes
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = vox.subtleCardSurface,
+                border = BorderStroke(1.dp, vox.cardBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val pttSelected = selectedCategory == MinutePackCategory.PTT
-                Surface(
-                    onClick = { selectedCategory = MinutePackCategory.PTT },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (pttSelected) scheme.primary else vox.subtleCardSurface,
-                    border = if (pttSelected) null else BorderStroke(1.dp, vox.cardBorder),
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("store_tab_ptt_minutes")
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
+                    val pttSelected = selectedCategory == MinutePackCategory.PTT
+                    Surface(
+                        onClick = { selectedCategory = MinutePackCategory.PTT },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (pttSelected) vox.cardSurface else Color.Transparent,
+                        border = if (pttSelected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f)) else null,
+                        shadowElevation = if (pttSelected && !vox.isDark) 1.dp else 0.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("store_tab_ptt_minutes")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Radio,
-                            contentDescription = "PTT Minutes",
-                            tint = if (pttSelected) scheme.onPrimary else scheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "PTT Minutes",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (pttSelected) scheme.onPrimary else scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = "PTT Minutes",
+                                tint = if (pttSelected) scheme.primary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "PTT Minutes",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (pttSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (pttSelected) scheme.onSurface else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
 
-                val voiceSelected = selectedCategory == MinutePackCategory.VOICE
-                Surface(
-                    onClick = { selectedCategory = MinutePackCategory.VOICE },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (voiceSelected) scheme.primary else vox.subtleCardSurface,
-                    border = if (voiceSelected) null else BorderStroke(1.dp, vox.cardBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("store_tab_voice_minutes")
-                ) {
-                    Row(
+                    val voiceSelected = selectedCategory == MinutePackCategory.VOICE
+                    Surface(
+                        onClick = { selectedCategory = MinutePackCategory.VOICE },
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (voiceSelected) vox.cardSurface else Color.Transparent,
+                        border = if (voiceSelected) BorderStroke(1.dp, scheme.secondary.copy(alpha = 0.35f)) else null,
+                        shadowElevation = if (voiceSelected && !vox.isDark) 1.dp else 0.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("store_tab_voice_minutes")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhoneInTalk,
-                            contentDescription = "Voice Call Minutes",
-                            tint = if (voiceSelected) scheme.onPrimary else scheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Voice Minutes",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (voiceSelected) scheme.onPrimary else scheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhoneInTalk,
+                                contentDescription = "Voice Call Minutes",
+                                tint = if (voiceSelected) scheme.secondary else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Voice Minutes",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (voiceSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (voiceSelected) scheme.onSurface else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

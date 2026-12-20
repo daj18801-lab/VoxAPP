@@ -1707,8 +1707,10 @@ enum class FriendshipStatus {
     ACCEPTED;
 
     companion object {
-        fun fromRaw(raw: String?): FriendshipStatus =
-            entries.firstOrNull { it.name == raw } ?: PENDING
+        fun fromRaw(raw: String?): FriendshipStatus {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: PENDING
+        }
     }
 }
 
@@ -2126,20 +2128,49 @@ data class Friendship(
 ) {
     fun statusEnum(): FriendshipStatus = FriendshipStatus.fromRaw(status)
     fun isAccepted(): Boolean = statusEnum() == FriendshipStatus.ACCEPTED
-    fun isIncomingFor(myUid: String): Boolean = statusEnum() == FriendshipStatus.PENDING && recipientId == myUid
-    fun isOutgoingFor(myUid: String): Boolean = statusEnum() == FriendshipStatus.PENDING && requesterId == myUid
+    fun isIncomingFor(myUid: String): Boolean {
+        val cleanMyUid = myUid.trim()
+        return cleanMyUid.isNotEmpty() && statusEnum() == FriendshipStatus.PENDING && recipientId.trim() == cleanMyUid
+    }
+    fun isOutgoingFor(myUid: String): Boolean {
+        val cleanMyUid = myUid.trim()
+        return cleanMyUid.isNotEmpty() && statusEnum() == FriendshipStatus.PENDING && requesterId.trim() == cleanMyUid
+    }
 
-    fun otherUserId(myUid: String): String = if (requesterId == myUid) recipientId else requesterId
+    fun otherUserId(myUid: String): String {
+        val cleanMyUid = myUid.trim()
+        val req = requesterId.trim()
+        val rec = recipientId.trim()
+        if (cleanMyUid.isNotEmpty()) {
+            if (req == cleanMyUid && rec.isNotEmpty() && rec != cleanMyUid) return rec
+            if (rec == cleanMyUid && req.isNotEmpty() && req != cleanMyUid) return req
+            userIds.firstOrNull { it.isNotBlank() && it.trim() != cleanMyUid }?.let { return it.trim() }
+            val docId = id.trim()
+            if (docId.isNotEmpty()) {
+                when {
+                    docId.startsWith("${cleanMyUid}_") -> {
+                        val candidate = docId.removePrefix("${cleanMyUid}_").trim()
+                        if (candidate.isNotEmpty() && candidate != cleanMyUid) return candidate
+                    }
+                    docId.endsWith("_${cleanMyUid}") -> {
+                        val candidate = docId.removeSuffix("_${cleanMyUid}").trim()
+                        if (candidate.isNotEmpty() && candidate != cleanMyUid) return candidate
+                    }
+                }
+            }
+        }
+        return if (req == cleanMyUid) rec else req.ifEmpty { rec }
+    }
     fun otherName(myUid: String): String {
         val otherUid = otherUserId(myUid)
-        val stored = if (requesterId == myUid) recipientName else requesterName
+        val stored = if (requesterId.trim() == myUid.trim()) recipientName else requesterName
         return LiveDisplayNameRegistry.resolve(otherUid, stored)
     }
-    fun otherHandle(myUid: String): String = if (requesterId == myUid) recipientHandle else requesterHandle
-    fun otherColorHex(myUid: String): String = if (requesterId == myUid) recipientColorHex else requesterColorHex
+    fun otherHandle(myUid: String): String = if (requesterId.trim() == myUid.trim()) recipientHandle else requesterHandle
+    fun otherColorHex(myUid: String): String = if (requesterId.trim() == myUid.trim()) recipientColorHex else requesterColorHex
     fun otherTier(myUid: String): StaffTier = LiveDisplayNameRegistry.resolveTier(
         otherUserId(myUid),
-        StaffTier.fromRaw(if (requesterId == myUid) recipientTier else requesterTier)
+        StaffTier.fromRaw(if (requesterId.trim() == myUid.trim()) recipientTier else requesterTier)
     )
 }
 

@@ -70,9 +70,9 @@ fun VipProTabsAndDiscoveryCard(
     val canCustomize = userProfile?.canHideTabsAndDiscovery(staffTier) == true
     val isHiddenFromDiscovery = userProfile?.hiddenFromDiscovery == true
 
-    VoxChatBlockRow(
-        dividerColor = if (canCustomize) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+    VipCardContainer(
+        borderColor = if (canCustomize) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         } else {
             vox.cardBorder
         },
@@ -81,23 +81,23 @@ fun VipProTabsAndDiscoveryCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (isExpanded) 12.dp else 0.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable { isExpanded = !isExpanded }
                     .testTag("${cardTestTag}_header")
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (canCustomize) vox.proBadge.container
                             else MaterialTheme.colorScheme.secondaryContainer
@@ -111,28 +111,37 @@ fun VipProTabsAndDiscoveryCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "VIP Pro Tabs & Discovery Privacy",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        text = "Tabs & Discovery Privacy",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (isExpanded) {
                             if (canCustomize) {
-                                "Hide unused navigation tabs and control whether others can find you in Discovery."
+                                "Hide unused navigation tabs and control Discovery visibility."
                             } else {
-                                "Upgrade to VIP Pro to hide Reels, Discovery, or Rooms tabs and hide your profile from Discovery."
+                                "VIP Pro unlocks hiding Reels, Discovery, or Rooms tabs and hiding from Discovery."
                             }
                         } else {
                             if (canCustomize) {
-                                "Tap to manage hidden tabs & Discovery visibility"
+                                "Manage hidden tabs & Discovery visibility"
                             } else {
-                                "VIP Pro privacy controls · Tap to expand"
+                                "VIP Pro privacy controls · Tap to preview"
                             }
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!canCustomize) {
+                    VipStatusPill(
+                        text = "VIP PRO",
+                        accent = MaterialTheme.colorScheme.secondary
                     )
                 }
                 Icon(

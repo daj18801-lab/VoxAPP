@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,48 +90,49 @@ fun SpotlightFrameShopCard(
     val isActive = userProfile?.hasActiveSpotlightFrame() == true
     val selectedAccent = parseHexColor(selectedColor.primaryHex, VoiceCyan)
 
-    VoxChatBlockRow(
-        dividerColor = selectedAccent.copy(alpha = if (isActive) 0.55f else 0.35f),
+    VipCardContainer(
+        borderColor = if (isActive) selectedAccent.copy(alpha = 0.45f) else null,
         modifier = modifier.testTag("spotlight_frame_shop_card")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "24-Hour Spotlight Frame",
-                    tint = selectedAccent,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(selectedAccent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "24-Hour Spotlight Frame",
+                        tint = selectedAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
                     text = "24-Hour Spotlight Frame",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isActive) SafetyEmerald.copy(alpha = 0.16f) else selectedAccent.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = if (isActive) {
-                            "ACTIVE · ${userProfile?.spotlightFrameRemainingLabel().orEmpty()}"
-                        } else if (isStaffFreePerks) {
-                            "FREE · STAFF PERK"
-                        } else {
-                            "${SpotlightFrameColor.PRICE_POINTS} pts"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (isActive || isStaffFreePerks) SafetyEmerald else selectedAccent,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
+                VipStatusPill(
+                    text = if (isActive) {
+                        "ACTIVE · ${userProfile?.spotlightFrameRemainingLabel().orEmpty()}"
+                    } else if (isStaffFreePerks) {
+                        "FREE · STAFF"
+                    } else {
+                        "${SpotlightFrameColor.PRICE_POINTS} pts"
+                    },
+                    accent = if (isActive || isStaffFreePerks) SafetyEmerald else selectedAccent
+                )
             }
 
             Text(
@@ -195,6 +197,7 @@ fun SpotlightFrameShopCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { selectedColor = option }
                             .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -280,42 +283,42 @@ fun DailyLoginStreakCard(
     val cycleProgress = if (streakDays == 0) 0 else ((streakDays - 1) % 7) + 1
     val daysRemaining = (7 - cycleProgress).coerceAtLeast(0)
 
-    VoxChatBlockRow(
-        dividerColor = ModAmber.copy(alpha = 0.40f),
+    VipCardContainer(
         modifier = modifier.testTag("daily_login_streak_card")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.LocalFireDepartment,
-                    contentDescription = "Daily Login Streak",
-                    tint = if (streakDays >= 7) LiveCoral else ModAmber,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background((if (streakDays >= 7) LiveCoral else ModAmber).copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocalFireDepartment,
+                        contentDescription = "Daily Login Streak",
+                        tint = if (streakDays >= 7) LiveCoral else ModAmber,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
                     text = "Daily Login Streak",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = LiveCoral.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = if (streakDays == 1) "1 Day" else "$streakDays Days",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = LiveCoral,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
+                VipStatusPill(
+                    text = if (streakDays == 1) "1 Day" else "$streakDays Days",
+                    accent = LiveCoral
+                )
             }
 
             Text(
@@ -505,35 +508,42 @@ fun InviteFriendReferralCard(
         userProfile?.hasClaimedInviteTrial != true &&
         !deviceTrialAlreadyClaimed
 
-    VoxChatBlockRow(
-        dividerColor = SafetyEmerald.copy(alpha = 0.40f),
+    VipCardContainer(
         modifier = modifier.testTag("invite_friend_referral_card")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CardGiftcard,
-                    contentDescription = "Invite a friend bonus",
-                    tint = SafetyEmerald,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SafetyEmerald.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CardGiftcard,
+                        contentDescription = "Invite a friend bonus",
+                        tint = SafetyEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
                     text = "Invite-a-Friend Rewards",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 if (!trialCountdownBadge.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier.testTag("invite_trial_countdown_badge")
                     ) {
@@ -550,24 +560,17 @@ fun InviteFriendReferralCard(
                             )
                             Text(
                                 text = trialCountdownBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
                             )
                         }
                     }
                 } else {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SafetyEmerald.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "+1 pt Each",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = SafetyEmerald,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
+                    VipStatusPill(
+                        text = "+1 pt Each",
+                        accent = SafetyEmerald
+                    )
                 }
             }
 

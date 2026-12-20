@@ -450,6 +450,110 @@ class VoxStageRepository(
     }
 
     /**
+     * Resilient Friendship deserializer that never silently drops a friendship when optional or
+     * legacy fields are missing, stored with mismatched types, or use numeric timestamps.
+     */
+    private fun DocumentSnapshot.toSafeFriendship(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): Friendship? {
+        if (!exists()) return null
+        val direct = runCatching { toObject(Friendship::class.java, behavior) }.getOrNull()
+        if (direct != null) {
+            val resolvedId = direct.id.ifBlank { id }
+            val resolvedUserIds = direct.userIds
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty {
+                    listOf(direct.requesterId.trim(), direct.recipientId.trim())
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                }
+            val resolvedRequester = direct.requesterId.trim().ifBlank { resolvedUserIds.firstOrNull().orEmpty() }
+            val resolvedRecipient = direct.recipientId.trim().ifBlank {
+                resolvedUserIds.firstOrNull { it != resolvedRequester }.orEmpty()
+            }
+            val normalizedStatus = FriendshipStatus.fromRaw(direct.status).name
+            return if (
+                resolvedId != direct.id ||
+                resolvedUserIds != direct.userIds ||
+                resolvedRequester != direct.requesterId ||
+                resolvedRecipient != direct.recipientId ||
+                normalizedStatus != direct.status
+            ) {
+                direct.copy(
+                    id = resolvedId,
+                    userIds = resolvedUserIds,
+                    requesterId = resolvedRequester,
+                    recipientId = resolvedRecipient,
+                    status = normalizedStatus
+                )
+            } else {
+                direct
+            }
+        }
+        val raw = data ?: return null
+        fun str(key: String, default: String = ""): String =
+            (raw[key] as? String)?.trim() ?: default
+        fun bool(key: String, default: Boolean = false): Boolean =
+            (raw[key] as? Boolean) ?: default
+        fun strList(key: String): List<String> =
+            (raw[key] as? List<*>)?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }.orEmpty()
+        fun ts(key: String): Timestamp? {
+            runCatching { getTimestamp(key, behavior) }.getOrNull()?.let { return it }
+            val value = raw[key]
+            return when (value) {
+                is Timestamp -> value
+                is Number -> {
+                    val millis = value.toLong()
+                    if (millis > 0L) Timestamp(millis / 1000L, ((millis % 1000L) * 1_000_000L).toInt()) else null
+                }
+                is java.util.Date -> {
+                    val millis = value.time
+                    if (millis > 0L) Timestamp(millis / 1000L, ((millis % 1000L) * 1_000_000L).toInt()) else null
+                }
+                else -> null
+            }
+        }
+        val parsedUserIds = strList("userIds")
+        val reqId = str("requesterId").ifBlank { parsedUserIds.firstOrNull().orEmpty() }
+        val recId = str("recipientId").ifBlank { parsedUserIds.firstOrNull { it != reqId }.orEmpty() }
+        val finalUserIds = parsedUserIds.ifEmpty {
+            listOf(reqId, recId).filter { it.isNotBlank() }.distinct()
+        }
+        if (finalUserIds.isEmpty() && reqId.isBlank() && recId.isBlank()) return null
+        android.util.Log.w("VoxStageRepository", "Used fallback parser for Friendship doc=$id")
+        return Friendship(
+            id = id.ifBlank { canonicalPairId(reqId, recId) },
+            userIds = finalUserIds,
+            requesterId = reqId,
+            requesterName = str("requesterName"),
+            requesterHandle = str("requesterHandle"),
+            requesterColorHex = str("requesterColorHex", "#0088FF").ifBlank { "#0088FF" },
+            requesterTier = str("requesterTier", StaffTier.USER.name).ifBlank { StaffTier.USER.name },
+            recipientId = recId,
+            recipientName = str("recipientName"),
+            recipientHandle = str("recipientHandle"),
+            recipientColorHex = str("recipientColorHex", "#0088FF").ifBlank { "#0088FF" },
+            recipientTier = str("recipientTier", StaffTier.USER.name).ifBlank { StaffTier.USER.name },
+            status = FriendshipStatus.fromRaw(str("status")).name,
+            familyFriendRequest = bool("familyFriendRequest", false),
+            familyFriendConfirmed = bool("familyFriendConfirmed", false),
+            createdAt = ts("createdAt"),
+            updatedAt = ts("updatedAt")
+        )
+    }
+
+    private fun com.google.firebase.firestore.QuerySnapshot.toSafeFriendships(
+        behavior: DocumentSnapshot.ServerTimestampBehavior = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+    ): List<Friendship> = documents.mapNotNull { doc ->
+        runCatching { doc.toSafeFriendship(behavior) }
+            .onFailure { err ->
+                android.util.Log.w("VoxStageRepository", "Skipping unreadable Friendship doc=${doc.id}", err)
+            }
+            .getOrNull()
+    }
+
+    /**
      * Resilient DirectThread deserializer that falls back to reading raw map fields when
      * optional/legacy fields have mismatched types, so valid threads with participantIds
      * are never silently dropped from the Chats tab.
@@ -7000,12 +7104,22 @@ class VoxStageRepository(
                 .whereArrayContains("userIds", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.safeToObjects(
-                        Friendship::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
-                        .distinctBy { it.id.ifBlank { "${it.requesterId}_${it.recipientId}" } }
-                        .sortedByDescending { it.updatedAt ?: Timestamp(0, 0) }
+                    runCatching {
+                        snap.toSafeFriendships(
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                            .distinctBy { it.id.ifBlank { "${it.requesterId}_${it.recipientId}" } }
+                            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    }.onFailure { err ->
+                        Log.w(TAG, "observeMyFriendships snapshot mapping failed", err)
+                    }.getOrElse { emptyList() }
+                }
+                .retryWhen { cause, attempt ->
+                    if (cause is CancellationException) return@retryWhen false
+                    val unwrapped = unwrapFirestoreError(cause)
+                    Log.w(TAG, "observeMyFriendships transient error (attempt ${attempt + 1})", unwrapped)
+                    kotlinx.coroutines.delay((1_500L * (attempt + 1)).coerceAtMost(10_000L))
+                    attempt < 5
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -7015,6 +7129,36 @@ class VoxStageRepository(
                     throw error
                 }
         )
+    }
+
+    /**
+     * Directly verifies and fetches friendship documents by canonical pair ID for any UIDs listed
+     * in `userDirectory/{userId}.acceptedFriendIds` that were not returned by the array-contains
+     * query (e.g., legacy documents). Respects real deletions when a document no longer exists.
+     */
+    suspend fun fetchFriendshipsByPairIds(
+        userId: String,
+        friendUids: List<String>
+    ): List<Friendship> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        if (uid != userId || friendUids.isEmpty()) return emptyList()
+        val distinctTargets = friendUids
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != userId }
+            .distinct()
+            .take(50)
+        if (distinctTargets.isEmpty()) return emptyList()
+        return coroutineScope {
+            distinctTargets.map { targetUid ->
+                async(Dispatchers.IO) {
+                    val pairId = canonicalPairId(userId, targetUid)
+                    runCatching {
+                        val snap = db.collection("friendships").document(pairId).get().await()
+                        if (snap.exists()) snap.toSafeFriendship(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) else null
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+        }
     }
 
     suspend fun findDirectoryEntryByExactHandle(rawHandle: String): Result<DirectoryEntry?> {
