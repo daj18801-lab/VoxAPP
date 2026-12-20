@@ -476,7 +476,8 @@ private fun DiscoverUsersRouteContent(state: VoxAppState) {
             resetToPostsToken = state.discoverPostsResetToken,
             activeStories = state.activeStories,
             reelsState = reelsState,
-            canNavigateBackTab = state.topTabHistory.isNotEmpty() || (state.currentRoute != null && state.currentRoute != ROUTE_CHATS)
+            canNavigateBackTab = state.topTabHistory.isNotEmpty() || (state.currentRoute != null && state.currentRoute != ROUTE_CHATS),
+            friendshipsLoadedFromServer = state.friendshipsLoadedFromServer
         ),
         actions = DiscoverUsersActions(
             onRequestAgeVerification = { state.showAgeVerificationDialog = true },
@@ -518,6 +519,7 @@ private fun DiscoverUsersRouteContent(state: VoxAppState) {
             },
             onOpenSafety = state::openSafetyCenter,
             onNavigateBackTab = { state.stepBackTopTab() },
+            onRefreshFriendships = { mainViewModel.refreshFriendships() },
             media = DiscoverUsersMediaActions(
                 onCreateSupportTicket = mainViewModel::createSupportTicket,
                 onRespondToSupportTicket = mainViewModel::respondToSupportTicket,
@@ -567,6 +569,9 @@ private fun DiscoverUsersRouteContent(state: VoxAppState) {
 @Composable
 private fun FriendsRouteContent(state: VoxAppState) {
     val mainViewModel = state.mainViewModel
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        mainViewModel.refreshFriendships()
+    }
 
     FriendsScreen(
         currentUserId = state.currentUserId,

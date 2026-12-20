@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -1777,10 +1778,11 @@ class VoxStageRepository(
             val existingProTier = ProTier.fromRaw(existing.getString("proTier"))
             val existingPriorityChirpOptIn = existing.getBoolean("priorityChirpOptIn") == true
             val effectiveProLifetime = proLifetime ?: existingProLifetime
-            val effectiveProMember = (proMember ?: existingProMember) || effectiveProLifetime
+            val rawProMember = (proMember ?: existingProMember) || effectiveProLifetime
             val effectiveProExpiry = (proExpiresAtMillis ?: existingProExpiry).coerceAtLeast(0L)
             val nowMs = System.currentTimeMillis()
-            val hasActivePro = effectiveProLifetime || (effectiveProMember && effectiveProExpiry > nowMs)
+            val hasActivePro = effectiveProLifetime || (rawProMember && effectiveProExpiry > nowMs)
+            val effectiveProMember = hasActivePro
             val effectiveProTier = when {
                 !hasActivePro -> ProTier.FREE
                 proTier != null && proTier != ProTier.FREE -> proTier
@@ -1944,6 +1946,10 @@ class VoxStageRepository(
             ref.set(payload).await()
         }.onFailure { err ->
             Log.w(TAG, "syncUserDirectoryEntry failed for uid=$userId", unwrapFirestoreError(err))
+            if (auth.currentUser?.uid == userId) {
+                // Even if a full directory rewrite fails (e.g. legacy fields), still publish live online presence.
+                updateOnlinePresence(true)
+            }
         }
     }
 
@@ -2045,19 +2051,16 @@ class VoxStageRepository(
         val uid = auth.currentUser?.uid ?: return
         runCatching {
             val ref = db.collection("userDirectory").document(uid)
-            val snap = ref.get().await()
-            if (snap.exists()) {
-                val updates = mutableMapOf<String, Any>(
-                    "online" to online,
-                    "lastActiveAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (!online) {
-                    updates["autoIdle"] = false
-                    updates["idleSinceMillis"] = 0L
-                }
-                ref.update(updates).await()
-            }
+            val updates = mutableMapOf<String, Any>(
+                "online" to online,
+                "autoIdle" to false,
+                "idleSinceMillis" to 0L,
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.update(updates).await()
+        }.onFailure { err ->
+            Log.w(TAG, "updateOnlinePresence(online=$online) failed for uid=$uid", unwrapFirestoreError(err))
         }
     }
 
@@ -7083,8 +7086,11 @@ class VoxStageRepository(
                     if (cause is CancellationException) return@retryWhen false
                     val unwrapped = unwrapFirestoreError(cause)
                     Log.w(TAG, "observeUserDirectory transient error (attempt ${attempt + 1})", unwrapped)
-                    kotlinx.coroutines.delay((1_500L * (attempt + 1)).coerceAtMost(10_000L))
-                    attempt < 5
+                    val backoffMs = (1_500L * (attempt + 1)).coerceAtMost(15_000L)
+                    kotlinx.coroutines.delay(backoffMs)
+                    // Keep retrying indefinitely while subscribed so brief network drops never
+                    // permanently freeze live online presence indicators across Chats, DMs, and Discovery.
+                    true
                 }
                 .catch { error ->
                     val unwrapped = unwrapFirestoreError(error)
@@ -7096,71 +7102,213 @@ class VoxStageRepository(
         )
     }
 
-    fun observeMyFriendships(userId: String): Flow<List<Friendship>> = flow {
+    data class FriendshipObservation(
+        val friendships: List<Friendship>,
+        val hasServerSnapshot: Boolean
+    )
+
+    private data class FriendshipSubQueryState(
+        val friendships: List<Friendship>,
+        val serverConfirmed: Boolean,
+        val settled: Boolean
+    )
+
+    private fun mergeFriendshipsForUser(
+        userId: String,
+        sources: List<List<Friendship>>
+    ): List<Friendship> {
+        val byKey = LinkedHashMap<String, Friendship>()
+        sources.forEach { list ->
+            list.forEach { friendship ->
+                val otherUid = friendship.otherUserId(userId).trim()
+                val key = otherUid.ifBlank { friendship.id.trim() }
+                if (key.isEmpty()) return@forEach
+                val existing = byKey[key]
+                if (existing == null) {
+                    byKey[key] = friendship
+                } else {
+                    val existingAccepted = existing.isAccepted()
+                    val candidateAccepted = friendship.isAccepted()
+                    val replace = when {
+                        !existingAccepted && candidateAccepted -> true
+                        existingAccepted && !candidateAccepted -> false
+                        else -> {
+                            val existingTs = (existing.updatedAt ?: existing.createdAt)?.toDate()?.time ?: 0L
+                            val candidateTs = (friendship.updatedAt ?: friendship.createdAt)?.toDate()?.time ?: 0L
+                            candidateTs > existingTs
+                        }
+                    }
+                    if (replace) {
+                        byKey[key] = friendship
+                    }
+                }
+            }
+        }
+        return byKey.values.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+    }
+
+    private fun observeFriendshipSubQuery(
+        uid: String,
+        queryLabel: String,
+        query: Query
+    ): Flow<FriendshipSubQueryState> {
+        val path = "friendships"
+        return query
+            .snapshots()
+            .map { snap ->
+                val items = runCatching {
+                    snap.toSafeFriendships(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.onFailure { err ->
+                    Log.w(TAG, "observeMyFriendships[$queryLabel] snapshot mapping failed", err)
+                }.getOrElse { emptyList() }
+                val serverConfirmed = !snap.metadata.isFromCache
+                FriendshipSubQueryState(
+                    friendships = items,
+                    serverConfirmed = serverConfirmed,
+                    settled = serverConfirmed
+                )
+            }
+            .retryWhen { cause, attempt ->
+                if (cause is CancellationException) return@retryWhen false
+                val unwrapped = unwrapFirestoreError(cause)
+                Log.w(TAG, "observeMyFriendships[$queryLabel] transient error (attempt ${attempt + 1})", unwrapped)
+                kotlinx.coroutines.delay((1_500L * (attempt + 1)).coerceAtMost(10_000L))
+                attempt < 5
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error)
+                Log.w(TAG, "observeMyFriendships[$queryLabel] sub-query failed; keeping other friendship queries active", unwrapped)
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, path)
+                }
+                emit(FriendshipSubQueryState(emptyList(), serverConfirmed = false, settled = true))
+            }
+            .onStart {
+                emit(FriendshipSubQueryState(emptyList(), serverConfirmed = false, settled = false))
+            }
+    }
+
+    fun observeMyFriendshipsWithSyncState(userId: String): Flow<FriendshipObservation> = flow {
         val uid = requireUserId()
         require(uid == userId) { "Cross-user friendship observation denied." }
-        val path = "friendships"
-        emitAll(
-            db.collection("friendships")
-                .whereArrayContains("userIds", userId)
-                .snapshots()
-                .map { snap ->
-                    runCatching {
-                        snap.toSafeFriendships(
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                            .distinctBy { it.id.ifBlank { "${it.requesterId}_${it.recipientId}" } }
-                            .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                    }.onFailure { err ->
-                        Log.w(TAG, "observeMyFriendships snapshot mapping failed", err)
-                    }.getOrElse { emptyList() }
-                }
-                .retryWhen { cause, attempt ->
-                    if (cause is CancellationException) return@retryWhen false
-                    val unwrapped = unwrapFirestoreError(cause)
-                    Log.w(TAG, "observeMyFriendships transient error (attempt ${attempt + 1})", unwrapped)
-                    kotlinx.coroutines.delay((1_500L * (attempt + 1)).coerceAtMost(10_000L))
-                    attempt < 5
-                }
-                .catch { error ->
-                    val unwrapped = unwrapFirestoreError(error)
-                    if (auth.currentUser?.uid == uid) {
-                        handleFirestoreError(unwrapped, OperationType.LIST, path)
-                    }
-                    throw error
-                }
+        val byUserIds = observeFriendshipSubQuery(
+            uid = uid,
+            queryLabel = "userIds",
+            query = db.collection("friendships").whereArrayContains("userIds", userId)
         )
+        val byRequester = observeFriendshipSubQuery(
+            uid = uid,
+            queryLabel = "requesterId",
+            query = db.collection("friendships").whereEqualTo("requesterId", userId)
+        )
+        val byRecipient = observeFriendshipSubQuery(
+            uid = uid,
+            queryLabel = "recipientId",
+            query = db.collection("friendships").whereEqualTo("recipientId", userId)
+        )
+        emitAll(
+            combine(byUserIds, byRequester, byRecipient) { a, b, c ->
+                val merged = mergeFriendshipsForUser(
+                    userId = userId,
+                    sources = listOf(a.friendships, b.friendships, c.friendships)
+                )
+                val anyConfirmed = a.serverConfirmed || b.serverConfirmed || c.serverConfirmed
+                val allSettled = a.settled && b.settled && c.settled
+                FriendshipObservation(
+                    friendships = merged,
+                    hasServerSnapshot = anyConfirmed && (allSettled || merged.isNotEmpty())
+                )
+            }
+        )
+    }
+
+    fun observeMyFriendships(userId: String): Flow<List<Friendship>> =
+        observeMyFriendshipsWithSyncState(userId).map { it.friendships }
+
+    /**
+     * Direct one-shot server fetch across all three friendship participant fields (`userIds`,
+     * `requesterId`, `recipientId`). Used on startup, when opening Discovery -> Friends, and
+     * before syncing `acceptedFriendIds` so cache-only or stalled listeners never hide friends.
+     */
+    suspend fun fetchAllMyFriendshipsOnce(userId: String): Result<List<Friendship>> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != userId) {
+            return Result.failure(IllegalArgumentException("Cross-user friendship fetch denied."))
+        }
+        return try {
+            val queries = listOf(
+                "userIds" to db.collection("friendships").whereArrayContains("userIds", userId),
+                "requesterId" to db.collection("friendships").whereEqualTo("requesterId", userId),
+                "recipientId" to db.collection("friendships").whereEqualTo("recipientId", userId)
+            )
+            val results = coroutineScope {
+                queries.map { (label, query) ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val snap = runCatching { query.get(Source.SERVER).await() }
+                                .getOrElse { query.get().await() }
+                            snap.toSafeFriendships(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        }.onFailure { err ->
+                            Log.w(TAG, "fetchAllMyFriendshipsOnce[$label] failed", unwrapFirestoreError(err))
+                        }
+                    }
+                }.awaitAll()
+            }
+            val succeededLists = results.mapNotNull { it.getOrNull() }
+            if (succeededLists.isEmpty()) {
+                val firstErr = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                    ?: IllegalStateException("Could not load friendships from server.")
+                Result.failure(firstErr)
+            } else {
+                Result.success(mergeFriendshipsForUser(userId, succeededLists))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     /**
      * Directly verifies and fetches friendship documents by canonical pair ID for any UIDs listed
-     * in `userDirectory/{userId}.acceptedFriendIds` that were not returned by the array-contains
-     * query (e.g., legacy documents). Respects real deletions when a document no longer exists.
+     * in `userDirectory/{userId}.acceptedFriendIds` or 1-on-1 DMs that were not returned by the
+     * live queries (e.g., legacy documents). Returns both the found friendships and the subset of
+     * target UIDs whose Firestore lookup actually succeeded (so failed lookups can be retried).
      */
-    suspend fun fetchFriendshipsByPairIds(
+    suspend fun fetchFriendshipsByPairIdsWithStatus(
         userId: String,
         friendUids: List<String>
-    ): List<Friendship> {
-        val uid = auth.currentUser?.uid ?: return emptyList()
-        if (uid != userId || friendUids.isEmpty()) return emptyList()
+    ): Pair<List<Friendship>, Set<String>> {
+        val uid = auth.currentUser?.uid ?: return emptyList<Friendship>() to emptySet()
+        if (uid != userId || friendUids.isEmpty()) return emptyList<Friendship>() to emptySet()
         val distinctTargets = friendUids
             .map { it.trim() }
             .filter { it.isNotEmpty() && it != userId }
             .distinct()
             .take(50)
-        if (distinctTargets.isEmpty()) return emptyList()
-        return coroutineScope {
+        if (distinctTargets.isEmpty()) return emptyList<Friendship>() to emptySet()
+        val outcomes = coroutineScope {
             distinctTargets.map { targetUid ->
                 async(Dispatchers.IO) {
                     val pairId = canonicalPairId(userId, targetUid)
-                    runCatching {
+                    val lookup = runCatching {
                         val snap = db.collection("friendships").document(pairId).get().await()
                         if (snap.exists()) snap.toSafeFriendship(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) else null
-                    }.getOrNull()
+                    }
+                    Triple(targetUid, lookup.isSuccess, lookup.getOrNull())
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll()
         }
+        val confirmedChecked = outcomes.filter { it.second }.map { it.first }.toSet()
+        val found = outcomes.mapNotNull { it.third }
+        return found to confirmedChecked
     }
+
+    suspend fun fetchFriendshipsByPairIds(
+        userId: String,
+        friendUids: List<String>
+    ): List<Friendship> = fetchFriendshipsByPairIdsWithStatus(userId, friendUids).first
 
     suspend fun findDirectoryEntryByExactHandle(rawHandle: String): Result<DirectoryEntry?> {
         val cleaned = rawHandle.trim().removePrefix("@").trim().lowercase()

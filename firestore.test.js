@@ -745,6 +745,55 @@ test("User directory and friendships enforce zero-trust request/accept/remove wo
     })
   );
 
+  // Regular user can update own online presence (even on legacy docs with extra fields),
+  // cannot update another user's presence, and cannot bundle privileged fields.
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("userDirectory").doc(BOB_UID).update({
+      createdAt: ts,
+    });
+  });
+  await assertSucceeds(
+    bobDb.collection("userDirectory").doc(BOB_UID).update({
+      online: true,
+      autoIdle: false,
+      idleSinceMillis: 0,
+      lastActiveAt: pastDate(1800),
+      updatedAt: pastDate(1800),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("userDirectory").doc(BOB_UID).update({
+      appearanceStatus: "ONLINE",
+      online: true,
+      autoIdle: false,
+      idleSinceMillis: 0,
+      lastActiveAt: pastDate(1600),
+      updatedAt: pastDate(1600),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("userDirectory").doc(BOB_UID).update({
+      online: false,
+      lastActiveAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("userDirectory").doc(BOB_UID).update({
+      online: true,
+      staffTier: "ADMIN",
+      lastActiveAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("userDirectory").doc(BOB_UID).update({
+      online: true,
+      appearanceStatus: "INVALID_STATUS",
+      updatedAt: pastDate(1500),
+    })
+  );
+
   // Any signed-in user can search userDirectory
   await assertSucceeds(charlieDb.collection("userDirectory").get());
 
@@ -783,9 +832,21 @@ test("User directory and friendships enforce zero-trust request/accept/remove wo
   // Charlie cannot read Alice-Bob friendship
   await assertFails(charlieDb.collection("friendships").doc(friendshipId).get());
 
-  // Bob lists his friendships and accepts Alice's request
+  // Bob lists his friendships (by userIds or recipientId) and Alice lists by requesterId
   await assertSucceeds(
     bobDb.collection("friendships").where("userIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("friendships").where("recipientId", "==", BOB_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("friendships").where("requesterId", "==", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("friendships").where("requesterId", "==", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("friendships").where("recipientId", "==", BOB_UID).get()
   );
   await assertSucceeds(
     bobDb.collection("friendships").doc(friendshipId).update({
@@ -797,6 +858,28 @@ test("User directory and friendships enforce zero-trust request/accept/remove wo
   // Either friend can unfriend (delete), Charlie cannot
   await assertFails(charlieDb.collection("friendships").doc(friendshipId).delete());
   await assertSucceeds(aliceDb.collection("friendships").doc(friendshipId).delete());
+
+  // Legacy friendship doc missing userIds is still readable via get() and requesterId/recipientId queries
+  const legacyId = `legacy_${ALICE_UID}_${BOB_UID}`;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("friendships").doc(legacyId).set({
+      requesterId: ALICE_UID,
+      recipientId: BOB_UID,
+      status: "ACCEPTED",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+  await assertSucceeds(aliceDb.collection("friendships").doc(legacyId).get());
+  await assertSucceeds(bobDb.collection("friendships").doc(legacyId).get());
+  await assertSucceeds(
+    aliceDb.collection("friendships").where("requesterId", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("friendships").where("recipientId", "==", BOB_UID).get()
+  );
+  await assertFails(charlieDb.collection("friendships").doc(legacyId).get());
+  await assertSucceeds(aliceDb.collection("friendships").doc(legacyId).delete());
 });
 
 // 8. PRIVATE DIRECT MESSAGES (Threads & Messages Strictly Scoped to Participants)

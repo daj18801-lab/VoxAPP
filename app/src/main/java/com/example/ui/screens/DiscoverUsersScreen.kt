@@ -111,6 +111,11 @@ fun DiscoverUsersScreen(
     LaunchedEffect(uiState.searchQuery) {
         uiState.visibleStoriesCount = DISCOVER_PAGE_SIZE
     }
+    LaunchedEffect(uiState.selectedTab, uiState.postsFriendsOnly) {
+        if (uiState.selectedTab == 4 || (uiState.selectedTab == 2 && uiState.postsFriendsOnly)) {
+            actions.onRefreshFriendships()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -307,7 +312,13 @@ private fun rememberDiscoverUsersDerived(
         return false
     }
 
-    val effectiveFriendships = remember(data.friendships, directoryByUid, data.currentUserId) {
+    val effectiveFriendships = remember(
+        data.friendships,
+        data.friendshipsLoadedFromServer,
+        normalizedDirectoryEntries,
+        directoryByUid,
+        data.currentUserId
+    ) {
         val byOtherUid = LinkedHashMap<String, com.example.data.Friendship>()
         data.friendships.forEach { f ->
             val otherUid = f.otherUserId(data.currentUserId).trim()
@@ -318,13 +329,25 @@ private fun rememberDiscoverUsersDerived(
                 }
             }
         }
-        // Fallback when friendships snapshot hasn't populated yet: hydrate from our own
-        // userDirectory/{uid}.acceptedFriendIds mirror so Discovery -> Friends never shows empty.
-        if (data.friendships.isEmpty() && data.currentUserId.isNotBlank()) {
-            directoryByUid[data.currentUserId]?.acceptedFriendIds.orEmpty()
+        // Fallback while waiting for the first confirmed server friendships snapshot:
+        // hydrate accepted friends from both our own and reciprocal userDirectory mirrors
+        // so Discovery -> Friends never flashes empty (even if pending requests are present).
+        if (!data.friendshipsLoadedFromServer && data.currentUserId.isNotBlank()) {
+            val reverseFriendUids = normalizedDirectoryEntries
+                .asSequence()
+                .filter { entry ->
+                    entry.userId.isNotBlank() &&
+                        entry.userId != data.currentUserId &&
+                        entry.acceptedFriendIds.any { it.trim() == data.currentUserId }
+                }
+                .map { it.userId }
+                .toList()
+            (directoryByUid[data.currentUserId]?.acceptedFriendIds.orEmpty() + reverseFriendUids)
                 .map { it.trim() }
-                .filter { it.isNotEmpty() && it != data.currentUserId && !byOtherUid.containsKey(it) }
+                .filter { it.isNotEmpty() && it != data.currentUserId }
+                .distinct()
                 .forEach { friendUid ->
+                    if (byOtherUid[friendUid]?.isAccepted() == true) return@forEach
                     val entry = directoryByUid[friendUid]
                     byOtherUid[friendUid] = com.example.data.Friendship(
                         id = com.example.data.canonicalPairId(data.currentUserId, friendUid),

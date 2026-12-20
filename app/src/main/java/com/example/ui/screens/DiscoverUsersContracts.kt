@@ -54,7 +54,8 @@ data class DiscoverUsersData(
     val resetToPostsToken: Int = 0,
     val activeStories: List<ProfilePost> = emptyList(),
     val reelsState: UiState<List<Reel>> = UiState.Success(emptyList()),
-    val canNavigateBackTab: Boolean = false
+    val canNavigateBackTab: Boolean = false,
+    val friendshipsLoadedFromServer: Boolean = true
 )
 
 /**
@@ -153,6 +154,7 @@ class DiscoverUsersActions(
     val onOpenPost: ((ProfilePost) -> Unit)? = null,
     val onOpenSafety: () -> Unit = {},
     val onNavigateBackTab: (() -> Unit)? = null,
+    val onRefreshFriendships: () -> Unit = {},
     val media: DiscoverUsersMediaActions = DiscoverUsersMediaActions()
 )
 

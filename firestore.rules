@@ -2409,13 +2409,24 @@ service cloud.firestore {
                   getAfter(e).data.get('inviteTrialExpiresAt', 0) == a.inviteTrialExpiresAt)
                );
       }
+      function Dp(a, b) {
+        let k = _k(a, b);
+        return k.hasOnly(['online', 'autoIdle', 'idleSinceMillis', 'appearanceStatus', 'lastActiveAt', 'updatedAt']) &&
+               _g(a, k, 'online') && _g(a, k, 'autoIdle') &&
+               (!('idleSinceMillis' in k) || R(a.idleSinceMillis)) &&
+               (!('appearanceStatus' in k) || AF(a.appearanceStatus)) &&
+               (!('lastActiveAt' in k) || E(a.lastActiveAt)) &&
+               E(a.updatedAt);
+      }
+      function uU(a, b) {
+        return (A() == userId && Dp(a, b)) ||
+               (Q(userId) && a.userId == userId && Bk(userId, a)) ||
+               (A() != userId && a.userId == b.userId &&
+                ((E(a.updatedAt) && _ic(a, b, _k(a, b), 'profileViewCount')) || Cp(a, b)));
+      }
       allow read: if true;
       allow create: if C() && Q(userId) && B().userId == userId && Bk(userId, B());
-      allow update: if C() && (
-                       (A() != userId && B().userId == D().userId && E(B().updatedAt) && _ic(B(), D(), _k(B(), D()), 'profileViewCount')) ||
-                       (Q(userId) && B().userId == userId && Bk(userId, B())) ||
-                       (A() != userId && B().userId == D().userId && Cp(B(), D()))
-                     );
+      allow update: if C() && uU(B(), D());
       allow delete: if C() && (A() == userId || Av(userId));
     }
     
@@ -2442,8 +2453,12 @@ service cloud.firestore {
                I(a.recipientName) && G(a, 'familyFriendConfirmed') && E(a.updatedAt) &&
                _k(a, b).hasOnly(['status', 'recipientName', 'recipientHandle', 'recipientColorHex', 'recipientTier', 'familyFriendConfirmed', 'updatedAt']);
       }
-      allow get, delete: if C() && (resource == null || A() in D().userIds || T());
-      allow list: if C() && (A() in D().userIds || T());
+      function fR() {
+        let d = D();
+        return d.get('requesterId', '') == A() || d.get('recipientId', '') == A() || A() in d.get('userIds', []) || T();
+      }
+      allow get, delete: if C() && (resource == null || fR());
+      allow list: if C() && (D().requesterId == A() || D().recipientId == A() || A() in D().userIds || T());
       allow create: if C() && fC(B());
       allow update: if C() && fU(B(), D());
     }

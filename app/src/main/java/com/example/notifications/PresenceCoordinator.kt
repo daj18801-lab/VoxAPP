@@ -411,28 +411,31 @@ object PresenceCoordinator {
     ) {
         val dbId = runCatching { appContext.getString(R.string.firestore_database_id) }.getOrNull()
         if (dbId.isNullOrBlank()) return
+        if (DirectMessageNotificationPrefs.isAppClosedByUser(appContext)) return
         runCatching {
-            withTimeoutOrNull(4_000L) {
+            val wrote = withTimeoutOrNull(10_000L) {
                 val db = FirebaseFirestore.getInstance(dbId)
                 val ref = db.collection("userDirectory").document(uid)
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    if (DirectMessageNotificationPrefs.isAppClosedByUser(appContext)) {
-                        return@withTimeoutOrNull
-                    }
-                    ref.update(
-                        mapOf(
-                            "online" to online,
-                            "autoIdle" to autoIdle,
-                            "idleSinceMillis" to idleSinceMillis,
-                            "lastActiveAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                if (DirectMessageNotificationPrefs.isAppClosedByUser(appContext)) {
+                    return@withTimeoutOrNull false
                 }
+                ref.update(
+                    mapOf(
+                        "online" to online,
+                        "autoIdle" to autoIdle,
+                        "idleSinceMillis" to idleSinceMillis,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                true
+            } ?: false
+            if (wrote) {
+                lastSyncedSignature = signature
+                lastWriteElapsedMs = SystemClock.elapsedRealtime()
+            } else {
+                Log.w(TAG, "Presence sync timed out or skipped for uid=$uid; will retry")
             }
-            lastSyncedSignature = signature
-            lastWriteElapsedMs = SystemClock.elapsedRealtime()
         }.onFailure { err ->
             Log.w(TAG, "Presence sync failed for uid=$uid", err)
         }

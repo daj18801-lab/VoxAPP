@@ -1004,7 +1004,11 @@ internal fun LazyListScope.discoverPostsTabItems(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "My Friends (${derived.acceptedFriends.size})",
+                                text = if (!data.friendshipsLoadedFromServer && derived.acceptedFriends.isEmpty()) {
+                                    "Loading Friends…"
+                                } else {
+                                    "My Friends (${derived.acceptedFriends.size})"
+                                },
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
@@ -1153,6 +1157,8 @@ internal fun LazyListScope.discoverPostsTabItems(
                                 )
                                 Text(
                                     text = when {
+                                        uiState.postsFriendsOnly && !data.friendshipsLoadedFromServer && derived.acceptedFriends.isEmpty() ->
+                                            "Loading your friends…"
                                         uiState.postsFriendsOnly && derived.acceptedFriends.isEmpty() ->
                                             "No friends added yet"
                                         uiState.postsFriendsOnly ->
@@ -1164,6 +1170,8 @@ internal fun LazyListScope.discoverPostsTabItems(
                                 )
                                 Text(
                                     text = when {
+                                        uiState.postsFriendsOnly && !data.friendshipsLoadedFromServer && derived.acceptedFriends.isEmpty() ->
+                                            "Syncing your friends list from the server."
                                         uiState.postsFriendsOnly && derived.acceptedFriends.isEmpty() ->
                                             "Add friends from People to see their posts here."
                                         uiState.postsFriendsOnly ->
@@ -1391,7 +1399,31 @@ internal fun LazyListScope.discoverFriendsTabItems(
         )
     }
 
-    if (derived.acceptedFriends.isEmpty()) {
+    if (!data.friendshipsLoadedFromServer && derived.acceptedFriends.isEmpty()) {
+        item(key = "disc_friends_loading") {
+            VoxChatBlockRow {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 18.dp)
+                        .testTag("discover_friends_loading"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Loading your friends…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    } else if (derived.acceptedFriends.isEmpty()) {
         item(key = "disc_friends_empty") {
             VoxChatBlockRow {
                 Column(
@@ -1405,13 +1437,26 @@ internal fun LazyListScope.discoverFriendsTabItems(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(
-                        onClick = { uiState.selectDiscoverTab(0) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("discover_friends_browse_people")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Browse People")
+                        OutlinedButton(
+                            onClick = { uiState.selectDiscoverTab(0) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("discover_friends_browse_people")
+                        ) {
+                            Text("Browse People")
+                        }
+                        TextButton(
+                            onClick = { actions.onRefreshFriendships() },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("discover_friends_refresh_button")
+                        ) {
+                            Text("Refresh")
+                        }
                     }
                 }
             }

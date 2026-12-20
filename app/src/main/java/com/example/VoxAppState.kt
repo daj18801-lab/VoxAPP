@@ -194,6 +194,7 @@ internal class VoxAppState(
     private val _userProfileState: State<UiState<UserProfile?>>,
     private val _directThreadsState: State<UiState<List<DirectThread>>>,
     private val _friendships: State<List<Friendship>>,
+    private val _friendshipsLoadedFromServer: State<Boolean>,
     private val _directoryEntries: State<List<DirectoryEntry>>,
     private val _activeStories: State<List<ProfilePost>>,
     private val _myFollowing: State<List<UserFollow>>,
@@ -244,6 +245,7 @@ internal class VoxAppState(
     val directThreadsState: UiState<List<DirectThread>> get() = _directThreadsState.value
     val allDirectThreads: List<DirectThread> get() = (directThreadsState as? UiState.Success)?.data.orEmpty()
     val friendships: List<Friendship> get() = _friendships.value
+    val friendshipsLoadedFromServer: Boolean get() = _friendshipsLoadedFromServer.value
     val directoryEntries: List<DirectoryEntry> get() = _directoryEntries.value
     val activeStories: List<ProfilePost> get() = _activeStories.value
     val myFollowing: List<UserFollow> get() = _myFollowing.value
@@ -1019,6 +1021,7 @@ internal fun rememberVoxAppState(
     val userProfileState = mainViewModel.userProfileState.collectAsStateWithLifecycle()
     val directThreadsState = mainViewModel.directThreadsState.collectAsStateWithLifecycle()
     val friendshipsState = mainViewModel.friendshipsState.collectAsStateWithLifecycle()
+    val friendshipsLoadedFromServerState = mainViewModel.friendshipsLoadedFromServer.collectAsStateWithLifecycle()
     val directoryEntriesState = mainViewModel.userDirectoryState.collectAsStateWithLifecycle()
     val activeStoriesState = mainViewModel.activeStoriesState.collectAsStateWithLifecycle()
     val myFollowingState = mainViewModel.myFollowingState.collectAsStateWithLifecycle()
@@ -1100,6 +1103,7 @@ internal fun rememberVoxAppState(
             _userProfileState = userProfileState,
             _directThreadsState = directThreadsState,
             _friendships = friendshipsState,
+            _friendshipsLoadedFromServer = friendshipsLoadedFromServerState,
             _directoryEntries = directoryEntriesState,
             _activeStories = activeStoriesState,
             _myFollowing = myFollowingState,

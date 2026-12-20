@@ -798,6 +798,7 @@ private fun VoxAppPresenceAndSecurityEffects(state: VoxAppState) {
             delay(60_000L)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 flushForegroundAppTime(keepRunning = true)
+                runCatching { PresenceCoordinator.evaluateAndSyncAsync(context.applicationContext) }
             }
         }
     }

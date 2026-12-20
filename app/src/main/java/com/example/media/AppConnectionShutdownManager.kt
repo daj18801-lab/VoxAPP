@@ -319,18 +319,15 @@ object AppConnectionShutdownManager {
         launch {
             runCatching {
                 val dirRef = db.collection("userDirectory").document(uid)
-                val snap = dirRef.get().await()
-                if (snap.exists()) {
-                    dirRef.update(
-                        mapOf(
-                            "online" to false,
-                            "autoIdle" to false,
-                            "idleSinceMillis" to 0L,
-                            "lastActiveAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
+                dirRef.update(
+                    mapOf(
+                        "online" to false,
+                        "autoIdle" to false,
+                        "idleSinceMillis" to 0L,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }.onFailure { err ->
                 Log.w(TAG, "Failed setting offline presence on app close", err)
             }
