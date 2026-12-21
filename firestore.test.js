@@ -12020,4 +12020,103 @@ test("Group DM reverts to a normal 1-on-1 DM when reduced to 2 users (remove, le
   await assertSucceeds(aliceDb.collection("directThreads").doc(existingTwoId).update(validSelfHeal));
 });
 
+// 102. LEGACY DM PTT LIVE HARDENING (NULL FIELDS, COMBINED FLAG CLEAR, SKEWED PTT INVITE TIMESTAMP)
+test("PTT Live toggle and pttInvites succeed on legacy DM docs with null fields, combined flag clear, and skewed expiresAt", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const threadId = "legacy_dm_ptt_nulls";
+  const now = Date.now();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("directThreads").doc(threadId).set({
+      participantIds: [ADMIN_UID, ALICE_UID],
+      isGroup: false,
+      userAId: ADMIN_UID,
+      userAName: "Admin",
+      userAColorHex: "#0088FF",
+      userATier: "ADMIN",
+      userBId: ALICE_UID,
+      userBName: "Alice",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      lastMessageText: "a".repeat(350), // legacy >300 char text
+      lastMessageSenderId: ALICE_UID,
+      lastSenderId: null,
+      lastSenderName: null,
+      unreadByUserIds: [ADMIN_UID],
+      pttEnabledUserIds: null, // explicit null legacy list
+      pttListenOnlyUserIds: [ADMIN_UID],
+      pttDndUserIds: [ADMIN_UID, ALICE_UID],
+      // intentionally omit createdAt to test legacy doc without createdAt
+      updatedAt: pastDate(10000),
+    });
+  });
+
+  // 1. Admin enabling PTT Live on legacy doc while simultaneously removing self from listen-only & DND succeeds
+  await assertSucceeds(
+    adminDb.collection("directThreads").doc(threadId).update({
+      pttEnabledUserIds: [ADMIN_UID],
+      pttListenOnlyUserIds: [],
+      pttDndUserIds: [ALICE_UID],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 2. Trying to remove ANOTHER user (Alice) from pttDndUserIds during PTT Live toggle is STILL denied
+  await assertFails(
+    adminDb.collection("directThreads").doc(threadId).update({
+      pttEnabledUserIds: [],
+      pttDndUserIds: [],
+      updatedAt: pastDate(1800),
+    })
+  );
+
+  // 3. Alice cannot inject a >300 char lastMessageText when actually modifying lastMessageText
+  await assertFails(
+    aliceDb.collection("directThreads").doc(threadId).update({
+      lastMessageText: "b".repeat(350),
+      updatedAt: pastDate(1700),
+    })
+  );
+
+  // 4. pttInvites create succeeds on the legacy DM doc with normal TTL
+  await assertSucceeds(
+    adminDb.collection("pttInvites").doc("inv_legacy_dm").set({
+      dmId: threadId,
+      isGroup: false,
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      dmTitle: "Alice",
+      targetUserIds: [ALICE_UID],
+      status: "pending",
+      responses: {},
+      responderNames: {},
+      createdAt: pastDate(1500),
+      expiresAt: new Date(now + 60 * 1000),
+      expiresAtMillis: now + 60 * 1000,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 5. Non-timestamp expiresAt is still rejected
+  await assertFails(
+    adminDb.collection("pttInvites").doc("inv_bad_ts").set({
+      dmId: threadId,
+      isGroup: false,
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      dmTitle: "Alice",
+      targetUserIds: [ALICE_UID],
+      status: "pending",
+      responses: {},
+      responderNames: {},
+      createdAt: pastDate(1400),
+      expiresAt: "not-a-timestamp",
+      expiresAtMillis: now + 60000,
+      updatedAt: pastDate(1400),
+    })
+  );
+});
+
+
 

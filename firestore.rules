@@ -170,36 +170,20 @@ service cloud.firestore {
       let b = _sr(a);
       return exists(b) ? get(b).data.staffTier : '';
     }
-    function X() {
-      return Ad() ? 'ADMIN' : Ab(request.auth.uid);
-    }
-    function T() {
-      return Ad() || Ab(request.auth.uid) == 'ADMIN';
-    }
-    function W() {
-      return request.auth != null && T();
-    }
-    function O() {
-      return Ad() || Ab(request.auth.uid) in ['ADMIN', 'SUPPORT'];
-    }
-    function Ak() {
-      return request.auth != null && O();
-    }
-    function Ag(a) {
-      return Ab(a) == 'ADMIN';
-    }
-    function Bc(a) {
-      return Ab(a) in ['ADMIN', 'SUPPORT'];
-    }
+    function X() { return Ad() ? 'ADMIN' : Ab(A()); }
+    function T() { return Ad() || Ab(A()) == 'ADMIN'; }
+    function W() { return C() && T(); }
+    function O() { return Ad() || U(Ab(A())); }
+    function Ak() { return C() && O(); }
+    function Ag(a) { return Ab(a) == 'ADMIN'; }
+    function Bc(a) { return U(Ab(a)); }
     function Aj(a) {
       let b = _sr(a);
       return exists(b) && get(b).data.email == 'daj18801@gmail.com';
     }
-    function Av(a) {
-      return Ad() || (Ag(request.auth.uid) && !Aj(a));
-    }
+    function Av(a) { return Ad() || (Ag(A()) && !Aj(a)); }
     function AA() {
-      let a = _sr(request.auth.uid);
+      let a = _sr(A());
       return Ad() ||
              (exists(a) && (get(a).data.staffTier == 'ADMIN' ||
               (get(a).data.staffTier == 'SUPPORT' && get(a).data.get('canEnterInvisible', false))));
@@ -884,9 +868,11 @@ service cloud.firestore {
     function Au(a, b, c) {
       let d = A();
       let e = a[c];
-      let f = b.get(c, []);
-      return (d in e && !(d in f) && e.size() == f.size() + 1 && e.hasAll(f)) ||
-             (!(d in e) && (d in f) && e.size() == f.size() - 1 && f.hasAll(e));
+      let f = (c in b && b[c] is list) ? b[c] : [];
+      return e is list && (
+               (d in e && !(d in f) && e.size() == f.size() + 1 && e.hasAll(f)) ||
+               (!(d in e) && (d in f) && e.size() == f.size() - 1 && f.hasAll(e))
+             );
     }
     function DK(a) {
       let b = a.creatorId == '' && a.creatorName == '';
@@ -1160,23 +1146,23 @@ service cloud.firestore {
                     ((A5(b) || AW(b) || d == 'ADMIN') ||
                      (b.participantIds.size() == 3 && !(A() in a.participantIds)))))));
     }
-    function CZ(a, b) {
+    function CZ(a, b, k) {
       let c = Y(b);
       let d = Y(a);
       return a.get('userAId', '') == b.get('userAId', '') &&
              a.get('userBId', '') == b.get('userBId', '') &&
-             a.createdAt == b.createdAt &&
+             (!('createdAt' in b) ? !('createdAt' in a) : a.createdAt == b.createdAt) &&
              (c == d ||
               (!c && d &&
                !_v(b) &&
                a.participantIds.size() > b.participantIds.size())) &&
              (E(a.updatedAt) &&
              _L(a.participantIds, 51) && (a.participantIds.size() >= 1) &&
-             A7(a.lastMessageText) &&
-             Ao(a.lastMessageSenderId) &&
-             F(a, 'lastSenderId', 128) &&
-             F(a, 'lastSenderName', 40) &&
-             _L(a.unreadByUserIds, 51));
+             (!('lastMessageText' in k) || A7(a.lastMessageText)) &&
+             (!('lastMessageSenderId' in k) || Ao(a.lastMessageSenderId)) &&
+             (!('lastSenderId' in k) || F(a, 'lastSenderId', 128)) &&
+             (!('lastSenderName' in k) || F(a, 'lastSenderName', 40)) &&
+             (!('unreadByUserIds' in k) || _L(a.unreadByUserIds, 51)));
     }
     function Cx(a, b, c, d, e, f) {
       let g = d == 'ADMIN';
@@ -1309,7 +1295,9 @@ service cloud.firestore {
       return (f && (
         (!As(b) && !g && (
           (('pttEnabledUserIds' in c) &&
-           _h(c, 'pttEnabledUserIds') &&
+           c.hasOnly(['pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttDndUserIds', 'updatedAt']) &&
+           (!('pttListenOnlyUserIds' in c) || (Au(a, b, 'pttListenOnlyUserIds') && !(A() in a.pttListenOnlyUserIds))) &&
+           (!('pttDndUserIds' in c) || (Au(a, b, 'pttDndUserIds') && !(A() in a.pttDndUserIds))) &&
            ((Au(a, b, 'pttEnabledUserIds') && (!(A() in a.pttEnabledUserIds) || Bp(b, A(), d == 'ADMIN'))) ||
             (d == 'ADMIN' && ((a.pttEnabledUserIds.size() == b.participantIds.size() && a.pttEnabledUserIds.hasAll(b.participantIds)) || (a.pttEnabledUserIds.size() == 0))))) ||
           (('lastAlertAtMillis' in c) && !e &&
@@ -1397,7 +1385,7 @@ service cloud.firestore {
       let i = g || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b));
       let j = f && AW(b);
       let k = i && !As(b) && !Ap(b, A());
-      return CZ(a, b) && (
+      return CZ(a, b, c) && (
                Am(threadId)
                  ? (h && (
                      (threadId == 'vox_gift_received_' + b.userBId &&
@@ -2484,17 +2472,17 @@ service cloud.firestore {
                 ('messageType' in c) && c.messageType in ['SUPPORT_HANDOFF', 'GROUP_URGENT_ALERT']));
         }
         function BF(a, b) {
-          let u = request.auth.uid;
+          let u = A();
           let c = X();
           let d = c == 'ADMIN';
-          let e = d || c == 'SUPPORT';
+          let e = U(c);
           let f = Ah(a);
           let g = S(u);
           let h = exists(g);
           let i = h ? get(g).data : {};
           return b.threadId == a && b.senderId == u &&
-                 (b.senderTier == 'USER' || (b.senderTier == 'ADMIN' && d) || (b.senderTier == 'SUPPORT' && e)) &&
-                 (d || ((!h || (!i.get('globallyBanned', false) && i.get('suspendedUntilMillis', 0) <= request.time.toMillis() && !i.get('disableMessaging', false))) && !At(u))) &&
+                 _tr(b.senderTier, c) &&
+                 (d || ((!h || AO(i)) && !At(u))) &&
                  (!('imageBase64' in b) || b.imageBase64 == '' || (b.imageBase64 is string && b.imageBase64.size() <= 460000 && (!h || Bd(i)))) &&
                  (!('audioBase64' in b) || b.audioBase64 == '' || (b.audioBase64 is string && b.audioBase64.size() <= 780000 && (('imageBase64' in b && b.imageBase64.size() > 0 &&
              b.text.size() >= 16 &&
