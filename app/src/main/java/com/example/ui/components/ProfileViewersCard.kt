@@ -87,7 +87,8 @@ fun WhoViewedMyProfileCard(
     onUnlockWithPoints: () -> Unit,
     onUpgradeToPro: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    embedded: Boolean = false
 ) {
     val now = System.currentTimeMillis()
     val todayKey = remember(profileViews.size) {
@@ -109,23 +110,18 @@ fun WhoViewedMyProfileCard(
     }
 
     val vox = com.example.ui.theme.VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(
-            1.dp,
-            if (isUnlocked) vox.cardBorder else StageAmber.copy(alpha = 0.42f)
-        ),
-        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .testTag("who_viewed_profile_card")
-    ) {
+    val cardContent: @Composable () -> Unit = {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+            modifier = if (embedded) {
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("who_viewed_profile_card")
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+            },
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header row
@@ -408,6 +404,26 @@ fun WhoViewedMyProfileCard(
                     }
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        cardContent()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = vox.cardSurface,
+            border = BorderStroke(
+                1.dp,
+                if (isUnlocked) vox.cardBorder else StageAmber.copy(alpha = 0.42f)
+            ),
+            shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .testTag("who_viewed_profile_card")
+        ) {
+            cardContent()
         }
     }
 }

@@ -525,7 +525,7 @@ fun ProfilePostCard(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.5.sp
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = usernameColor(tier, userId = post.authorId),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier

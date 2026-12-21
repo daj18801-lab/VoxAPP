@@ -318,43 +318,93 @@ fun MyProfileFeedModeToggle(
     postsCount: Int,
     photosCount: Int,
     onSelectMode: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    embedded: Boolean = false
 ) {
     val vox = com.example.ui.theme.VoxTheme.colors
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag("my_profile_feed_mode_toggle")
-    ) {
-        Row(
-            modifier = Modifier
+    if (embedded) {
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("my_profile_feed_mode_toggle")
         ) {
-            MyFeedModePill(
-                label = "Posts ($postsCount)",
-                icon = Icons.Rounded.DynamicFeed,
-                selected = selectedMode == 0,
-                onClick = { onSelectMode(0) },
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (vox.isDark) {
+                    vox.subtleCardSurface
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (vox.isDark) vox.cardBorder.copy(alpha = 0.7f) else com.example.ui.theme.UnifiedCardDividerLight
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MyFeedModePill(
+                        label = "Posts ($postsCount)",
+                        icon = Icons.Rounded.DynamicFeed,
+                        selected = selectedMode == 0,
+                        onClick = { onSelectMode(0) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("my_profile_mode_posts")
+                    )
+                    MyFeedModePill(
+                        label = "Photos ($photosCount)",
+                        icon = Icons.Rounded.PhotoLibrary,
+                        selected = selectedMode == 1,
+                        onClick = { onSelectMode(1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("my_profile_mode_photos")
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = vox.cardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
+            shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("my_profile_feed_mode_toggle")
+        ) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("my_profile_mode_posts")
-            )
-            MyFeedModePill(
-                label = "Photos ($photosCount)",
-                icon = Icons.Rounded.PhotoLibrary,
-                selected = selectedMode == 1,
-                onClick = { onSelectMode(1) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("my_profile_mode_photos")
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MyFeedModePill(
+                    label = "Posts ($postsCount)",
+                    icon = Icons.Rounded.DynamicFeed,
+                    selected = selectedMode == 0,
+                    onClick = { onSelectMode(0) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_profile_mode_posts")
+                )
+                MyFeedModePill(
+                    label = "Photos ($photosCount)",
+                    icon = Icons.Rounded.PhotoLibrary,
+                    selected = selectedMode == 1,
+                    onClick = { onSelectMode(1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_profile_mode_photos")
+                )
+            }
         }
     }
 }
@@ -526,9 +576,18 @@ fun MyProfilePhotosEmptyState(
     onViewProfilePhoto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    VoxChatBlockRow(
+    val vox = com.example.ui.theme.VoxTheme.colors
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(
+            1.dp,
+            if (vox.isDark) vox.cardBorder else com.example.ui.theme.UnifiedCardBorderLight
+        ),
+        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
             .testTag("my_profile_photos_empty")
     ) {
         Column(
