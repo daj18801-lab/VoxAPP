@@ -227,9 +227,12 @@ private fun FloatingPillBottomBar(
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = voxNav.navBarSurface,
-            tonalElevation = 2.dp,
-            shadowElevation = 10.dp,
-            border = BorderStroke(1.dp, voxNav.navBarBorder),
+            tonalElevation = if (voxNav.isDark) 2.dp else 0.dp,
+            shadowElevation = if (voxNav.isDark) 10.dp else 12.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (voxNav.isDark) voxNav.navBarBorder else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -250,7 +253,15 @@ private fun FloatingPillBottomBar(
                     val itemTint = if (selected) voxNav.navSelectedContent else voxNav.navUnselectedContent
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f) else Color.Transparent,
+                        color = if (selected) {
+                            if (voxNav.isDark) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            }
+                        } else {
+                            Color.Transparent
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -699,7 +710,8 @@ internal fun CenterCreateReelNavButton(
         Surface(
             shape = CircleShape,
             color = Color.Transparent,
-            shadowElevation = if (compact) 4.dp else 7.dp,
+            shadowElevation = if (compact) 4.dp else 8.dp,
+            border = BorderStroke(1.5.dp, vox.navBarSurface.copy(alpha = 0.85f)),
             modifier = Modifier.size(buttonSize)
         ) {
             Box(

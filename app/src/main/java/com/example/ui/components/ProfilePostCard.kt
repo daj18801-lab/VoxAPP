@@ -41,15 +41,20 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -308,6 +313,7 @@ fun ProfilePostCard(
     val postImageBitmap = rememberBase64ImageBitmap(post.imageBase64)
     var showFullPhoto by remember { mutableStateOf(false) }
     var showReactionPicker by remember(post.id) { mutableStateOf(false) }
+    var showOverflowMenu by remember(post.id) { mutableStateOf(false) }
     val activeReactions = remember(post.reactionsByEmoji) { post.nonEmptyReactions() }
     val haptics = LocalHapticFeedback.current
     val isOwnPost = post.authorId == currentUserId
@@ -320,7 +326,11 @@ fun ProfilePostCard(
     }
 
     val vox = VoxTheme.colors
-    val cardShape = if (edgeToEdge) RectangleShape else RoundedCornerShape(22.dp)
+    val cardShape = when {
+        edgeToEdge -> RectangleShape
+        compactFeed -> RoundedCornerShape(18.dp)
+        else -> RoundedCornerShape(22.dp)
+    }
     val cardBackgroundColor = if (edgeToEdge && isBoosted) {
         ModAmber.copy(alpha = 0.06f).compositeOver(vox.cardSurface)
     } else {
@@ -329,10 +339,14 @@ fun ProfilePostCard(
     Surface(
         shape = cardShape,
         color = cardBackgroundColor,
-        shadowElevation = if (edgeToEdge || vox.isDark) 0.dp else 1.5.dp,
+        shadowElevation = when {
+            edgeToEdge || vox.isDark -> 0.dp
+            compactFeed -> 2.dp
+            else -> 1.5.dp
+        },
         border = if (edgeToEdge) null else BorderStroke(
-            width = if (isBoosted) 1.5.dp else 1.dp,
-            color = if (isBoosted) ModAmber.copy(alpha = 0.85f) else vox.cardBorder
+            width = if (isBoosted) 1.25.dp else 1.dp,
+            color = if (isBoosted) ModAmber.copy(alpha = 0.72f) else vox.cardBorder.copy(alpha = 0.72f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -371,21 +385,31 @@ fun ProfilePostCard(
         Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(
-                horizontal = when {
-                    compactFeed -> 12.dp
+                start = when {
+                    compactFeed -> 15.dp
                     edgeToEdge -> 14.dp
                     else -> 15.dp
                 },
-                vertical = when {
-                    compactFeed -> 5.dp
+                end = when {
+                    compactFeed -> 15.dp
+                    edgeToEdge -> 14.dp
+                    else -> 15.dp
+                },
+                top = when {
+                    compactFeed -> 13.dp
+                    edgeToEdge -> 12.dp
+                    else -> 15.dp
+                },
+                bottom = when {
+                    compactFeed -> 6.dp
                     edgeToEdge -> 12.dp
                     else -> 15.dp
                 }
             ),
-            verticalArrangement = Arrangement.spacedBy(if (compactFeed) 4.dp else 10.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compactFeed) 8.dp else 10.dp)
         ) {
-            // Boosted Top-of-Discovery Banner
-            if (isBoosted) {
+            // Boosted Top-of-Discovery Banner (shown inline in footer for compactFeed cards)
+            if (isBoosted && !compactFeed) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = ModAmber.copy(alpha = 0.14f),
@@ -393,10 +417,7 @@ fun ProfilePostCard(
                     modifier = Modifier.testTag("boosted_post_badge_${post.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (compactFeed) 7.dp else 10.dp,
-                            vertical = if (compactFeed) 2.dp else 4.dp
-                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -404,17 +425,13 @@ fun ProfilePostCard(
                             imageVector = Icons.Rounded.RocketLaunch,
                             contentDescription = "Boosted to top of Discovery",
                             tint = ModAmber,
-                            modifier = Modifier.size(if (compactFeed) 11.dp else 14.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (compactFeed) {
-                                "Boosted · ${post.boostRemainingLabel()}"
-                            } else {
-                                "Top of Discovery · Boosted (${post.boostRemainingLabel()})"
-                            },
+                            text = "Top of Discovery · Boosted (${post.boostRemainingLabel()})",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = if (compactFeed) 10.sp else 11.sp
+                                fontSize = 11.sp
                             ),
                             color = ModAmber
                         )
@@ -478,7 +495,7 @@ fun ProfilePostCard(
                                 Modifier
                             }
                         )
-                        .padding(vertical = if (compactFeed) 1.dp else 2.dp)
+                        .padding(vertical = 2.dp)
                         .testTag("post_author_header_${post.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -487,46 +504,61 @@ fun ProfilePostCard(
                         colorHex = post.authorColorHex.ifBlank { "#0088FF" },
                         speakingLevel = 0f,
                         micActive = false,
-                        size = if (compactFeed) 30.dp else 42.dp,
+                        size = if (compactFeed) 38.dp else 42.dp,
                         photoBase64 = effectiveAvatarPhoto,
                         userId = post.authorId
                     )
-                    Spacer(modifier = Modifier.width(if (compactFeed) 8.dp else 10.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     if (compactFeed) {
-                        val inlineAuthorLabel = when (effectiveTier) {
-                            StaffTier.ADMIN -> "@$liveAuthorName"
-                            StaffTier.SUPPORT -> "@$liveAuthorName"
+                        val compactAuthorLabel = when (effectiveTier) {
+                            StaffTier.ADMIN, StaffTier.SUPPORT -> "@$liveAuthorName"
                             else -> liveAuthorName
                         }
-                        val inlineAuthorColor = when (effectiveTier) {
-                            StaffTier.ADMIN -> if (vox.isDark) AdminNameRedDark else AdminNameRedLight
-                            StaffTier.SUPPORT -> if (vox.isDark) SupportNameGreenDark else SupportNameGreenLight
-                            else -> usernameColor(tier, userId = post.authorId)
-                        }
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = compactAuthorLabel,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("post_author_name_${post.id}")
+                                )
+                                if (effectiveTier.isStaff()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            text = "Staff",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                } else {
+                                    StaffTierBadge(tier = tier, userId = post.authorId)
+                                }
+                            }
                             Text(
-                                text = inlineAuthorLabel,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                ),
-                                color = inlineAuthorColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .testTag("post_author_name_${post.id}")
-                            )
-                            Text(
-                                text = "· ${formatPostDateTime(post.createdAt)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                text = formatPostDateTime(post.createdAt),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     } else {
@@ -562,30 +594,173 @@ fun ProfilePostCard(
                         }
                     }
                 }
-                if (canEdit && onEdit != null) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_post_${post.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit post",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(if (compactFeed) 17.dp else 19.dp)
-                        )
+                if (compactFeed) {
+                    val hasAnyOverflowItem = (canEdit && onEdit != null) ||
+                        canDelete ||
+                        (isOwnPost && onBoostPost != null) ||
+                        onSharePost != null ||
+                        onAuthorClick != null ||
+                        (!isOwnPost && onReportPost != null)
+                    if (hasAnyOverflowItem) {
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier.testTag("post_overflow_menu_${post.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    contentDescription = "Post options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                if (canEdit && onEdit != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Post") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("edit_post_${post.id}"),
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onEdit()
+                                        }
+                                    )
+                                }
+                                if (isOwnPost && onBoostPost != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                when {
+                                                    isStaffFreePerks && isBoosted -> "Re-boost (Staff)"
+                                                    isStaffFreePerks -> "Boost Post (Staff)"
+                                                    isBoosted -> "Re-boost · 5 pts"
+                                                    else -> "Boost Post · 5 pts"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.RocketLaunch,
+                                                contentDescription = null,
+                                                tint = ModAmber,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        enabled = !isProcessingUnlock,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onBoostPost()
+                                        }
+                                    )
+                                }
+                                if (onSharePost != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Share Post") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onSharePost()
+                                        }
+                                    )
+                                }
+                                if (onAuthorClick != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("View Profile") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onAuthorClick()
+                                        }
+                                    )
+                                }
+                                if (!isOwnPost && onReportPost != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Report Post", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Flag,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onReportPost(post)
+                                        }
+                                    )
+                                }
+                                if (canDelete) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Post", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("delete_post_${post.id}"),
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onDelete()
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-                if (canDelete) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_post_${post.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete post",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(if (compactFeed) 17.dp else 20.dp)
-                        )
+                } else {
+                    if (canEdit && onEdit != null) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_post_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit post",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_post_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete post",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -599,7 +774,7 @@ fun ProfilePostCard(
                     val resolvedTextColor = postTextColor ?: contrastTextColorForBg(postBgColor)
                     val isFeatureTextCard = postImageBitmap == null && postDisplayText.length <= 240
                     Surface(
-                        shape = RoundedCornerShape(if (compactFeed) 12.dp else 16.dp),
+                        shape = RoundedCornerShape(if (compactFeed) 14.dp else 16.dp),
                         color = postBgColor,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -610,8 +785,8 @@ fun ProfilePostCard(
                             style = when {
                                 compactFeed -> MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 18.sp
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 20.sp
                                 )
                                 isFeatureTextCard -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
@@ -622,9 +797,9 @@ fun ProfilePostCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
-                                    horizontal = if (compactFeed) 12.dp else 16.dp,
+                                    horizontal = if (compactFeed) 14.dp else 16.dp,
                                     vertical = when {
-                                        compactFeed -> 10.dp
+                                        compactFeed -> 12.dp
                                         isFeatureTextCard -> 22.dp
                                         else -> 14.dp
                                     }
@@ -635,9 +810,9 @@ fun ProfilePostCard(
                     LinkifiedText(
                         text = postDisplayText,
                         style = if (compactFeed) {
-                            MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 17.sp
+                            MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.5.sp,
+                                lineHeight = 20.5.sp
                             )
                         } else {
                             MaterialTheme.typography.bodyMedium
@@ -846,8 +1021,12 @@ fun ProfilePostCard(
                 }
             }
 
-            // Action Footer: single-line tight row for Discover compactFeed, or pill FlowRow otherwise
+            // Action Footer: balanced single-line row with divider for Discover compactFeed, or pill FlowRow otherwise
             if (compactFeed) {
+                HorizontalDivider(
+                    color = vox.cardBorder.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(top = 2.dp)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -859,13 +1038,13 @@ fun ProfilePostCard(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable { showReactionPicker = !showReactionPicker }
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .padding(horizontal = 5.dp, vertical = 4.dp)
                                 .testTag("react_post_${post.id}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AddReaction,
@@ -877,8 +1056,8 @@ fun ProfilePostCard(
                                 Text(
                                     text = "React",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp
                                     ),
                                     color = if (showReactionPicker) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -895,13 +1074,13 @@ fun ProfilePostCard(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable(onClick = onOpenComments)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .padding(horizontal = 5.dp, vertical = 4.dp)
                                 .testTag("comment_post_${post.id}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ChatBubbleOutline,
@@ -910,10 +1089,10 @@ fun ProfilePostCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (post.commentCount <= 0L) "Comment" else "${post.commentCount}",
+                                    text = if (post.commentCount <= 0L) "Comment" else "Comment (${post.commentCount})",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -929,13 +1108,13 @@ fun ProfilePostCard(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable(onClick = onSharePost)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .padding(horizontal = 5.dp, vertical = 4.dp)
                                 .testTag("share_post_${post.id}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
@@ -944,10 +1123,10 @@ fun ProfilePostCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (post.shareCount <= 0L) "Share" else "${post.shareCount}",
+                                    text = if (post.shareCount <= 0L) "Share" else "Share (${post.shareCount})",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -957,14 +1136,22 @@ fun ProfilePostCard(
                         }
                     }
 
-                    if (post.authorId == currentUserId && onBoostPost != null) {
+                    val canTapBoost = post.authorId == currentUserId && onBoostPost != null
+                    if (isBoosted || canTapBoost) {
                         Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(enabled = !isProcessingUnlock, onClick = onBoostPost)
+                                .then(
+                                    if (canTapBoost) {
+                                        Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable(enabled = !isProcessingUnlock) { onBoostPost?.invoke() }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .padding(horizontal = 5.dp, vertical = 4.dp)
-                                .testTag("boost_post_${post.id}"),
+                                .testTag(if (isBoosted) "boosted_post_badge_${post.id}" else "boost_post_${post.id}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
@@ -973,21 +1160,17 @@ fun ProfilePostCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.RocketLaunch,
-                                    contentDescription = "Boost to top of Discovery",
-                                    tint = ModAmber.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(13.dp)
+                                    contentDescription = if (isBoosted) "Boosted post" else "Boost to top of Discovery",
+                                    tint = if (isBoosted) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = when {
-                                        isStaffFreePerks -> "Boost (Staff)"
-                                        isBoosted -> "Re-boost"
-                                        else -> "Boost · 5p"
-                                    },
+                                    text = if (isBoosted) "Boosted" else "Boost",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 10.5.sp
+                                        fontWeight = if (isBoosted) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 11.5.sp
                                     ),
-                                    color = ModAmber.copy(alpha = 0.9f),
+                                    color = if (isBoosted) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1000,7 +1183,7 @@ fun ProfilePostCard(
                     ViewCountInlineRow(
                         viewCount = post.viewCount,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        iconSize = 13.dp,
+                        iconSize = 14.dp,
                         modifier = Modifier
                             .padding(end = 2.dp)
                             .testTag("post_views_pill_${post.id}")

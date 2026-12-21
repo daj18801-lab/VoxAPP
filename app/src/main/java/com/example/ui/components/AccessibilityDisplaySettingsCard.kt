@@ -65,7 +65,8 @@ import java.util.Locale
 @Composable
 fun AccessibilityDisplaySettingsCard(
     context: Context,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    embedded: Boolean = false
 ) {
     val displayPrefs by DisplayScalePreferences.state.collectAsStateWithLifecycle()
     val displayScale = LocalDisplayScale.current
@@ -76,22 +77,16 @@ fun AccessibilityDisplaySettingsCard(
         append("${displayPrefs.mode.label} (${displayPrefs.mode.badgeLabel})")
         if (displayPrefs.biggerButtonsEnabled) {
             append(" · Bigger Buttons ON")
+        } else {
+            append(" · Text & contrast")
         }
-        append(" · Tap to expand")
     }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = vox.cardSurface,
-        border = BorderStroke(1.dp, vox.cardBorder),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("accessibility_display_settings_card")
-    ) {
+    val contentBlock: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .then(if (embedded) Modifier else Modifier.padding(16.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -102,26 +97,31 @@ fun AccessibilityDisplaySettingsCard(
                     .heightIn(min = displayScale.minTouchTarget)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { isExpanded = !isExpanded }
+                    .padding(vertical = if (embedded) 2.dp else 0.dp)
                     .testTag("accessibility_display_collapsible_header")
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(if (embedded) 34.dp else 38.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (embedded) 0.7f else 1f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.TextFields,
                         contentDescription = stringResource(R.string.accessibility_display_section_title),
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(if (embedded) 18.dp else 20.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.accessibility_display_section_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        style = if (embedded) {
+                            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        } else {
+                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                        },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -489,6 +489,27 @@ fun AccessibilityDisplaySettingsCard(
                     }
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("accessibility_display_settings_card")
+        ) {
+            contentBlock()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = vox.cardSurface,
+            border = BorderStroke(1.dp, vox.cardBorder),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("accessibility_display_settings_card")
+        ) {
+            contentBlock()
         }
     }
 }

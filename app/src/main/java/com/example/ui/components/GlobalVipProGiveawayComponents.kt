@@ -517,10 +517,30 @@ fun GlobalVipProEventBannerCard(
     val remaining = remember(untilMillis, nowMs) { formatGiveawayCountdown(untilMillis, nowMs) }
 
     val vox = VoxTheme.colors
-    VoxChatBlockRow(
-        backgroundColor = ModAmber.copy(alpha = 0.10f).compositeOver(vox.cardSurface),
-        dividerColor = ModAmber.copy(alpha = 0.45f),
+    val bannerAccentStart = Color(0xFF7B3FF2)
+    val bannerAccentEnd = Color(0xFFE84393)
+    val cardBg = if (vox.isDark) {
+        bannerAccentStart.copy(alpha = 0.18f).compositeOver(vox.cardSurface)
+    } else {
+        bannerAccentStart.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    bannerAccentStart.copy(alpha = 0.42f),
+                    bannerAccentEnd.copy(alpha = 0.42f)
+                )
+            )
+        ),
+        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
         modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
             .then(
                 if (onExplorePerks != null) {
                     Modifier.clickable(onClick = onExplorePerks)
@@ -534,29 +554,33 @@ fun GlobalVipProEventBannerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.linearGradient(
+                    Brush.horizontalGradient(
                         listOf(
-                            ModAmber.copy(alpha = 0.14f),
-                            VoiceCyan.copy(alpha = 0.10f)
+                            bannerAccentStart.copy(alpha = if (vox.isDark) 0.18f else 0.08f),
+                            bannerAccentEnd.copy(alpha = if (vox.isDark) 0.14f else 0.06f)
                         )
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(ModAmber.copy(alpha = 0.24f))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(bannerAccentStart, bannerAccentEnd)
+                        )
+                    )
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CardGiftcard,
                     contentDescription = "VIP Pro All-Perks Giveaway",
-                    tint = ModAmber,
-                    modifier = Modifier.size(20.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp)
                 )
             }
             Column(
@@ -564,12 +588,16 @@ fun GlobalVipProEventBannerCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "VIP Pro All-Perks Event",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -577,7 +605,8 @@ fun GlobalVipProEventBannerCard(
                     )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = ModAmber.copy(alpha = 0.24f)
+                        color = bannerAccentStart.copy(alpha = if (vox.isDark) 0.32f else 0.14f),
+                        border = BorderStroke(0.8.dp, bannerAccentEnd.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = remaining,
@@ -585,7 +614,9 @@ fun GlobalVipProEventBannerCard(
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 10.sp
                             ),
-                            color = ModAmber,
+                            color = if (vox.isDark) Color(0xFFF5D0FE) else bannerAccentStart,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
@@ -593,13 +624,13 @@ fun GlobalVipProEventBannerCard(
                 val subtitle = when {
                     note.isNotBlank() -> note
                     isOwnTierAlreadyVipOrStaff -> "All VOX users have VIP Pro perks unlocked for this event."
-                    else -> "All VIP Pro perks are unlocked for you! You'll return to your regular tier when time ends."
+                    else -> "All VIP Pro perks unlocked! Tap to explore perks."
                 }
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }

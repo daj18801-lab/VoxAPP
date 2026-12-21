@@ -204,6 +204,7 @@ internal class DiscoverUsersUiState {
     var showCategoriesMenu by mutableStateOf(false)
     var postsFriendsOnly by mutableStateOf(false)
     var postsSexFilter by mutableStateOf<UserSex?>(null)
+    var postsSortMode by mutableStateOf("RECENT") // RECENT, POPULAR, MOST_VIEWED
     var showMorePostFilters by mutableStateOf(false)
 
     // Recent Photos tab filters

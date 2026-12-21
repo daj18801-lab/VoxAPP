@@ -117,10 +117,16 @@ fun DiscoverUsersScreen(
         }
     }
 
+    val discoverCanvasColor = if (com.example.ui.theme.VoxTheme.colors.isDark) {
+        MaterialTheme.colorScheme.background
+    } else {
+        com.example.ui.theme.VoxTheme.colors.subtleCardSurface
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(discoverCanvasColor),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -810,12 +816,13 @@ private fun rememberDiscoverUsersDerived(
         searchQuery,
         uiState.postsFriendsOnly,
         uiState.postsSexFilter,
+        uiState.postsSortMode,
         acceptedFriendUidSet,
         directoryByUid,
         data.currentUserId
     ) {
         val q = searchQuery.trim()
-        allRecentPosts
+        val base = allRecentPosts
             .filter { post ->
                 // Never hide a post when the author's profile hasn't loaded yet (null), or when
                 // explicitly viewing the Friends filter for an accepted friend.
@@ -833,6 +840,18 @@ private fun rememberDiscoverUsersDerived(
             }
             .filter { post -> !uiState.postsFriendsOnly || post.authorId in acceptedFriendUidSet }
             .filter { post -> uiState.postsSexFilter == null || directoryByUid[post.authorId]?.sexEnum() == uiState.postsSexFilter }
+        when (uiState.postsSortMode) {
+            "POPULAR" -> base.sortedWith(
+                compareByDescending<ProfilePost> {
+                    it.nonEmptyReactions().sumOf { r -> r.second.size } + it.commentCount.toInt()
+                }.thenByDescending { it.viewCount }
+            )
+            "MOST_VIEWED" -> base.sortedWith(
+                compareByDescending<ProfilePost> { it.viewCount }
+                    .thenByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            )
+            else -> base
+        }
     }
 
     val allRecentPhotoPosts = remember(allRecentPosts) {

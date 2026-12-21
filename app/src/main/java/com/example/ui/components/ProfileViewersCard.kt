@@ -108,9 +108,19 @@ fun WhoViewedMyProfileCard(
         else -> "LOCKED"
     }
 
-    VoxChatBlockRow(
-        dividerColor = if (isUnlocked) ProBlue.copy(alpha = 0.40f) else StageAmber.copy(alpha = 0.40f),
-        modifier = modifier.testTag("who_viewed_profile_card")
+    val vox = com.example.ui.theme.VoxTheme.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(
+            1.dp,
+            if (isUnlocked) vox.cardBorder else StageAmber.copy(alpha = 0.42f)
+        ),
+        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .testTag("who_viewed_profile_card")
     ) {
         Column(
             modifier = Modifier

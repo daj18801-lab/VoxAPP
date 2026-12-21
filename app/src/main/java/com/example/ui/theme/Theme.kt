@@ -323,12 +323,12 @@ private val PureWhiteBlueColorScheme = lightColorScheme(
     onError = PureWhite,
     errorContainer = Color(0xFFFFEBEE),
     onErrorContainer = Color(0xFF8E0000),
-    background = PureWhite,
+    background = Color(0xFFF5F9FF),
     onBackground = Color(0xFF050505),
     surface = PureWhite,
     onSurface = Color(0xFF050505),
-    surfaceVariant = Color(0xFFF0F2F5),
-    onSurfaceVariant = Color(0xFF65676B),
+    surfaceVariant = Color(0xFFEFF5FD),
+    onSurfaceVariant = Color(0xFF5A6577),
     surfaceContainerLowest = PureWhite,
     surfaceContainerLow = Color(0xFFF5F9FF),
     surfaceContainer = PureWhite,
@@ -689,9 +689,9 @@ private val PureWhiteBlueExtendedColors = buildLightVoxExtendedColors(
     btnEnd = Color(0xFF0066E6),
     activePillStart = Color(0xFF007AFF),
     activePillEnd = Color(0xFF0066E6),
-    iconCircleBg = Color(0xFFF0F2F5),
+    iconCircleBg = Color(0xFFEFF5FD),
     iconCircleContent = Color(0xFF007AFF),
-    searchBg = Color(0xFFF0F2F5),
+    searchBg = Color(0xFFF1F6FD),
     navSelectedContent = Color(0xFF007AFF)
 )
 

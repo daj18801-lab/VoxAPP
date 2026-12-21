@@ -17,6 +17,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,9 +39,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -107,6 +110,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -784,14 +788,36 @@ fun ProfileScreen(
         }
     }
 
+    val saveProfilePreferencesAction: () -> Unit = {
+        val parsedAge = ageInput.trim().toLongOrNull()
+            ?.takeIf { it in 13L..120L } ?: 0L
+        onSaveProfile(
+            displayName,
+            handle,
+            bio,
+            avatarColorHex,
+            pushToTalkPreferred,
+            nightModeEnabled,
+            invisibleModePreferred,
+            selectedSex,
+            parsedAge
+        )
+    }
+
+    val vox = VoxTheme.colors
+    val profileScreenCanvas = if (selectedTab == 1 && !vox.isDark) {
+        vox.subtleCardSurface
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(profileScreenCanvas),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val vox = VoxTheme.colors
-        // Sticky Compact Profile Header & Single-Row Chat-Style Navigation Pills
+        // Sticky Compact Profile Header (switches cleanly to "Settings & Profile" when selectedTab == 1)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -805,6 +831,167 @@ fun ProfileScreen(
                     .fillMaxWidth()
                     .testTag("profile_sticky_header")
             ) {
+                if (selectedTab == 1) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (tabHistory.isNotEmpty()) {
+                                        val (prevTab, prevSub) = tabHistory.removeAt(tabHistory.lastIndex)
+                                        selectedTab = prevTab
+                                        settingsSubTab = prevSub
+                                    } else {
+                                        navigateProfileSubTab(nextTab = 0)
+                                    }
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier.testTag("settings_header_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back to My Profile",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Settings & Profile",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 18.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Manage your account & identity",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { showWelcomeGuide = true },
+                                    modifier = Modifier.testTag("profile_top_help_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HelpOutline,
+                                        contentDescription = "Open VOX Quick Tour",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                TopBarSafetyShieldButton(
+                                    badgeCount = safetyBadgeCount,
+                                    onClick = onOpenSafety,
+                                    circleSize = 34.dp,
+                                    iconSize = 18.dp
+                                )
+                                if (settingsSubTab == 0) {
+                                    IconButton(
+                                        onClick = saveProfilePreferencesAction,
+                                        modifier = Modifier.testTag("settings_header_save_check_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Save Profile Preferences",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { showQuickLayoutDialog = true },
+                                        modifier = Modifier.testTag("profile_top_layout_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Layers,
+                                            contentDescription = "Choose App Layout",
+                                            tint = if (canUseCustomAppLayouts) MaterialTheme.colorScheme.primary else ModAmber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Untruncated horizontal sub-tab strip: Profile | VIP & Perks | PTT & Audio | Privacy
+                        val settingsSubTabs = listOf(
+                            Triple(0, "Profile", Icons.Rounded.Person),
+                            Triple(1, "VIP & Perks", Icons.Rounded.Stars),
+                            Triple(2, "PTT & Audio", Icons.Rounded.Mic),
+                            Triple(3, "Privacy", Icons.Rounded.Security)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .testTag("profile_settings_sub_tabs"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            settingsSubTabs.forEach { (idx, label, icon) ->
+                                val isSelected = settingsSubTab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            navigateProfileSubTab(nextTab = 1, nextSubTab = idx)
+                                            scope.launch { profileListState.animateScrollToItem(0) }
+                                        }
+                                        .testTag("profile_settings_subtab_$idx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        shadowElevation = if (isSelected && !vox.isDark) 1.5.dp else 0.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 12.5.sp
+                                                ),
+                                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.6f))
+                    }
+                } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -907,185 +1094,194 @@ fun ProfileScreen(
                             }
                         }
 
-                        val headerBtnSize = if (isNarrowPane) 32.dp else 38.dp
-                        val headerIconSize = if (isNarrowPane) 16.dp else 19.dp
+                        val headerBtnSize = if (isNarrowPane) 32.dp else 36.dp
+                        val headerIconSize = if (isNarrowPane) 16.dp else 18.dp
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 4.dp else 6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 2.dp else 4.dp)
                         ) {
-                            Surface(
-                                onClick = { showQuickLayoutDialog = true },
-                                shape = CircleShape,
-                                color = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
-                                    vox.activePillStart
-                                } else {
-                                    vox.iconCircleContainer
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
-                                        vox.activePillStart
-                                    } else {
-                                        vox.cardBorder
-                                    }
-                                ),
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(headerBtnSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
+                                            vox.activePillStart
+                                        } else {
+                                            vox.iconCircleContainer
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
+                                            vox.activePillStart
+                                        } else {
+                                            vox.cardBorder
+                                        },
+                                        CircleShape
+                                    )
+                                    .clickable { showQuickLayoutDialog = true }
                                     .testTag("profile_top_layout_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Layers,
-                                        contentDescription = "Choose App Layout",
-                                        tint = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
-                                            vox.activePillContent
-                                        } else if (canUseCustomAppLayouts) {
-                                            vox.iconCircleContent
-                                        } else {
-                                            ModAmber
-                                        },
-                                        modifier = Modifier.size(headerIconSize)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Layers,
+                                    contentDescription = "Choose App Layout",
+                                    tint = if (canUseCustomAppLayouts && activeAppLayout != AppLayoutOption.FLOATING_PILL) {
+                                        vox.activePillContent
+                                    } else if (canUseCustomAppLayouts) {
+                                        vox.iconCircleContent
+                                    } else {
+                                        ModAmber
+                                    },
+                                    modifier = Modifier.size(headerIconSize)
+                                )
                             }
-                            Surface(
-                                onClick = { showWelcomeGuide = true },
-                                shape = CircleShape,
-                                color = vox.iconCircleContainer,
-                                border = BorderStroke(1.dp, vox.cardBorder),
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(headerBtnSize)
+                                    .clip(CircleShape)
+                                    .background(vox.iconCircleContainer)
+                                    .border(1.dp, vox.cardBorder, CircleShape)
+                                    .clickable { showWelcomeGuide = true }
                                     .testTag("profile_top_help_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.HelpOutline,
-                                        contentDescription = "Open VOX Quick Tour",
-                                        tint = vox.iconCircleContent,
-                                        modifier = Modifier.size(headerIconSize)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.HelpOutline,
+                                    contentDescription = "Open VOX Quick Tour",
+                                    tint = vox.iconCircleContent,
+                                    modifier = Modifier.size(headerIconSize)
+                                )
                             }
-                            Surface(
-                                onClick = {
-                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 0)
-                                    scope.launch { profileListState.animateScrollToItem(0) }
-                                },
-                                shape = CircleShape,
-                                color = if (selectedTab == 1) {
-                                    vox.activePillStart
-                                } else {
-                                    vox.iconCircleContainer
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selectedTab == 1) vox.activePillStart else vox.cardBorder
-                                ),
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(headerBtnSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selectedTab == 1) {
+                                            vox.activePillStart
+                                        } else {
+                                            vox.iconCircleContainer
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selectedTab == 1) vox.activePillStart else vox.cardBorder,
+                                        CircleShape
+                                    )
+                                    .clickable {
+                                        navigateProfileSubTab(nextTab = 1, nextSubTab = 0)
+                                        scope.launch { profileListState.animateScrollToItem(0) }
+                                    }
                                     .testTag("profile_top_settings_button")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Open Profile Settings",
-                                        tint = if (selectedTab == 1) vox.activePillContent else vox.iconCircleContent,
-                                        modifier = Modifier.size(if (isNarrowPane) 16.dp else 18.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Open Profile Settings",
+                                    tint = if (selectedTab == 1) vox.activePillContent else vox.iconCircleContent,
+                                    modifier = Modifier.size(headerIconSize)
+                                )
                             }
                             TopBarSafetyShieldButton(
                                 badgeCount = safetyBadgeCount,
                                 onClick = onOpenSafety,
                                 circleSize = if (isNarrowPane) 32.dp else 36.dp,
                                 iconSize = if (isNarrowPane) 16.dp else 18.dp,
-                                touchWidth = if (isNarrowPane) 34.dp else 44.dp
+                                touchWidth = if (isNarrowPane) 40.dp else 48.dp
                             )
                         }
                     }
 
-                    // All 5 Profile Quick Navigation Buttons Fit Cleanly Side-by-Side (No Horizontal Scrolling)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = if (isNarrowPane) 6.dp else 10.dp)
-                            .padding(bottom = 10.dp)
-                            .testTag("profile_top_icon_tabs"),
-                        horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 3.dp else 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProfileNavPill(
-                            label = "Posts",
-                            count = myPosts.size,
-                            icon = Icons.Rounded.DynamicFeed,
-                            selected = selectedTab == 0,
-                            compact = isNarrowPane,
-                            onClick = {
-                                navigateProfileSubTab(nextTab = 0)
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
+                    // Show quick sub-section bar when inside Settings or Friends tabs so users can jump back cleanly
+                    if (selectedTab != 0) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_top_my_posts_tab")
-                        )
-                        ProfileNavPill(
-                            label = "Friends",
-                            count = effectiveFriendsCount,
-                            icon = Icons.Rounded.Groups,
-                            selected = selectedTab == 2,
-                            compact = isNarrowPane,
-                            onClick = {
-                                navigateProfileSubTab(nextTab = 2)
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_tab_friends")
-                        )
-                        ProfileNavPill(
-                            label = "VIP",
-                            icon = Icons.Rounded.Stars,
-                            selected = selectedTab == 1 && settingsSubTab == 1,
-                            compact = isNarrowPane,
-                            onClick = {
-                                navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_top_vip_tab")
-                        )
-                        ProfileNavPill(
-                            label = "PTT",
-                            icon = Icons.Rounded.Palette,
-                            selected = selectedTab == 1 && settingsSubTab == 2,
-                            compact = isNarrowPane,
-                            onClick = {
-                                navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_top_ptt_tab")
-                        )
-                        ProfileNavPill(
-                            label = "Settings",
-                            icon = Icons.Rounded.Settings,
-                            selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
-                            compact = isNarrowPane,
-                            onClick = {
-                                navigateProfileSubTab(
-                                    nextTab = 1,
-                                    nextSubTab = if (settingsSubTab != 3) 0 else 3
-                                )
-                                scope.launch { profileListState.animateScrollToItem(0) }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_top_settings_tab")
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isNarrowPane) 6.dp else 10.dp)
+                                .padding(bottom = 10.dp)
+                                .testTag("profile_top_icon_tabs"),
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 3.dp else 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfileNavPill(
+                                label = "Posts",
+                                count = myPosts.size,
+                                icon = Icons.Rounded.DynamicFeed,
+                                selected = selectedTab == 0,
+                                compact = isNarrowPane,
+                                onClick = {
+                                    navigateProfileSubTab(nextTab = 0)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_top_my_posts_tab")
+                            )
+                            ProfileNavPill(
+                                label = "Friends",
+                                count = effectiveFriendsCount,
+                                icon = Icons.Rounded.Groups,
+                                selected = selectedTab == 2,
+                                compact = isNarrowPane,
+                                onClick = {
+                                    navigateProfileSubTab(nextTab = 2)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_tab_friends")
+                            )
+                            ProfileNavPill(
+                                label = "VIP",
+                                icon = Icons.Rounded.Stars,
+                                selected = selectedTab == 1 && settingsSubTab == 1,
+                                compact = isNarrowPane,
+                                onClick = {
+                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_top_vip_tab")
+                            )
+                            ProfileNavPill(
+                                label = "PTT",
+                                icon = Icons.Rounded.Palette,
+                                selected = selectedTab == 1 && settingsSubTab == 2,
+                                compact = isNarrowPane,
+                                onClick = {
+                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_top_ptt_tab")
+                            )
+                            ProfileNavPill(
+                                label = "Settings",
+                                icon = Icons.Rounded.Settings,
+                                selected = selectedTab == 1 && (settingsSubTab == 0 || settingsSubTab == 3),
+                                compact = isNarrowPane,
+                                onClick = {
+                                    navigateProfileSubTab(
+                                        nextTab = 1,
+                                        nextSubTab = if (settingsSubTab != 3) 0 else 3
+                                    )
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_top_settings_tab")
+                            )
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                }
                 }
             }
         }
@@ -1096,193 +1292,257 @@ fun ProfileScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(start = 0.dp, end = 0.dp, top = 0.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(
+                start = 0.dp,
+                end = 0.dp,
+                top = if (selectedTab == 1) 8.dp else 0.dp,
+                bottom = if (selectedTab == 1 && settingsSubTab == 0) 12.dp else 84.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             // Profile Identity Card + Who Viewed Card shown cleanly on the Profile/Posts Overview tab
             if (selectedTab == 0) {
             item(key = "profile_hero") {
-                VoxChatBlockRow(
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            VoxProfileCoverBanner(
-                                accentHex = avatarColorHex,
-                                height = 72.dp
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 28.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shadowElevation = 3.dp,
-                                    modifier = Modifier.size(90.dp)
+                    // 1) Teal-to-Violet Banner + Overlapping VOX Avatar + Handle/Demographics + Compact Points Pill
+                    Surface(
+                        color = vox.cardSurface,
+                        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                        border = BorderStroke(1.dp, vox.cardBorder.copy(alpha = 0.7f)),
+                        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                VoxProfileCoverBanner(
+                                    accentHex = avatarColorHex,
+                                    height = 84.dp,
+                                    useTealToViolet = true
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 38.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(84.dp)
-                                                .clickable {
-                                                    if (currentPhotoBase64.isNotBlank()) {
-                                                        showFullAvatar = true
-                                                    } else {
-                                                        profilePhotoPicker.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        )
-                                                    }
-                                                }
-                                                .testTag("profile_avatar_box")
-                                        ) {
-                                            SpeakingAvatarCircle(
-                                                displayName = displayName.ifBlank { "Host" },
-                                                colorHex = avatarColorHex,
-                                                speakingLevel = 0.35f,
-                                                micActive = false,
-                                                size = 80.dp,
-                                                photoBase64 = currentPhotoBase64,
-                                                userId = currentUserId
-                                            )
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = vox.cardSurface,
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.size(88.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .size(32.dp)
-                                                    .clickable(enabled = !isUpdatingPhoto) {
-                                                        profilePhotoPicker.launch(
-                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                        )
+                                                    .size(82.dp)
+                                                    .clickable {
+                                                        if (currentPhotoBase64.isNotBlank()) {
+                                                            showFullAvatar = true
+                                                        } else {
+                                                            profilePhotoPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                            )
+                                                        }
                                                     }
-                                                    .testTag("change_profile_photo_fab")
+                                                    .testTag("profile_avatar_box")
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
+                                                SpeakingAvatarCircle(
+                                                    displayName = displayName.ifBlank { "Host" },
+                                                    colorHex = avatarColorHex,
+                                                    speakingLevel = 0.35f,
+                                                    micActive = false,
+                                                    size = 78.dp,
+                                                    photoBase64 = currentPhotoBase64,
+                                                    userId = currentUserId
+                                                )
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                        .border(2.dp, vox.cardSurface, CircleShape)
+                                                        .clickable(enabled = !isUpdatingPhoto) {
+                                                            profilePhotoPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                            )
+                                                        }
+                                                        .testTag("change_profile_photo_fab")
+                                                ) {
                                                     if (isUpdatingPhoto) {
                                                         CircularProgressIndicator(
                                                             color = Color.White,
                                                             strokeWidth = 2.dp,
-                                                            modifier = Modifier.size(16.dp)
+                                                            modifier = Modifier.size(14.dp)
                                                         )
                                                     } else {
                                                         Icon(
                                                             imageVector = Icons.Rounded.CameraAlt,
                                                             contentDescription = "Change profile picture",
                                                             tint = Color.White,
-                                                            modifier = Modifier.size(16.dp)
+                                                            modifier = Modifier.size(14.dp)
                                                         )
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                Spacer(modifier = Modifier.width(12.dp))
+                                    Spacer(modifier = Modifier.width(12.dp))
 
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(top = 48.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(top = 50.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        val isMyPro = userProfile?.isProSubscriberOnly() == true
-                                        Text(
-                                            text = displayName.ifBlank { "Studio Host" },
-                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = usernameColor(
-                                                tier = staffCapabilities.tier,
-                                                isPro = isMyPro,
-                                                userId = currentUserId
-                                            )
-                                        )
-                                        StaffTierBadge(tier = staffCapabilities.tier)
-                                        if (userProfile?.hasVipProfileBadge(staffCapabilities.tier) == true) {
-                                            VipProfileBadge(tier = staffCapabilities.tier)
-                                        } else if (!staffCapabilities.isStaff && isMyPro) {
-                                            ProMemberBadge(tier = staffCapabilities.tier)
-                                        }
-                                    }
-                                    if (!staffCapabilities.isAdmin) {
-                                        Text(
-                                            text = "@${handle.ifBlank { "studio" }}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    if (userEmail.isNotBlank() && !staffCapabilities.isAdmin) {
-                                        Text(
-                                            text = userEmail,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    val myDisplayedAge = userProfile?.effectiveAge() ?: 0
-                                    val myDisplayedSex = userProfile?.sexEnum() ?: UserSex.UNSPECIFIED
-                                    if (myDisplayedAge in 13..120 || myDisplayedSex != UserSex.UNSPECIFIED) {
                                         Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .padding(top = 4.dp)
-                                                .testTag("profile_demographics_row")
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            if (myDisplayedAge in 13..120) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
-                                                    modifier = Modifier.testTag("profile_age_badge")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Cake,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(12.dp)
-                                                        )
-                                                        Text(
-                                                            text = "Age $myDisplayedAge",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                val isMyPro = userProfile?.isProSubscriberOnly() == true
+                                                Text(
+                                                    text = displayName.ifBlank { "Studio Host" },
+                                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = usernameColor(
+                                                        tier = staffCapabilities.tier,
+                                                        isPro = isMyPro,
+                                                        userId = currentUserId
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                StaffTierBadge(tier = staffCapabilities.tier)
+                                                if (userProfile?.hasVipProfileBadge(staffCapabilities.tier) == true) {
+                                                    VipProfileBadge(tier = staffCapabilities.tier)
+                                                } else if (!staffCapabilities.isStaff && isMyPro) {
+                                                    ProMemberBadge(tier = staffCapabilities.tier)
                                                 }
                                             }
-                                            if (myDisplayedSex != UserSex.UNSPECIFIED) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
-                                                    modifier = Modifier.testTag("profile_gender_badge")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+
+                                            Spacer(modifier = Modifier.width(6.dp))
+
+                                            // Compact Points Badge on the right
+                                            Surface(
+                                                onClick = {
+                                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
+                                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = SafetyEmerald.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, SafetyEmerald.copy(alpha = 0.35f)),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("profile_points_pill")
+                                            ) {
+                                                Text(
+                                                    text = userProfile?.formattedPointsBalance() ?: "0 pts",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 11.5.sp
+                                                    ),
+                                                    color = SafetyEmerald,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+
+                                        if (!staffCapabilities.isAdmin) {
+                                            Text(
+                                                text = "@${handle.ifBlank { "studio" }}",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (userEmail.isNotBlank() && !staffCapabilities.isAdmin) {
+                                            Text(
+                                                text = userEmail,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val myDisplayedAge = userProfile?.effectiveAge() ?: 0
+                                        val myDisplayedSex = userProfile?.sexEnum() ?: UserSex.UNSPECIFIED
+                                        if (myDisplayedAge in 13..120 || myDisplayedSex != UserSex.UNSPECIFIED) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .padding(top = 3.dp)
+                                                    .testTag("profile_demographics_row")
+                                            ) {
+                                                if (myDisplayedAge in 13..120) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                                        modifier = Modifier.testTag("profile_age_badge")
                                                     ) {
-                                                        Icon(
-                                                            imageVector = if (myDisplayedSex == UserSex.FEMALE) Icons.Rounded.Female else Icons.Rounded.Male,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.secondary,
-                                                            modifier = Modifier.size(13.dp)
-                                                        )
-                                                        Text(
-                                                            text = myDisplayedSex.label,
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = MaterialTheme.colorScheme.secondary
-                                                        )
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Cake,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Age $myDisplayedAge",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (myDisplayedSex != UserSex.UNSPECIFIED) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.11f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
+                                                        modifier = Modifier.testTag("profile_gender_badge")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (myDisplayedSex == UserSex.FEMALE) Icons.Rounded.Female else Icons.Rounded.Male,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.secondary,
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = myDisplayedSex.label,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = MaterialTheme.colorScheme.secondary
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1291,58 +1551,42 @@ fun ProfileScreen(
                                 }
                             }
                         }
+                    }
 
-                        Column(
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-
-                        // Dedicated Bio Section with Inline Edit Bio Button
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    // 2) Clean White Bio Card with Inline Edit Pencil Icon
+                    Surface(
+                        onClick = {
+                            bioDialogDraft = bio
+                            showEditBioDialog = true
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
+                        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .testTag("profile_bio_section")
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("profile_bio_section")
+                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Bio",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            bioDialogDraft = bio
-                                            showEditBioDialog = true
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.testTag("profile_edit_bio_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Edit,
-                                            contentDescription = "Edit bio",
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (bio.isBlank()) "Add Bio" else "Edit Bio",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "Bio",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 if (bio.isBlank()) {
                                     Text(
-                                        text = "Write a short description about yourself…",
+                                        text = "Add a short bio so friends know what you're into…",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.testTag("profile_bio_text")
@@ -1356,421 +1600,388 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                        }
-
-                        // Interactive Followers / Following / Posts / Friends Counts Strip
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                onClick = { activeConnectionsPopup = "FOLLOWERS" },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 54.dp)
-                                    .testTag("profile_followers_count")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "$effectiveFollowersCount",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Followers",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = { activeConnectionsPopup = "FOLLOWING" },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 54.dp)
-                                    .testTag("profile_following_count")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "$effectiveFollowingCount",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Following",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
+                            IconButton(
                                 onClick = {
-                                    myFeedMode = 0
-                                    navigateProfileSubTab(nextTab = 0)
-                                    val targetIdx = if (myPhotoPosts.isNotEmpty() || currentPhotoBase64.isNotBlank()) 3 else 2
-                                    scope.launch { profileListState.animateScrollToItem(targetIdx) }
+                                    bioDialogDraft = bio
+                                    showEditBioDialog = true
                                 },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selectedTab == 0) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    width = if (selectedTab == 0) 1.5.dp else 1.dp,
-                                    color = if (selectedTab == 0) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 54.dp)
-                                    .testTag("profile_posts_count")
+                                modifier = Modifier.testTag("profile_edit_bio_button")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "${myPosts.size}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (selectedTab == 0) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                    Text(
-                                        text = "Posts",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selectedTab == 0) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    navigateProfileSubTab(nextTab = 2)
-                                    scope.launch { profileListState.animateScrollToItem(0) }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selectedTab == 2) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    width = if (selectedTab == 2) 1.5.dp else 1.dp,
-                                    color = if (selectedTab == 2) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 54.dp)
-                                    .testTag("profile_friends_count")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "$effectiveFriendsCount",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (selectedTab == 2) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                    Text(
-                                        text = "Friends",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selectedTab == 2) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = if (bio.isBlank()) "Add bio" else "Edit bio",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
+                    }
 
-                        // Profile Views & Time Spent on App Strip
-                        val totalProfileViewsCount = maxOf(
-                            myDirectoryEntry?.profileViewCount ?: 0L,
-                            profileViews.size.toLong()
-                        )
+                    // 3) Single 4-Column Stats Strip (Followers / Following / Posts / Views)
+                    val totalProfileViewsCount = maxOf(
+                        myDirectoryEntry?.profileViewCount ?: 0L,
+                        profileViews.size.toLong()
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
+                        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("profile_views_count_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Visibility,
-                                            contentDescription = "Profile views",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Text(
-                                            text = "Profile Views",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = com.example.data.formatCompactViewCount(totalProfileViewsCount),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("profile_time_spent_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Schedule,
-                                            contentDescription = "Time spent on app",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Text(
-                                            text = "App Time",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = userProfile?.formattedTimeSpent() ?: "0s",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-
-                        // Appearance Status Picker (Online / Idle / Offline)
-                        val selectedAppearance = currentAppearanceStatus
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("profile_appearance_status_section")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Status",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        PresenceStatusDot(status = selectedAppearance, size = 9.dp)
-                                        Text(
-                                            text = if (!ownIdleLastSeenText.isNullOrBlank()) {
-                                                "Appearing ${selectedAppearance.label} · $ownIdleLastSeenText"
-                                            } else {
-                                                "Appearing ${selectedAppearance.label}"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (selectedAppearance == PresenceStatus.IDLE) {
-                                                ModAmber
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.testTag("profile_idle_last_seen_timer")
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PresenceStatus.entries.forEach { statusOption ->
-                                        val isSelected = selectedAppearance == statusOption
-                                        val activeAccent = when (statusOption) {
-                                            PresenceStatus.ONLINE -> SafetyEmerald
-                                            PresenceStatus.IDLE -> ModAmber
-                                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                        Surface(
-                                            onClick = {
-                                                optimisticAppearance = statusOption
-                                                onChangeAppearanceStatus(statusOption)
-                                            },
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isSelected) {
-                                                activeAccent.copy(alpha = 0.18f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surface
-                                            },
-                                            border = BorderStroke(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(40.dp)
-                                                .testTag("profile_status_option_${statusOption.name}")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(horizontal = 8.dp),
-                                                horizontalArrangement = Arrangement.Center,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                PresenceStatusDot(status = statusOption, size = 8.dp)
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = statusOption.label,
-                                                    style = MaterialTheme.typography.labelMedium.copy(
-                                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                                    ),
-                                                    color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = "Choose how you appear to other members. Admins & Support always see your true status.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Points Pill + Change/Remove Photo Buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = SafetyEmerald.copy(alpha = 0.14f),
+                            Column(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
-                                        scope.launch { profileListState.animateScrollToItem(0) }
-                                    }
-                                    .testTag("profile_points_pill")
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { activeConnectionsPopup = "FOLLOWERS" }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("profile_followers_count"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
-                                    text = userProfile?.formattedPointsBalance() ?: "0 pts",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = SafetyEmerald,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    text = "$effectiveFollowersCount",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Followers",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            VerticalDivider(
+                                modifier = Modifier.height(28.dp),
+                                color = vox.cardBorder
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { activeConnectionsPopup = "FOLLOWING" }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("profile_following_count"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "$effectiveFollowingCount",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Following",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            VerticalDivider(
+                                modifier = Modifier.height(28.dp),
+                                color = vox.cardBorder
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        myFeedMode = 0
+                                        navigateProfileSubTab(nextTab = 0)
+                                        scope.launch { profileListState.animateScrollToItem(2) }
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("profile_posts_count"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = "${myPosts.size}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Posts",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            VerticalDivider(
+                                modifier = Modifier.height(28.dp),
+                                color = vox.cardBorder
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        scope.launch { profileListState.animateScrollToItem(1) }
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("profile_views_count_badge"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = com.example.data.formatCompactViewCount(totalProfileViewsCount),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "Views",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        profilePhotoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    enabled = !isUpdatingPhoto,
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("change_profile_photo_button")
-                                ) {
-                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(5.dp))
+                    // 4) Single Compact Quick-Actions Pill Row (VIP Pro · PTT Settings · App Time)
+                    val vipAccentGradient = remember {
+                        Brush.horizontalGradient(listOf(Color(0xFF7B3FF2), Color(0xFFE84393)))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(vipAccentGradient)
+                                .clickable {
+                                    navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
+                                    scope.launch { profileListState.animateScrollToItem(0) }
+                                }
+                                .testTag("profile_top_vip_tab")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stars,
+                                    contentDescription = "VIP Pro",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "VIP Pro",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
+                                scope.launch { profileListState.animateScrollToItem(0) }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = vox.cardSurface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("profile_top_ptt_tab")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "PTT Settings",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "PTT Settings",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = vox.cardSurface,
+                            border = BorderStroke(1.dp, vox.cardBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("profile_time_spent_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = "Time spent on app",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "App Time: ${userProfile?.formattedTimeSpent() ?: "0s"}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    // 5) Presence Card: "Appearing As" with Online / Idle / Offline Radio-Style Pills
+                    val selectedAppearance = currentAppearanceStatus
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = vox.cardSurface,
+                        border = BorderStroke(1.dp, vox.cardBorder),
+                        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .testTag("profile_appearance_status_section")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Appearing As",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (!ownIdleLastSeenText.isNullOrBlank()) {
                                     Text(
-                                        if (currentPhotoBase64.isBlank()) "Add Photo" else "Change Photo",
-                                        style = MaterialTheme.typography.labelMedium
+                                        text = ownIdleLastSeenText,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selectedAppearance == PresenceStatus.IDLE) {
+                                            ModAmber
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.testTag("profile_idle_last_seen_timer")
                                     )
                                 }
-                                if (currentPhotoBase64.isNotBlank()) {
-                                    TextButton(
-                                        onClick = { onUpdateProfilePhoto("") },
-                                        enabled = !isUpdatingPhoto,
-                                        modifier = Modifier.testTag("remove_profile_photo_button")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PresenceStatus.entries.forEach { statusOption ->
+                                    val isSelected = selectedAppearance == statusOption
+                                    val activeAccent = when (statusOption) {
+                                        PresenceStatus.ONLINE -> SafetyEmerald
+                                        PresenceStatus.IDLE -> ModAmber
+                                        PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            optimisticAppearance = statusOption
+                                            onChangeAppearanceStatus(statusOption)
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isSelected) {
+                                            activeAccent.copy(alpha = 0.14f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) activeAccent else vox.cardBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 44.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("profile_status_option_${statusOption.name}")
                                     ) {
-                                        Text("Remove", color = LiveCoral, style = MaterialTheme.typography.labelMedium)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            // Radio-style circle indicator
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .border(
+                                                        width = 1.6.dp,
+                                                        color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline,
+                                                        shape = CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSelected) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(activeAccent)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = statusOption.label,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                ),
+                                                color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
+                            Text(
+                                text = "Choose how you appear to other members. Admins & Support always see your true status.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -1987,25 +2198,7 @@ fun ProfileScreen(
                     }
                 }
             } else {
-                // TAB 1: SETTINGS & POINTS — ORGANIZED INTO 4 CLEAN SUB-TABS (ALL FIT WITHOUT SCROLLING)
-                item(key = "settings_sub_tabs") {
-                    val subTabs = listOf(
-                        Triple(0, "Profile", Icons.Rounded.Person),
-                        Triple(1, "VIP & Points", Icons.Rounded.Stars),
-                        Triple(2, "PTT & Alerts", Icons.Rounded.RecordVoiceOver),
-                        Triple(3, "Privacy", Icons.Rounded.Security)
-                    )
-                    ProfileCompactSegmentedBar(
-                        tabs = subTabs,
-                        selectedIndex = settingsSubTab,
-                        onSelect = { navigateProfileSubTab(nextTab = 1, nextSubTab = it) },
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedContentColor = MaterialTheme.colorScheme.onPrimary,
-                        containerTestTag = "profile_settings_sub_tabs",
-                        itemTestTagPrefix = "profile_settings_subtab_"
-                    )
-                }
-
+                // TAB 1: SETTINGS & PROFILE (4 untruncated sub-tabs live cleanly in the sticky header)
                 when (settingsSubTab) {
                     0 -> {
                         // SUB-TAB 0: PROFILE, HARDWARE READINESS, 18+ VERIFICATION, RESTRICTIONS & SIGN OUT
@@ -2071,42 +2264,74 @@ fun ProfileScreen(
                             }
                         }
 
+                        // CARD 1: PROFILE IDENTITY (Display Name, Handle, Bio, Photo & Avatar Ring Color)
                         item(key = "edit_profile_identity_card") {
-                            VoxChatBlockRow(
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            val inputFieldShape = RoundedCornerShape(12.dp)
+                            val inputFieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = vox.cardBorder,
+                                focusedContainerColor = vox.cardSurface,
+                                unfocusedContainerColor = vox.cardSurface
+                            )
+                            SettingsSectionCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
+                                        Text(
+                                            text = "Profile Identity",
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Person,
-                                                contentDescription = "Profile Identity",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Profile Identity",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
-                                            )
-                                            Text(
-                                                text = "Name, handle, bio & Discovery details",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    profilePhotoPicker.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                },
+                                                enabled = !isUpdatingPhoto,
+                                                shape = RoundedCornerShape(999.dp),
+                                                border = BorderStroke(1.dp, vox.cardBorder),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("change_profile_photo_button")
+                                            ) {
+                                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(
+                                                    text = if (currentPhotoBase64.isBlank()) "Add Photo" else "Photo",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                                )
+                                            }
+                                            if (currentPhotoBase64.isNotBlank()) {
+                                                TextButton(
+                                                    onClick = { onUpdateProfilePhoto("") },
+                                                    enabled = !isUpdatingPhoto,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("remove_profile_photo_button")
+                                                ) {
+                                                    Text(
+                                                        "Remove",
+                                                        color = LiveCoral,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -2125,17 +2350,21 @@ fun ProfileScreen(
                                         label = { Text("Display Name") },
                                         supportingText = {
                                             Text(
-                                                when {
+                                                text = when {
                                                     staffCapabilities.isAdmin ->
-                                                        "${displayName.length}/${UsernamePolicy.MAX_LENGTH} · Admin: symbols allowed"
+                                                        "${displayName.length}/${UsernamePolicy.MAX_LENGTH} · Admin privileges"
                                                     hasAdminStyledName ->
-                                                        "Admin-styled name · Editing enforces ${UsernamePolicy.MAX_LENGTH} chars max, no symbols"
+                                                        "Admin-styled name · Max ${UsernamePolicy.MAX_LENGTH} chars, no symbols"
                                                     else ->
-                                                        "${displayName.length}/${UsernamePolicy.MAX_LENGTH} · Letters & numbers only (no symbols)"
-                                                }
+                                                        "${displayName.length}/${UsernamePolicy.MAX_LENGTH} · Letters & numbers only"
+                                                },
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.fillMaxWidth()
                                             )
                                         },
                                         singleLine = true,
+                                        shape = inputFieldShape,
+                                        colors = inputFieldColors,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("profile_name_input")
@@ -2145,7 +2374,15 @@ fun ProfileScreen(
                                         value = handle,
                                         onValueChange = { handle = it.replace(" ", "_").take(30) },
                                         label = { Text("Handle") },
+                                        prefix = {
+                                            Text(
+                                                text = "@",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        },
                                         singleLine = true,
+                                        shape = inputFieldShape,
+                                        colors = inputFieldColors,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("profile_handle_input")
@@ -2157,101 +2394,44 @@ fun ProfileScreen(
                                         label = { Text("Bio") },
                                         minLines = 2,
                                         maxLines = 3,
+                                        shape = inputFieldShape,
+                                        colors = inputFieldColors,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("profile_bio_input")
                                     )
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.65f))
 
-                                    Text(
-                                        text = "Discovery Info",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-
-                                    OutlinedTextField(
-                                        value = ageInput,
-                                        onValueChange = { raw ->
-                                            ageInput = raw.filter { it.isDigit() }.take(3)
-                                        },
-                                        label = { Text("Age (13+ · used for Discovery filters)") },
-                                        placeholder = { Text("e.g. 22") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("profile_age_input")
-                                    )
-
-                                    Text("Sex", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        listOf(UserSex.MALE, UserSex.FEMALE, UserSex.UNSPECIFIED).forEach { sexOption ->
-                                            FilterChip(
-                                                selected = selectedSex == sexOption,
-                                                onClick = { selectedSex = sexOption },
-                                                label = { Text(sexOption.label) },
-                                                shape = RoundedCornerShape(999.dp),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier.testTag("profile_sex_chip_${sexOption.name}")
-                                            )
-                                        }
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-                                    var isAvatarRingColorExpanded by rememberSaveable { mutableStateOf(false) }
+                                    // Inline Avatar Ring Color swatch row
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { isAvatarRingColorExpanded = !isAvatarRingColorExpanded }
-                                            .padding(vertical = 4.dp)
                                             .testTag("avatar_ring_color_collapsible_header")
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(parseHexColor(avatarColorHex))
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                        )
                                         Text(
                                             text = "Avatar Ring Color",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.weight(1f)
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 13.5.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Icon(
-                                            imageVector = if (isAvatarRingColorExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = if (isAvatarRingColorExpanded) "Collapse Avatar Ring Color" else "Expand Avatar Ring Color",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    AnimatedVisibility(visible = isAvatarRingColorExpanded) {
-                                        FlowRow(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 4.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        LazyRow(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            AvatarAccentHexPalette.forEach { hex ->
+                                            items(AvatarAccentHexPalette, key = { it }) { hex ->
                                                 val swatch = parseHexColor(hex)
                                                 val selected = avatarColorHex.equals(hex, ignoreCase = true)
                                                 val checkTint = if (swatch.luminance() > 0.55f) Color.Black else Color.White
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(48.dp)
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(34.dp)
                                                         .semantics { contentDescription = "Select avatar color $hex" }
                                                         .clip(CircleShape)
                                                         .clickable { avatarColorHex = hex }
@@ -2260,12 +2440,12 @@ fun ProfileScreen(
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(36.dp)
+                                                            .size(if (selected) 28.dp else 24.dp)
                                                             .clip(CircleShape)
                                                             .background(swatch)
                                                             .border(
-                                                                width = if (selected) 3.dp else 1.dp,
-                                                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.18f),
+                                                                width = if (selected) 2.5.dp else 1.dp,
+                                                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.14f),
                                                                 shape = CircleShape
                                                             ),
                                                         contentAlignment = Alignment.Center
@@ -2275,7 +2455,7 @@ fun ProfileScreen(
                                                                 imageVector = Icons.Rounded.Check,
                                                                 contentDescription = "Selected avatar color",
                                                                 tint = checkTint,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(14.dp)
                                                             )
                                                         }
                                                     }
@@ -2287,12 +2467,132 @@ fun ProfileScreen(
                             }
                         }
 
+                        // CARD 2: DISCOVERY INFO (Age + Segmented Gender Selector)
+                        item(key = "edit_profile_discovery_info_card") {
+                            val inputFieldShape = RoundedCornerShape(12.dp)
+                            val inputFieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = vox.cardBorder,
+                                focusedContainerColor = vox.cardSurface,
+                                unfocusedContainerColor = vox.cardSurface
+                            )
+                            SettingsSectionCard {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Discovery Info",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+
+                                    OutlinedTextField(
+                                        value = ageInput,
+                                        onValueChange = { raw ->
+                                            ageInput = raw.filter { it.isDigit() }.take(3)
+                                        },
+                                        label = { Text("Age (13+ · used for Discovery)") },
+                                        placeholder = { Text("e.g. 22") },
+                                        singleLine = true,
+                                        shape = inputFieldShape,
+                                        colors = inputFieldColors,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("profile_age_input")
+                                    )
+
+                                    // Segmented Gender Selector: Male | Female | Prefer not to say
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (vox.isDark) vox.subtleCardSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, vox.cardBorder.copy(alpha = 0.7f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            listOf(UserSex.MALE, UserSex.FEMALE, UserSex.UNSPECIFIED).forEach { sexOption ->
+                                                val isSelected = selectedSex == sexOption
+                                                val segWeight = if (sexOption == UserSex.UNSPECIFIED) 1.45f else 1f
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(segWeight)
+                                                        .heightIn(min = 48.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable { selectedSex = sexOption }
+                                                        .testTag("profile_sex_chip_${sexOption.name}"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                        shadowElevation = if (isSelected && !vox.isDark) 1.dp else 0.dp,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                                                            horizontalArrangement = Arrangement.Center,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            val contentTint = if (isSelected) {
+                                                                MaterialTheme.colorScheme.onPrimary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            }
+                                                            when (sexOption) {
+                                                                UserSex.MALE -> Icon(
+                                                                    imageVector = Icons.Rounded.Male,
+                                                                    contentDescription = null,
+                                                                    tint = contentTint,
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                                UserSex.FEMALE -> Icon(
+                                                                    imageVector = Icons.Rounded.Female,
+                                                                    contentDescription = null,
+                                                                    tint = contentTint,
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                                UserSex.UNSPECIFIED -> Box(
+                                                                    modifier = Modifier
+                                                                        .size(12.dp)
+                                                                        .border(1.5.dp, contentTint, CircleShape)
+                                                                )
+                                                            }
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text(
+                                                                text = sexOption.label,
+                                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                    fontSize = 12.sp
+                                                                ),
+                                                                color = contentTint,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // CARD 3: PRESENCE STATUS (Online / Idle / Offline + background/15m screen-off idle tracking)
                         item(key = "settings_appearance_status_card") {
                             val selectedAppearance = currentAppearanceStatus
-                            VoxChatBlockRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_appearance_status_section")
+                            SettingsSectionCard(
+                                modifier = Modifier.testTag("settings_appearance_status_section")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -2305,7 +2605,10 @@ fun ProfileScreen(
                                     ) {
                                         Text(
                                             text = "Presence Status",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.5.sp
+                                            )
                                         )
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2346,7 +2649,7 @@ fun ProfileScreen(
                                                 },
                                                 shape = RoundedCornerShape(999.dp),
                                                 color = if (isSelected) {
-                                                    activeAccent.copy(alpha = 0.18f)
+                                                    activeAccent.copy(alpha = 0.16f)
                                                 } else {
                                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                                 },
@@ -2390,15 +2693,23 @@ fun ProfileScreen(
                             }
                         }
 
+                        // CARD 4: PREFERENCES & APPEARANCE (Appearance & Stage Defaults + Accessibility & Display Size)
                         item(key = "edit_profile_defaults_card") {
                             var isAppearanceDefaultsExpanded by rememberSaveable { mutableStateOf(false) }
-                            VoxChatBlockRow(
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            SettingsSectionCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    Text(
+                                        text = "Preferences & Appearance",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2407,38 +2718,62 @@ fun ProfileScreen(
                                             .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable { isAppearanceDefaultsExpanded = !isAppearanceDefaultsExpanded }
+                                            .padding(vertical = 2.dp)
                                             .testTag("appearance_stage_defaults_collapsible_header")
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(38.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Tune,
                                                 contentDescription = "Appearance and Stage Defaults",
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "Appearance & Stage Defaults",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                             )
                                             Text(
                                                 text = if (isAppearanceDefaultsExpanded) {
                                                     "Theme, layout, room entry & microphone defaults"
                                                 } else {
-                                                    "${activeAppTheme.label} · ${activeAppLayout.label} · Tap to expand"
+                                                    "${activeAppTheme.label} · ${activeAppLayout.label}"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                        // Mini theme preview swatches matching mockup
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            listOf(
+                                                Color(0xFFFFFFFF),
+                                                MaterialTheme.colorScheme.primary,
+                                                Color(0xFF141824)
+                                            ).forEach { swatchColor ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(18.dp)
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(swatchColor)
+                                                        .border(
+                                                            width = 1.dp,
+                                                            color = vox.cardBorder,
+                                                            shape = RoundedCornerShape(5.dp)
+                                                        )
+                                                )
+                                            }
                                         }
                                         Icon(
                                             imageVector = if (isAppearanceDefaultsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -2854,55 +3189,23 @@ fun ProfileScreen(
                                     }
                                     }
 
-                                    Button(
-                                        onClick = {
-                                            val parsedAge = ageInput.trim().toLongOrNull()
-                                                ?.takeIf { it in 13L..120L } ?: 0L
-                                            onSaveProfile(
-                                                displayName,
-                                                handle,
-                                                bio,
-                                                avatarColorHex,
-                                                pushToTalkPreferred,
-                                                nightModeEnabled,
-                                                invisibleModePreferred,
-                                                selectedSex,
-                                                parsedAge
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(LocalDisplayScale.current.actionButtonHeight(50.dp, maxHeight = 64.dp))
-                                            .testTag("save_profile_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Save Profile Preferences",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.6f))
+
+                                    AccessibilityDisplaySettingsCard(
+                                        context = context,
+                                        embedded = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
                         }
 
-                        item(key = "accessibility_display_size_card") {
-                            AccessibilityDisplaySettingsCard(
-                                context = context,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        // VERIFICATION & DEVICE READINESS CARD (grouped cleanly)
+                        // CARD 5: VERIFICATION & DEVICE PERMISSIONS (clean grouped list)
                         item(key = "verification_and_readiness_card") {
                             val isAdultVerified = userProfile?.isAdult18Plus() == true
-                            VoxChatBlockRow(
-                                dividerColor = if (isAdultVerified) vox.cardBorder else ModAmber.copy(alpha = 0.55f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_age_verification_card")
+                            SettingsSectionCard(
+                                borderColor = if (isAdultVerified) null else ModAmber.copy(alpha = 0.55f),
+                                modifier = Modifier.testTag("settings_age_verification_card")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -2910,7 +3213,11 @@ fun ProfileScreen(
                                 ) {
                                     Text(
                                         text = "Verification & Device Permissions",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2920,14 +3227,14 @@ fun ProfileScreen(
                                         Surface(
                                             shape = CircleShape,
                                             color = if (isAdultVerified) SafetyEmerald.copy(alpha = 0.14f) else ModAmber.copy(alpha = 0.16f),
-                                            modifier = Modifier.size(40.dp)
+                                            modifier = Modifier.size(36.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.VerifiedUser,
                                                     contentDescription = "18+ age verification status",
                                                     tint = if (isAdultVerified) SafetyEmerald else ModAmber,
-                                                    modifier = Modifier.size(20.dp)
+                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
@@ -2935,7 +3242,7 @@ fun ProfileScreen(
                                             Text(
                                                 text = if (isAdultVerified) "18+ Verified" else "18+ Verification Required",
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isAdultVerified) SafetyEmerald else MaterialTheme.colorScheme.onSurface
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
                                                 text = if (isAdultVerified) {
@@ -2947,7 +3254,14 @@ fun ProfileScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (!isAdultVerified) {
+                                        if (isAdultVerified) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "18+ verified",
+                                                tint = SafetyEmerald,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        } else {
                                             Button(
                                                 onClick = onRequestAgeVerification,
                                                 shape = RoundedCornerShape(999.dp),
@@ -2966,7 +3280,7 @@ fun ProfileScreen(
                                         }
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.55f))
 
                                     HardwarePermissionRow(
                                         icon = Icons.Rounded.Mic,
@@ -2974,6 +3288,9 @@ fun ProfileScreen(
                                         granted = micGranted,
                                         onRequest = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                                     )
+
+                                    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.55f))
+
                                     HardwarePermissionRow(
                                         icon = Icons.Rounded.Videocam,
                                         title = "Camera (Live Video Stream)",
@@ -2984,18 +3301,20 @@ fun ProfileScreen(
                             }
                         }
 
-                        // ACCOUNT ACTIONS CARD
+                        // CARD 6: ACCOUNT ACTIONS
                         item(key = "account_actions_card") {
-                            VoxChatBlockRow(
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            SettingsSectionCard {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
                                         text = "Account",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     OutlinedButton(
                                         onClick = onSignOut,
@@ -4701,7 +5020,44 @@ fun ProfileScreen(
             }
 
             item(key = "profile_bottom_spacer") {
-                Spacer(modifier = Modifier.height(72.dp))
+                Spacer(modifier = Modifier.height(if (selectedTab == 1 && settingsSubTab == 0) 12.dp else 72.dp))
+            }
+        }
+
+        // Prominent full-width Save Profile Preferences bar pinned cleanly above the floating bottom dock
+        if (selectedTab == 1 && settingsSubTab == 0) {
+            Surface(
+                color = vox.cardSurface,
+                shadowElevation = if (vox.isDark) 0.dp else 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.65f))
+                    Button(
+                        onClick = saveProfilePreferencesAction,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .height(LocalDisplayScale.current.actionButtonHeight(48.dp, maxHeight = 60.dp))
+                            .testTag("save_profile_button")
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Save Profile Preferences",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }
@@ -5199,6 +5555,26 @@ fun ProfileScreen(
 }
 
 @Composable
+private fun SettingsSectionCard(
+    modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    content: @Composable () -> Unit
+) {
+    val vox = VoxTheme.colors
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = vox.cardSurface,
+        shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
+        border = BorderStroke(1.dp, borderColor ?: vox.cardBorder.copy(alpha = 0.72f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun HardwarePermissionRow(
     icon: ImageVector,
     title: String,
@@ -5212,21 +5588,33 @@ private fun HardwarePermissionRow(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (granted) SafetyEmerald else ModAmber,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (granted) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f) else ModAmber.copy(alpha = 0.14f),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else ModAmber,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
             Column {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     text = if (granted) "Ready for live stage" else "Permission needed before going live",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (granted) SafetyEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -5238,7 +5626,10 @@ private fun HardwarePermissionRow(
                 modifier = Modifier.size(22.dp)
             )
         } else {
-            OutlinedButton(onClick = onRequest) {
+            OutlinedButton(
+                onClick = onRequest,
+                shape = RoundedCornerShape(999.dp)
+            ) {
                 Text("Enable")
             }
         }

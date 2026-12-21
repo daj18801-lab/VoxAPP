@@ -409,16 +409,7 @@ fun VoxChatVoiceClipContent(
     modifier: Modifier = Modifier
 ) {
     val barHeights = remember {
-        listOf(6, 12, 17, 11, 19, 14, 9, 16, 20, 14, 10, 16, 12, 8, 11, 7)
-    }
-    val titleColor = when {
-        isMine -> bubbleColors.outgoingContent
-        isUnheard -> LiveCoral
-        else -> bubbleColors.incomingContent
-    }
-    val timeColor = when {
-        isMine -> bubbleColors.outgoingMutedContent
-        else -> bubbleColors.incomingMutedContent
+        listOf(6, 12, 18, 11, 20, 14, 9, 17, 21, 13, 10, 16, 12, 8, 12, 7)
     }
     val playBgColor = when {
         isMine -> bubbleColors.outgoingContent
@@ -430,8 +421,13 @@ fun VoxChatVoiceClipContent(
         isPlaying || isUnheard -> Color.White
         else -> bubbleColors.outgoingContent
     }
+    val durationColor = when {
+        isMine -> bubbleColors.outgoingContent
+        isUnheard -> LiveCoral
+        else -> bubbleColors.incomingContent
+    }
     val subTextColor = when {
-        isMine -> bubbleColors.outgoingContent.copy(alpha = 0.90f)
+        isMine -> bubbleColors.outgoingMutedContent
         isUnheard -> LiveCoral
         else -> bubbleColors.incomingMutedContent
     }
@@ -439,92 +435,16 @@ fun VoxChatVoiceClipContent(
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
-            .widthIn(min = 176.dp, max = 222.dp)
+            .widthIn(min = 204.dp, max = 248.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onTogglePlay)
             .testTag(containerTestTag)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (isUnheard) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = LiveCoral,
-                        modifier = if (unheardBadgeTestTag != null) {
-                            Modifier.testTag(unheardBadgeTestTag)
-                        } else {
-                            Modifier
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(4.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                            )
-                            Text(
-                                text = "UNHEARD",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.35.sp
-                                ),
-                                color = Color.White
-                            )
-                        }
-                    }
-                } else if (!isMine) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = bubbleColors.incomingHeardPillBg
-                    ) {
-                        Text(
-                            text = "HEARD",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 9.sp,
-                                letterSpacing = 0.35.sp
-                            ),
-                            color = bubbleColors.incomingHeardPillText,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    ),
-                    color = titleColor
-                )
-            }
-            if (timeLabel.isNotBlank()) {
-                Text(
-                    text = timeLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = timeColor
-                )
-            }
-        }
-
+        // Primary row: circular play button + inline waveform + duration neatly aligned
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onTogglePlay)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Surface(
                 shape = CircleShape,
@@ -545,61 +465,110 @@ fun VoxChatVoiceClipContent(
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.6.dp),
-                    modifier = Modifier.height(20.dp)
-                ) {
-                    barHeights.forEachIndexed { index, h ->
-                        val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
-                        val isPassed = isPlaying && fraction <= playbackProgress.coerceAtLeast(0.08f)
-                        val barColor = when {
-                            isMine -> when {
-                                !isPlaying -> bubbleColors.outgoingContent.copy(alpha = 0.94f)
-                                isPassed -> bubbleColors.outgoingContent
-                                else -> bubbleColors.outgoingContent.copy(alpha = 0.40f)
-                            }
-                            isUnheard -> if (isPlaying && !isPassed) LiveCoral.copy(alpha = 0.35f) else LiveCoral
-                            !isPlaying -> bubbleColors.outgoingPrimary.copy(alpha = 0.92f)
-                            isPassed -> LiveCoral
-                            else -> bubbleColors.outgoingPrimary.copy(alpha = 0.34f)
+                barHeights.forEachIndexed { index, h ->
+                    val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
+                    val activeFraction = if (isPlaying) playbackProgress.coerceAtLeast(0.08f) else 0.45f
+                    val isPassed = fraction <= activeFraction
+                    val barColor = when {
+                        isMine -> when {
+                            !isPlaying -> bubbleColors.outgoingContent.copy(alpha = if (isPassed) 0.96f else 0.45f)
+                            isPassed -> bubbleColors.outgoingContent
+                            else -> bubbleColors.outgoingContent.copy(alpha = 0.36f)
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(2.6.dp)
-                                .height(h.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(barColor)
+                        isUnheard -> if (isPlaying && !isPassed) LiveCoral.copy(alpha = 0.32f) else LiveCoral
+                        !isPlaying -> if (isPassed) {
+                            bubbleColors.outgoingPrimary
+                        } else {
+                            bubbleColors.incomingMutedContent.copy(alpha = 0.36f)
+                        }
+                        isPassed -> LiveCoral
+                        else -> bubbleColors.outgoingPrimary.copy(alpha = 0.28f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(2.6.dp)
+                            .height(h.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barColor)
+                    )
+                }
+            }
+
+            Text(
+                text = durationLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                ),
+                color = durationColor,
+                maxLines = 1
+            )
+        }
+
+        // Discreet footer row: waveform glyph + Voice note / UNHEARD pill + optional time
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = subTextColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = when {
+                        isPlaying -> "Playing…"
+                        title.contains("PTT", ignoreCase = true) -> "PTT clip"
+                        else -> "Voice note"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp
+                    ),
+                    color = subTextColor
+                )
+                if (isUnheard) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LiveCoral,
+                        modifier = if (unheardBadgeTestTag != null) {
+                            Modifier.testTag(unheardBadgeTestTag)
+                        } else {
+                            Modifier
+                        }
+                    ) {
+                        Text(
+                            text = "NEW",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 8.5.sp,
+                                letterSpacing = 0.35.sp
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = subTextColor,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = when {
-                            isPlaying -> "Playing · $durationLabel"
-                            isUnheard -> "$durationLabel · Tap to play"
-                            else -> "$durationLabel · Tap to replay"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp
-                        ),
-                        color = subTextColor
-                    )
-                }
+            }
+            if (timeLabel.isNotBlank()) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = subTextColor.copy(alpha = 0.80f)
+                )
             }
         }
     }

@@ -320,15 +320,21 @@ fun MyProfileFeedModeToggle(
     onSelectMode: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    VoxChatBlockRow(
+    val vox = com.example.ui.theme.VoxTheme.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = vox.cardSurface,
+        border = BorderStroke(1.dp, vox.cardBorder),
+        shadowElevation = if (vox.isDark) 0.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("my_profile_feed_mode_toggle")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             MyFeedModePill(
@@ -365,12 +371,12 @@ private fun MyFeedModePill(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        modifier = modifier.heightIn(min = 42.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {

@@ -148,12 +148,12 @@ object VoxQuickStartPrefs {
     }
 
     fun isFriendsStoriesCollapsed(context: Context, userId: String): Boolean {
-        if (userId.isBlank()) return true
+        if (userId.isBlank()) return false
         return runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("friends_stories_collapsed_v2_$userId", true)
-        }.getOrDefault(true)
+                .getBoolean("friends_stories_collapsed_v3_$userId", false)
+        }.getOrDefault(false)
     }
 
     fun setFriendsStoriesCollapsed(context: Context, userId: String, collapsed: Boolean) {
@@ -162,7 +162,7 @@ object VoxQuickStartPrefs {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putBoolean("friends_stories_collapsed_v2_$userId", collapsed)
+                .putBoolean("friends_stories_collapsed_v3_$userId", collapsed)
                 .apply()
         }
     }
@@ -175,7 +175,8 @@ object VoxQuickStartPrefs {
 fun VoxProfileCoverBanner(
     accentHex: String,
     height: Dp = 74.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    useTealToViolet: Boolean = false
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
@@ -183,18 +184,26 @@ fun VoxProfileCoverBanner(
         runCatching { parseHexColor(accentHex) }.getOrNull()
     } ?: primary
 
+    val bannerColors = if (useTealToViolet) {
+        listOf(
+            Color(0xFF0D9488),
+            Color(0xFF2563EB),
+            Color(0xFF7C3AED)
+        )
+    } else {
+        listOf(
+            parsedAccent.copy(alpha = 0.88f),
+            primary.copy(alpha = 0.78f),
+            secondary.copy(alpha = 0.65f)
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        parsedAccent.copy(alpha = 0.88f),
-                        primary.copy(alpha = 0.78f),
-                        secondary.copy(alpha = 0.65f)
-                    )
-                )
+                Brush.linearGradient(colors = bannerColors)
             )
     ) {
         // Subtle luminous sheen overlay for studio depth
@@ -204,9 +213,9 @@ fun VoxProfileCoverBanner(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.14f),
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.12f)
+                            Color.Black.copy(alpha = 0.14f)
                         )
                     )
                 )
