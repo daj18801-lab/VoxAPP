@@ -316,13 +316,14 @@ object LivePttInviteCoordinator {
         val threadSelfName = thread.participantNamesById[cleanUid].orEmpty()
             .ifBlank { if (thread.userAId == cleanUid) thread.userAName else if (thread.userBId == cleanUid) thread.userBName else "" }
         val resolvedSenderName = senderName.trim()
-            .ifBlank { threadSelfName }
-            .ifBlank { Firebase.auth.currentUser?.displayName.orEmpty().ifBlank { "VOX User" } }
+            .ifBlank { threadSelfName.trim() }
+            .ifBlank { Firebase.auth.currentUser?.displayName.orEmpty().trim() }
+            .ifBlank { "VOX User" }
             .take(60)
         val dmTitle = if (thread.isGroup) {
-            thread.groupName.ifBlank { "Group Chat" }.take(120)
+            thread.groupName.trim().ifBlank { "Group Chat" }.take(120)
         } else {
-            thread.otherName(cleanUid).ifBlank { "Private Chat" }.take(120)
+            thread.otherName(cleanUid).trim().ifBlank { "Private Chat" }.take(120)
         }
 
         val split = resolveAlwaysPttSplit(db, thread, cleanUid)
@@ -554,7 +555,7 @@ object LivePttInviteCoordinator {
                 if (thread != null && thread.pttEnabledUserIds.contains(senderUid)) {
                     threadRef.update(
                         mapOf(
-                            "pttEnabledUserIds" to thread.pttEnabledUserIds.filter { it != senderUid },
+                            "pttEnabledUserIds" to FieldValue.arrayRemove(senderUid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()

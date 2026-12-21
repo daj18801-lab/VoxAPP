@@ -6863,25 +6863,24 @@ object LivePttSessionManager {
                 if (!thread.pttEnabledUserIds.contains(uid)) {
                     ref.update(
                         mapOf(
-                            "pttEnabledUserIds" to (thread.pttEnabledUserIds + uid),
+                            "pttEnabledUserIds" to FieldValue.arrayUnion(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 } else if (reSignalIfAlreadyEnabled && !thread.isOtherPttEnabled(uid)) {
                     // Re-signal peers whose DM is set to Always PTT when our UID was left stale
                     // in pttEnabledUserIds from an earlier session while no peer is connected yet.
-                    val withoutMe = thread.pttEnabledUserIds.filter { it != uid }
                     runCatching {
                         ref.update(
                             mapOf(
-                                "pttEnabledUserIds" to withoutMe,
+                                "pttEnabledUserIds" to FieldValue.arrayRemove(uid),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
                     }
                     ref.update(
                         mapOf(
-                            "pttEnabledUserIds" to (withoutMe + uid),
+                            "pttEnabledUserIds" to FieldValue.arrayUnion(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -6890,7 +6889,7 @@ object LivePttSessionManager {
                     runCatching {
                         ref.update(
                             mapOf(
-                                "pttListenOnlyUserIds" to thread.pttListenOnlyUserIds.filter { it != uid },
+                                "pttListenOnlyUserIds" to FieldValue.arrayRemove(uid),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
@@ -6900,7 +6899,8 @@ object LivePttSessionManager {
                     runCatching {
                         ref.update(
                             mapOf(
-                                "pttDndUserIds" to thread.pttDndUserIds.filter { it != uid }
+                                "pttDndUserIds" to FieldValue.arrayRemove(uid),
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
                     }

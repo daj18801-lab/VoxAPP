@@ -459,29 +459,39 @@ service cloud.firestore {
              AB(a, d, e, 'tempNameColorUntilMillis') &&
              AB(a, d, e, 'tempVipBadgeUntilMillis'));
     }
+    function _f0(a, k) { return !a.get(k, false); }
+    function _z0(a, k) { return a.get(k, 0) == 0; }
+    function _s0(a, k) { return a.get(k, '') == ''; }
+    function _l0(a, k) { return a.get(k, []).size() == 0; }
+    function _u0() {
+      return ['displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
+              'invisibleModePreferred', 'doNotDisturb', 'hiddenFromDiscovery', 'hiddenNavTabs',
+              'appearanceStatus', 'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId',
+              'addPeopleTimestamps', 'dmRequestTimestamps', 'discoveryReplyTimestamps',
+              'roomCreateTimestamps', 'updatedAt'];
+    }
+    function _u1() {
+      return ['pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled', 'dmPolicy',
+              'storyFriendsOnly', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
+              'totalTimeSpentSec', 'priorityChirpOptIn', 'deviceId', 'blockedUserIds', 'usageQuota',
+              'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
+              'acceptedPolicyVersion', 'acceptedPolicyAt'];
+    }
+    function _u2() {
+      return ['globallyBanned', 'disableCreateRoom', 'disableEnterRoom', 'disableMic', 'disableVideo',
+              'disableMessaging', 'spamViolationTimestamps', 'suspendedUntilMillis', 'suspensionReason',
+              'pointsBalance', 'frozenPointsBalance', 'walletFrozen', 'refundAbuseFlagged',
+              'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount', 'proMember',
+              'proExpiresAtMillis', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
+              'spotlightFrameColorHex', 'adminUsernameColor'];
+    }
     function Eq(a) {
       let b = a.get('birthYear', 0);
       let c = a.get('age', 0);
-      return a.keys().hasOnly([
-               'userId', 'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
-               'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled', 'invisibleModePreferred',
-               'globallyBanned', 'disableCreateRoom', 'disableEnterRoom',
-               'disableMic', 'disableVideo', 'disableMessaging', 'lastDeviceId', 'deviceId',
-               'addPeopleTimestamps', 'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps', 'spamViolationTimestamps',
-               'suspendedUntilMillis', 'suspensionReason',
-               'pointsBalance', 'frozenPointsBalance', 'walletFrozen',
-               'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
-               'creatorEarningsCents', 'totalSpentCents',
-               'proMember', 'proExpiresAtMillis', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
-               'doNotDisturb', 'priorityChirpOptIn', 'spotlightFrameColorHex', 'adminUsernameColor',
-               'referralCode', 'referredByUid', 'hasClaimedInviteTrial', 'inviteTrialExpiresAt',
-               'selectedPttTheme', 'selectedPttChirp',
-               'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'hiddenNavTabs', 'age13Verified', 'adultVerified', 'birthYear', 'sex', 'age',
-               'totalTimeSpentSec', 'appearanceStatus', 'usageQuota',
-               'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
-               'acceptedPolicyVersion', 'acceptedPolicyAt',
-               'blockedUserIds', 'createdAt', 'updatedAt'
-             ]) &&
+      return a.keys().hasOnly(_u0().concat(_u1()).concat(_u2()).concat([
+               'userId', 'creatorEarningsCents', 'totalSpentCents',
+               'referralCode', 'referredByUid', 'hasClaimedInviteTrial', 'inviteTrialExpiresAt', 'createdAt'
+             ])) &&
              I(a.displayName) &&
              An(a.handle) && Ba(a.bio) &&
              F(a, 'previousDisplayName', 40) &&
@@ -724,13 +734,7 @@ service cloud.firestore {
              F(a, 'lastRemovedUserId', 128) &&
              a.get('voiceCallState', '') == '' &&
              a.get('disappearingDurationSec', 0) in [0, 30, 300, 3600, 43200, 86400] &&
-             H(a.userAId) && H(a.userBId) &&
-             a.userAId in a.participantIds && a.userBId in a.participantIds &&
-             I(a.userAName) && Z(a.userAColorHex) && Af(a.userATier) &&
-             I(a.userBName) && Z(a.userBColorHex) && Af(a.userBTier) &&
-             A7(a.lastMessageText) && Ao(a.lastMessageSenderId) &&
-             F(a, 'lastSenderId', 128) && F(a, 'lastSenderName', 40) &&
-             a.unreadByUserIds is list && a.unreadByUserIds.size() <= 51 &&
+             _dm(a) &&
              E(a.createdAt) && E(a.updatedAt)) && (
                Am(threadId)
                  ? ((b || AP(false)) && (threadId == 'vox_gift_received_' + a.userBId &&
@@ -1096,6 +1100,39 @@ service cloud.firestore {
                )
              );
     }
+    function _dm(a) {
+      return H(a.userAId) && H(a.userBId) &&
+             a.userAId in a.participantIds && a.userBId in a.participantIds &&
+             I(a.userAName) && Z(a.userAColorHex) && Af(a.userATier) &&
+             I(a.userBName) && Z(a.userBColorHex) && Af(a.userBTier) &&
+             A7(a.lastMessageText) && Ao(a.lastMessageSenderId) &&
+             F(a, 'lastSenderId', 128) && F(a, 'lastSenderName', 40) &&
+             a.unreadByUserIds is list && a.unreadByUserIds.size() <= 51;
+    }
+    function _rk() {
+      return ['isGroup', 'groupName', 'userAId', 'userAName', 'userAColorHex', 'userATier',
+              'userBId', 'userBName', 'userBColorHex', 'userBTier',
+              'groupAdminTalking', 'isBroadcastOnly', 'groupAlwaysPttEnabled',
+              'groupAlwaysPttDisabledByUserIds', 'anonymousModeDisabled',
+              'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
+              'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds', 'updatedAt'];
+    }
+    function _rmk() {
+      return ['participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId',
+              'pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
+              'groupAlwaysPttDisabledByUserIds', 'videoBroadcasterIds', 'groupSupportIds', 'modIds',
+              'groupSupervisorIds', 'pttAllowedUserIds', 'lastMessageText', 'lastMessageSenderId',
+              'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt'];
+    }
+    function _rm(a, b, c, d, j, f) {
+      return (!('invitedByUserId' in c) || (a.invitedByUserId is map && a.invitedByUserId.size() <= 51 &&
+                a.invitedByUserId.diff(b.get('invitedByUserId', {})).affectedKeys().hasOnly([j]) &&
+                !(j in a.invitedByUserId))) &&
+             ((j == A() && _o(b) != A()) ||
+              (d == 'ADMIN' && (Ad() || !Aj(j))) ||
+              (!Aj(j) && ((d == 'SUPPORT' && !Ag(j)) ||
+                (!Bc(j) && (f || AW(b) || b.get('invitedByUserId', {}).get(j, '') == A())))));
+    }
     function Crv(threadId, a, b) {
       let c = _k(a, b);
       let d = X();
@@ -1107,63 +1144,22 @@ service cloud.firestore {
              a.participantIds is list && a.participantIds.size() == 2 &&
              a.participantIds[0] != a.participantIds[1] &&
              b.participantIds.hasAll(a.participantIds) &&
-             H(a.userAId) && H(a.userBId) && a.userAId != a.userBId &&
-             a.userAId in a.participantIds && a.userBId in a.participantIds &&
-             I(a.userAName) && Z(a.userAColorHex) && Af(a.userATier) &&
-             I(a.userBName) && Z(a.userBColorHex) && Af(a.userBTier) &&
-             A7(a.lastMessageText) && Ao(a.lastMessageSenderId) &&
-             F(a, 'lastSenderId', 128) && F(a, 'lastSenderName', 40) &&
-             a.unreadByUserIds is list && a.unreadByUserIds.size() <= 51 &&
-             a.get('groupName', '') == '' &&
-             a.get('groupAdminTalking', false) == false &&
-             a.get('isBroadcastOnly', false) == false &&
-             a.get('groupAlwaysPttEnabled', false) == false &&
-             a.get('anonymousModeDisabled', false) == false &&
-             a.get('targetedPttActive', false) == false &&
-             a.get('targetedPttHostId', '') == '' &&
-             a.get('targetedPttUserIds', []).size() == 0 &&
-             a.get('groupSupportIds', []).size() == 0 &&
-             a.get('modIds', []).size() == 0 &&
-             a.get('groupSupervisorIds', []).size() == 0 &&
-             a.get('pttAllowedUserIds', []).size() == 0 &&
-             a.get('groupAlwaysPttDisabledByUserIds', []).size() == 0 &&
+             a.userAId != a.userBId && _dm(a) &&
+             _s0(a, 'groupName') && _f0(a, 'groupAdminTalking') && _f0(a, 'isBroadcastOnly') &&
+             _f0(a, 'groupAlwaysPttEnabled') && _f0(a, 'anonymousModeDisabled') &&
+             _f0(a, 'targetedPttActive') && _s0(a, 'targetedPttHostId') &&
+             _l0(a, 'targetedPttUserIds') && _l0(a, 'groupSupportIds') && _l0(a, 'modIds') &&
+             _l0(a, 'groupSupervisorIds') && _l0(a, 'pttAllowedUserIds') &&
+             _l0(a, 'groupAlwaysPttDisabledByUserIds') &&
              (a.participantIds == b.participantIds
-               ? (g && c.hasOnly([
-                   'isGroup', 'groupName',
-                   'userAId', 'userAName', 'userAColorHex', 'userATier',
-                   'userBId', 'userBName', 'userBColorHex', 'userBTier',
-                   'groupAdminTalking', 'isBroadcastOnly', 'groupAlwaysPttEnabled',
-                   'groupAlwaysPttDisabledByUserIds', 'anonymousModeDisabled',
-                   'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
-                   'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds',
-                   'updatedAt'
-                 ]))
+               ? (g && c.hasOnly(_rk()))
                : (i && !Ap(b, A()) &&
-                  c.hasOnly([
-                    'participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId',
-                    'pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
-                    'groupAlwaysPttDisabledByUserIds', 'videoBroadcasterIds',
-                    'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds',
-                    'bannedUserIds', 'bannedNamesByUserId',
-                    'isGroup', 'userAId', 'userAName', 'userAColorHex', 'userATier',
-                    'userBId', 'userBName', 'userBColorHex', 'userBTier',
-                    'groupAdminTalking', 'isBroadcastOnly', 'groupAlwaysPttEnabled', 'anonymousModeDisabled',
-                    'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
-                    'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt'
-                  ]) &&
+                  c.hasOnly(_rk().concat(_rmk()).concat(['bannedUserIds', 'bannedNamesByUserId'])) &&
                   (!('bannedUserIds' in c) || (A5(b) || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b)))) &&
                   (!('bannedNamesByUserId' in c) || (A5(b) || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b)))) &&
                   ((H(j) && (j in b.participantIds) && !(j in a.participantIds) &&
                     b.participantIds.size() == 3 &&
-                    (!('invitedByUserId' in c) || (a.invitedByUserId is map && a.invitedByUserId.size() <= 51 &&
-                      a.invitedByUserId.diff(b.get('invitedByUserId', {})).affectedKeys().hasOnly([j]) &&
-                      !(j in a.invitedByUserId))) &&
-                    ((j == A()) ||
-                     (d == 'ADMIN' && (Ad() || !Aj(j))) ||
-                     (!Aj(j) && (
-                       (d == 'SUPPORT' && !Ag(j)) ||
-                       (!Bc(j) && (A5(b) || AW(b) || b.get('invitedByUserId', {}).get(j, '') == A()))
-                     )))) ||
+                    _rm(a, b, c, d, j, A5(b))) ||
                    (!('invitedByUserId' in c) && !('lastRemovedUserId' in c) &&
                     ((A5(b) || AW(b) || d == 'ADMIN') ||
                      (b.participantIds.size() == 3 && !(A() in a.participantIds)))))));
@@ -1313,25 +1309,11 @@ service cloud.firestore {
                   a.participantIds.size() == b.participantIds.size() + 1 &&
                   c.hasOnly(['isGroup', 'groupName', 'creatorId', 'hostId', 'groupAdminId', 'participantIds', 'participantNamesById', 'invitedByUserId', 'lastInvitedUserId', 'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt']))))
           : ((g || b.participantIds.size() > 2) && e && b.participantIds.hasAll(a.participantIds) && (a.participantIds.size() >= 1) &&
-             c.hasOnly([
-               'participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId',
-               'pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
-               'groupAlwaysPttDisabledByUserIds',
-               'videoBroadcasterIds', 'groupSupportIds', 'groupSupervisorIds', 'pttAllowedUserIds',
-               'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt'
-             ]) &&
+             c.hasOnly(_rmk()) &&
              ((H(j) && (j in b.participantIds) && !(j in a.participantIds) &&
                a.participantIds.size() == b.participantIds.size() - 1 &&
                (_o(b) == '' || b.companyOwnerId in a.participantIds) &&
-               (!('invitedByUserId' in c) || (a.invitedByUserId is map && a.invitedByUserId.size() <= 51 &&
-                 a.invitedByUserId.diff(b.get('invitedByUserId', {})).affectedKeys().hasOnly([j]) &&
-                 !(j in a.invitedByUserId))) &&
-               ((j == A() && _o(b) != A()) ||
-                (d == 'ADMIN' && (Ad() || !Aj(j))) ||
-                (!Aj(j) && (
-                  (d == 'SUPPORT' && !Ag(j)) ||
-                  (!Bc(j) && (f || AW(b) || b.get('invitedByUserId', {}).get(j, '') == A()))
-                )))) ||
+               _rm(a, b, c, d, j, f)) ||
               (!('invitedByUserId' in c) && !('lastRemovedUserId' in c) &&
                (((f || AW(b) || d == 'ADMIN') && (_o(b) == '' || b.companyOwnerId in a.participantIds)) ||
                 (a.participantIds.size() == b.participantIds.size() - 1 && !(A() in a.participantIds) && _o(b) != A())))))
@@ -1429,7 +1411,7 @@ service cloud.firestore {
       let g = A() in b.participantIds;
       let h = a.participantIds == b.participantIds;
       let i = g || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b));
-      let j = A5(b);
+      let j = f && AW(b);
       return CZ(a, b) && (
                Am(threadId)
                  ? (h && (
@@ -1449,10 +1431,10 @@ service cloud.firestore {
                      c.hasOnly(['groupAlwaysPttEnabled', 'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt']) &&
                      a.groupAlwaysPttEnabled is bool) ||
                     (h
-                     ? (Cz(a, b, c, d, e, f, g) ||
+                     ? (Cw(threadId, a, b, c, d, f, i) ||
+                        Cz(a, b, c, d, e, f, g) ||
                         C0(a, b, c, e, f, i && !As(b) && !Ap(b, A())) ||
-                        C1(a, b, c, e, f, g, i) ||
-                        Cw(threadId, a, b, c, d, f, i))
+                        C1(a, b, c, e, f, g, i))
                      : Cy(threadId, a, b, c, d, i, j)) ||
                     (f && Cx(a, b, c, d, g, j))
                    )
@@ -1747,20 +1729,10 @@ service cloud.firestore {
              (!('age13Verified' in d) || !b.get('age13Verified', false) || AE(b)) &&
              (!('adultVerified' in d) || !b.get('adultVerified', false) || AD(b)) &&
              G(b, 'doNotDisturb')) && (
-            (d.hasOnly([
-               'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
-               'pushToTalkPreferred', 'darkThemePreferred', 'nightModeEnabled',
-               'invisibleModePreferred', 'dmPolicy', 'storyFriendsOnly', 'hiddenFromDiscovery', 'hiddenNavTabs', 'age13Verified', 'adultVerified', 'birthYear',
-               'sex', 'age', 'totalTimeSpentSec', 'appearanceStatus', 'priorityChirpOptIn',
-               'doNotDisturb', 'customNameColorHex',
-               'selectedPttTheme', 'selectedPttChirp', 'lastDeviceId', 'deviceId', 'addPeopleTimestamps',
-               'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps',
-               'blockedUserIds', 'pictureUploadTimestamps',
-               'discoveryPhotoTimestamps', 'usageQuota', 'bonusPttSeconds', 'bonusVoiceSeconds',
-               'previousDisplayName', 'displayNameChangedAtMillis', 'previousBio', 'bioChangedAtMillis',
-               'acceptedPolicyVersion', 'acceptedPolicyAt',
-               'updatedAt'
-             ]) &&
+            (d.hasOnly(_u0().concat(_u1()).concat([
+               'customNameColorHex', 'pictureUploadTimestamps', 'discoveryPhotoTimestamps',
+               'bonusPttSeconds', 'bonusVoiceSeconds'
+             ])) &&
              _up(b, d) &&
              F(b, 'previousDisplayName', 40) &&
              V(b, 'displayNameChangedAtMillis') &&
@@ -1828,27 +1800,15 @@ service cloud.firestore {
              V(b, 'forceSessionResetAtMillis') && F(b, 'forceSessionResetByName', 40) &&
              F(b, 'forceSessionResetReason', 200)) && (
                e == 'ADMIN'
-                 ? (d.hasOnly([
-               'displayName', 'handle', 'bio', 'avatarColorHex', 'photoBase64',
-               'invisibleModePreferred', 'globallyBanned',
-               'disableCreateRoom', 'disableEnterRoom',
-               'disableMic', 'disableVideo', 'disableMessaging', 'disabledFeatures', 'featureSuspensions', 'lastDeviceId',
-               'addPeopleTimestamps', 'dmRequestTimestamps', 'discoveryReplyTimestamps', 'roomCreateTimestamps', 'spamViolationTimestamps', 'pointsBalance',
-               'frozenPointsBalance', 'walletFrozen', 'refundAbuseFlagged', 'refundAbuseReason', 'refundAbuseFlaggedAtMillis', 'refundAbuseCount',
-               'proMember', 'proExpiresAtMillis', 'proLifetime', 'proTier', 'lastPlaySubOrderId', 'lastPlaySubProductId',
-               'customDisplayName', 'customNameColorHex', 'adminUsernameColor', 'customMembershipTier',
+                 ? (d.hasOnly(_u0().concat(_u2()).concat([
+               'disabledFeatures', 'featureSuspensions', 'proLifetime',
+               'customDisplayName', 'customNameColorHex', 'customMembershipTier',
                'bonusPttSeconds', 'bonusVoiceSeconds', 'tempNameColorUntilMillis', 'tempVipBadgeUntilMillis',
-               'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId', 'subAccountId', 'doNotDisturb',
-               'hiddenFromDiscovery', 'hiddenNavTabs',
-               'spotlightFrameUntilMillis', 'spotlightFrameColorHex',
-               'ownedPttThemes', 'selectedPttTheme',
-               'ownedPttChirps', 'selectedPttChirp',
+               'companySubAccount', 'parentCompanyOwnerId', 'companyName', 'companyThreadId', 'subAccountId',
+               'spotlightFrameUntilMillis', 'ownedPttThemes', 'ownedPttChirps',
                'profileViewersUnlockedUntilMillis', 'profileBoostedUntilMillis',
-               'unlimitedMediaPasses', 'appearanceStatus',
-               'suspendedUntilMillis', 'suspensionReason',
-               'forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason',
-               'updatedAt'
-             ]) &&
+               'unlimitedMediaPasses', 'forceSessionResetAtMillis', 'forceSessionResetByName', 'forceSessionResetReason'
+             ])) &&
              (Ad() || !Aj(a)) && _up(b, d) &&
              (!('adminUsernameColor' in d) || b.adminUsernameColor == '' || Z(b.adminUsernameColor)))
                  : (!g && Cq(a, c, d) &&
@@ -1860,30 +1820,17 @@ service cloud.firestore {
       }
       function uC(a) {
         return a.userId == A() &&
-               !_y(a) &&
-               !a.get('disableCreateRoom', false) &&
-               !a.get('disableEnterRoom', false) &&
-               !a.get('disableMic', false) &&
-               !a.get('disableVideo', false) &&
-               !a.get('disableMessaging', false) &&
-               _u(a) == 0 &&
-               a.get('suspensionReason', '') == '' &&
-               _p(a) == 0 &&
-               a.get('frozenPointsBalance', 0) == 0 &&
-               !a.get('walletFrozen', false) &&
-               !a.get('refundAbuseFlagged', false) &&
-               a.get('refundAbuseCount', 0) == 0 &&
-               a.get('creatorEarningsCents', 0) == 0 &&
-               _r(a) == 0 &&
-               !_e(a) &&
-               a.get('proExpiresAtMillis', 0) == 0 &&
-               _z(a) == 'FREE' &&
-               !_i(a) &&
+               !_y(a) && _f0(a, 'disableCreateRoom') && _f0(a, 'disableEnterRoom') &&
+               _f0(a, 'disableMic') && _f0(a, 'disableVideo') && _f0(a, 'disableMessaging') &&
+               _u(a) == 0 && _s0(a, 'suspensionReason') && _p(a) == 0 &&
+               _z0(a, 'frozenPointsBalance') && _f0(a, 'walletFrozen') && _f0(a, 'refundAbuseFlagged') &&
+               _z0(a, 'refundAbuseCount') && _z0(a, 'creatorEarningsCents') && _r(a) == 0 &&
+               !_e(a) && _z0(a, 'proExpiresAtMillis') && _z(a) == 'FREE' && !_i(a) &&
                (!('inviteTrialExpiresAt' in a) || a.inviteTrialExpiresAt == null) &&
                (!('referredByUid' in a) || a.referredByUid == null || a.referredByUid == '') &&
                a.get('selectedPttTheme', 'CLASSIC') == 'CLASSIC' &&
                a.get('selectedPttChirp', 'STANDARD') == 'STANDARD' &&
-               a.get('totalTimeSpentSec', 0) == 0 &&
+               _z0(a, 'totalTimeSpentSec') &&
                (!('invisibleModePreferred' in a) || !a.invisibleModePreferred || AA()) &&
                Eq(a);
       }
@@ -2062,21 +2009,28 @@ service cloud.firestore {
                      (C() &&
                       (D().hostId == A() ||
                        T()));
+      function _rpk() {
+        return ['pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+                'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt'];
+      }
+      function _rck() {
+        return _rpk().concat([
+          'topic', 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
+          'linksBlocked', 'roomLocked', 'stageMicLocked', 'slowModeSeconds', 'participantCount',
+          'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
+          'mutedUserIds', 'blockedWords', 'previousTopic', 'topicChangedAtMillis'
+        ]);
+      }
+      function _rhx() {
+        return ['status', 'hiddenFromLobby', 'title', 'category', 'coverKey', 'visibility',
+                'pinLocked', 'roomPinCode', 'adminMicPriorityActive', 'maxSpeakers',
+                'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
+                'previousTitle', 'titleChangedAtMillis'];
+      }
       function BL(a, b) {
-        return (b.keys().hasOnly([
-               'hostId', 'hostName', 'title', 'topic', 'category', 'coverKey',
-               'visibility', 'status', 'videoEnabled', 'autoModEnabled',
-               'autoModBlockMode', 'linksBlocked', 'roomLocked', 'stageMicLocked',
-               'slowModeSeconds', 'maxSpeakers', 'participantCount',
-               'moderatorIds', 'bannedUserIds', 'mutedUserIds', 'blockedWords',
-               'createdAt', 'updatedAt',
-               'hostTier', 'adminMicPriorityActive', 'bannedNamesByUserId',
-               'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-               'pinLocked', 'roomPinCode', 'officialVoxChat', 'hiddenFromLobby', 'maxPrivateUsers',
-               'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
-               'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
-               'previousTitle', 'titleChangedAtMillis', 'previousTopic', 'topicChangedAtMillis'
-             ]) &&
+        return (b.keys().hasOnly(_rck().concat(_rhx()).concat([
+               'hostId', 'hostName', 'createdAt', 'hostTier', 'officialVoxChat', 'maxPrivateUsers'
+             ])) &&
              H(b.hostId) && I(b.hostName) &&
              Af(b.get('hostTier', 'USER')) &&
              K(b.title, 60) && K(b.topic, 160) &&
@@ -2103,14 +2057,14 @@ service cloud.firestore {
              b.hostId in b.moderatorIds &&
              Al(b.bannedUserIds, 100) &&
              Aa(b, 'bouncedUntilByUserId', 100) &&
-             (b.get('roomPinCode', '') == '' || b.roomPinCode.matches('^[0-9]{4}$')) &&
-             (!b.get('pinLocked', false) || b.get('roomPinCode', '').size() == 4) &&
+             (_s0(b, 'roomPinCode') || b.roomPinCode.matches('^[0-9]{4}$')) &&
+             (_f0(b, 'pinLocked') || b.get('roomPinCode', '').size() == 4) &&
              Al(b.mutedUserIds, 100) &&
              Al(b.blockedWords, 50) &&
              E(b.createdAt) && E(b.updatedAt)) &&
                b.status == 'LIVE' &&
-               b.get('hiddenFromLobby', false) == false &&
-               b.get('adminMicPriorityActive', false) == false && (
+               _f0(b, 'hiddenFromLobby') &&
+               _f0(b, 'adminMicPriorityActive') && (
                  (a == 'vox_chat_official' &&
                   _c(b) == true &&
                   b.title == 'VOX CHAT' &&
@@ -2119,8 +2073,8 @@ service cloud.firestore {
                   b.hostTier == 'ADMIN' &&
                   b.visibility == 'PUBLIC' &&
                   b.participantCount == 0 &&
-                  b.get('pinLocked', false) == false &&
-                  b.get('roomPinCode', '') == '') ||
+                  _f0(b, 'pinLocked') &&
+                  _s0(b, 'roomPinCode')) ||
                  (a != 'vox_chat_official' &&
                   _c(b) == false &&
                   b.hostId == A() &&
@@ -2134,6 +2088,7 @@ service cloud.firestore {
         let d = X();
         let e = d == 'ADMIN';
         let f = d == 'SUPPORT';
+        let m = _rck().concat(['micOverrideAtMillis', 'micOverrideByName']);
         return (!('officialVoxChat' in c) &&
                !('maxPrivateUsers' in c) &&
                (!('hiddenFromLobby' in c) || (a.hiddenFromLobby is bool && _c(b) == true && e)) &&
@@ -2153,36 +2108,13 @@ service cloud.firestore {
                V(a, 'titleChangedAtMillis') &&
                F(a, 'previousTopic', 160) &&
                V(a, 'topicChangedAtMillis')) && (
-                 (c.hasOnly([
-                 'status', 'hiddenFromLobby', 'title', 'topic', 'category', 'coverKey', 'visibility',
-                 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
-                 'linksBlocked', 'roomLocked', 'pinLocked', 'roomPinCode', 'stageMicLocked',
-                 'adminMicPriorityActive', 'micOverrideAtMillis', 'micOverrideByName',
-                 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
-                 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
-                 'slowModeSeconds', 'maxSpeakers', 'participantCount',
-                 'moderatorIds', 'bannedUserIds', 'bannedNamesByUserId',
-                 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-                 'mutedUserIds', 'blockedWords',
-                 'previousTitle', 'titleChangedAtMillis', 'previousTopic', 'topicChangedAtMillis',
-                 'updatedAt'
-               ]) &&
+                 (c.hasOnly(m.concat(_rhx())) &&
                (b.hostId == A() || e || (_c(b) == true && f)) &&
                (b.status == 'LIVE' || (_c(b) == true && e)) &&
                (a.status == 'LIVE' || b.hostId == A() || e) &&
                (!('adminMicPriorityActive' in c) || e)) ||
                  (b.status == 'LIVE' &&
-               c.hasOnly([
-                 'topic', 'videoEnabled', 'autoModEnabled', 'autoModBlockMode',
-                 'linksBlocked', 'roomLocked', 'stageMicLocked',
-                 'micOverrideAtMillis', 'micOverrideByName',
-                 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
-                 'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis',
-                 'slowModeSeconds', 'participantCount', 'bouncedUntilByUserId', 'bouncedNamesByUserId', 'bouncedDevicesByHash',
-                 'mutedUserIds', 'blockedWords',
-                 'previousTopic', 'topicChangedAtMillis',
-                 'updatedAt'
-               ]) &&
+               c.hasOnly(m) &&
                (A() in b.moderatorIds || f) &&
                a.status == 'LIVE')
                );
@@ -2199,13 +2131,10 @@ service cloud.firestore {
                V(a, 'pinnedAtMillis')) && (
           Cm(a, b, c) ||
           (b.status == 'LIVE' && (
-          (c.hasOnly([
-             'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
-             'pinnedByUserId', 'pinnedByName', 'pinnedAtMillis', 'updatedAt'
-           ]) &&
+          (c.hasOnly(_rpk()) &&
            _nb(b) &&
-           ((pi == '' && a.get('pinnedMessageText', '') == '' && a.get('pinnedMessageSenderName', '') == '' &&
-             a.get('pinnedByUserId', '') == '' && a.get('pinnedByName', '') == '' && pa == 0) ||
+           ((pi == '' && _s0(a, 'pinnedMessageText') && _s0(a, 'pinnedMessageSenderName') &&
+             _s0(a, 'pinnedByUserId') && _s0(a, 'pinnedByName') && pa == 0) ||
             (pi.size() >= 1 && a.get('pinnedByUserId', '') == A() && pa > 0))) ||
           (_c(b) != true &&
            'participantCount' in c &&
@@ -2554,8 +2483,8 @@ service cloud.firestore {
                      ((Ab(A()) == 'SUPPORT') && (D().staffHelpRequested == true || D().reportStaffAccessOpen == true || D().voxOfficial == true))
                    );
       allow create: if C() && BE(threadId, B());
-      allow update: if C() && C3(threadId, B(), D());
-      allow update: if C() && Crv(threadId, B(), D());
+      allow update: if C() && (!Y(D()) || Y(B())) && C3(threadId, B(), D());
+      allow update: if C() && Y(D()) && !Y(B()) && Crv(threadId, B(), D());
       allow delete: if C() &&
                        (A() in D().participantIds ||
                         _o(D()) == A() ||
@@ -3758,8 +3687,10 @@ service cloud.firestore {
         a.responses is map && a.responses.size() == 0 &&
         a.responderNames is map && a.responderNames.size() == 0 &&
         E(a.createdAt) && E(a.updatedAt) && R(a.expiresAtMillis) &&
-        a.expiresAt is timestamp && a.expiresAt > request.time &&
-        a.expiresAt <= request.time + duration.value(180, 's') &&
+        a.expiresAt is timestamp &&
+        a.expiresAt >= request.time - duration.value(86400, 's') &&
+        a.expiresAt <= request.time + duration.value(86400, 's') &&
+        exists(Ah(a.dmId)) &&
         A() in get(Ah(a.dmId)).data.participantIds;
       }
       function pW(a, b) {

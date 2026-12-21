@@ -11030,19 +11030,23 @@ class VoxStageRepository(
                     currentList.filter { it != uid }
                 }
                 val shouldAdminClearSoloRemaining = !enabled && isAppAdmin && updatedList.size <= 1
-                val preferredList = if (shouldAdminClearSoloRemaining) emptyList() else updatedList
+                val primaryValue: Any = when {
+                    enabled -> FieldValue.arrayUnion(uid)
+                    shouldAdminClearSoloRemaining -> emptyList<String>()
+                    else -> FieldValue.arrayRemove(uid)
+                }
                 val primaryResult = runCatching {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
-                            "pttEnabledUserIds" to preferredList,
+                            "pttEnabledUserIds" to primaryValue,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
-                if (primaryResult.isFailure && shouldAdminClearSoloRemaining && updatedList.isNotEmpty()) {
+                if (primaryResult.isFailure && shouldAdminClearSoloRemaining) {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
-                            "pttEnabledUserIds" to updatedList,
+                            "pttEnabledUserIds" to FieldValue.arrayRemove(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
@@ -11053,22 +11057,21 @@ class VoxStageRepository(
             // When connecting PTT Live, also uncheck Listen-Only and Do Not Disturb
             // for this user on this DM (separate updates to satisfy Firestore's strict per-field rules).
             if (enabled && thread.pttListenOnlyUserIds.contains(uid)) {
-                val updatedListenOnly = thread.pttListenOnlyUserIds.filter { it != uid }
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
-                            "pttListenOnlyUserIds" to updatedListenOnly,
+                            "pttListenOnlyUserIds" to FieldValue.arrayRemove(uid),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
             }
             if (enabled && thread.pttDndUserIds.contains(uid)) {
-                val updatedDnd = thread.pttDndUserIds.filter { it != uid }
                 runCatching {
                     db.collection("directThreads").document(thread.id).update(
                         mapOf(
-                            "pttDndUserIds" to updatedDnd
+                            "pttDndUserIds" to FieldValue.arrayRemove(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }

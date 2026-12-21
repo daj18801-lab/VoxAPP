@@ -11595,6 +11595,23 @@ test("pttInvites enforces DM participation, recipient-only responses, query alig
   // Alice creates a 1-on-1 Live PTT invite targeting Bob
   await assertSucceeds(aliceDb.collection("pttInvites").doc(invite1Id).set(valid1on1Invite));
 
+  // Minor device clock skew behind server time still succeeds; extreme skew (>24h) fails
+  const skewedInvId = "inv_1on1_clock_skew";
+  await assertSucceeds(
+    aliceDb.collection("pttInvites").doc(skewedInvId).set({
+      ...valid1on1Invite,
+      expiresAt: new Date(Date.now() - 120_000),
+      expiresAtMillis: Date.now() - 120_000,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("pttInvites").doc("inv_1on1_extreme_skew").set({
+      ...valid1on1Invite,
+      expiresAt: new Date(Date.now() + 3 * 86_400_000),
+      expiresAtMillis: Date.now() + 3 * 86_400_000,
+    })
+  );
+
   // Query alignment: Bob can list where targetUserIds array-contains Bob; Alice can list where senderId == Alice
   await assertSucceeds(
     bobDb.collection("pttInvites").where("targetUserIds", "array-contains", BOB_UID).get()
