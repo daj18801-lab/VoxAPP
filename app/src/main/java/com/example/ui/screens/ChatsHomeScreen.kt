@@ -1271,9 +1271,9 @@ fun ChatsHomeScreen(
                                 .padding(
                                     start = if (isNarrowPane) 10.dp else 14.dp,
                                     end = if (isNarrowPane) 10.dp else 14.dp,
-                                    bottom = 10.dp
+                                    bottom = 4.dp
                                 ),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
@@ -1342,82 +1342,100 @@ fun ChatsHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val actionPillShape = RoundedCornerShape(999.dp)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
-                                        .heightIn(min = 42.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(vox.primaryButtonBrush, RoundedCornerShape(999.dp))
                                         .clickable { modalState.showNewChatSheet = true }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
                                         .testTag("fab_new_private_chat"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                            .clip(actionPillShape)
+                                            .background(vox.primaryButtonBrush, actionPillShape)
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = "Start new private chat",
-                                            tint = vox.primaryButtonContent,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Text(
-                                            text = "New Chat",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = if (isNarrowPane) 12.sp else 13.sp
-                                            ),
-                                            color = vox.primaryButtonContent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "Start new private chat",
+                                                tint = vox.primaryButtonContent,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "New Chat",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = if (isNarrowPane) 11.5.sp else 12.5.sp
+                                                ),
+                                                color = vox.primaryButtonContent,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
 
-                                Surface(
-                                    onClick = { shareVoxInvite(context, userProfile?.handle) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (vox.isDark) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.primary.copy(alpha = if (vox.isDark) 0.48f else 0.30f)
-                                    ),
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .minimumInteractiveComponentSize()
-                                        .heightIn(min = 42.dp)
-                                        .testTag("chats_top_invite_button")
+                                        .clickable { shareVoxInvite(context, userProfile?.handle) }
+                                        .testTag("chats_top_invite_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                                            .height(34.dp)
+                                            .clip(actionPillShape)
+                                            .background(
+                                                color = if (vox.isDark) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                },
+                                                shape = actionPillShape
+                                            )
+                                            .border(
+                                                BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = if (vox.isDark) 0.48f else 0.30f)
+                                                ),
+                                                actionPillShape
+                                            )
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = "Invite friends to VOX",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Text(
-                                            text = "Invite Friends",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = if (isNarrowPane) 12.sp else 13.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "Invite friends to VOX",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "Invite Friends",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = if (isNarrowPane) 11.5.sp else 12.5.sp
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
