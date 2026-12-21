@@ -2297,6 +2297,7 @@ data class DirectThread(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun otherUserId(myUid: String): String {
+        val activeParticipants = participantIds.filter { it.isNotBlank() }
         val fromPair = when {
             userAId.isNotBlank() && userAId == myUid -> userBId
             userBId.isNotBlank() && userBId == myUid -> userAId
@@ -2304,8 +2305,13 @@ data class DirectThread(
             userBId.isNotBlank() && userBId != myUid -> userBId
             else -> ""
         }
-        if (fromPair.isNotBlank() && fromPair != myUid) return fromPair
-        return participantIds.firstOrNull { it.isNotBlank() && it != myUid }.orEmpty()
+        if (fromPair.isNotBlank() && fromPair != myUid &&
+            (activeParticipants.isEmpty() || activeParticipants.contains(fromPair))
+        ) {
+            return fromPair
+        }
+        return activeParticipants.firstOrNull { it != myUid }
+            ?: fromPair.takeIf { it.isNotBlank() && it != myUid }.orEmpty()
     }
     fun otherName(myUid: String): String {
         val otherUid = otherUserId(myUid)
@@ -2319,11 +2325,25 @@ data class DirectThread(
         }
         return LiveDisplayNameRegistry.resolve(otherUid, stored)
     }
-    fun otherColorHex(myUid: String): String = if (userAId == myUid) userBColorHex else userAColorHex
-    fun otherTier(myUid: String): StaffTier = LiveDisplayNameRegistry.resolveTier(
-        otherUserId(myUid),
-        StaffTier.fromRaw(if (userAId == myUid) userBTier else userATier)
-    )
+    fun otherColorHex(myUid: String): String {
+        val otherUid = otherUserId(myUid)
+        return when {
+            otherUid.isNotBlank() && otherUid == userAId -> userAColorHex
+            otherUid.isNotBlank() && otherUid == userBId -> userBColorHex
+            userAId == myUid -> userBColorHex
+            else -> userAColorHex
+        }
+    }
+    fun otherTier(myUid: String): StaffTier {
+        val otherUid = otherUserId(myUid)
+        val raw = when {
+            otherUid.isNotBlank() && otherUid == userAId -> userATier
+            otherUid.isNotBlank() && otherUid == userBId -> userBTier
+            userAId == myUid -> userBTier
+            else -> userATier
+        }
+        return LiveDisplayNameRegistry.resolveTier(otherUid, StaffTier.fromRaw(raw))
+    }
     fun activeLiveActivities(
         myUid: String,
         nowMs: Long = System.currentTimeMillis()
@@ -2494,7 +2514,7 @@ data class DirectThread(
         isGroupConversation() && uid.isNotBlank() && !isGroupAdmin(uid) &&
             (modIds.contains(uid) || groupSupportIds.contains(uid))
     fun isGroupSupport(uid: String): Boolean = isGroupMod(uid)
-    fun isGroupSupervisor(uid: String): Boolean = isGroup && uid.isNotBlank() && groupSupervisorIds.contains(uid)
+    fun isGroupSupervisor(uid: String): Boolean = isGroupConversation() && uid.isNotBlank() && groupSupervisorIds.contains(uid)
     @Exclude
     fun isCompanyThread(): Boolean = isGroup && companyOwnerId.isNotBlank()
     fun hasStaffAccessOpen(): Boolean = staffHelpRequested || reportStaffAccessOpen
@@ -2591,10 +2611,10 @@ data class DirectThread(
             lastGroupAlertSenderId != uid &&
             (lastGroupAlertTargetUserIds.isEmpty() || lastGroupAlertTargetUserIds.contains(uid))
     fun isBlockedByGroupAdminTalking(uid: String, isAppAdmin: Boolean = false): Boolean =
-        isGroup && groupAdminTalking && !isGroupAdmin(uid) && !isAppAdmin
-    fun hasAnonymousModeDisabled(): Boolean = isGroup && anonymousModeDisabled
+        isGroupConversation() && groupAdminTalking && !isGroupAdmin(uid) && !isAppAdmin
+    fun hasAnonymousModeDisabled(): Boolean = isGroupConversation() && anonymousModeDisabled
     @Exclude
-    fun isBroadcastOnlyEnabled(): Boolean = isGroup && isBroadcastOnly
+    fun isBroadcastOnlyEnabled(): Boolean = isGroupConversation() && isBroadcastOnly
     fun canPostInBroadcast(uid: String, staffTier: StaffTier = StaffTier.USER): Boolean {
         if (!isBroadcastOnlyEnabled()) return true
         if (uid.isBlank()) return false
@@ -2621,11 +2641,11 @@ data class DirectThread(
         else -> null
     }
     fun isMutedInGroup(uid: String): Boolean =
-        isGroup && !isGroupAdmin(uid) && mutedUserIds.contains(uid)
-    fun isBannedInGroup(uid: String): Boolean = isGroup && bannedUserIds.contains(uid)
+        isGroupConversation() && !isGroupAdmin(uid) && mutedUserIds.contains(uid)
+    fun isBannedInGroup(uid: String): Boolean = isGroupConversation() && bannedUserIds.contains(uid)
     fun groupBounceUntilMillis(uid: String): Long = bouncedUntilByUserId[uid] ?: 0L
     fun isBouncedInGroup(uid: String, nowMs: Long = System.currentTimeMillis()): Boolean =
-        isGroup && groupBounceUntilMillis(uid) > nowMs
+        isGroupConversation() && groupBounceUntilMillis(uid) > nowMs
     fun activeGroupBounces(nowMs: Long = System.currentTimeMillis()): List<Pair<String, Long>> =
         bouncedUntilByUserId.entries
             .filter { it.value > nowMs }
@@ -2723,7 +2743,7 @@ data class DirectThread(
         todayKey: String = utcDayKey(),
         yesterdayKey: String = utcYesterdayKey()
     ): Int {
-        if (isGroup || talkStreakCount <= 0) return 0
+        if (isGroupConversation() || talkStreakCount <= 0) return 0
         return if (talkStreakLastMutualDay == todayKey || talkStreakLastMutualDay == yesterdayKey) {
             talkStreakCount
         } else 0
@@ -2734,7 +2754,7 @@ data class DirectThread(
     ): Boolean = activeTalkStreakCount(todayKey, yesterdayKey) >= 3 && talkStreakLastMutualDay == yesterdayKey
     fun isPriorityChirpOptedIn(uid: String): Boolean = priorityChirpOptInUserIds.contains(uid)
     fun hasActivePriorityChirpFor(uid: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (isGroup || lastPriorityChirpAtMillis <= 0L) return false
+        if (isGroupConversation() || lastPriorityChirpAtMillis <= 0L) return false
         if (lastPriorityChirpSenderId.isBlank() || lastPriorityChirpSenderId == uid) return false
         if (lastPriorityChirpAcknowledgedBy.contains(uid)) return false
         // Keep unacknowledged priority chirp pinned at top for up to 24 hours
@@ -2757,7 +2777,20 @@ data class DirectThread(
         voxOfficial && isGiftReceivedThreadId(id)
 
     @Exclude
-    fun isGroupConversation(): Boolean = isGroup || participantIds.size > 2
+    fun shouldRevertGroupToDirectDm(): Boolean {
+        if (!isGroup || voxOfficial || companyOwnerId.isNotBlank()) return false
+        val distinctCount = participantIds.asSequence().filter { it.isNotBlank() }.distinct().count()
+        return distinctCount == 2
+    }
+
+    @Exclude
+    fun isGroupConversation(): Boolean {
+        val distinctCount = participantIds.asSequence().filter { it.isNotBlank() }.distinct().count()
+        if (distinctCount > 2) return true
+        if (!isGroup) return false
+        if (companyOwnerId.isNotBlank()) return true
+        return distinctCount != 2
+    }
 
     fun effectiveLastSenderId(): String = lastMessageSenderId.ifBlank { lastSenderId }
 

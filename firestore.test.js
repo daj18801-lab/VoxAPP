@@ -11756,3 +11756,251 @@ test("users/{uid}/pttRateLimit/state blocks self-reset/bypass of active cooldown
   );
 });
 
+test("Group DM reverts to a normal 1-on-1 DM when reduced to 2 users (remove, leave, or self-heal) and rejects invalid reverts", async () => {
+  const CHARLIE_UID = "charlie_member_999";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(60_000);
+
+  // 1. Seed a 3-user regular Group DM where Alice is Group Admin and Bob is original userBId
+  const removeThreadId = "grp_revert_remove_1";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("directThreads").doc(removeThreadId).set({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      isGroup: true,
+      groupName: "Squad",
+      creatorId: ALICE_UID,
+      hostId: ALICE_UID,
+      groupAdminId: ALICE_UID,
+      groupAdminTalking: true,
+      isBroadcastOnly: false,
+      groupAlwaysPttEnabled: true,
+      groupAlwaysPttDisabledByUserIds: [CHARLIE_UID],
+      anonymousModeDisabled: true,
+      targetedPttActive: true,
+      targetedPttHostId: ALICE_UID,
+      targetedPttUserIds: [BOB_UID],
+      groupSupportIds: [BOB_UID],
+      modIds: [BOB_UID],
+      groupSupervisorIds: [],
+      pttAllowedUserIds: [ALICE_UID, CHARLIE_UID],
+      participantNamesById: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#FF5500",
+      userBTier: "USER",
+      lastMessageText: "hi",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  // Cannot revert while 3 participants remain
+  await assertFails(
+    aliceDb.collection("directThreads").doc(removeThreadId).update({
+      isGroup: false,
+      groupName: "",
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Alice removes Bob (the original userBId) -> remaining [ALICE_UID, CHARLIE_UID] reverts to normal DM with userA/userB synced
+  const sortedAC = [ALICE_UID, CHARLIE_UID].sort();
+  await assertSucceeds(
+    aliceDb.collection("directThreads").doc(removeThreadId).update({
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      participantNamesById: { [ALICE_UID]: "Alice", [CHARLIE_UID]: "Charlie" },
+      lastRemovedUserId: BOB_UID,
+      isGroup: false,
+      groupName: "",
+      userAId: sortedAC[0],
+      userAName: sortedAC[0] === ALICE_UID ? "Alice" : "Charlie",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: sortedAC[1],
+      userBName: sortedAC[1] === ALICE_UID ? "Alice" : "Charlie",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      groupAdminTalking: false,
+      isBroadcastOnly: false,
+      groupAlwaysPttEnabled: false,
+      groupAlwaysPttDisabledByUserIds: [],
+      anonymousModeDisabled: false,
+      targetedPttActive: false,
+      targetedPttHostId: "",
+      targetedPttUserIds: [],
+      groupSupportIds: [],
+      modIds: [],
+      groupSupervisorIds: [],
+      pttAllowedUserIds: [],
+      lastMessageText: "Bob was removed from the DM",
+      lastMessageSenderId: ALICE_UID,
+      lastSenderId: ALICE_UID,
+      lastSenderName: "Alice",
+      unreadByUserIds: [],
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // 2. Non-admin member leaving a 3-person Group DM reverts it to a normal DM for remaining 2 users
+  const leaveThreadId = "grp_revert_leave_1";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("directThreads").doc(leaveThreadId).set({
+      participantIds: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      isGroup: true,
+      groupName: "Crew",
+      creatorId: ALICE_UID,
+      hostId: ALICE_UID,
+      groupAdminId: ALICE_UID,
+      participantNamesById: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob", [CHARLIE_UID]: "Charlie" },
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#FF5500",
+      userBTier: "USER",
+      lastMessageText: "hello",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  await assertSucceeds(
+    bobDb.collection("directThreads").doc(leaveThreadId).update({
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      participantNamesById: { [ALICE_UID]: "Alice", [CHARLIE_UID]: "Charlie" },
+      isGroup: false,
+      groupName: "",
+      userAId: sortedAC[0],
+      userAName: sortedAC[0] === ALICE_UID ? "Alice" : "Charlie",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: sortedAC[1],
+      userBName: sortedAC[1] === ALICE_UID ? "Alice" : "Charlie",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      groupAdminTalking: false,
+      isBroadcastOnly: false,
+      groupAlwaysPttEnabled: false,
+      groupAlwaysPttDisabledByUserIds: [],
+      anonymousModeDisabled: false,
+      targetedPttActive: false,
+      targetedPttHostId: "",
+      targetedPttUserIds: [],
+      groupSupportIds: [],
+      modIds: [],
+      groupSupervisorIds: [],
+      pttAllowedUserIds: [],
+      lastMessageText: "Bob left the group",
+      lastMessageSenderId: BOB_UID,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 3. Existing 2-user Group DM self-heals to a normal 1-on-1 DM, while non-participants / spoofed userBId / company groups are denied
+  const existingTwoId = "grp_revert_existing_2";
+  const companyTwoId = "company_" + ALICE_UID;
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("directThreads").doc(existingTwoId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      isGroup: true,
+      groupName: "Old Group",
+      creatorId: ALICE_UID,
+      hostId: ALICE_UID,
+      groupAdminId: ALICE_UID,
+      participantNamesById: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: CHARLIE_UID, // stale removed user
+      userBName: "Charlie",
+      userBColorHex: "#0088FF",
+      userBTier: "USER",
+      lastMessageText: "old",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: created,
+      updatedAt: created,
+    });
+    await ctx.firestore().collection("directThreads").doc(companyTwoId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      isGroup: true,
+      companyOwnerId: ALICE_UID,
+      groupName: "Acme Team",
+      creatorId: ALICE_UID,
+      hostId: ALICE_UID,
+      groupAdminId: ALICE_UID,
+      participantNamesById: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      userAId: ALICE_UID,
+      userAName: "Alice",
+      userAColorHex: "#0088FF",
+      userATier: "USER",
+      userBId: BOB_UID,
+      userBName: "Bob",
+      userBColorHex: "#FF5500",
+      userBTier: "USER",
+      lastMessageText: "team",
+      lastMessageSenderId: ALICE_UID,
+      unreadByUserIds: [],
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const sortedAB = [ALICE_UID, BOB_UID].sort();
+  const validSelfHeal = {
+    isGroup: false,
+    groupName: "",
+    userAId: sortedAB[0],
+    userAName: sortedAB[0] === ALICE_UID ? "Alice" : "Bob",
+    userAColorHex: "#0088FF",
+    userATier: "USER",
+    userBId: sortedAB[1],
+    userBName: sortedAB[1] === ALICE_UID ? "Alice" : "Bob",
+    userBColorHex: "#FF5500",
+    userBTier: "USER",
+    groupAdminTalking: false,
+    isBroadcastOnly: false,
+    groupAlwaysPttEnabled: false,
+    groupAlwaysPttDisabledByUserIds: [],
+    anonymousModeDisabled: false,
+    targetedPttActive: false,
+    targetedPttHostId: "",
+    targetedPttUserIds: [],
+    groupSupportIds: [],
+    modIds: [],
+    groupSupervisorIds: [],
+    pttAllowedUserIds: [],
+    updatedAt: pastDate(2000),
+  };
+
+  // Unauthenticated & non-participant Charlie denied
+  await assertFails(unauthDb.collection("directThreads").doc(existingTwoId).update(validSelfHeal));
+  await assertFails(charlieDb.collection("directThreads").doc(existingTwoId).update(validSelfHeal));
+  // Spoofing userBId to non-participant denied
+  await assertFails(
+    aliceDb.collection("directThreads").doc(existingTwoId).update({
+      ...validSelfHeal,
+      userBId: CHARLIE_UID,
+    })
+  );
+  // Company/Business team group cannot be downgraded to a normal 1-on-1 DM
+  await assertFails(aliceDb.collection("directThreads").doc(companyTwoId).update(validSelfHeal));
+  // Valid participant self-heal succeeds
+  await assertSucceeds(aliceDb.collection("directThreads").doc(existingTwoId).update(validSelfHeal));
+});
+
+

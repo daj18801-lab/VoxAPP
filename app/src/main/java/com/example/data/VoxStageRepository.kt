@@ -18497,15 +18497,24 @@ class VoxStageRepository(
                 thread.participantIds.contains(targetUserId)
             ) {
                 val filtered = thread.participantIds.filter { it != targetUserId }
-                updates["participantIds"] = filtered
-                updates["participantNamesById"] = thread.participantNamesById.toMutableMap().apply {
+                val nextNames = thread.participantNamesById.toMutableMap().apply {
                     remove(targetUserId)
                 }
+                updates["participantIds"] = filtered
+                updates["participantNamesById"] = nextNames
                 updates["lastRemovedUserId"] = targetUserId
                 if (thread.invitedByUserId.containsKey(targetUserId)) {
                     updates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
                         remove(targetUserId)
                     }
+                }
+                val revertFields = buildRevertGroupToDirectDmFields(
+                    thread = thread,
+                    remainingParticipants = filtered,
+                    remainingNamesById = nextNames
+                )
+                if (revertFields.isNotEmpty()) {
+                    updates.putAll(revertFields)
                 }
                 filtered
             } else {
@@ -18675,6 +18684,14 @@ class VoxStageRepository(
                 if (thread.pttAllowedUserIds.contains(targetUserId)) {
                     updates["pttAllowedUserIds"] = thread.pttAllowedUserIds.filter { it != targetUserId }
                 }
+                val revertFields = buildRevertGroupToDirectDmFields(
+                    thread = thread,
+                    remainingParticipants = nextParticipants,
+                    remainingNamesById = nextNames
+                )
+                if (revertFields.isNotEmpty()) {
+                    updates.putAll(revertFields)
+                }
                 val threadRef = db.collection("directThreads").document(thread.id)
                 try {
                     threadRef.update(updates).await()
@@ -18693,6 +18710,9 @@ class VoxStageRepository(
                             legacyUpdates["invitedByUserId"] = thread.invitedByUserId.toMutableMap().apply {
                                 remove(targetUserId)
                             }
+                        }
+                        if (revertFields.isNotEmpty()) {
+                            legacyUpdates.putAll(revertFields)
                         }
                         threadRef.update(legacyUpdates).await()
                     } else {
@@ -18744,15 +18764,22 @@ class VoxStageRepository(
             if (thread.isGroup && !thread.isGroupAdmin(uid) && thread.participantIds.size > 1 && !isAppAdmin) {
                 val nextParticipants = thread.participantIds.filter { it != uid }
                 val nextNames = thread.participantNamesById.toMutableMap().apply { remove(uid) }
-                db.collection("directThreads").document(thread.id).update(
-                    mapOf(
-                        "participantIds" to nextParticipants,
-                        "participantNamesById" to nextNames,
-                        "lastMessageText" to "$safeActor left the group",
-                        "lastMessageSenderId" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val leaveUpdates = mutableMapOf<String, Any>(
+                    "participantIds" to nextParticipants,
+                    "participantNamesById" to nextNames,
+                    "lastMessageText" to "$safeActor left the group",
+                    "lastMessageSenderId" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                val revertFields = buildRevertGroupToDirectDmFields(
+                    thread = thread,
+                    remainingParticipants = nextParticipants,
+                    remainingNamesById = nextNames
+                )
+                if (revertFields.isNotEmpty()) {
+                    leaveUpdates.putAll(revertFields)
+                }
+                db.collection("directThreads").document(thread.id).update(leaveUpdates).await()
             } else {
                 // Best-effort cleanup of any Firebase Storage files attached to messages in the deleted thread
                 runCatching {
@@ -18771,6 +18798,104 @@ class VoxStageRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun buildRevertGroupToDirectDmFields(
+        thread: DirectThread,
+        remainingParticipants: List<String>,
+        remainingNamesById: Map<String, String>
+    ): Map<String, Any> {
+        if (!thread.isGroup || thread.voxOfficial || thread.companyOwnerId.isNotBlank()) {
+            return emptyMap()
+        }
+        val distinct = remainingParticipants.asSequence().filter { it.isNotBlank() }.distinct().toList()
+        if (distinct.size != 2) return emptyMap()
+        val (firstUid, secondUid) = if (distinct[0] <= distinct[1]) {
+            distinct[0] to distinct[1]
+        } else {
+            distinct[1] to distinct[0]
+        }
+        val hexRegex = Regex("^#[0-9A-Fa-f]{6}$")
+        suspend fun resolveParticipantMeta(targetUid: String): Triple<String, String, String> {
+            val fromExisting = when (targetUid) {
+                thread.userAId -> Triple(thread.userAName, thread.userAColorHex, thread.userATier)
+                thread.userBId -> Triple(thread.userBName, thread.userBColorHex, thread.userBTier)
+                else -> null
+            }
+            val dirEntry = if (fromExisting == null || fromExisting.first.isBlank()) {
+                runCatching {
+                    db.collection("userDirectory").document(targetUid).get().await()
+                        .toObject(DirectoryEntry::class.java)
+                }.getOrNull()
+            } else null
+            val rawName = fromExisting?.first?.trim().orEmpty()
+                .ifBlank { dirEntry?.displayName?.trim().orEmpty() }
+                .ifBlank { remainingNamesById[targetUid]?.trim().orEmpty() }
+                .ifBlank { thread.participantNamesById[targetUid]?.trim().orEmpty() }
+                .ifBlank { LiveDisplayNameRegistry.resolveOrNull(targetUid)?.trim().orEmpty() }
+                .ifBlank { "Member" }
+                .take(40)
+            val rawColor = fromExisting?.second?.trim().orEmpty()
+                .ifBlank { dirEntry?.avatarColorHex?.trim().orEmpty() }
+            val safeColor = if (hexRegex.matches(rawColor)) rawColor else "#0088FF"
+            val rawTier = fromExisting?.third?.trim().orEmpty()
+                .ifBlank { dirEntry?.staffTier?.trim().orEmpty() }
+            val safeTier = StaffTier.fromRaw(rawTier).name
+            return Triple(rawName, safeColor, safeTier)
+        }
+        val (firstName, firstColor, firstTier) = resolveParticipantMeta(firstUid)
+        val (secondName, secondColor, secondTier) = resolveParticipantMeta(secondUid)
+        return mapOf(
+            "isGroup" to false,
+            "groupName" to "",
+            "userAId" to firstUid,
+            "userAName" to firstName,
+            "userAColorHex" to firstColor,
+            "userATier" to firstTier,
+            "userBId" to secondUid,
+            "userBName" to secondName,
+            "userBColorHex" to secondColor,
+            "userBTier" to secondTier,
+            "groupAdminTalking" to false,
+            "isBroadcastOnly" to false,
+            "groupAlwaysPttEnabled" to false,
+            "groupAlwaysPttDisabledByUserIds" to emptyList<String>(),
+            "anonymousModeDisabled" to false,
+            "targetedPttActive" to false,
+            "targetedPttHostId" to "",
+            "targetedPttUserIds" to emptyList<String>(),
+            "groupSupportIds" to emptyList<String>(),
+            "modIds" to emptyList<String>(),
+            "groupSupervisorIds" to emptyList<String>(),
+            "pttAllowedUserIds" to emptyList<String>()
+        )
+    }
+
+    suspend fun revertTwoUserGroupDmToDirect(thread: DirectThread): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (!thread.shouldRevertGroupToDirectDm() || !thread.participantIds.contains(uid)) {
+            return Result.success(Unit)
+        }
+        val path = "directThreads/${thread.id}"
+        return try {
+            val revertFields = buildRevertGroupToDirectDmFields(
+                thread = thread,
+                remainingParticipants = thread.participantIds,
+                remainingNamesById = thread.participantNamesById
+            )
+            if (revertFields.isEmpty()) return Result.success(Unit)
+            val updates = revertFields.toMutableMap().apply {
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            db.collection("directThreads").document(thread.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

@@ -511,10 +511,23 @@ class DirectChatViewModel(
         return asCompanyOwner to asGroupStaffMod
     }
 
+    private val autoRevertedTwoUserGroupIds = mutableSetOf<String>()
+
     val threadState: StateFlow<UiState<DirectThread?>> = repository.observeDirectThreadWithMeta(threadId)
         .map<VoxStageRepository.ObservedDirectThread, UiState<DirectThread?>> { observed ->
             if (!observed.isFromCache) {
                 _hasServerVerifiedThreadSnapshot.value = true
+                val liveThread = observed.thread
+                if (liveThread != null &&
+                    liveThread.shouldRevertGroupToDirectDm() &&
+                    liveThread.participantIds.contains(currentUserId) &&
+                    autoRevertedTwoUserGroupIds.add(liveThread.id)
+                ) {
+                    viewModelScope.launch {
+                        repository.revertTwoUserGroupDmToDirect(liveThread)
+                            .onFailure { autoRevertedTwoUserGroupIds.remove(liveThread.id) }
+                    }
+                }
             }
             UiState.Success(observed.thread)
         }
@@ -3033,10 +3046,20 @@ class DirectChatViewModel(
 
     fun staffRemoveGroupMember(targetUserId: String, targetName: String, actorName: String) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val willRevertToDirect = thread.isGroup &&
+            !thread.voxOfficial &&
+            thread.companyOwnerId.isBlank() &&
+            thread.participantIds.asSequence().filter { it.isNotBlank() && it != targetUserId }.distinct().count() == 2
         viewModelScope.launch {
             repository.staffRemoveGroupDmMember(thread, targetUserId, targetName, actorName)
                 .onSuccess {
-                    _snackbarEvents.tryEmit("Removed $targetName from this group DM.")
+                    _snackbarEvents.tryEmit(
+                        if (willRevertToDirect) {
+                            "Removed $targetName. Chat reverted to a 1-on-1 DM."
+                        } else {
+                            "Removed $targetName from this group DM."
+                        }
+                    )
                 }
                 .onFailure { err ->
                     _snackbarEvents.tryEmit(err.message ?: "Could not remove member")
@@ -3051,6 +3074,10 @@ class DirectChatViewModel(
         actorTier: StaffTier
     ) {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
+        val willRevertToDirect = thread.isGroup &&
+            !thread.voxOfficial &&
+            thread.companyOwnerId.isBlank() &&
+            thread.participantIds.asSequence().filter { it.isNotBlank() && it != targetUserId }.distinct().count() == 2
         viewModelScope.launch {
             repository.removeUserFromDirectThread(
                 thread = thread,
@@ -3060,7 +3087,13 @@ class DirectChatViewModel(
                 isAppAdmin = actorTier == StaffTier.ADMIN,
                 actorTier = actorTier
             ).onSuccess {
-                _snackbarEvents.tryEmit("Removed $targetName from this group DM.")
+                _snackbarEvents.tryEmit(
+                    if (willRevertToDirect) {
+                        "Removed $targetName. Chat reverted to a 1-on-1 DM."
+                    } else {
+                        "Removed $targetName from this group DM."
+                    }
+                )
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.message ?: "Could not remove member")
             }

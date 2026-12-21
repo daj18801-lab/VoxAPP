@@ -511,9 +511,24 @@ class MainViewModel(
             initialValue = emptyList()
         )
 
+    private val autoRevertedTwoUserGroupThreadIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     val directThreadsState: StateFlow<UiState<List<DirectThread>>> =
         repository.observeMyDirectThreads(currentUserId)
-            .map<List<DirectThread>, UiState<List<DirectThread>>> { UiState.Success(it) }
+            .map<List<DirectThread>, UiState<List<DirectThread>>> { threads ->
+                threads.forEach { thread ->
+                    if (thread.shouldRevertGroupToDirectDm() &&
+                        thread.participantIds.contains(currentUserId) &&
+                        autoRevertedTwoUserGroupThreadIds.add(thread.id)
+                    ) {
+                        viewModelScope.launch(vmExceptionHandler) {
+                            repository.revertTwoUserGroupDmToDirect(thread)
+                                .onFailure { autoRevertedTwoUserGroupThreadIds.remove(thread.id) }
+                        }
+                    }
+                }
+                UiState.Success(threads)
+            }
             .catch { error ->
                 val root = unwrapFirestoreError(error)
                 Log.w(TAG, "Error observing direct threads", root)

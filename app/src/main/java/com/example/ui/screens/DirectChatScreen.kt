@@ -1164,7 +1164,7 @@ fun DirectChatScreen(
         expiryClockMs,
         viewModel.currentUserId
     ) {
-        val isGroupThread = thread?.isGroup == true
+        val isGroupThread = thread?.isGroupConversation() == true
         messages.filterNot { msg ->
             val isPinned = pinnedMessageIdSet.contains(msg.id)
             val isUnreadProtected = unreadProtectedMessageIds.contains(msg.id)
@@ -11839,13 +11839,13 @@ private fun SnapChatMessageBlock(
             if (!groupAdminReceiptLabel.isNullOrBlank() && onTapGroupAdminReceipt != null) {
                 Row(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .padding(top = 2.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onTapGroupAdminReceipt)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                         .testTag("group_admin_receipt_line_${message.id}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Visibility,
@@ -12471,6 +12471,9 @@ private fun SnapChatMessageBlock(
         val bubbleTextColor = if (alignOutgoing) bubbleColors.outgoingContent else bubbleColors.incomingContent
 
         Column(
+            horizontalAlignment = if (alignOutgoing) Alignment.End else Alignment.Start
+        ) {
+        Column(
             horizontalAlignment = Alignment.End,
             modifier = Modifier
                 .padding(start = bubbleIndentStart)
@@ -12938,7 +12941,7 @@ private fun SnapChatMessageBlock(
                     .padding(
                         end = if (alignOutgoing) 8.dp else 0.dp,
                         start = if (alignOutgoing) 0.dp else bubbleIndentStart,
-                        top = if (groupedReactions.isNotEmpty()) 0.dp else 1.dp
+                        top = if (groupedReactions.isNotEmpty()) 1.dp else 3.dp
                     )
                     .testTag("dm_read_receipt_${message.id}"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -12976,15 +12979,15 @@ private fun SnapChatMessageBlock(
                 modifier = Modifier
                     .padding(
                         end = if (alignOutgoing) 4.dp else 0.dp,
-                        start = if (alignOutgoing) 0.dp else (bubbleIndentStart - 6.dp).coerceAtLeast(0.dp)
+                        start = if (alignOutgoing) 0.dp else (bubbleIndentStart - 4.dp).coerceAtLeast(0.dp),
+                        top = if (groupedReactions.isNotEmpty()) 0.dp else 1.dp
                     )
-                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onTapGroupAdminReceipt)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
                     .testTag("group_admin_receipt_line_${message.id}"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = if (message.isAudioReceiptMessage()) Icons.Rounded.GraphicEq else Icons.Rounded.Visibility,
@@ -12994,7 +12997,7 @@ private fun SnapChatMessageBlock(
                         "Open read receipts summary"
                     },
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = groupAdminReceiptLabel,
@@ -13005,6 +13008,7 @@ private fun SnapChatMessageBlock(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+        }
         }
     }
 }

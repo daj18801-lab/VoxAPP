@@ -1088,13 +1088,85 @@ service cloud.firestore {
              a.status == 'LIVE' &&
              b.reactionsByEmoji is map &&
              b.reactionsByEmoji.size() <= 8 &&
-             b.reactionsByEmoj_4(i) &&
+             b.reactionsByEmoji.keys().hasOnly(['❤️', '😂', '🔥', '👏', '😮', '👍', '🎉', '🙌']) &&
              _h(_k(b, c), 'reactionsByEmoji') && (
                d || (
                  (!exists(e) || Az(get(e).data, false, false, false, false)) &&
                  !At(A()) && _nb(a)
                )
              );
+    }
+    function Crv(threadId, a, b) {
+      let c = _k(a, b);
+      let d = X();
+      let g = A() in b.participantIds;
+      let i = g || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b));
+      let j = a.get('lastRemovedUserId', '');
+      return Y(b) && !Y(a) && !Am(threadId) && _v(b) != true && _o(b) == '' &&
+             a.createdAt == b.createdAt && E(a.updatedAt) &&
+             a.participantIds is list && a.participantIds.size() == 2 &&
+             a.participantIds[0] != a.participantIds[1] &&
+             b.participantIds.hasAll(a.participantIds) &&
+             H(a.userAId) && H(a.userBId) && a.userAId != a.userBId &&
+             a.userAId in a.participantIds && a.userBId in a.participantIds &&
+             I(a.userAName) && Z(a.userAColorHex) && Af(a.userATier) &&
+             I(a.userBName) && Z(a.userBColorHex) && Af(a.userBTier) &&
+             A7(a.lastMessageText) && Ao(a.lastMessageSenderId) &&
+             F(a, 'lastSenderId', 128) && F(a, 'lastSenderName', 40) &&
+             a.unreadByUserIds is list && a.unreadByUserIds.size() <= 51 &&
+             a.get('groupName', '') == '' &&
+             a.get('groupAdminTalking', false) == false &&
+             a.get('isBroadcastOnly', false) == false &&
+             a.get('groupAlwaysPttEnabled', false) == false &&
+             a.get('anonymousModeDisabled', false) == false &&
+             a.get('targetedPttActive', false) == false &&
+             a.get('targetedPttHostId', '') == '' &&
+             a.get('targetedPttUserIds', []).size() == 0 &&
+             a.get('groupSupportIds', []).size() == 0 &&
+             a.get('modIds', []).size() == 0 &&
+             a.get('groupSupervisorIds', []).size() == 0 &&
+             a.get('pttAllowedUserIds', []).size() == 0 &&
+             a.get('groupAlwaysPttDisabledByUserIds', []).size() == 0 &&
+             (a.participantIds == b.participantIds
+               ? (g && c.hasOnly([
+                   'isGroup', 'groupName',
+                   'userAId', 'userAName', 'userAColorHex', 'userATier',
+                   'userBId', 'userBName', 'userBColorHex', 'userBTier',
+                   'groupAdminTalking', 'isBroadcastOnly', 'groupAlwaysPttEnabled',
+                   'groupAlwaysPttDisabledByUserIds', 'anonymousModeDisabled',
+                   'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
+                   'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds',
+                   'updatedAt'
+                 ]))
+               : (i && !Ap(b, A()) &&
+                  c.hasOnly([
+                    'participantIds', 'participantNamesById', 'groupName', 'invitedByUserId', 'lastRemovedUserId',
+                    'pttEnabledUserIds', 'pttListenOnlyUserIds', 'pttVoiceToTextUserIds', 'pttDndUserIds',
+                    'groupAlwaysPttDisabledByUserIds', 'videoBroadcasterIds',
+                    'groupSupportIds', 'modIds', 'groupSupervisorIds', 'pttAllowedUserIds',
+                    'bannedUserIds', 'bannedNamesByUserId',
+                    'isGroup', 'userAId', 'userAName', 'userAColorHex', 'userATier',
+                    'userBId', 'userBName', 'userBColorHex', 'userBTier',
+                    'groupAdminTalking', 'isBroadcastOnly', 'groupAlwaysPttEnabled', 'anonymousModeDisabled',
+                    'targetedPttActive', 'targetedPttHostId', 'targetedPttUserIds',
+                    'lastMessageText', 'lastMessageSenderId', 'lastSenderId', 'lastSenderName', 'unreadByUserIds', 'updatedAt'
+                  ]) &&
+                  (!('bannedUserIds' in c) || (A5(b) || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b)))) &&
+                  (!('bannedNamesByUserId' in c) || (A5(b) || d == 'ADMIN' || (d == 'SUPPORT' && Ay(b)))) &&
+                  ((H(j) && (j in b.participantIds) && !(j in a.participantIds) &&
+                    b.participantIds.size() == 3 &&
+                    (!('invitedByUserId' in c) || (a.invitedByUserId is map && a.invitedByUserId.size() <= 51 &&
+                      a.invitedByUserId.diff(b.get('invitedByUserId', {})).affectedKeys().hasOnly([j]) &&
+                      !(j in a.invitedByUserId))) &&
+                    ((j == A()) ||
+                     (d == 'ADMIN' && (Ad() || !Aj(j))) ||
+                     (!Aj(j) && (
+                       (d == 'SUPPORT' && !Ag(j)) ||
+                       (!Bc(j) && (A5(b) || AW(b) || b.get('invitedByUserId', {}).get(j, '') == A()))
+                     )))) ||
+                   (!('invitedByUserId' in c) && !('lastRemovedUserId' in c) &&
+                    ((A5(b) || AW(b) || d == 'ADMIN') ||
+                     (b.participantIds.size() == 3 && !(A() in a.participantIds)))))));
     }
     function CZ(a, b) {
       let c = Y(b);
@@ -2483,6 +2555,7 @@ service cloud.firestore {
                    );
       allow create: if C() && BE(threadId, B());
       allow update: if C() && C3(threadId, B(), D());
+      allow update: if C() && Crv(threadId, B(), D());
       allow delete: if C() &&
                        (A() in D().participantIds ||
                         _o(D()) == A() ||
