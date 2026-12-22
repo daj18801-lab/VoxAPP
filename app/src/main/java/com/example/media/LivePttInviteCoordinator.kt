@@ -80,6 +80,8 @@ object LivePttInviteCoordinator {
 
     // Track already-processed response entries (`inviteId:responderUid:responseValue`) to avoid duplicate alerts/teardowns.
     private val processedSenderResponses = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightInviteResponses = ConcurrentHashMap.newKeySet<String>()
+    private val acceptedInviteIdByDmId = ConcurrentHashMap<String, String>()
     private val expiryJobs = ConcurrentHashMap<String, Job>()
 
     data class AlwaysPttSplit(
@@ -185,6 +187,8 @@ object LivePttInviteCoordinator {
         expiryJobs.values.forEach { it.cancel() }
         expiryJobs.clear()
         processedSenderResponses.clear()
+        inFlightInviteResponses.clear()
+        acceptedInviteIdByDmId.clear()
         _incomingInvites.value = emptyList()
         _outgoingPendingInvitesByDmId.value = emptyMap()
         PttRateLimitManager.stopListening()
@@ -426,6 +430,16 @@ object LivePttInviteCoordinator {
         val appCtx = context.applicationContext
         val db = FirebaseFirestore.getInstance(appCtx.getString(R.string.firestore_database_id))
         val docRef = db.collection(PttInvite.COLLECTION).document(cleanInviteId)
+        val inFlightKey = "$cleanInviteId:$uid"
+        if (!inFlightInviteResponses.add(inFlightKey)) {
+            Log.d(TAG, "Ignoring duplicate concurrent respondToInvite($cleanInviteId, $response)")
+            val existingSnap = runCatching { docRef.get().await().toObject(PttInvite::class.java)?.copy(id = cleanInviteId) }.getOrNull()
+            return if (existingSnap != null) {
+                Result.success(existingSnap)
+            } else {
+                Result.failure(IllegalStateException("Already processing this Live PTT request."))
+            }
+        }
 
         return try {
             val snap = docRef.get().await()
@@ -483,6 +497,7 @@ object LivePttInviteCoordinator {
 
             // If Accept: activate & connect Live PTT immediately for this user!
             if (response == PttInvite.RESPONSE_ACCEPTED) {
+                acceptedInviteIdByDmId[invite.dmId] = invite.id
                 val peerLabel = if (invite.isGroup) {
                     invite.dmTitle.ifBlank { "Group Chat" }
                 } else {
@@ -500,6 +515,8 @@ object LivePttInviteCoordinator {
         } catch (err: Exception) {
             Log.w(TAG, "respondToInvite($cleanInviteId, $response) failed", err)
             Result.failure(err)
+        } finally {
+            inFlightInviteResponses.remove(inFlightKey)
         }
     }
 
@@ -533,16 +550,29 @@ object LivePttInviteCoordinator {
         context: Context,
         dmId: String,
         senderUid: String,
-        widgetStatusMessage: String
+        widgetStatusMessage: String,
+        rejectedInviteId: String? = null
     ) {
         val appCtx = context.applicationContext
+        val acceptedId = acceptedInviteIdByDmId[dmId]
+        if (!rejectedInviteId.isNullOrBlank() &&
+            !acceptedId.isNullOrBlank() &&
+            acceptedId != rejectedInviteId &&
+            LivePttSessionManager.isThreadActiveOrConnected(dmId)
+        ) {
+            Log.d(
+                TAG,
+                "Ignoring stale invite teardown for dm=$dmId (rejectedInvite=$rejectedInviteId, acceptedInvite=$acceptedId)"
+            )
+            return
+        }
         _outgoingPendingInvitesByDmId.value = _outgoingPendingInvitesByDmId.value - dmId
 
         // 1. Disconnect LivePttSessionManager if connected or connecting on this DM.
         if (LivePttSessionManager.activeThreadId.value == dmId ||
             LivePttSessionManager.isThreadActiveOrConnected(dmId)
         ) {
-            LivePttSessionManager.disconnect(appCtx)
+            LivePttSessionManager.disconnectThread(appCtx, dmId)
         }
 
         // 2. Remove sender from directThreads/{dmId}.pttEnabledUserIds in Firestore.
@@ -590,6 +620,10 @@ object LivePttInviteCoordinator {
             when (responseValue) {
                 PttInvite.RESPONSE_ACCEPTED -> {
                     expiryJobs.remove(invite.id)?.cancel()
+                    acceptedInviteIdByDmId[invite.dmId] = invite.id
+                    if (_outgoingPendingInvitesByDmId.value[invite.dmId]?.id == invite.id) {
+                        _outgoingPendingInvitesByDmId.value = _outgoingPendingInvitesByDmId.value - invite.dmId
+                    }
                     val msg = "$responderName accepted and joined Live PTT"
                     _senderOutcomeEvents.tryEmit(
                         PttInviteOutcomeEvent(
@@ -654,7 +688,8 @@ object LivePttInviteCoordinator {
                             context = appCtx,
                             dmId = invite.dmId,
                             senderUid = senderUid,
-                            widgetStatusMessage = "$responderName declined"
+                            widgetStatusMessage = "$responderName declined",
+                            rejectedInviteId = invite.id
                         )
                     } else {
                         // Group DM: keep session active for sender and anyone who accepted / had Always PTT.
@@ -707,7 +742,8 @@ object LivePttInviteCoordinator {
                             context = appCtx,
                             dmId = invite.dmId,
                             senderUid = senderUid,
-                            widgetStatusMessage = "Leaving voice note"
+                            widgetStatusMessage = "Leaving voice note",
+                            rejectedInviteId = invite.id
                         )
                     } else {
                         val msg = "$responderName is leaving a voice note instead"

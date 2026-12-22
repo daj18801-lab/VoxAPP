@@ -2045,6 +2045,10 @@ class DirectChatViewModel(
     fun clearStalePttEnrollmentIfNeeded() {
         val thread = (threadState.value as? UiState.Success)?.data ?: return
         if (LivePttSessionManager.isUserOptedInPttForThread(threadId)) return
+        if (LivePttSessionManager.isThreadInConnectGraceWindow(threadId)) return
+        if (LivePttSessionManager.activeThreadId.value == threadId &&
+            LivePttSessionManager.isReconnectingAudio.value
+        ) return
         if (LivePttSessionManager.isThreadActiveOrConnected(threadId)) {
             LivePttSessionManager.disconnectThread(appContext, threadId)
         }

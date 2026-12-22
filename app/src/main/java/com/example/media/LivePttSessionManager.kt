@@ -105,8 +105,11 @@ object LivePttSessionManager {
     @Volatile
     private var activeSessionHadOtherParticipant: Boolean = false
 
-    /** Per-thread tracking of whether another participant has been active in the current PTT session. */
+    /** Per-thread tracking of whether another participant has been active in the current PTT session (LiveKit or Firestore). */
     private val hadOtherPttParticipantByThreadId = ConcurrentHashMap<String, Boolean>()
+
+    /** Per-thread tracking of whether another participant was actually observed in Firestore pttEnabledUserIds/pttListenOnlyUserIds. */
+    private val sawOtherFirestorePttParticipantByThreadId = ConcurrentHashMap.newKeySet<String>()
 
     /** Per-thread tracking of whether Firestore has echoed this user's own PTT / Listen-Only enrollment. */
     private val sawMyFirestorePttEnrollmentByThreadId = ConcurrentHashMap.newKeySet<String>()
@@ -290,6 +293,7 @@ object LivePttSessionManager {
 
     private val connectGraceUntilElapsedMsByThreadId = ConcurrentHashMap<String, Long>()
     private const val LOCK_SCREEN_CONNECT_GRACE_MS = 12_000L
+    private const val INVITE_ACCEPT_CONNECT_GRACE_MS = 20_000L
 
     @Volatile
     private var isAccountPttRestricted: Boolean = false
@@ -564,6 +568,15 @@ object LivePttSessionManager {
         if (threadId.isBlank()) return false
         if (_activeThreadId.value == threadId && _isConnecting.value) return true
         return secondaryConnections[threadId]?.isConnecting == true
+    }
+
+    fun hasActiveLiveKitRemoteParticipant(threadId: String?): Boolean {
+        val cleanId = threadId?.trim().orEmpty()
+        if (cleanId.isBlank()) return false
+        if (_activeThreadId.value == cleanId) {
+            return (liveKitManager?.remoteParticipantCount?.value ?: 0) > 0
+        }
+        return (secondaryConnections[cleanId]?.manager?.remoteParticipantCount?.value ?: 0) > 0
     }
 
     fun remoteSpeakerForThread(threadId: String): String? {
@@ -2581,28 +2594,46 @@ object LivePttSessionManager {
             clearUserEndedPttSession(thread.id)
         } else if (myActiveInThread) {
             hadOtherPttParticipantByThreadId[thread.id] = true
+            sawOtherFirestorePttParticipantByThreadId.add(thread.id)
             deferredSoloRetryJobs.remove(thread.id)?.cancel()
         }
         if (!myActiveInThread) {
             hadOtherPttParticipantByThreadId.remove(thread.id)
+            sawOtherFirestorePttParticipantByThreadId.remove(thread.id)
             sawMyFirestorePttEnrollmentByThreadId.remove(thread.id)
             soloAutoEndTriggeredThreadIds.remove(thread.id)
             deferredSoloRetryJobs.remove(thread.id)?.cancel()
         }
 
-        // If we were in a 2-user PTT session (another participant was active with us) and now
-        // no other participants remain in Firestore (otherActivePttCount == 0), the other user
-        // explicitly ended the PTT session. Immediately end it for this user as well — regardless
-        // of connect grace window, recent transmit activity, active hold, background, lock screen,
-        // or screen-off state — and clear this user's own Firestore enrollment if still set.
-        val hadOtherInThisSession = hadOtherPttParticipantByThreadId[thread.id] == true ||
-            (thread.id == activeTid && activeSessionHadOtherParticipant)
+        // Guard against Firestore vs LiveKit race right after invite/accept or during reconnects:
+        // Only treat otherActivePttCount == 0 as "peer explicitly ended the 2-user PTT session" when:
+        //  1. We are NOT inside the post-accept/post-connect Firestore convergence grace window,
+        //  2. We are NOT connecting or reconnecting audio after a transport drop,
+        //  3. LiveKit does NOT currently have a live remote participant in this room, AND
+        //  4. Firestore previously observed the peer enabled (sawOtherInFirestore == true) or
+        //     echoed our own enrollment before clearing both sides.
+        val liveKitRemoteCountHere = if (thread.id == activeTid) {
+            liveKitManager?.remoteParticipantCount?.value ?: 0
+        } else {
+            secondaryConnections[thread.id]?.manager?.remoteParticipantCount?.value ?: 0
+        }
+        val inConnectGrace = isThreadInConnectGraceWindow(thread.id)
+        val isConnectingOrReconnectingHere = (thread.id == activeTid && (_isConnecting.value || _isReconnectingAudio.value)) ||
+            connectingThreadId == thread.id ||
+            secondaryConnections[thread.id]?.let { it.isConnecting || it.isReconnecting } == true
+        val sawOtherInFirestore = sawOtherFirestorePttParticipantByThreadId.contains(thread.id)
+        val sawSelfInFirestore = sawMyFirestorePttEnrollmentByThreadId.contains(thread.id)
+        val canEvaluateFirestorePeerDeparture = !inConnectGrace &&
+            !isConnectingOrReconnectingHere &&
+            liveKitRemoteCountHere <= 0
+
         val wasRemotelyClearedForBoth = !policy.myPttEnabled &&
             !policy.myListenOnlyOn &&
             otherActivePttCount == 0 &&
             isThreadActiveOrConnected(thread.id) &&
             thread.id !in _pendingDisablePttThreadIds.value &&
-            (sawMyFirestorePttEnrollmentByThreadId.contains(thread.id) || hadOtherInThisSession)
+            canEvaluateFirestorePeerDeparture &&
+            sawSelfInFirestore
         if (wasRemotelyClearedForBoth) {
             handleRemotePttSessionEndedByPeer(context, thread.id, alsoDisableInFirestore = false)
             return
@@ -2610,10 +2641,22 @@ object LivePttSessionManager {
         val peerExplicitlyEndedTwoUserSession = (policy.myPttEnabled || policy.myListenOnlyOn) &&
             otherActivePttCount == 0 &&
             thread.id !in _pendingDisablePttThreadIds.value &&
-            hadOtherInThisSession
+            canEvaluateFirestorePeerDeparture &&
+            sawOtherInFirestore
         if (peerExplicitlyEndedTwoUserSession) {
             handleRemotePttSessionEndedByPeer(context, thread.id, alsoDisableInFirestore = true)
             return
+        }
+        if (otherActivePttCount == 0 &&
+            (hadOtherPttParticipantByThreadId[thread.id] == true || (thread.id == activeTid && activeSessionHadOtherParticipant)) &&
+            !canEvaluateFirestorePeerDeparture
+        ) {
+            Log.d(
+                TAG,
+                "Suppressed premature Firestore peer-disconnect for ${thread.id}: " +
+                    "inGrace=$inConnectGrace connectingOrReconnecting=$isConnectingOrReconnectingHere " +
+                    "liveKitRemotes=$liveKitRemoteCountHere sawOtherInFirestore=$sawOtherInFirestore"
+            )
         }
 
         if (!activeTid.isNullOrBlank() && thread.id == activeTid) {
@@ -2622,10 +2665,12 @@ object LivePttSessionManager {
             allOtherRecipientsInDnd = policy.allOthersInDnd
             recomputeRemoteAudioMute()
             if (_isConnected.value || _isConnecting.value) {
-                val liveKitRemoteCount = liveKitManager?.remoteParticipantCount?.value ?: 0
-                if (otherActivePttCount > 0 || liveKitRemoteCount > 0) {
+                if (otherActivePttCount > 0 || liveKitRemoteCountHere > 0) {
                     activeSessionHadOtherParticipant = true
                     hadOtherPttParticipantByThreadId[thread.id] = true
+                    if (otherActivePttCount > 0) {
+                        sawOtherFirestorePttParticipantByThreadId.add(thread.id)
+                    }
                     soloDisconnectGraceJob?.cancel()
                     soloDisconnectGraceJob = null
                     deferredSoloRetryJobs.remove(thread.id)?.cancel()
@@ -2656,6 +2701,7 @@ object LivePttSessionManager {
             ?: "Your partner"
         deferredSoloRetryJobs.remove(threadId)?.cancel()
         hadOtherPttParticipantByThreadId.remove(threadId)
+        sawOtherFirestorePttParticipantByThreadId.remove(threadId)
         sawMyFirestorePttEnrollmentByThreadId.remove(threadId)
         clearUserOptedInPttForThread(threadId)
         if (_activeThreadId.value == threadId) {
@@ -2706,6 +2752,11 @@ object LivePttSessionManager {
             try {
                 repeat(25) {
                     delay(1_000L)
+                    if (isThreadInConnectGraceWindow(threadId) ||
+                        (_activeThreadId.value == threadId && (_isConnecting.value || _isReconnectingAudio.value))
+                    ) {
+                        return@repeat
+                    }
                     val policy = threadPttPolicyById[threadId]
                     val othersNow = policy?.otherActivePttCount ?: 0
                     val remoteCountNow = if (_activeThreadId.value == threadId) {
@@ -2718,6 +2769,7 @@ object LivePttSessionManager {
                         policy?.myPttEnabled == true ||
                         policy?.myListenOnlyOn == true
                     if (!stillActive) return@launch
+                    if (!sawOtherFirestorePttParticipantByThreadId.contains(threadId)) return@repeat
                     if (policy != null) {
                         val needsFirestoreClear = policy.myPttEnabled || policy.myListenOnlyOn
                         handleRemotePttSessionEndedByPeer(
@@ -2782,6 +2834,7 @@ object LivePttSessionManager {
             ?: _activePeerName.value.takeIf { it.isNotBlank() && _activeThreadId.value == threadId }
             ?: "Your partner"
         hadOtherPttParticipantByThreadId.remove(threadId)
+        sawOtherFirestorePttParticipantByThreadId.remove(threadId)
         sawMyFirestorePttEnrollmentByThreadId.remove(threadId)
         deferredSoloRetryJobs.remove(threadId)?.cancel()
         if (_activeThreadId.value == threadId) {
@@ -5467,6 +5520,7 @@ object LivePttSessionManager {
         connectedCollectorJob?.cancel()
         connectedCollectorJob = scope.launch {
             manager.isConnected.collect { connected ->
+                if (liveKitManager !== manager || _activeThreadId.value != threadId) return@collect
                 _isConnected.value = connected
                 if (connected) {
                     _isReconnectingAudio.value = false
@@ -5474,6 +5528,9 @@ object LivePttSessionManager {
                     pttReconnectTimeoutJob = null
                 } else {
                     _isTransmitting.value = false
+                    if (manager.isReconnecting.value) {
+                        _isReconnectingAudio.value = true
+                    }
                 }
                 refreshActivePttSessionsState()
             }
@@ -5484,10 +5541,15 @@ object LivePttSessionManager {
         _isReconnectingAudio.value = manager.isReconnecting.value && _activeThreadId.value == threadId
         reconnectingCollectorJob = scope.launch {
             manager.isReconnecting.collect { reconnecting ->
-                if (_activeThreadId.value != threadId) return@collect
+                if (liveKitManager !== manager || _activeThreadId.value != threadId) return@collect
                 _isReconnectingAudio.value = reconnecting
                 refreshActivePttSessionsState()
                 if (reconnecting) {
+                    Log.w(
+                        TAG,
+                        "PTT transport dropped for $threadId (liveKitReason=${manager.lastDisconnectReason.value}); " +
+                            "showing reconnecting state for up to ${PTT_RECONNECT_TIMEOUT_MS / 1000L}s"
+                    )
                     if (_isTransmitting.value) {
                         _isTransmitting.value = false
                         _transmittingElapsedSec.value = 0
@@ -5505,7 +5567,11 @@ object LivePttSessionManager {
                                     return@launch
                                 }
                                 if (manager.isReconnecting.value || !manager.isConnected.value) {
-                                    Log.w(TAG, "PTT audio did not reconnect within 45s for $threadId — ending PTT session")
+                                    Log.w(
+                                        TAG,
+                                        "PTT audio did not reconnect within 45s for $threadId " +
+                                            "(lastDisconnectReason=${manager.lastDisconnectReason.value}) — ending PTT session"
+                                    )
                                     _limitReachedEvents.tryEmit(
                                         "Push-to-Talk ended — audio didn't reconnect within 45s."
                                     )
@@ -5539,7 +5605,7 @@ object LivePttSessionManager {
         remoteParticipantCollectorJob = scope.launch {
             var liveKitObservedRemoteParticipant = manager.remoteParticipantCount.value > 0
             manager.remoteParticipantCount.collect { remoteCount ->
-                if (_activeThreadId.value != threadId) return@collect
+                if (liveKitManager !== manager || _activeThreadId.value != threadId) return@collect
                 if (remoteCount > 0) {
                     liveKitObservedRemoteParticipant = true
                     activeSessionHadOtherParticipant = true
@@ -5550,10 +5616,29 @@ object LivePttSessionManager {
                 } else if (liveKitObservedRemoteParticipant &&
                     activeSessionHadOtherParticipant
                 ) {
+                    // If our own transport is reconnecting or disconnected, NEVER interpret local
+                    // remoteParticipantCount==0 as the partner ending PTT.
+                    if (_isReconnectingAudio.value ||
+                        manager.isReconnecting.value ||
+                        !manager.isConnected.value ||
+                        _isConnecting.value
+                    ) {
+                        Log.d(
+                            TAG,
+                            "Ignoring remoteCount==0 for $threadId during local transport reconnect " +
+                                "(reason=${manager.lastDisconnectReason.value})"
+                        )
+                        recomputeSoloPttState(appContext)
+                        return@collect
+                    }
                     val firestoreOthers = threadPttPolicyById[threadId]?.otherActivePttCount ?: 0
+                    val sawOtherInFirestore = sawOtherFirestorePttParticipantByThreadId.contains(threadId)
+                    val inGrace = isThreadInConnectGraceWindow(threadId)
                     if (firestoreOthers <= 0 &&
+                        sawOtherInFirestore &&
+                        !inGrace &&
                         threadId !in _pendingDisablePttThreadIds.value &&
-                        !_isReconnectingAudio.value
+                        manager.isEffectivelyConnected()
                     ) {
                         val myPolicy = threadPttPolicyById[threadId]
                         handleRemotePttSessionEndedByPeer(
@@ -5569,7 +5654,7 @@ object LivePttSessionManager {
                         !isForegroundKeyVolumeDownHeld &&
                         activeHardwareTargetId != "live_dm_ptt" &&
                         !isRecentHardwarePttActivity() &&
-                        !isThreadInConnectGraceWindow(threadId)
+                        !inGrace
                     ) {
                         // Give the other user the full 45s signal-drop reconnect window before ending
                         // this side's PTT session; if they don't return within 45s, end & notify peer.
@@ -5741,35 +5826,47 @@ object LivePttSessionManager {
             }
 
             val existing = liveKitManager
-            if (existing != null && _activeThreadId.value == threadId && existing.isConnected.value) {
-                _isConnected.value = true
+            if (existing != null && _activeThreadId.value == threadId &&
+                (existing.isConnected.value || existing.isReconnecting.value)
+            ) {
+                _isConnected.value = existing.isConnected.value
+                _isReconnectingAudio.value = existing.isReconnecting.value
                 _isConnecting.value = false
                 _isListenOnlyMode.value = listenOnly
                 refreshActivePttSessionsState()
                 return@withLock true
             }
             if (existing != null) {
-                // Always tear down any stale LiveKitRoomManager before creating a new one
+                // Always await teardown of any stale LiveKitRoomManager before creating a new one
                 // to prevent DUPLICATE_IDENTITY kicks on the LiveKit server.
                 speakerCollectorJob?.cancel()
                 speakerCollectorJob = null
                 connectedCollectorJob?.cancel()
                 connectedCollectorJob = null
+                reconnectingCollectorJob?.cancel()
+                reconnectingCollectorJob = null
+                pttReconnectTimeoutJob?.cancel()
+                pttReconnectTimeoutJob = null
                 remoteParticipantCollectorJob?.cancel()
                 remoteParticipantCollectorJob = null
                 soloDisconnectGraceJob?.cancel()
                 soloDisconnectGraceJob = null
                 liveKitManager = null
-                runCatching { existing.disconnect() }
+                runCatching { existing.disconnectSuspend() }
+                delay(150L)
             }
 
             _activeThreadId.value = threadId
             _activePeerName.value = peerName
             _isConnecting.value = true
             connectingThreadId = threadId
+            hadOtherPttParticipantByThreadId.remove(threadId)
+            sawOtherFirestorePttParticipantByThreadId.remove(threadId)
+            sawMyFirestorePttEnrollmentByThreadId.remove(threadId)
             soloAutoEndTriggeredThreadIds.remove(threadId)
             soloDisconnectGraceJob?.cancel()
             soloDisconnectGraceJob = null
+            deferredSoloRetryJobs.remove(threadId)?.cancel()
             markThreadConnectGraceWindow(threadId)
             refreshActivePttSessionsState()
 
@@ -6445,6 +6542,24 @@ object LivePttSessionManager {
             return
         }
 
+        // Deduplicate if this thread is already connected, connecting, or reconnecting.
+        if ((_activeThreadId.value == cleanThreadId || connectingThreadId == cleanThreadId) &&
+            (_isConnected.value || _isConnecting.value || _isReconnectingAudio.value)
+        ) {
+            markThreadConnectGraceWindow(cleanThreadId, INVITE_ACCEPT_CONNECT_GRACE_MS)
+            markUserOptedInPttForThread(cleanThreadId)
+            enablePttLiveInThreadFirestore(
+                appContext = appContext,
+                threadId = cleanThreadId,
+                uid = uid,
+                reSignalIfAlreadyEnabled = false
+            )
+            if (_isConnected.value) {
+                onConnected()
+            }
+            return
+        }
+
         clearVolumeDownVoiceNoteTarget()
         clearUserEndedPttSession(cleanThreadId)
         _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - cleanThreadId
@@ -6455,6 +6570,16 @@ object LivePttSessionManager {
             DirectMessageNotificationPrefs.setLockScreenDndEnabled(appContext, false)
             recomputeRemoteAudioMute()
         }
+        // Reset stale per-session departure trackers before connecting the newly accepted invite
+        // so an early Firestore snapshot cannot misclassify this fresh session as peer-ended.
+        hadOtherPttParticipantByThreadId.remove(cleanThreadId)
+        sawOtherFirestorePttParticipantByThreadId.remove(cleanThreadId)
+        sawMyFirestorePttEnrollmentByThreadId.remove(cleanThreadId)
+        soloAutoEndTriggeredThreadIds.remove(cleanThreadId)
+        deferredSoloRetryJobs.remove(cleanThreadId)?.cancel()
+        soloDisconnectGraceJob?.cancel()
+        soloDisconnectGraceJob = null
+
         val currentPolicy = threadPttPolicyById[cleanThreadId]
         threadPttPolicyById[cleanThreadId] = if (currentPolicy != null) {
             currentPolicy.copy(
@@ -6474,7 +6599,17 @@ object LivePttSessionManager {
             )
         }
 
-        markThreadConnectGraceWindow(cleanThreadId)
+        // Set connecting state synchronously BEFORE markUserOptedInPttForThread so Compose effects
+        // and duplicate invite/accept callbacks immediately see this thread as connecting.
+        val hadDifferentPrimary = _activeThreadId.value != null && _activeThreadId.value != cleanThreadId
+        markThreadConnectGraceWindow(cleanThreadId, INVITE_ACCEPT_CONNECT_GRACE_MS)
+        connectingThreadId = cleanThreadId
+        if (!hadDifferentPrimary) {
+            _activeThreadId.value = cleanThreadId
+            _activePeerName.value = cleanPeer
+            _isConnecting.value = true
+            refreshActivePttSessionsState()
+        }
         markUserOptedInPttForThread(cleanThreadId)
         saveLastSession(appContext, cleanThreadId, cleanPeer, uid, displayName)
         enablePttLiveInThreadFirestore(
@@ -6487,7 +6622,17 @@ object LivePttSessionManager {
         scope.launch {
             try {
                 if (!hasStaffUnlimitedPtt() && hasAnotherActivePttSession(cleanThreadId)) {
-                    disconnectInternal(appContext, stopService = false, keepSecondarySessions = false)
+                    pttConnectMutex.withLock {
+                        if (hasAnotherActivePttSession(cleanThreadId)) {
+                            disconnectInternal(appContext, stopService = false, keepSecondarySessions = false)
+                            connectingThreadId = cleanThreadId
+                            _activeThreadId.value = cleanThreadId
+                            _activePeerName.value = cleanPeer
+                            _isConnecting.value = true
+                            markThreadConnectGraceWindow(cleanThreadId, INVITE_ACCEPT_CONNECT_GRACE_MS)
+                            refreshActivePttSessionsState()
+                        }
+                    }
                 }
                 val ready = if (liveKitManager?.isConnected?.value == true && _activeThreadId.value == cleanThreadId) {
                     true
@@ -6502,6 +6647,9 @@ object LivePttSessionManager {
                     )
                 }
                 if (!ready) {
+                    if (connectingThreadId == cleanThreadId) {
+                        connectingThreadId = null
+                    }
                     onFailed("Could not connect Live PTT")
                     return@launch
                 }
@@ -6519,6 +6667,9 @@ object LivePttSessionManager {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "connectLivePttFromInvite failed", e)
+                if (connectingThreadId == cleanThreadId) {
+                    connectingThreadId = null
+                }
                 onFailed("Could not connect Live PTT")
             }
         }
@@ -6841,15 +6992,16 @@ object LivePttSessionManager {
                         .get()
                         .await()
                         .toObjects(DirectThread::class.java)
-                    val conflict = myThreads.firstOrNull { other ->
+                    val activeConflict = myThreads.firstOrNull { other ->
                         other.id != threadId &&
                             !other.hasAnyBlock() &&
                             !other.isUserKicked(uid) &&
                             !other.groupDisabled &&
-                            (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid))
+                            (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid)) &&
+                            (isThreadActiveOrConnected(other.id) || isUserOptedInPttForThread(other.id))
                     }
-                    if (conflict != null) {
-                        val otherTitle = conflict.displayTitle(uid).ifBlank { "another chat" }
+                    if (activeConflict != null) {
+                        val otherTitle = activeConflict.displayTitle(uid).ifBlank { "another chat" }
                         _limitReachedEvents.tryEmit(
                             "You are already in a PTT session ($otherTitle). Disconnect it first — regular users can only be in 1 PTT session at a time."
                         )
@@ -6857,6 +7009,38 @@ object LivePttSessionManager {
                             disconnectThread(appContext, threadId)
                         }
                         return@runCatching
+                    }
+                    // Silently clean up any stale Firestore enrollment left on an inactive DM
+                    // so it never blocks or disconnects this newly accepted PTT session.
+                    myThreads.filter { other ->
+                        other.id != threadId &&
+                            !other.hasAnyBlock() &&
+                            !other.isUserKicked(uid) &&
+                            !isThreadActiveOrConnected(other.id) &&
+                            !isUserOptedInPttForThread(other.id) &&
+                            (other.pttEnabledUserIds.contains(uid) || other.pttListenOnlyUserIds.contains(uid))
+                    }.forEach { staleOther ->
+                        val staleRef = db.collection("directThreads").document(staleOther.id)
+                        if (staleOther.pttEnabledUserIds.contains(uid)) {
+                            runCatching {
+                                staleRef.update(
+                                    mapOf(
+                                        "pttEnabledUserIds" to FieldValue.arrayRemove(uid),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
+                        if (staleOther.pttListenOnlyUserIds.contains(uid)) {
+                            runCatching {
+                                staleRef.update(
+                                    mapOf(
+                                        "pttListenOnlyUserIds" to FieldValue.arrayRemove(uid),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                            }
+                        }
                     }
                 }
                 // Update each self-list field in a separate update to obey Firestore's strict per-field rules
@@ -6905,12 +7089,32 @@ object LivePttSessionManager {
                         ).await()
                     }
                 }
-                val updatedThread = thread.copy(
-                    pttEnabledUserIds = (thread.pttEnabledUserIds + uid).distinct(),
-                    pttListenOnlyUserIds = thread.pttListenOnlyUserIds.filter { it != uid },
-                    pttDndUserIds = thread.pttDndUserIds.filter { it != uid }
+                // Merge our local policy flags WITHOUT calling syncActiveThreadPttFlags() with the
+                // pre-update thread snapshot (which may still have otherActivePttCount == 0 before
+                // the peer's Firestore write arrives, previously causing immediate false peer-ended disconnects).
+                val snapshotOtherCount = thread.participantIds
+                    .asSequence()
+                    .filter { it.isNotBlank() && it != uid }
+                    .count { otherId ->
+                        thread.pttEnabledUserIds.contains(otherId) ||
+                            thread.pttListenOnlyUserIds.contains(otherId)
+                    }
+                val prevPolicy = threadPttPolicyById[threadId]
+                val mergedOtherCount = maxOf(prevPolicy?.otherActivePttCount ?: 0, snapshotOtherCount)
+                threadPttPolicyById[threadId] = ThreadPttPolicy(
+                    hasAnyLiveListener = (prevPolicy?.hasAnyLiveListener == true) ||
+                        thread.hasAnyLiveAudioListenerOtherThan(uid) ||
+                        mergedOtherCount > 0,
+                    allOthersInDnd = thread.areAllOtherParticipantsInDnd(uid),
+                    myDndActive = false,
+                    myListenOnlyOn = false,
+                    myPttEnabled = true,
+                    otherActivePttCount = mergedOtherCount
                 )
-                syncActiveThreadPttFlags(appContext, updatedThread, uid)
+                if (mergedOtherCount > 0) {
+                    sawOtherFirestorePttParticipantByThreadId.add(threadId)
+                    hadOtherPttParticipantByThreadId[threadId] = true
+                }
                 _pendingDisablePttThreadIds.value = _pendingDisablePttThreadIds.value - threadId
             }.onFailure { err ->
                 Log.w(TAG, "Failed enabling PTT Live in Firestore for thread $threadId", err)
@@ -6933,9 +7137,12 @@ object LivePttSessionManager {
      */
     fun disconnectThread(context: Context, threadId: String) {
         if (threadId.isBlank()) return
+        Log.d(TAG, "disconnectThread($threadId) requested (active=${_activeThreadId.value}, reconnecting=${_isReconnectingAudio.value})")
         val appContext = context.applicationContext
         clearUserOptedInPttForThread(threadId)
         hadOtherPttParticipantByThreadId.remove(threadId)
+        sawOtherFirestorePttParticipantByThreadId.remove(threadId)
+        sawMyFirestorePttEnrollmentByThreadId.remove(threadId)
         soloAutoEndTriggeredThreadIds.remove(threadId)
         scope.launch {
             pttConnectMutex.withLock {
@@ -7191,12 +7398,14 @@ object LivePttSessionManager {
         val prevThread = _activeThreadId.value
         if (!keepSecondarySessions) {
             hadOtherPttParticipantByThreadId.clear()
+            sawOtherFirestorePttParticipantByThreadId.clear()
             sawMyFirestorePttEnrollmentByThreadId.clear()
             soloAutoEndTriggeredThreadIds.clear()
             deferredSoloRetryJobs.values.forEach { it.cancel() }
             deferredSoloRetryJobs.clear()
         } else if (!prevThread.isNullOrBlank()) {
             hadOtherPttParticipantByThreadId.remove(prevThread)
+            sawOtherFirestorePttParticipantByThreadId.remove(prevThread)
             sawMyFirestorePttEnrollmentByThreadId.remove(prevThread)
             soloAutoEndTriggeredThreadIds.remove(prevThread)
             deferredSoloRetryJobs.remove(prevThread)?.cancel()

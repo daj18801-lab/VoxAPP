@@ -1069,10 +1069,38 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
             }.onFailure { e -> Log.e("VoxStagePTT", "Auto Live Audio listen-only connect skipped", e) }
         } else if (LivePttSessionManager.activeThreadId.value != null &&
             (LivePttSessionManager.isConnected.value || LivePttSessionManager.isConnecting.value) &&
+            !LivePttSessionManager.isReconnectingAudio.value &&
             !LivePttSessionManager.isThreadInConnectGraceWindow(LivePttSessionManager.activeThreadId.value) &&
             !LivePttSessionManager.isTransmitting.value
         ) {
-            LivePttSessionManager.disconnect(context)
+            val currentActiveTid = LivePttSessionManager.activeThreadId.value.orEmpty()
+            val matchedThread = threads.firstOrNull { it.id == currentActiveTid }
+            val stillOptedInAndLiveWithPeer = currentActiveTid in userOptedInPttThreadIds &&
+                currentActiveTid !in pendingDisablePttThreadIds &&
+                currentActiveTid !in endedPttSessionThreadIds &&
+                pttQuotaAllowed &&
+                !micBlockedEarly &&
+                hasMicPermission &&
+                (matchedThread == null || (!matchedThread.hasAnyBlock() && !matchedThread.isUserKicked(currentUserId))) &&
+                LivePttSessionManager.hasActiveLiveKitRemoteParticipant(currentActiveTid)
+            if (stillOptedInAndLiveWithPeer) {
+                Log.d(
+                    "VoxStagePTT",
+                    "Keeping active PTT session $currentActiveTid alive while LiveKit peer is present (awaiting Firestore sync)"
+                )
+            } else {
+                Log.w(
+                    "VoxStagePTT",
+                    "VoxAppSideEffects disconnecting PTT session $currentActiveTid " +
+                        "(optedIn=${currentActiveTid in userOptedInPttThreadIds}, " +
+                        "pendingDisable=${currentActiveTid in pendingDisablePttThreadIds}, " +
+                        "ended=${currentActiveTid in endedPttSessionThreadIds}, " +
+                        "quotaOk=$pttQuotaAllowed, micBlocked=$micBlockedEarly, hasMic=$hasMicPermission, " +
+                        "threadPttEnabled=${matchedThread?.isPttEnabledFor(currentUserId)}, " +
+                        "otherPttEnabled=${matchedThread?.isOtherPttEnabled(currentUserId)})"
+                )
+                LivePttSessionManager.disconnect(context)
+            }
         }
     }
 

@@ -18,6 +18,7 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -53,6 +54,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 
 data class RemoteVideoStream(
     val identity: String,
@@ -120,6 +122,8 @@ class LiveKitRoomManager(
     private var keepAliveJob: Job? = null
     private val networkAvailableSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
+    private val connectionEpoch = AtomicLong(0L)
+
     @Volatile
     private var intentionalDisconnect: Boolean = false
 
@@ -131,6 +135,9 @@ class LiveKitRoomManager(
 
     @Volatile
     private var lastActiveNetworkHandle: Long? = null
+
+    private val _lastDisconnectReason = MutableStateFlow<String?>(null)
+    val lastDisconnectReason: StateFlow<String?> = _lastDisconnectReason.asStateFlow()
 
     private val _isConnected = MutableStateFlow(false)
     private val _isReconnecting = MutableStateFlow(false)
@@ -316,16 +323,16 @@ class LiveKitRoomManager(
                                 setReconnectingState(true)
                             }
                             Room.State.DISCONNECTED -> {
-                                setConnectedState(false)
                                 setReconnectingState(true)
+                                setConnectedState(false)
                                 startAutoReconnectLoop()
                             }
                             else -> Unit
                         }
                     }
                 } else if (room.state == Room.State.DISCONNECTED) {
-                    setConnectedState(false)
                     setReconnectingState(true)
+                    setConnectedState(false)
                     startAutoReconnectLoop()
                 }
             }
@@ -345,8 +352,8 @@ class LiveKitRoomManager(
                         if (hasActiveInternetNetwork() && room.state == Room.State.CONNECTED) {
                             setReconnectingState(false)
                         } else if (room.state == Room.State.DISCONNECTED) {
-                            setConnectedState(false)
                             setReconnectingState(true)
+                            setConnectedState(false)
                             startAutoReconnectLoop()
                         }
                     }
@@ -403,8 +410,8 @@ class LiveKitRoomManager(
                     Room.State.DISCONNECTED -> {
                         if (!intentionalDisconnect && hasEverConnectedToCurrentRoom) {
                             Log.d(TAG, "Keepalive detected silent disconnect for $lastRoomName — reconnecting")
-                            setConnectedState(false)
                             setReconnectingState(true)
+                            setConnectedState(false)
                             startAutoReconnectLoop()
                         }
                     }
@@ -525,18 +532,28 @@ class LiveKitRoomManager(
             }
 
             suspend fun performConnectAttempt() {
+                val attemptEpoch = connectionEpoch.incrementAndGet()
                 if (room.state != Room.State.DISCONNECTED) {
                     eventJob?.cancel()
                     eventJob = null
                     runCatching { room.disconnect() }
                     connectedRoomName = null
-                    setConnectedState(false)
+                    if (!_isReconnecting.value) {
+                        setConnectedState(false)
+                    }
                     _hasRemoteAudioTrack.value = false
-                    delay(200L)
+                    delay(220L)
                 }
                 val (serverUrl, token) = fetchConnectionDetails(roomName, participantIdentity, participantName)
+                val ttlSeconds = inspectJwtTtlSeconds(token)
+                if (ttlSeconds != null) {
+                    Log.d(TAG, "Fetched LiveKit token for room=$roomName identity=$participantIdentity ttl=${ttlSeconds}s epoch=$attemptEpoch")
+                    if (ttlSeconds <= 5L) {
+                        Log.w(TAG, "LiveKit token TTL is nearly expired (${ttlSeconds}s) for room=$roomName")
+                    }
+                }
                 applyMediaQualityPriority()
-                startObservingRoomEvents()
+                startObservingRoomEvents(attemptEpoch)
                 room.connect(serverUrl, token, ConnectOptions(autoSubscribe = true))
             }
 
@@ -547,7 +564,9 @@ class LiveKitRoomManager(
                 eventJob = null
                 runCatching { room.disconnect() }
                 connectedRoomName = null
-                setConnectedState(false)
+                if (!_isReconnecting.value) {
+                    setConnectedState(false)
+                }
                 _hasRemoteAudioTrack.value = false
                 delay(320L)
                 performConnectAttempt()
@@ -891,10 +910,11 @@ class LiveKitRoomManager(
         _remoteParticipantCount.value = count
     }
 
-    private fun startObservingRoomEvents() {
+    private fun startObservingRoomEvents(observedEpoch: Long) {
         eventJob?.cancel()
         eventJob = scope.launch {
             room.events.collect { event ->
+                if (connectionEpoch.get() != observedEpoch) return@collect
                 runCatching {
                 when (event) {
                     is RoomEvent.TrackPublished -> {
@@ -1115,6 +1135,33 @@ class LiveKitRoomManager(
                         }
                     }
                     is RoomEvent.Disconnected -> {
+                        val reasonName = event.reason?.name ?: "UNKNOWN"
+                        val errMsg = event.error?.message
+                        val reasonSummary = if (!errMsg.isNullOrBlank()) "$reasonName ($errMsg)" else reasonName
+                        _lastDisconnectReason.value = reasonSummary
+                        Log.w(
+                            TAG,
+                            "RoomEvent.Disconnected room=${lastRoomName.orEmpty()} identity=${lastParticipantIdentity.orEmpty()} " +
+                                "reason=$reasonSummary intentional=$intentionalDisconnect " +
+                                "hadConnected=$hasEverConnectedToCurrentRoom epoch=$observedEpoch"
+                        )
+                        val isTerminalServerKick = event.reason == DisconnectReason.PARTICIPANT_REMOVED ||
+                            event.reason == DisconnectReason.ROOM_DELETED ||
+                            event.reason == DisconnectReason.CLIENT_INITIATED
+                        val shouldAutoReconnect = !intentionalDisconnect &&
+                            !isTerminalServerKick &&
+                            hasEverConnectedToCurrentRoom &&
+                            !lastRoomName.isNullOrBlank() &&
+                            !lastParticipantIdentity.isNullOrBlank()
+                        // CRITICAL: Set reconnecting=true BEFORE clearing connected/remoteParticipantCount
+                        // so downstream PTT/call collectors immediately recognize a transport drop and
+                        // never mistake it for a clean disconnect or peer departure.
+                        if (shouldAutoReconnect) {
+                            Log.d(TAG, "Unexpected disconnect ($reasonSummary) for $lastRoomName — entering calm reconnect mode")
+                            setReconnectingState(true)
+                        } else {
+                            setReconnectingState(false)
+                        }
                         connectedRoomName = null
                         setConnectedState(false)
                         _hasRemoteAudioTrack.value = false
@@ -1125,18 +1172,9 @@ class LiveKitRoomManager(
                         _remoteVideoStreams.value = emptyList()
                         _remoteActiveSpeakerName.value = null
                         _remoteActiveSpeakerId.value = null
-                        if (!intentionalDisconnect &&
-                            hasEverConnectedToCurrentRoom &&
-                            !lastRoomName.isNullOrBlank() &&
-                            !lastParticipantIdentity.isNullOrBlank()
-                        ) {
-                            // Signal drop or Wi-Fi <-> cellular handoff interrupted the socket.
-                            // Show calm "Reconnecting audio..." indicator and auto-recover quietly.
-                            Log.d(TAG, "Unexpected disconnect for $lastRoomName — entering calm reconnect mode")
-                            setReconnectingState(true)
+                        if (shouldAutoReconnect) {
                             startAutoReconnectLoop()
                         } else {
-                            setReconnectingState(false)
                             if (!hasAnyActiveSession() &&
                                 !LivePttSessionManager.isConnected.value &&
                                 !PrivateVoiceCallSessionManager.isVoiceCallActive.value
@@ -1439,6 +1477,7 @@ class LiveKitRoomManager(
     }
 
     private fun disconnectInternal() {
+        connectionEpoch.incrementAndGet()
         intentionalDisconnect = true
         hasEverConnectedToCurrentRoom = false
         autoReconnectJob?.cancel()
@@ -1482,33 +1521,49 @@ class LiveKitRoomManager(
             connectTimeout = 10_000
             readTimeout = 10_000
         }
-        val payload = JSONObject().apply {
-            // Send both snake_case (LiveKit Sandbox spec) and camelCase so every user
-            // joins the exact same roomName with their identity and display name intact.
-            put("room_name", roomName)
-            put("roomName", roomName)
-            put("participant_name", name)
-            put("participantName", name)
-            put("participant_identity", identity)
-            put("participantIdentity", identity)
-        }.toString()
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        try {
+            val payload = JSONObject().apply {
+                // Send both snake_case (LiveKit Sandbox spec) and camelCase so every user
+                // joins the exact same roomName with their identity and display name intact.
+                put("room_name", roomName)
+                put("roomName", roomName)
+                put("participant_name", name)
+                put("participantName", name)
+                put("participant_identity", identity)
+                put("participantIdentity", identity)
+            }.toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val errBody = conn.errorStream?.bufferedReader()?.readText().orEmpty()
-            throw IllegalStateException("Token server returned HTTP $code: $errBody")
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errBody = conn.errorStream?.bufferedReader()?.readText().orEmpty()
+                throw IllegalStateException("Token server returned HTTP $code: $errBody")
+            }
+            val body = conn.inputStream.bufferedReader().readText()
+            val json = JSONObject(body)
+            val serverUrl = json.optString("serverUrl").ifBlank { LIVEKIT_URL }
+            val token = if (json.has("participantToken")) {
+                json.getString("participantToken")
+            } else {
+                json.getString("token")
+            }
+            serverUrl to token
+        } finally {
+            runCatching { conn.disconnect() }
         }
-        val body = conn.inputStream.bufferedReader().readText()
-        val json = JSONObject(body)
-        val serverUrl = json.optString("serverUrl").ifBlank { LIVEKIT_URL }
-        val token = if (json.has("participantToken")) {
-            json.getString("participantToken")
-        } else {
-            json.getString("token")
-        }
-        serverUrl to token
     }
+
+    private fun inspectJwtTtlSeconds(jwt: String): Long? = runCatching {
+        val parts = jwt.split('.')
+        if (parts.size < 2) return null
+        val decoded = android.util.Base64.decode(
+            parts[1],
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+        )
+        val exp = JSONObject(String(decoded, Charsets.UTF_8)).optLong("exp", 0L)
+        if (exp <= 0L) return null
+        exp - (System.currentTimeMillis() / 1000L)
+    }.getOrNull()
 
     companion object {
         private const val TAG = "LiveKitRoomManager"

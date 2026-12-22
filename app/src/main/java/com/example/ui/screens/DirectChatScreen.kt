@@ -528,9 +528,11 @@ fun DirectChatScreen(
     val myMaxPttSeconds = userProfile.pttMaxDurationSeconds(myStaffTier)
     val myMaxVoiceNoteSeconds: Int? = userProfile.voiceNoteMaxDurationSeconds(myStaffTier)
     val myVoiceNoteBadgeLabel = userProfile.voiceNoteDurationBadgeLabel(myStaffTier)
+    val pttIsReconnectingAudio by LivePttSessionManager.isReconnectingAudio.collectAsStateWithLifecycle()
+    val isThisThreadLivePttReconnecting = pttActiveThreadId == viewModel.threadId && pttIsReconnectingAudio
     val isThisThreadLivePttConnected = (pttActiveThreadId == viewModel.threadId && pttIsConnected) ||
         (thisThreadPttSession?.isConnected == true)
-    val isThisThreadLivePttConnecting = (pttActiveThreadId == viewModel.threadId && pttIsConnecting) ||
+    val isThisThreadLivePttConnecting = (pttActiveThreadId == viewModel.threadId && (pttIsConnecting || pttIsReconnectingAudio)) ||
         (thisThreadPttSession?.isConnecting == true)
     val isThisThreadTransmitting = pttIsTransmitting && pttActiveThreadId == viewModel.threadId
     val thisThreadRemoteSpeaker = if (pttActiveThreadId == viewModel.threadId) {
@@ -1538,7 +1540,12 @@ fun DirectChatScreen(
     val isPttDisablingHere = thread?.id?.let { it in pendingDisablePttThreadIds } == true
     val userOptedInPttThreadIds by LivePttSessionManager.userOptedInPttThreadIds.collectAsStateWithLifecycle()
     val isUserOptedInPttHere = thread != null && thread.id in userOptedInPttThreadIds
-    val isMyPttEnabled = !isPttDisablingHere && isUserOptedInPttHere && thread?.isPttEnabledFor(viewModel.currentUserId) == true
+    val isMyPttEnabled = !isPttDisablingHere && isUserOptedInPttHere && (
+        thread?.isPttEnabledFor(viewModel.currentUserId) == true ||
+            isThisThreadLivePttConnected ||
+            isThisThreadLivePttConnecting ||
+            isThisThreadLivePttReconnecting
+    )
     val isOtherPttEnabled = !isPttDisablingHere && thread?.isOtherPttEnabled(viewModel.currentUserId) == true
     val isMyLiveAudioListenOn = !isPttDisablingHere && isUserOptedInPttHere && thread?.isPttListenOnlyEnabledFor(viewModel.currentUserId) == true
     val hasOtherLiveListener = thread?.hasAnyLiveAudioListenerOtherThan(viewModel.currentUserId) == true
@@ -2069,12 +2076,15 @@ fun DirectChatScreen(
         thread?.pttListenOnlyUserIds,
         isUserOptedInPttHere,
         isThisThreadLivePttConnected,
-        isThisThreadLivePttConnecting
+        isThisThreadLivePttConnecting,
+        isThisThreadLivePttReconnecting
     ) {
         val currentThread = thread ?: return@LaunchedEffect
         if (!isUserOptedInPttHere &&
             !isThisThreadLivePttConnected &&
             !isThisThreadLivePttConnecting &&
+            !isThisThreadLivePttReconnecting &&
+            !LivePttSessionManager.isThreadInConnectGraceWindow(currentThread.id) &&
             (currentThread.isPttEnabledFor(viewModel.currentUserId) ||
                 currentThread.isPttListenOnlyEnabledFor(viewModel.currentUserId) ||
                 LivePttSessionManager.activeThreadId.value == currentThread.id)
@@ -2662,6 +2672,7 @@ fun DirectChatScreen(
                         blockedByGroupAdminTalking = blockedByGroupAdminTalking,
                         isThisThreadLivePttConnected = isThisThreadLivePttConnected,
                         isThisThreadLivePttConnecting = isThisThreadLivePttConnecting,
+                        isThisThreadLivePttReconnecting = isThisThreadLivePttReconnecting,
                         isThisThreadTransmitting = isThisThreadTransmitting,
                         thisThreadRemoteSpeaker = thisThreadRemoteSpeaker,
                         isFloatingPttEnabled = isFloatingPttEnabled,
@@ -8038,6 +8049,7 @@ data class DmChatBottomBarUiState(
     val blockedByGroupAdminTalking: Boolean,
     val isThisThreadLivePttConnected: Boolean,
     val isThisThreadLivePttConnecting: Boolean,
+    val isThisThreadLivePttReconnecting: Boolean = false,
     val isThisThreadTransmitting: Boolean,
     val thisThreadRemoteSpeaker: String?,
     val isFloatingPttEnabled: Boolean,
@@ -8255,6 +8267,7 @@ private fun DmBottomBarBodyContent(
     val blockedByGroupAdminTalking = uiState.blockedByGroupAdminTalking
     val isThisThreadLivePttConnected = uiState.isThisThreadLivePttConnected
     val isThisThreadLivePttConnecting = uiState.isThisThreadLivePttConnecting
+    val isThisThreadLivePttReconnecting = uiState.isThisThreadLivePttReconnecting
     val isThisThreadTransmitting = uiState.isThisThreadTransmitting
     val thisThreadRemoteSpeaker = uiState.thisThreadRemoteSpeaker
     val isFloatingPttEnabled = uiState.isFloatingPttEnabled
@@ -8734,6 +8747,7 @@ private fun DmBottomBarBodyContent(
             subMicDisabled = subMicDisabled,
             isThisThreadLivePttConnected = isThisThreadLivePttConnected,
             isThisThreadLivePttConnecting = isThisThreadLivePttConnecting,
+            isThisThreadLivePttReconnecting = isThisThreadLivePttReconnecting,
             isThisThreadTransmitting = isThisThreadTransmitting,
             thisThreadRemoteSpeaker = thisThreadRemoteSpeaker,
             isFloatingPttEnabled = isFloatingPttEnabled,
@@ -9427,6 +9441,7 @@ private fun DmBottomPttControlsSection(
     subMicDisabled: Boolean,
     isThisThreadLivePttConnected: Boolean,
     isThisThreadLivePttConnecting: Boolean,
+    isThisThreadLivePttReconnecting: Boolean = false,
     isThisThreadTransmitting: Boolean,
     thisThreadRemoteSpeaker: String?,
     isFloatingPttEnabled: Boolean,
@@ -9824,6 +9839,8 @@ private fun DmBottomPttControlsSection(
                                                     "HOLD TO TALK OVER GROUP (ADMIN PRIORITY MIC)"
                                                 !thisThreadRemoteSpeaker.isNullOrBlank() ->
                                                     "$thisThreadRemoteSpeaker is streaming live audio…"
+                                                isThisThreadLivePttReconnecting ->
+                                                    "Reconnecting live Push-to-Talk…"
                                                 isThisThreadLivePttConnecting ->
                                                     "Connecting live Push-to-Talk channel…"
                                                 isThisThreadLivePttConnected ->
