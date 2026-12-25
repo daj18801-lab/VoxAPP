@@ -170,6 +170,7 @@ fun TesterVoxStageApp(
     VoxStageTheme(
         darkTheme = sandbox.effectiveTheme.isDark,
         themeOption = sandbox.effectiveTheme,
+        equippedPttTheme = sandbox.selectedPttTheme,
         appLayoutOption = sandbox.effectiveLayout
     ) {
         val layout = sandbox.effectiveLayout

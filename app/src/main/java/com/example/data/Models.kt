@@ -695,7 +695,7 @@ data class UserProfile(
     val referralMilestone10Claimed: Boolean = false,
     val referralMilestone25Claimed: Boolean = false,
     val ownedPttThemes: List<String> = emptyList(),
-    val selectedPttTheme: String = PttThemeStyle.CLASSIC.id,
+    val selectedPttTheme: String = "",
     val ownedPttChirps: List<String> = emptyList(),
     val selectedPttChirp: String = PttChirpStyle.STANDARD.id,
     val dmPolicy: String = DmPolicy.OPEN.name,
@@ -875,6 +875,13 @@ data class UserProfile(
         return if (mod == 0) 7 else mod
     }
     fun selectedPttThemeEnum(): PttThemeStyle = PttThemeStyle.fromRaw(selectedPttTheme)
+    fun equippedPttThemeOrNull(): PttThemeStyle? {
+        val raw = selectedPttTheme.trim()
+        if (raw.isEmpty()) return null
+        return PttThemeStyle.entries.firstOrNull {
+            it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true)
+        }
+    }
     fun selectedPttChirpEnum(): PttChirpStyle = PttChirpStyle.fromRaw(selectedPttChirp)
     fun ownsPttTheme(theme: PttThemeStyle, tier: StaffTier = StaffTier.USER): Boolean =
         tier.isStaff() || theme == PttThemeStyle.CLASSIC || ownedPttThemes.contains(theme.id)

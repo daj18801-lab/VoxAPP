@@ -393,11 +393,13 @@ fun VipSectionSegmentedBar(
         ) {
             tabs.forEach { (idx, label, icon) ->
                 val selected = selectedIndex == idx
+                val sharedAccent = VoxTheme.accent
+                val onSharedAccent = VoxTheme.onAccent
                 Surface(
                     onClick = { onSelect(idx) },
                     shape = RoundedCornerShape(9.dp),
-                    color = if (selected) vox.cardSurface else Color.Transparent,
-                    border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.30f)) else null,
+                    color = if (selected) sharedAccent else Color.Transparent,
+                    border = null,
                     shadowElevation = if (selected && !vox.isDark) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
@@ -412,7 +414,7 @@ fun VipSectionSegmentedBar(
                         Icon(
                             imageVector = icon,
                             contentDescription = label,
-                            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                            tint = if (selected) onSharedAccent else scheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
@@ -421,7 +423,7 @@ fun VipSectionSegmentedBar(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                            color = if (selected) onSharedAccent else scheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -476,15 +478,13 @@ fun VipWalletSubTabBar(
                 ) {
                     rowItems.forEach { (idx, label, icon) ->
                         val selected = selectedIndex == idx
+                        val sharedAccent = VoxTheme.accent
+                        val onSharedAccent = VoxTheme.onAccent
                         Surface(
                             onClick = { onSelect(idx) },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) vox.cardSurface else Color.Transparent,
-                            border = if (selected) {
-                                BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f))
-                            } else {
-                                null
-                            },
+                            color = if (selected) sharedAccent else Color.Transparent,
+                            border = null,
                             shadowElevation = if (selected && !vox.isDark) 1.dp else 0.dp,
                             modifier = Modifier
                                 .weight(1f)
@@ -501,7 +501,7 @@ fun VipWalletSubTabBar(
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = label,
-                                    tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                                    tint = if (selected) onSharedAccent else scheme.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -510,7 +510,7 @@ fun VipWalletSubTabBar(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                                    color = if (selected) onSharedAccent else scheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -623,15 +623,17 @@ fun VipMembershipSection(
                 )
             }
         }
+        val sharedAccent = VoxTheme.accent
+        val onSharedAccent = VoxTheme.onAccent
         val hasEnoughProPoints = pointsBalance >= UserProfile.PRO_REDEEM_POINTS
         VipPlanTierCard(
             planTitle = "VOX Pro",
             badgeText = if (ownBaseTier == ProTier.PRO) "CURRENT PLAN" else null,
             priceLabel = proPrice,
             pointsSubtitle = "or ${UserProfile.PRO_REDEEM_POINTS} pts / 30 days",
-            accentColor = proBlue,
-            primaryButtonBg = vox.primaryButtonStart,
-            primaryButtonContent = vox.primaryButtonContent,
+            accentColor = sharedAccent,
+            primaryButtonBg = sharedAccent,
+            primaryButtonContent = onSharedAccent,
             highlighted = ownBaseTier == ProTier.PRO,
             perks = proPerks,
             primaryActionLabel = if (activeTier == ProTier.PRO) "Renew VOX Pro · $proPrice" else "Get VOX Pro · $proPrice",
@@ -670,9 +672,9 @@ fun VipMembershipSection(
             badgeText = if (ownBaseTier == ProTier.VIP_PRO) "CURRENT PLAN" else "MOST POPULAR",
             priceLabel = vipProPrice,
             pointsSubtitle = "or ${UserProfile.VIP_PRO_REDEEM_POINTS} pts / 30 days",
-            accentColor = vipAccent,
-            primaryButtonBg = vipAccent,
-            primaryButtonContent = scheme.onSecondary,
+            accentColor = sharedAccent,
+            primaryButtonBg = sharedAccent,
+            primaryButtonContent = onSharedAccent,
             highlighted = true,
             perks = vipPerks,
             primaryActionLabel = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",

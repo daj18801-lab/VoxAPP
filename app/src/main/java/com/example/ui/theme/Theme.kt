@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.PttThemeStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,8 +78,12 @@ data class VoxExtendedColors(
     val streakBadge: VoxBadgeTokens,
     val proBadge: VoxBadgeTokens,
     val dangerBadge: VoxBadgeTokens,
-    val neutralBadge: VoxBadgeTokens
+    val neutralBadge: VoxBadgeTokens,
+    val accent: Color = primaryButtonStart
 ) {
+    val onAccent: Color
+        get() = accent.contrastingForeground()
+
     val signatureBrush: Brush
         get() = Brush.linearGradient(
             colors = listOf(signatureGradientStart, signatureGradientMid, signatureGradientEnd)
@@ -805,7 +810,55 @@ private val NordicFrostExtendedColors = buildDarkVoxExtendedColors(
     btnEnd = Color(0xFF0D9488)
 )
 
+val VoxBlueAccentLight = Color(0xFF007AFF)
+val VoxBlueAccentDark = Color(0xFF008EFF)
+
+private fun parseAccentHexOrNull(rawHex: String?): Color? {
+    val trimmed = rawHex?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    return runCatching { Color(android.graphics.Color.parseColor(trimmed)) }.getOrNull()
+}
+
+/**
+ * Resolves the single shared app-wide accent color from the user's equipped PTT theme,
+ * defaulting to VOX blue when no PTT theme is explicitly equipped.
+ */
+fun resolveVoxAccentColor(
+    equippedPttTheme: PttThemeStyle?,
+    isDark: Boolean
+): Color {
+    if (equippedPttTheme == null) {
+        return if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
+    }
+    val raw = parseAccentHexOrNull(equippedPttTheme.standbyColorHex)
+        ?: return if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
+    return if (isDark && raw.luminance() < 0.16f) {
+        lerp(raw, Color.White, 0.16f)
+    } else {
+        raw
+    }
+}
+
+private fun resolveVoxAccentEndColor(
+    equippedPttTheme: PttThemeStyle?,
+    baseAccent: Color,
+    isDark: Boolean
+): Color {
+    if (equippedPttTheme == null) {
+        return if (isDark) Color(0xFF0074F0) else Color(0xFF0066E6)
+    }
+    val glow = parseAccentHexOrNull(equippedPttTheme.ringGlowHex)
+    return if (glow != null) {
+        lerp(baseAccent, glow, 0.34f)
+    } else if (isDark) {
+        lerp(baseAccent, Color.White, 0.16f)
+    } else {
+        lerp(baseAccent, Color.Black, 0.14f)
+    }
+}
+
 val LocalVoxColors = staticCompositionLocalOf { VoxLightExtendedColors }
+val LocalVoxAccentColor = staticCompositionLocalOf { VoxBlueAccentLight }
 
 /**
  * Convenience accessor for centralized VOX extended theme tokens.
@@ -815,6 +868,16 @@ object VoxTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalVoxColors.current
+
+    val accent: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoxAccentColor.current
+
+    val onAccent: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalVoxAccentColor.current.contrastingForeground()
 
     val layout: AppLayoutOption
         @Composable
@@ -1146,6 +1209,7 @@ val VoxStageShapes = Shapes(
 fun VoxStageTheme(
     darkTheme: Boolean = false,
     themeOption: AppThemeOption? = null,
+    equippedPttTheme: PttThemeStyle? = null,
     appLayoutOption: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
     forceDarkStatusBarBackground: Boolean = false,
     displayScaleOverride: DisplayScalePreferencesState? = null,
@@ -1195,8 +1259,68 @@ fun VoxStageTheme(
 
     val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
     val effectiveDark = resolvedOption.isDark
-    val colorScheme = resolvedOption.colorScheme
-    val extendedColors = resolvedOption.extendedColors
+    val voxAccent = remember(equippedPttTheme, effectiveDark) {
+        resolveVoxAccentColor(equippedPttTheme = equippedPttTheme, isDark = effectiveDark)
+    }
+    val voxAccentEnd = remember(equippedPttTheme, voxAccent, effectiveDark) {
+        resolveVoxAccentEndColor(
+            equippedPttTheme = equippedPttTheme,
+            baseAccent = voxAccent,
+            isDark = effectiveDark
+        )
+    }
+    val onVoxAccent = remember(voxAccent) { voxAccent.contrastingForeground() }
+    val baseColorScheme = resolvedOption.colorScheme
+    val colorScheme = remember(baseColorScheme, voxAccent, onVoxAccent, effectiveDark) {
+        val accentContainer = if (effectiveDark) {
+            lerp(voxAccent, baseColorScheme.surface, 0.72f)
+        } else {
+            lerp(voxAccent, PureWhite, 0.86f)
+        }
+        val onAccentContainer = if (effectiveDark) {
+            lerp(voxAccent, Color.White, 0.72f)
+        } else {
+            lerp(voxAccent, Color(0xFF0B0D18), 0.38f)
+        }
+        baseColorScheme.copy(
+            primary = voxAccent,
+            onPrimary = onVoxAccent,
+            primaryContainer = accentContainer,
+            onPrimaryContainer = onAccentContainer
+        )
+    }
+    val baseExtendedColors = resolvedOption.extendedColors
+    val extendedColors = remember(baseExtendedColors, voxAccent, voxAccentEnd, onVoxAccent, effectiveDark) {
+        val accentMid = lerp(voxAccent, voxAccentEnd, 0.5f)
+        val accentedProBadge = if (effectiveDark) {
+            VoxBadgeTokens(
+                container = voxAccent.copy(alpha = 0.24f),
+                border = voxAccent.copy(alpha = 0.74f),
+                content = lerp(voxAccent, Color.White, 0.56f)
+            )
+        } else {
+            VoxBadgeTokens(
+                container = lerp(voxAccent, PureWhite, 0.84f),
+                border = voxAccent.copy(alpha = 0.62f),
+                content = lerp(voxAccent, Color(0xFF0B0D18), 0.30f)
+            )
+        }
+        baseExtendedColors.copy(
+            accent = voxAccent,
+            signatureGradientStart = voxAccent,
+            signatureGradientMid = accentMid,
+            signatureGradientEnd = voxAccentEnd,
+            primaryButtonStart = voxAccent,
+            primaryButtonEnd = voxAccentEnd,
+            primaryButtonContent = onVoxAccent,
+            activePillStart = voxAccent,
+            activePillEnd = voxAccentEnd,
+            activePillContent = onVoxAccent,
+            navSelectedContent = voxAccent,
+            navIndicatorDot = voxAccent,
+            proBadge = accentedProBadge
+        )
+    }
     val layoutShapes = appLayoutOption.materialShapes()
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -1216,6 +1340,7 @@ fun VoxStageTheme(
         LocalDensity provides scaledDensity,
         LocalDisplayScale provides displayScaleConfig,
         LocalVoxColors provides extendedColors,
+        LocalVoxAccentColor provides voxAccent,
         LocalAppLayout provides appLayoutOption
     ) {
         MaterialTheme(

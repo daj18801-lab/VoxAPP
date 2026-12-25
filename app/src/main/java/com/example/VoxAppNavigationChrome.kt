@@ -697,6 +697,8 @@ internal fun CenterCreateReelNavButton(
     modifier: Modifier = Modifier
 ) {
     val vox = VoxTheme.colors
+    val accent = VoxTheme.accent
+    val onAccent = VoxTheme.onAccent
     val buttonSize = if (compact) 40.dp else 46.dp
     Box(
         modifier = modifier
@@ -709,7 +711,7 @@ internal fun CenterCreateReelNavButton(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color.Transparent,
+            color = accent,
             shadowElevation = if (compact) 4.dp else 8.dp,
             border = BorderStroke(1.5.dp, vox.navBarSurface.copy(alpha = 0.85f)),
             modifier = Modifier.size(buttonSize)
@@ -723,7 +725,7 @@ internal fun CenterCreateReelNavButton(
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "Create Post, Story, or Reel",
-                    tint = vox.signatureGradientStart.contrastingForeground(),
+                    tint = onAccent,
                     modifier = Modifier.size(if (compact) 22.dp else 26.dp)
                 )
             }

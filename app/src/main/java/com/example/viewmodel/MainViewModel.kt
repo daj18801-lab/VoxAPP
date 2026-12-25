@@ -4930,7 +4930,7 @@ class MainViewModel(
         val caps = realStaffCapabilities.value
         val profile = (realUserProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
         if (profile.ownsPttTheme(theme, caps.tier)) {
-            if (profile.selectedPttThemeEnum() == theme) {
+            if (profile.equippedPttThemeOrNull() == theme) {
                 com.example.media.LivePttSessionManager.setPttCustomization(
                     theme = theme,
                     chirp = profile.selectedPttChirpEnum()

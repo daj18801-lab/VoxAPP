@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -448,7 +449,7 @@ fun LobbyScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
                                             contentDescription = "Create live room",
-                                            tint = Color.White,
+                                            tint = VoxTheme.onAccent,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(3.dp))
@@ -458,7 +459,7 @@ fun LobbyScreen(
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 11.5.sp
                                             ),
-                                            color = Color.White,
+                                            color = VoxTheme.onAccent,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1865,6 +1866,10 @@ private fun CompactCreateRoomToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = VoxTheme.onAccent,
+                checkedTrackColor = VoxTheme.accent
+            ),
             modifier = Modifier.scale(0.78f)
         )
     }
@@ -1900,6 +1905,10 @@ fun ToggleSettingRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = VoxTheme.onAccent,
+                checkedTrackColor = VoxTheme.accent
+            ),
             modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }

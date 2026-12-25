@@ -299,6 +299,7 @@ internal fun AuthenticatedVoxStageApp(
         VoxStageTheme(
             darkTheme = state.effectiveDarkTheme,
             themeOption = state.activeAppTheme,
+            equippedPttTheme = state.userProfile?.equippedPttThemeOrNull(),
             appLayoutOption = state.activeAppLayout,
             forceDarkStatusBarBackground = state.currentRoute == ROUTE_REELS
         ) {
