@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +46,15 @@ import com.example.data.StaffTier
 import com.example.data.UserProfile
 import com.example.ui.theme.ModAmber
 import com.example.ui.theme.SafetyEmerald
+
+private fun PttThemeStyle.compactDisplayName(): String = when (this) {
+    PttThemeStyle.CLASSIC -> "Classic Emerald"
+    PttThemeStyle.NEON_MAGENTA -> "Neon Magenta"
+    PttThemeStyle.TACTICAL_CYAN -> "Cyber Cyan"
+    PttThemeStyle.SOLAR_GOLD -> "Solar Gold"
+    PttThemeStyle.ROYAL_PURPLE -> "Royal Purple"
+    PttThemeStyle.INFERNO_CRIMSON -> "Inferno Red"
+}
 
 /**
  * Custom PTT Button Themes shop card rendered in Profile -> Settings & Points.
@@ -61,7 +71,7 @@ fun PttCustomizationShopCard(
     staffTier: StaffTier = StaffTier.USER
 ) {
     val activeTheme = userProfile?.selectedPttThemeEnum() ?: PttThemeStyle.CLASSIC
-    val pointsBalance = userProfile?.pointsBalance ?: 0L
+    val formattedPoints = userProfile?.formattedPointsBalance() ?: "0 pts"
 
     val previewStandby = remember(activeTheme) { parseHexColor(activeTheme.standbyColorHex) }
     val previewGlow = remember(activeTheme) { parseHexColor(activeTheme.ringGlowHex) }
@@ -104,12 +114,16 @@ fun PttCustomizationShopCard(
                         Text(
                             text = "PTT Button Themes",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Customize your floating PTT button colors & glow rings",
+                            text = "Customize your floating PTT button style",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -118,10 +132,12 @@ fun PttCustomizationShopCard(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
-                        text = "$pointsBalance pts",
+                        text = formattedPoints,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -181,22 +197,24 @@ fun PttCustomizationShopCard(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Equipped: ${activeTheme.label}",
+                            text = "Equipped: ${activeTheme.compactDisplayName()}",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = activeTheme.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            // Floating PTT Button Colors & Glowing Rings
+            // Floating PTT Button Colors & Glowing Rings (Clean centered 2x3 grid)
             Text(
                 text = "Floating PTT Colors & Glow Rings",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -206,7 +224,7 @@ fun PttCustomizationShopCard(
             PttThemeStyle.entries.chunked(2).forEach { rowThemes ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowThemes.forEach { theme ->
                         val owned = userProfile?.ownsPttTheme(theme, staffTier) == true || staffTier.isStaff()
@@ -215,7 +233,7 @@ fun PttCustomizationShopCard(
                         val ringColor = remember(theme) { parseHexColor(theme.ringGlowHex) }
 
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (equipped) {
                                 swatchColor.copy(alpha = 0.14f)
                             } else {
@@ -233,67 +251,63 @@ fun PttCustomizationShopCard(
                                 .testTag("ptt_theme_item_${theme.id}")
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (theme.hasPulseRing) ringColor.copy(alpha = 0.25f)
+                                            else swatchColor.copy(alpha = 0.12f)
+                                        )
                                 ) {
                                     Box(
-                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(30.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                if (theme.hasPulseRing) ringColor.copy(alpha = 0.25f)
-                                                else Color.Transparent
+                                            .background(swatchColor)
+                                            .border(
+                                                BorderStroke(
+                                                    width = 2.dp,
+                                                    color = if (theme.hasPulseRing) ringColor else Color.White
+                                                ),
+                                                CircleShape
                                             )
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor)
-                                                .border(
-                                                    BorderStroke(
-                                                        width = 2.dp,
-                                                        color = if (theme.hasPulseRing) ringColor else Color.White
-                                                    ),
-                                                    CircleShape
-                                                )
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = theme.label,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = when {
-                                                equipped -> "Equipped"
-                                                staffTier.isStaff() && theme.pricePoints > 0L -> "Free · Tap to equip"
-                                                owned -> "Owned · Tap to equip"
-                                                else -> "${theme.pricePoints} pts"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = when {
-                                                equipped -> SafetyEmerald
-                                                owned -> MaterialTheme.colorScheme.primary
-                                                else -> ModAmber
-                                            }
-                                        )
-                                    }
+                                    )
                                 }
                                 Text(
-                                    text = theme.subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = theme.compactDisplayName(),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = when {
+                                        equipped -> "Equipped"
+                                        staffTier.isStaff() && theme.pricePoints > 0L -> "Free · Equip"
+                                        owned -> "Owned · Equip"
+                                        else -> "${theme.pricePoints} pts"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = when {
+                                        equipped -> SafetyEmerald
+                                        owned -> MaterialTheme.colorScheme.primary
+                                        else -> ModAmber
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

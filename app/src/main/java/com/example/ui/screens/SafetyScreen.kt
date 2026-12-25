@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -118,6 +119,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.ui.components.VoxChatBlockRow
 import com.example.ui.components.VoxChatBlockSectionHeader
@@ -1230,6 +1232,41 @@ fun SafetyScreen(
         }
     }
 
+    val baseColorScheme = MaterialTheme.colorScheme
+    val isDarkPalette = baseColorScheme.background.luminance() < 0.5f
+    val ownerConsoleColorScheme = remember(baseColorScheme, isDarkPalette, staffCapabilities.isAdmin) {
+        if (!staffCapabilities.isAdmin) {
+            baseColorScheme
+        } else if (isDarkPalette) {
+            baseColorScheme.copy(
+                primary = Color(0xFF3898FF),
+                onPrimary = Color(0xFF00244D),
+                primaryContainer = Color(0xFF0B2F59),
+                onPrimaryContainer = Color(0xFFD6E9FF),
+                secondary = Color(0xFF3898FF),
+                onSecondary = Color(0xFF00244D),
+                secondaryContainer = Color(0xFF0B2F59),
+                onSecondaryContainer = Color(0xFFD6E9FF),
+                tertiary = Color(0xFF3898FF),
+                tertiaryContainer = Color(0xFF0B2F59)
+            )
+        } else {
+            baseColorScheme.copy(
+                primary = Color(0xFF007AFF),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFE5F1FF),
+                onPrimaryContainer = Color(0xFF004999),
+                secondary = Color(0xFF007AFF),
+                onSecondary = Color.White,
+                secondaryContainer = Color(0xFFE5F1FF),
+                onSecondaryContainer = Color(0xFF004999),
+                tertiary = Color(0xFF007AFF),
+                tertiaryContainer = Color(0xFFE5F1FF)
+            )
+        }
+    }
+
+    MaterialTheme(colorScheme = ownerConsoleColorScheme) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2281,7 +2318,9 @@ fun SafetyScreen(
                                 freeCount = membershipCounts.first,
                                 voxProCount = membershipCounts.second,
                                 vipProCount = membershipCounts.third,
-                                onSelectFilter = { userMembershipFilter = it }
+                                onSelectFilter = { userMembershipFilter = it },
+                                selectedSort = userSortOption,
+                                onSelectSort = { userSortOption = it }
                             )
                         }
 
@@ -2313,13 +2352,6 @@ fun SafetyScreen(
                                         .testTag("admin_user_search_input")
                                 )
                             }
-                        }
-
-                        item(key = "user_sort_bar") {
-                            AdminUsersSortBar(
-                                selectedSort = userSortOption,
-                                onSelectSort = { userSortOption = it }
-                            )
                         }
 
                         item(key = "admin_users_directory_header") {
@@ -3302,6 +3334,22 @@ fun SafetyScreen(
                                 onQuickGrantPerk = { showGrantPerkDialog = true }
                             )
                         }
+                        item(key = "admin_billing_total_monthly_revenue") {
+                            AdminMonthlyRevenueSectionCard(
+                                freeCount = membershipCounts.first,
+                                voxProCount = membershipCounts.second,
+                                vipProCount = membershipCounts.third,
+                                selectedFilter = null,
+                                cardTestTag = "admin_billing_monthly_revenue_card",
+                                collapsible = true,
+                                expanded = billingRevenueExpanded,
+                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded },
+                                onSelectFilter = { chosen ->
+                                    userMembershipFilter = chosen
+                                    navigateAdminTab(0)
+                                }
+                            )
+                        }
                         item(key = "admin_billing_refund_clawback_flags_section") {
                             AdminRefundClawbackFlagsCard(
                                 allUsers = allUsers,
@@ -3324,22 +3372,6 @@ fun SafetyScreen(
                                 collapsible = true,
                                 expanded = billingGiftsExpanded,
                                 onToggleExpanded = { billingGiftsExpanded = !billingGiftsExpanded }
-                            )
-                        }
-                        item(key = "admin_billing_total_monthly_revenue") {
-                            AdminMonthlyRevenueSectionCard(
-                                freeCount = membershipCounts.first,
-                                voxProCount = membershipCounts.second,
-                                vipProCount = membershipCounts.third,
-                                selectedFilter = null,
-                                cardTestTag = "admin_billing_monthly_revenue_card",
-                                collapsible = true,
-                                expanded = billingRevenueExpanded,
-                                onToggleExpanded = { billingRevenueExpanded = !billingRevenueExpanded },
-                                onSelectFilter = { chosen ->
-                                    userMembershipFilter = chosen
-                                    navigateAdminTab(0)
-                                }
                             )
                         }
                         item(key = "admin_billing_minute_packs_section") {
@@ -5925,6 +5957,7 @@ fun SafetyScreen(
             }
         }
     }
+    }
 
     userControlsPopupTarget?.let { selectedUser ->
         val freshUser = profileByUid[selectedUser.userId] ?: selectedUser
@@ -7423,6 +7456,7 @@ private fun AdminUserDirectoryCard(
         dividerColor = if (isBusinessAccount) bizGold.copy(alpha = 0.50f) else vox.cardBorder,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .combinedClickable(
                 onClick = {
                     if (!isSelf) {
@@ -7439,7 +7473,7 @@ private fun AdminUserDirectoryCard(
             .testTag("admin_user_row_${profile.userId}")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
@@ -7475,7 +7509,7 @@ private fun AdminUserDirectoryCard(
                         StaffTierBadge(tier = tier)
                         if (!tier.isStaff()) {
                             val (tierPillLabel, tierPillColor) = when (paidProTier) {
-                                ProTier.PRO -> "PRO" to VoiceCyan
+                                ProTier.PRO -> "PRO" to MaterialTheme.colorScheme.primary
                                 ProTier.VIP_PRO, ProTier.BUSINESS -> "VIP" to ModAmber
                                 ProTier.FREE -> "FREE" to MaterialTheme.colorScheme.onSurfaceVariant
                             }
@@ -7533,36 +7567,14 @@ private fun AdminUserDirectoryCard(
                 }
 
                 if (!isSelf) {
-                    Surface(
-                        onClick = onLongPressControls,
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Manage ${profile.displayName}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                         modifier = Modifier
-                            .height(28.dp)
+                            .size(20.dp)
                             .testTag("admin_user_controls_btn_${profile.userId}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Open admin controls for ${profile.displayName}",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Manage",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    )
                 }
             }
 

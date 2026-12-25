@@ -107,20 +107,21 @@ fun AdminStorageGcCard(
         else -> stringResource(R.string.admin_storage_gc_badge_paused)
     }
 
+    val primaryBlue = MaterialTheme.colorScheme.primary
     val statusBadgeBg = when {
-        isRunning -> VoiceCyan.copy(alpha = 0.16f)
+        isRunning -> primaryBlue.copy(alpha = 0.14f)
         snapshot.scheduleEnabled -> SafetyEmerald.copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
 
     val statusBadgeFg = when {
-        isRunning -> VoiceCyan
+        isRunning -> primaryBlue
         snapshot.scheduleEnabled -> SafetyEmerald
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     val dividerAccent = when {
-        expanded -> VoiceCyan.copy(alpha = 0.65f)
+        expanded -> primaryBlue.copy(alpha = 0.65f)
         snapshot.lastOrphansFoundCount > 0 && snapshot.lastRunDryRun -> ModAmber.copy(alpha = 0.55f)
         snapshot.scheduleEnabled -> SafetyEmerald.copy(alpha = 0.40f)
         else -> vox.cardBorder
@@ -157,21 +158,21 @@ fun AdminStorageGcCard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = VoiceCyan.copy(alpha = 0.14f),
+                    color = primaryBlue.copy(alpha = 0.12f),
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isRunning) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = VoiceCyan,
+                                color = primaryBlue,
                                 modifier = Modifier.size(18.dp)
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.CleaningServices,
                                 contentDescription = stringResource(R.string.admin_storage_gc_title),
-                                tint = VoiceCyan,
+                                tint = primaryBlue,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -252,14 +253,14 @@ fun AdminStorageGcCard(
                             icon = Icons.Rounded.AutoStories,
                             label = stringResource(R.string.admin_storage_gc_stat_stories),
                             value = snapshot.lastStoryPhotosCount.toString(),
-                            accent = SnapBlue,
+                            accent = primaryBlue,
                             modifier = Modifier.weight(1f)
                         )
                         StorageGcStatPill(
                             icon = Icons.Rounded.GraphicEq,
                             label = stringResource(R.string.admin_storage_gc_stat_voice),
                             value = snapshot.lastVoiceClipsCount.toString(),
-                            accent = VoiceCyan,
+                            accent = primaryBlue,
                             modifier = Modifier.weight(1f)
                         )
                         StorageGcStatPill(

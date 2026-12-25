@@ -300,4 +300,10 @@
     <string name="quick_voice_note_mic_error">Could not start microphone recording.</string>
     <string name="quick_voice_note_too_short">Recording was too short. Please try again.</string>
     <string name="quick_voice_note_send_error">Could not send voice note. Please try again.</string>
+    <string name="friends_stories_header">Friends &amp; Stories</string>
+    <string name="friends_stories_show_all">Show All</string>
+    <string name="friends_stories_add_friend_label">+ Add</string>
+    <string name="friends_stories_add_friend_desc">Add Friend</string>
+    <string name="friends_stories_collapse_desc">Collapse Friends and Stories</string>
+    <string name="friends_stories_expand_desc">Expand Friends and Stories</string>
 </resources>

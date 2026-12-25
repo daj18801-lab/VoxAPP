@@ -1203,67 +1203,6 @@ fun AdminBillingControlStrip(
                 }
             }
 
-            // Section visibility pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AdminBillingSectionPill(
-                    label = "Flags",
-                    icon = Icons.Rounded.GppBad,
-                    accent = if (flaggedRefundAccountsCount > 0) LiveCoral else MaterialTheme.colorScheme.primary,
-                    expanded = clawbacksExpanded,
-                    badgeText = if (flaggedRefundAccountsCount > 0) flaggedRefundAccountsCount.toString() else null,
-                    badgeTint = LiveCoral,
-                    testTag = "admin_billing_nav_clawbacks",
-                    onClick = onToggleClawbacks
-                )
-                AdminBillingSectionPill(
-                    label = "Revenue",
-                    icon = Icons.Rounded.AttachMoney,
-                    accent = SafetyEmerald,
-                    expanded = revenueExpanded,
-                    badgeText = null,
-                    badgeTint = SafetyEmerald,
-                    testTag = "admin_billing_nav_revenue",
-                    onClick = onToggleRevenue
-                )
-                AdminBillingSectionPill(
-                    label = "Giveaway",
-                    icon = Icons.Rounded.AutoAwesome,
-                    accent = ModAmber,
-                    expanded = giveawayExpanded,
-                    badgeText = if (giveawayLive) "LIVE" else null,
-                    badgeTint = ModAmber,
-                    testTag = "admin_billing_nav_giveaway",
-                    onClick = onToggleGiveaway
-                )
-                AdminBillingSectionPill(
-                    label = "Refunds",
-                    icon = Icons.Rounded.CurrencyExchange,
-                    accent = ModAmber,
-                    expanded = refundsExpanded,
-                    badgeText = if (pendingRefundsCount > 0) pendingRefundsCount.toString() else null,
-                    badgeTint = ModAmber,
-                    testTag = "admin_billing_nav_refunds",
-                    onClick = onToggleRefunds
-                )
-                AdminBillingSectionPill(
-                    label = "Perks",
-                    icon = Icons.Rounded.CardGiftcard,
-                    accent = if (perkAlertActive) LiveCoral else VoiceCyan,
-                    expanded = perksExpanded,
-                    badgeText = if (perkAlertActive) "!" else null,
-                    badgeTint = LiveCoral,
-                    testTag = "admin_billing_nav_perks",
-                    onClick = onTogglePerks
-                )
-            }
-
-            HorizontalDivider(color = vox.cardBorder)
-
             // Quick Actions Row (48.dp touch height)
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -146,13 +146,13 @@ fun AdminFeatureAdoptionCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(VoiceCyan.copy(alpha = 0.14f)),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Insights,
                         contentDescription = null,
-                        tint = VoiceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -176,8 +176,8 @@ fun AdminFeatureAdoptionCard(
 
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = VoiceCyan.copy(alpha = 0.12f),
-                    border = BorderStroke(0.75.dp, VoiceCyan.copy(alpha = 0.35f))
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                 ) {
                     Text(
                         text = "Avg $averagePercent%",
@@ -185,7 +185,7 @@ fun AdminFeatureAdoptionCard(
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = VoiceCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }

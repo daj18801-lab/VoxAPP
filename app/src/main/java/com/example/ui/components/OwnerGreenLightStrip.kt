@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -368,8 +372,11 @@ fun OwnerGreenLightCheckStrip(
         else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(lastCheckedAtMillis))
     }
 
+    var detailsExpanded by remember { mutableStateOf(false) }
+    val primaryBlue = MaterialTheme.colorScheme.primary
+
     val summaryBadgeColors = when {
-        isChecking -> vox.subtleCardSurface to VoiceCyan
+        isChecking -> vox.subtleCardSurface to primaryBlue
         redCount > 0 -> vox.dangerBadge.container to vox.dangerBadge.content
         else -> vox.onlineBadge.container to vox.onlineBadge.content
     }
@@ -391,40 +398,61 @@ fun OwnerGreenLightCheckStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (detailsExpanded) 8.dp else 0.dp)
         ) {
-            // Compact Header Row
+            // Single compact System Health row with inline status dots & '5/5 Green' badge
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { detailsExpanded = !detailsExpanded }
+                    .testTag("owner_green_light_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Icon(
                     imageVector = if (redCount > 0) Icons.Rounded.Error else Icons.Rounded.CheckCircle,
                     contentDescription = null,
                     tint = when {
-                        isChecking -> VoiceCyan
+                        isChecking -> primaryBlue
                         redCount > 0 -> LiveCoral
                         else -> SafetyEmerald
                     },
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = stringResource(
-                        if (isAppOwner) R.string.owner_green_light_title
-                        else R.string.owner_green_light_title_admin
-                    ).uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
+                    text = "System Health",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    softWrap = false
                 )
+
+                // Inline status dots for all 5 checks
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    pills.forEach { pill ->
+                        val dotColor = when (pill.state) {
+                            SystemCheckState.GREEN -> SafetyEmerald
+                            SystemCheckState.RED -> LiveCoral
+                            SystemCheckState.CHECKING -> primaryBlue
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -437,27 +465,26 @@ fun OwnerGreenLightCheckStrip(
                     Text(
                         text = when {
                             isChecking -> stringResource(R.string.owner_green_light_checking)
-                            redCount > 0 -> stringResource(R.string.owner_green_light_red_alert, redCount)
-                            else -> stringResource(R.string.owner_green_light_all_green)
+                            redCount > 0 -> "$redCount Red"
+                            else -> "$greenCount/${pills.size} Green"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = summaryBadgeColors.second,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
 
-                if (timeLabel.isNotBlank() && !isChecking) {
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
+                Icon(
+                    imageVector = if (detailsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (detailsExpanded) "Collapse system health checks" else "Expand system health checks",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
 
                 IconButton(
                     onClick = onRefreshCheck,
@@ -468,7 +495,7 @@ fun OwnerGreenLightCheckStrip(
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
                             strokeWidth = 2.dp,
-                            color = VoiceCyan
+                            color = primaryBlue
                         )
                     } else {
                         Icon(
@@ -481,90 +508,97 @@ fun OwnerGreenLightCheckStrip(
                 }
             }
 
-            // 5 Simple Green/Red System Pills
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                pills.forEach { pill ->
-                    val isSelected = selectedPillId == pill.id
-                    val pillAccent = when (pill.state) {
-                        SystemCheckState.GREEN -> SafetyEmerald
-                        SystemCheckState.RED -> LiveCoral
-                        SystemCheckState.CHECKING -> VoiceCyan
-                    }
-                    val statusWord = when (pill.state) {
-                        SystemCheckState.GREEN -> "Green"
-                        SystemCheckState.RED -> "Red"
-                        SystemCheckState.CHECKING -> "Checking"
-                    }
-                    val a11yText = stringResource(
-                        R.string.owner_green_light_pill_a11y,
-                        pill.label,
-                        statusWord
-                    )
-
-                    Surface(
-                        onClick = {
-                            selectedPillId = if (isSelected) null else pill.id
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = pillAccent.copy(alpha = if (isSelected) 0.22f else 0.12f),
-                        border = BorderStroke(
-                            width = if (isSelected) 1.25.dp else 1.dp,
-                            color = pillAccent.copy(alpha = if (isSelected) 0.85f else 0.45f)
-                        ),
-                        modifier = Modifier
-                            .semantics { contentDescription = a11yText }
-                            .testTag(pill.testTag)
+            // Expandable 5 Green/Red System Pills + diagnostics on tap
+            AnimatedVisibility(visible = detailsExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (pill.state == SystemCheckState.CHECKING) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(8.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = VoiceCyan
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(pillAccent)
-                                )
+                        pills.forEach { pill ->
+                            val isSelected = selectedPillId == pill.id
+                            val pillAccent = when (pill.state) {
+                                SystemCheckState.GREEN -> SafetyEmerald
+                                SystemCheckState.RED -> LiveCoral
+                                SystemCheckState.CHECKING -> primaryBlue
                             }
-                            Text(
-                                text = pill.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = if (pill.state == SystemCheckState.RED) {
-                                    LiveCoral
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1
+                            val statusWord = when (pill.state) {
+                                SystemCheckState.GREEN -> "Green"
+                                SystemCheckState.RED -> "Red"
+                                SystemCheckState.CHECKING -> "Checking"
+                            }
+                            val a11yText = stringResource(
+                                R.string.owner_green_light_pill_a11y,
+                                pill.label,
+                                statusWord
                             )
+
+                            Surface(
+                                onClick = {
+                                    selectedPillId = if (isSelected) null else pill.id
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = pillAccent.copy(alpha = if (isSelected) 0.22f else 0.12f),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.25.dp else 1.dp,
+                                    color = pillAccent.copy(alpha = if (isSelected) 0.85f else 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .semantics { contentDescription = a11yText }
+                                    .testTag(pill.testTag)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (pill.state == SystemCheckState.CHECKING) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(8.dp),
+                                            strokeWidth = 1.5.dp,
+                                            color = primaryBlue
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(pillAccent)
+                                        )
+                                    }
+                                    Text(
+                                        text = pill.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (pill.state == SystemCheckState.RED) {
+                                            LiveCoral
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            // Expandable 1-line diagnostic detail for the tapped pill
-            val selectedPill = pills.firstOrNull { it.id == selectedPillId }
-            AnimatedVisibility(visible = selectedPill != null) {
-                if (selectedPill != null) {
-                    val accent = when (selectedPill.state) {
-                        SystemCheckState.GREEN -> SafetyEmerald
-                        SystemCheckState.RED -> LiveCoral
-                        SystemCheckState.CHECKING -> VoiceCyan
-                    }
+                    // Expandable 1-line diagnostic detail for the tapped pill
+                    val selectedPill = pills.firstOrNull { it.id == selectedPillId }
+                    AnimatedVisibility(visible = selectedPill != null) {
+                        if (selectedPill != null) {
+                            val accent = when (selectedPill.state) {
+                                SystemCheckState.GREEN -> SafetyEmerald
+                                SystemCheckState.RED -> LiveCoral
+                                SystemCheckState.CHECKING -> primaryBlue
+                            }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = vox.cardSurface,
@@ -647,6 +681,8 @@ fun OwnerGreenLightCheckStrip(
                     }
                 }
             }
+        }
+    }
         }
     }
 }

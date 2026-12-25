@@ -82,10 +82,10 @@ fun OwnerMorningCoffeeKpiCard(
 ) {
     val vox = VoxTheme.colors
     val hourOfDay = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-    val greeting = when {
-        hourOfDay < 12 -> stringResource(R.string.owner_coffee_greeting_morning)
-        hourOfDay < 18 -> stringResource(R.string.owner_coffee_greeting_afternoon)
-        else -> stringResource(R.string.owner_coffee_greeting_evening)
+    val briefingTitle = when {
+        hourOfDay < 12 -> "Morning Briefing"
+        hourOfDay < 18 -> "Afternoon Briefing"
+        else -> "Evening Briefing"
     }
 
     val hasUrgent = metrics.openUrgentReportsCount > 0
@@ -136,9 +136,9 @@ fun OwnerMorningCoffeeKpiCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$greeting · ${stringResource(R.string.owner_coffee_title)}",
+                        text = briefingTitle,
                         style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.2).sp
                         ),
@@ -255,7 +255,7 @@ fun OwnerMorningCoffeeKpiCard(
                 CoffeeCompactKpiTile(
                     label = stringResource(R.string.owner_coffee_kpi_ptt),
                     value = metrics.totalActivePttChannelsCount.toString(),
-                    accent = VoiceCyan,
+                    accent = MaterialTheme.colorScheme.primary,
                     showPresenceDot = false,
                     icon = Icons.Rounded.GraphicEq,
                     microSub = if (metrics.totalActivePttChannelsCount > 0) {
@@ -273,7 +273,7 @@ fun OwnerMorningCoffeeKpiCard(
                 CoffeeCompactKpiTile(
                     label = stringResource(R.string.owner_coffee_kpi_signups),
                     value = if (metrics.newSignups24hCount > 0) "+${metrics.newSignups24hCount}" else "0",
-                    accent = SnapBlue,
+                    accent = MaterialTheme.colorScheme.primary,
                     showPresenceDot = false,
                     icon = Icons.Rounded.PersonAdd,
                     microSub = null,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -33,14 +35,22 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -240,7 +250,7 @@ fun AdminMonthlyRevenueSectionCard(
                         count = voxProCount,
                         revenueText = "${formatMonthlyRevenueUsd(voxProCents)}/mo",
                         priceNote = ProTier.PRO.priceLabel,
-                        accentColor = VoiceCyan,
+                        accentColor = MaterialTheme.colorScheme.primary,
                         selected = selectedFilter == AdminMembershipFilter.VOX_PRO,
                         onClick = { onSelectFilter(AdminMembershipFilter.VOX_PRO) },
                         modifier = Modifier
@@ -337,67 +347,145 @@ fun AdminMembershipFilterBar(
     voxProCount: Int,
     vipProCount: Int,
     onSelectFilter: (AdminMembershipFilter) -> Unit,
+    selectedSort: AdminUserSortOption? = null,
+    onSelectSort: ((AdminUserSortOption) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val options = listOf(
-        Triple(AdminMembershipFilter.ALL, "All ($allCount)", Icons.Rounded.Groups),
-        Triple(AdminMembershipFilter.FREE, "Free ($freeCount)", Icons.Rounded.Groups),
-        Triple(AdminMembershipFilter.VOX_PRO, "VOX Pro ($voxProCount)", Icons.Rounded.Stars),
-        Triple(AdminMembershipFilter.VIP_PRO, "VIP Pro ($vipProCount)", Icons.Rounded.Diamond)
+        AdminMembershipFilter.ALL to "All",
+        AdminMembershipFilter.FREE to "Free",
+        AdminMembershipFilter.VOX_PRO to "Pro",
+        AdminMembershipFilter.VIP_PRO to "VIP"
     )
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val primaryBlue = MaterialTheme.colorScheme.primary
+    val vox = VoxTheme.colors
 
     VoxChatBlockRow(modifier = modifier.fillMaxWidth()) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        options.forEach { (filter, label, icon) ->
-            val selected = selectedFilter == filter
-            val accent = when (filter) {
-                AdminMembershipFilter.VOX_PRO -> VoiceCyan
-                AdminMembershipFilter.VIP_PRO -> ModAmber
-                AdminMembershipFilter.FREE -> MaterialTheme.colorScheme.secondary
-                AdminMembershipFilter.ALL -> MaterialTheme.colorScheme.primary
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = if (selected) 1.dp else 0.75.dp,
-                    color = if (selected) accent else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .heightIn(min = 28.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable { onSelectFilter(filter) }
-                    .testTag("admin_users_filter_${filter.name.lowercase()}")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = filter.label,
-                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
-                    )
+                options.forEach { (filter, shortLabel) ->
+                    val selected = selectedFilter == filter
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSelectFilter(filter) }
+                            .testTag("admin_users_filter_${filter.name.lowercase()}")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) primaryBlue else vox.subtleCardSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) primaryBlue else vox.cardBorder
+                            )
+                        ) {
+                            Text(
+                                text = shortLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedSort != null && onSelectSort != null) {
+                Box(modifier = Modifier.testTag("admin_users_sort_bar")) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { sortMenuExpanded = true }
+                            .testTag("admin_users_sort_dropdown_trigger")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = primaryBlue.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, primaryBlue.copy(alpha = 0.30f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = "Sort users",
+                                    tint = primaryBlue,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Sort: ${selectedSort.label}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = primaryBlue,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false }
+                    ) {
+                        AdminUserSortOption.entries.forEach { option ->
+                            val isSelected = option == selectedSort
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) primaryBlue else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = primaryBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSelectSort(option)
+                                },
+                                modifier = Modifier.testTag(option.testTag)
+                            )
+                        }
+                    }
                 }
             }
         }
-    }
     }
 }
 
@@ -412,7 +500,7 @@ fun AdminMembershipTallyBanner(
         AdminMembershipFilter.VOX_PRO -> {
             val total = matchingCount.toLong() * ProTier.PRO.priceCents
             listOf(
-                VoiceCyan,
+                MaterialTheme.colorScheme.primary,
                 "VOX Pro Revenue Tally: ${formatMonthlyRevenueUsd(total)}/mo",
                 "$matchingCount ${if (matchingCount == 1) "member" else "members"} × ${ProTier.PRO.priceLabel}",
                 "admin_vox_pro_revenue_tally"
@@ -533,19 +621,23 @@ fun AdminMinutePacksBillingCard(
                 Icon(
                     imageVector = Icons.Rounded.Radio,
                     contentDescription = null,
-                    tint = VoiceCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PTT & Voice Minute Packs · Billing & Perks",
+                        text = "Minute Packs",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${minutePackTxs.size} orders (${giftedTxs.size} gifted) · ${formatMonthlyRevenueUsd(totalGrossCents)} total",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Surface(
@@ -576,6 +668,7 @@ fun AdminMinutePacksBillingCard(
                 exit = shrinkVertically()
             ) {
                 val listState = rememberLazyListState()
+                val primaryBlue = MaterialTheme.colorScheme.primary
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LazyColumn(
                         state = listState,
@@ -596,7 +689,7 @@ fun AdminMinutePacksBillingCard(
                                     label = "PTT Packs",
                                     value = formatMonthlyRevenueUsd(pttGrossCents),
                                     sub = "${pttTxs.size} sold",
-                                    accent = VoiceCyan,
+                                    accent = primaryBlue,
                                     modifier = Modifier.weight(1f)
                                 )
                                 MinuteBillingStatBox(
@@ -636,7 +729,7 @@ fun AdminMinutePacksBillingCard(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        MinutePerkCountChip("Bonus PTT: ${totalBonusPttMin}m ($usersWithBonusPtt users)", VoiceCyan)
+                                        MinutePerkCountChip("Bonus PTT: ${totalBonusPttMin}m ($usersWithBonusPtt users)", primaryBlue)
                                         MinutePerkCountChip("Bonus Voice: ${totalBonusVoiceMin}m ($usersWithBonusVoice users)", SafetyEmerald)
                                         MinutePerkCountChip("7d Name Color: $active7dColorCount active", ModAmber)
                                         MinutePerkCountChip("7d VIP Badge: $active7dVipBadgeCount active", ModAmber)
@@ -679,7 +772,7 @@ fun AdminMinutePacksBillingCard(
                                             Text(
                                                 text = pack.priceLabel,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = VoiceCyan
+                                                color = primaryBlue
                                             )
                                         }
                                     }
@@ -771,7 +864,7 @@ fun AdminMinutePacksBillingCard(
                                                     else -> Icons.Rounded.PhoneInTalk
                                                 },
                                                 contentDescription = null,
-                                                tint = if (isGift) ModAmber else if (isPtt) VoiceCyan else SafetyEmerald,
+                                                tint = if (isGift) ModAmber else if (isPtt) primaryBlue else SafetyEmerald,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             val packTitle = MinutePackType.fromRaw(tx.postId)?.title ?: tx.typeEnum().label

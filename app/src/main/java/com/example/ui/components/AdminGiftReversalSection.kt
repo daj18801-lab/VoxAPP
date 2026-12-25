@@ -6,6 +6,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +51,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +111,7 @@ fun AdminGiftReversalCard(
     }
 
     var searchQuery by remember { mutableStateOf("") }
+    var searchVisible by remember { mutableStateOf(false) }
     var filterTab by remember { mutableStateOf(GiftFilterTab.ACTIVE) }
 
     val activeCount = remember(giftTxs) { giftTxs.count { !it.refunded } }
@@ -132,6 +136,8 @@ fun AdminGiftReversalCard(
     }
 
     val isBodyVisible = !collapsible || expanded
+    val primaryBlue = MaterialTheme.colorScheme.primary
+    val vox = VoxTheme.colors
 
     VoxChatBlockRow(
         modifier = modifier
@@ -141,18 +147,18 @@ fun AdminGiftReversalCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .let { base ->
                         if (collapsible && onToggleExpanded != null) {
                             base
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onToggleExpanded)
-                                .padding(vertical = 2.dp)
                         } else {
                             base
                         }
@@ -163,12 +169,12 @@ fun AdminGiftReversalCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ModAmber.copy(alpha = 0.16f)
+                    color = primaryBlue.copy(alpha = 0.12f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Undo,
-                        contentDescription = "Return Accidental Gift",
-                        tint = ModAmber,
+                        imageVector = Icons.Rounded.CardGiftcard,
+                        contentDescription = "Active Gifts",
+                        tint = primaryBlue,
                         modifier = Modifier
                             .padding(7.dp)
                             .size(18.dp)
@@ -176,27 +182,45 @@ fun AdminGiftReversalCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "User Gifts & Return to Sender",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Active Gifts",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Take back accidental gifts and return to the original gifter",
+                        text = "Return accidental gifts to sender",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = ModAmber.copy(alpha = 0.16f)
+                    color = primaryBlue.copy(alpha = 0.12f)
                 ) {
                     Text(
                         text = "$activeCount active",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = ModAmber,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = primaryBlue,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        searchVisible = !searchVisible
+                        if (!searchVisible) searchQuery = ""
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (searchVisible) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (searchVisible) "Close gift search" else "Search gifts",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 if (collapsible && onToggleExpanded != null) {
@@ -218,51 +242,53 @@ fun AdminGiftReversalCard(
                 LaunchedEffect(filterTab, searchQuery) {
                     listState.scrollToItem(0)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LazyColumn(
                         state = listState,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
                             .testTag("admin_gift_list_${filterTab.name.lowercase()}")
                     ) {
-                        item(key = "gift_search_bar") {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it.take(60) },
-                                placeholder = { Text("Search sender, recipient, or gift...") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "Search gifts",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Clear search",
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                        if (searchVisible || searchQuery.isNotEmpty()) {
+                            item(key = "gift_search_bar") {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it.take(60) },
+                                    placeholder = { Text("Search sender, recipient, or gift...") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "Search gifts",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Clear search",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
-                                    }
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_gift_search_input")
-                            )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_gift_search_input")
+                                )
+                            }
                         }
 
                         item(key = "gift_filter_chips") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 GiftFilterTab.entries.forEach { tab ->
                                     val count = when (tab) {
@@ -274,6 +300,10 @@ fun AdminGiftReversalCard(
                                         selected = filterTab == tab,
                                         onClick = { filterTab = tab },
                                         shape = RoundedCornerShape(999.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
                                         label = {
                                             Text(
                                                 text = "${tab.label} ($count)",
@@ -290,7 +320,7 @@ fun AdminGiftReversalCard(
                             item(key = "gift_empty_state") {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    color = vox.subtleCardSurface,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
@@ -302,7 +332,7 @@ fun AdminGiftReversalCard(
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(12.dp)
+                                        modifier = Modifier.padding(10.dp)
                                     )
                                 }
                             }
@@ -322,7 +352,7 @@ fun AdminGiftReversalCard(
                                 }
                                 val accent = when (giftType) {
                                     PointTransactionType.GIFT_PRO_PASS -> ModAmber
-                                    PointTransactionType.GIFT_PTT_MINUTES -> VoiceCyan
+                                    PointTransactionType.GIFT_PTT_MINUTES -> primaryBlue
                                     else -> SafetyEmerald
                                 }
                                 val itemIcon = when (giftType) {
@@ -333,18 +363,10 @@ fun AdminGiftReversalCard(
 
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (tx.refunded) {
-                                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
-                                    },
+                                    color = vox.subtleCardSurface,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (tx.refunded) {
-                                            SafetyEmerald.copy(alpha = 0.35f)
-                                        } else {
-                                            accent.copy(alpha = 0.35f)
-                                        }
+                                        if (tx.refunded) SafetyEmerald.copy(alpha = 0.35f) else vox.cardBorder
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -353,8 +375,8 @@ fun AdminGiftReversalCard(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(11.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -367,54 +389,76 @@ fun AdminGiftReversalCard(
                                                 tint = accent,
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Text(
-                                                text = itemTitle,
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = accent.copy(alpha = 0.14f)
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = itemTitle,
+                                                        style = MaterialTheme.typography.labelLarge.copy(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = accent.copy(alpha = 0.12f)
+                                                    ) {
+                                                        Text(
+                                                            text = costLabel,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            color = accent,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
                                                 Text(
-                                                    text = costLabel,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                    color = accent,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    text = "$senderName → $recipientName",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                        }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "From: $senderName",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ArrowForward,
-                                                contentDescription = "gifted to",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "To: $recipientName",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (tx.refunded) MaterialTheme.colorScheme.onSurfaceVariant else ModAmber,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                            if (!tx.refunded) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .clickable { onRequestReverseGift(tx) }
+                                                        .testTag("admin_reverse_gift_${tx.id}")
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        color = primaryBlue
+                                                    ) {
+                                                        Text(
+                                                            text = "Return",
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 11.5.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onPrimary,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         if (tx.refunded) {
@@ -424,7 +468,7 @@ fun AdminGiftReversalCard(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
@@ -432,14 +476,16 @@ fun AdminGiftReversalCard(
                                                         imageVector = Icons.Rounded.CheckCircle,
                                                         contentDescription = "Returned",
                                                         tint = SafetyEmerald,
-                                                        modifier = Modifier.size(15.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = "Returned to $senderName" +
                                                                 tx.refundedByName.takeIf { it.isNotBlank() }?.let { " by $it" }.orEmpty(),
                                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = SafetyEmerald
+                                                            color = SafetyEmerald,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                         if (tx.refundReason.isNotBlank()) {
                                                             Text(
@@ -451,40 +497,6 @@ fun AdminGiftReversalCard(
                                                             )
                                                         }
                                                     }
-                                                }
-                                            }
-                                        } else {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.End
-                                            ) {
-                                                Button(
-                                                    onClick = { onRequestReverseGift(tx) },
-                                                    shape = RoundedCornerShape(999.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .height(32.dp)
-                                                        .testTag("admin_reverse_gift_${tx.id}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Undo,
-                                                        contentDescription = "Take from $recipientName and return to $senderName",
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(5.dp))
-                                                    Text(
-                                                        text = "Take & Return",
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
                                                 }
                                             }
                                         }

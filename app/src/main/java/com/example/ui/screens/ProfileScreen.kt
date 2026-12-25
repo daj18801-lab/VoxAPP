@@ -864,29 +864,19 @@ fun ProfileScreen(
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Column(
+                            Text(
+                                text = "Settings & Profile",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 6.dp)
-                            ) {
-                                Text(
-                                    text = "Settings & Profile",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 18.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Manage your account & identity",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
@@ -3716,16 +3706,16 @@ fun ProfileScreen(
                         // SUB-TAB 2: PTT & ALERTS — ORGANIZED INTO 3 CLEAN SECTIONS
                         item(key = "ptt_alerts_section_chips") {
                             val pttTabs = listOf(
-                                Triple(0, "PTT Controls", Icons.Rounded.RecordVoiceOver),
+                                Triple(0, "Controls", Icons.Rounded.RecordVoiceOver),
                                 Triple(1, "Alerts", Icons.Rounded.NotificationsActive),
-                                Triple(2, "Themes & Sounds", Icons.Rounded.Palette)
+                                Triple(2, "Themes", Icons.Rounded.Palette)
                             )
                             ProfileCompactSegmentedBar(
                                 tabs = pttTabs,
                                 selectedIndex = pttAlertsSectionTab,
                                 onSelect = { pttAlertsSectionTab = it },
-                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                                selectedContentColor = MaterialTheme.colorScheme.onSecondary,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedContentColor = MaterialTheme.colorScheme.onPrimary,
                                 containerTestTag = "ptt_alerts_section_chips",
                                 itemTestTagPrefix = "ptt_alerts_section_"
                             )
@@ -3777,9 +3767,9 @@ fun ProfileScreen(
                                                 ToggleSettingRow(
                                                     title = "Volume Down PTT Voice Note",
                                                     subtitle = if (volumeDownVoiceNoteEnabled) {
-                                                        "Vol Down sends voice notes anywhere on app or lock screen (paused in PTT/calls/video)"
+                                                        "Hold Vol Down for quick voice notes"
                                                     } else {
-                                                        "Send voice notes with Volume Down when not on PTT, voice, or video"
+                                                        "Use Vol Down for quick voice notes"
                                                     },
                                                     checked = volumeDownVoiceNoteEnabled,
                                                     onCheckedChange = { enable ->
@@ -3904,7 +3894,7 @@ fun ProfileScreen(
                                     } else {
                                         requestedLockLayout
                                     }
-                                    val vipColor = Color(0xFF7C3AED).readableOnCurrentTheme()
+                                    val vipColor = MaterialTheme.colorScheme.primary
 
                                     VoxChatBlockRow(
                                         modifier = Modifier
@@ -3943,7 +3933,9 @@ fun ProfileScreen(
                                                     Text(
                                                         text = "Lock Screen Layout",
                                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
                                                         text = if (effectiveLockLayout == LockScreenLayoutOption.MATCH_APP_LAYOUT) {
@@ -3952,7 +3944,9 @@ fun ProfileScreen(
                                                             "Style: ${effectiveLockLayout.label}"
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                                 Surface(
@@ -4214,7 +4208,9 @@ fun ProfileScreen(
                                                     Text(
                                                         text = "Lock Screen Background",
                                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
                                                         text = if (activeLockBgPreset == LockScreenBackgroundPreset.MATCH_APP_THEME) {
@@ -4223,25 +4219,23 @@ fun ProfileScreen(
                                                             "Theme: ${activeLockBgPreset.label}"
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                                 Surface(
                                                     shape = RoundedCornerShape(999.dp),
                                                     color = if (isProForLockBg) {
-                                                        Color(0xFF0A58CA).copy(alpha = 0.14f)
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                                     } else {
-                                                        MaterialTheme.colorScheme.secondaryContainer
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                                     }
                                                 ) {
                                                     Text(
                                                         text = if (isProForLockBg) "Pro ✓" else "Pro",
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = if (isProForLockBg) {
-                                                            MaterialTheme.colorScheme.primary
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        },
+                                                        color = MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                     )
                                                 }
@@ -4750,12 +4744,16 @@ fun ProfileScreen(
                                                     Text(
                                                         text = "Private Message Notifications",
                                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
                                                         text = "Background delivery, quick reply & read receipts",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -4763,9 +4761,9 @@ fun ProfileScreen(
                                             ToggleSettingRow(
                                                 title = "Private Message Notifications",
                                                 subtitle = if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                    "Tap to grant phone notification permission for background private messages"
+                                                    "Tap to allow background DM alerts"
                                                 } else {
-                                                    "Send phone notifications for incoming private messages even in the background"
+                                                    "Notify for incoming private messages"
                                                 },
                                                 checked = dmNotificationsEnabled && hasNotificationPermission,
                                                 onCheckedChange = { enable ->
@@ -4787,7 +4785,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_smartwatch_dm_forwarding")) {
                                                 ToggleSettingRow(
                                                     title = "Send DMs to Smartwatch",
-                                                    subtitle = "Forward incoming DMs to a connected Wear OS, Galaxy Watch, Pixel Watch, Garmin, or Fitbit smartwatch with quick replies & mark-as-read (also enable VOX inside your watch companion app)",
+                                                    subtitle = "Forward DMs to connected smartwatches",
                                                     checked = smartwatchDmEnabled && dmNotificationsEnabled && hasNotificationPermission,
                                                     onCheckedChange = { enable ->
                                                         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -4823,16 +4821,18 @@ fun ProfileScreen(
                                                                 DirectMessageNotificationHelper.sendTestSmartwatchNotification(context)
                                                             }
                                                         },
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .heightIn(min = 38.dp)
+                                                            .height(48.dp)
                                                             .testTag("test_smartwatch_dm_button")
                                                     ) {
                                                         Text(
-                                                            text = "Test Watch Alert",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            maxLines = 1
+                                                            text = "Test Watch",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
                                                     OutlinedButton(
@@ -4844,16 +4844,18 @@ fun ProfileScreen(
                                                                 context.startActivity(intent)
                                                             }
                                                         },
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                         modifier = Modifier
                                                             .weight(1f)
-                                                            .heightIn(min = 38.dp)
+                                                            .height(48.dp)
                                                             .testTag("open_dm_notif_settings_button")
                                                     ) {
                                                         Text(
-                                                            text = "Notification Settings",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            maxLines = 1
+                                                            text = "System Settings",
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
                                                 }
@@ -4862,7 +4864,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_dm_read_receipts")) {
                                                 ToggleSettingRow(
                                                     title = "Private Message Read Receipts",
-                                                    subtitle = "Let others see when you've read their private messages (can also be toggled per chat)",
+                                                    subtitle = "Show when you've read private messages",
                                                     checked = readReceiptsEnabled,
                                                     onCheckedChange = { enable ->
                                                         readReceiptsEnabled = enable
@@ -4906,12 +4908,16 @@ fun ProfileScreen(
                                                     Text(
                                                         text = "Friend & Priority Alerts",
                                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = "Online notifications, attention rings & break-in chirps",
+                                                        text = "Online alerts, attention rings & break-in chirps",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -4919,7 +4925,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_friend_online_notify")) {
                                                 ToggleSettingRow(
                                                     title = "Notify When a Friend Comes Online",
-                                                    subtitle = "Send a phone notification whenever one of your accepted friends signs on",
+                                                    subtitle = "Alert when an accepted friend signs on",
                                                     checked = friendOnlineNotifyEnabled,
                                                     onCheckedChange = { enable ->
                                                         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -4939,7 +4945,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_friend_attention_alerts")) {
                                                 ToggleSettingRow(
                                                     title = "Friend Attention Alerts (Ring & Vibrate)",
-                                                    subtitle = "Allow accepted friends to ring and vibrate your phone from private chat (max 1 every 5 min)",
+                                                    subtitle = "Let friends ring & vibrate your phone",
                                                     checked = friendAttentionAlertsEnabled,
                                                     onCheckedChange = { enable ->
                                                         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -4959,7 +4965,7 @@ fun ProfileScreen(
                                             Box(modifier = Modifier.testTag("toggle_priority_chirp_opt_in")) {
                                                 ToggleSettingRow(
                                                     title = "Close Friends Priority Break-In Chirps",
-                                                    subtitle = "Allow close friends to spend 1–2 points to send a two-tone radio alert pinned to the top of your Chats inbox",
+                                                    subtitle = "Let close friends send priority chirps",
                                                     checked = userProfile?.priorityChirpOptIn == true,
                                                     onCheckedChange = { enable ->
                                                         onSetPriorityChirpOptIn(enable)
@@ -5008,54 +5014,51 @@ fun ProfileScreen(
                             VoxChatBlockRow(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(38.dp)
                                     ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = LiveCoral.copy(alpha = 0.14f),
-                                            modifier = Modifier.size(38.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Lock,
-                                                    contentDescription = "Story privacy",
-                                                    tint = LiveCoral,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Story Privacy",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = if (userProfile?.storyFriendsOnly == true) {
-                                                    "Friends Only · Hidden from public Discovery"
-                                                } else {
-                                                    "Public · Visible on Chats and Discovery Stories"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (userProfile?.storyFriendsOnly == true) ModAmber else SafetyEmerald
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Story privacy",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        Switch(
-                                            checked = userProfile?.storyFriendsOnly == true,
-                                            onCheckedChange = onSetStoryFriendsOnly,
-                                            modifier = Modifier.testTag("story_friends_only_switch")
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Story Privacy",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (userProfile?.storyFriendsOnly == true) {
+                                                "Friends only · Hidden from Discovery"
+                                            } else {
+                                                "Public · Visible on Chats & Discovery"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (userProfile?.storyFriendsOnly == true) ModAmber else SafetyEmerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text(
-                                        text = "Only allow friends to see my story. When turned on, only your accepted friends can view your 24-hour Stories on the DM bar and your Stories will never appear in public Discovery.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Switch(
+                                        checked = userProfile?.storyFriendsOnly == true,
+                                        onCheckedChange = onSetStoryFriendsOnly,
+                                        modifier = Modifier.testTag("story_friends_only_switch")
                                     )
                                 }
                             }
@@ -6321,35 +6324,48 @@ private fun PrivateMessageSettingsCard(
             .testTag("dm_privacy_settings_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.LockPerson,
-                    contentDescription = "Private message settings",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Private Messages Privacy & Paid DM",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.LockPerson,
+                            contentDescription = "Private message settings",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Private Messages Privacy & Paid DM",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Choose who can start a private chat with you",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-
-            Text(
-                text = "Control who can send you private messages. Lock DMs to paid users (\$5 to message you — full \$5 goes to the app owner and you earn +1 usable point per user; 10 points = Pro Membership) and kick any paid member anytime.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
             DmPolicyOptionRow(
                 title = "Allow Private Messages (Everyone)",
-                subtitle = "Anyone on VOX can start a private chat with you",
+                subtitle = "Anyone on VOX can message you",
                 icon = Icons.Rounded.ChatBubbleOutline,
                 selected = currentPolicy == DmPolicy.OPEN,
                 accentColor = MaterialTheme.colorScheme.primary,
@@ -6359,30 +6375,30 @@ private fun PrivateMessageSettingsCard(
 
             DmPolicyOptionRow(
                 title = "Friends Only",
-                subtitle = "Only people on your accepted friends list can send you private messages",
+                subtitle = "Only accepted friends can message you",
                 icon = Icons.Rounded.Groups,
                 selected = currentPolicy == DmPolicy.FRIENDS_ONLY,
-                accentColor = SafetyEmerald,
+                accentColor = MaterialTheme.colorScheme.primary,
                 onClick = { onSelectPolicy(DmPolicy.FRIENDS_ONLY) },
                 testTag = "dm_policy_friends_only"
             )
 
             DmPolicyOptionRow(
                 title = "Lock to Paid Users (\$5 to DM)",
-                subtitle = "Users pay \$5 to message you (+1 usable in-app point per user; earn 10 pts for Pro or spend in-app). Kick anytime.",
+                subtitle = "\$5 to DM · Earn +1 pt · Kick anytime",
                 icon = Icons.Rounded.Lock,
                 selected = currentPolicy == DmPolicy.PAID,
-                accentColor = ModAmber,
+                accentColor = MaterialTheme.colorScheme.primary,
                 onClick = { onSelectPolicy(DmPolicy.PAID) },
                 testTag = "dm_policy_paid"
             )
 
             DmPolicyOptionRow(
                 title = "Turn Off Private Messages",
-                subtitle = "Nobody can start new private messages with you",
+                subtitle = "No one can start new private chats",
                 icon = Icons.Rounded.Block,
                 selected = currentPolicy == DmPolicy.DISABLED,
-                accentColor = LiveCoral,
+                accentColor = MaterialTheme.colorScheme.primary,
                 onClick = { onSelectPolicy(DmPolicy.DISABLED) },
                 testTag = "dm_policy_disabled"
             )
@@ -6526,7 +6542,7 @@ private fun DmPolicyOptionRow(
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -6540,12 +6556,16 @@ private fun DmPolicyOptionRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface
+                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             RadioButton(

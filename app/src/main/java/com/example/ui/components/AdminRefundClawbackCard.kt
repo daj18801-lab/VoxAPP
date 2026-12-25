@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,21 +98,21 @@ fun AdminRefundClawbackFlagsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .clickable(enabled = collapsible, onClick = onToggleExpanded),
+                    .clickable(enabled = collapsible && flaggedUsers.isNotEmpty(), onClick = onToggleExpanded),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (flaggedUsers.isNotEmpty()) LiveCoral.copy(alpha = 0.14f)
                             else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
@@ -122,7 +123,7 @@ fun AdminRefundClawbackFlagsCard(
                         imageVector = Icons.Rounded.GppBad,
                         contentDescription = stringResource(R.string.refund_clawback_card_title),
                         tint = if (flaggedUsers.isNotEmpty()) LiveCoral else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -131,10 +132,10 @@ fun AdminRefundClawbackFlagsCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.refund_clawback_card_title),
+                            text = "Refund Flags",
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.5.sp
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -146,10 +147,10 @@ fun AdminRefundClawbackFlagsCard(
                                 color = LiveCoral
                             ) {
                                 Text(
-                                    text = "${flaggedUsers.size} FLAGGED",
+                                    text = "${flaggedUsers.size} Flagged",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.Bold
                                     ),
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -158,84 +159,56 @@ fun AdminRefundClawbackFlagsCard(
                         }
                     }
                     Text(
-                        text = stringResource(R.string.refund_clawback_card_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        text = if (flaggedUsers.isEmpty()) {
+                            "All clear · 0 flagged"
+                        } else {
+                            "${flaggedUsers.size} account${if (flaggedUsers.size == 1) "" else "s"} on hold"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (flaggedUsers.isEmpty()) SafetyEmerald else LiveCoral,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (collapsible) {
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onOpenLogChargeback(null) }
+                        .testTag("admin_log_play_chargeback_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LiveCoral.copy(alpha = 0.11f),
+                        border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.32f))
+                    ) {
+                        Text(
+                            text = "Log Chargeback",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = LiveCoral,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (collapsible && flaggedUsers.isNotEmpty()) {
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = if (expanded) "Collapse refund flags" else "Expand refund flags",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            if (expanded) {
-                Surface(
-                    onClick = { onOpenLogChargeback(null) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = LiveCoral.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, LiveCoral.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_log_play_chargeback_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ReportProblem,
-                            contentDescription = stringResource(R.string.refund_clawback_log_action),
-                            tint = LiveCoral,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.refund_clawback_log_action),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = LiveCoral
-                        )
-                    }
-                }
-
-                if (flaggedUsers.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = vox.subtleCardSurface,
-                        border = BorderStroke(1.dp, vox.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "All clear",
-                                tint = SafetyEmerald,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.refund_clawback_empty),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
+            if (expanded && flaggedUsers.isNotEmpty()) {
                     flaggedUsers.forEach { user ->
                         val uid = user.userId.ifBlank { user.id }
                         val pendingDownstreamCount = remember(allTransactions, uid) {
@@ -421,7 +394,6 @@ fun AdminRefundClawbackFlagsCard(
                             }
                         }
                     }
-                }
             }
         }
     }

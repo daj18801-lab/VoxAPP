@@ -137,6 +137,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1613,182 +1614,238 @@ fun ChatsHomeScreen(
 
                 if (!isSubAccount) {
                     item(key = "quick_friends_strip") {
+                        val toggleFriendsStoriesCollapsed = {
+                            val next = !friendsStoriesCollapsed
+                            friendsStoriesCollapsed = next
+                            com.example.ui.components.VoxQuickStartPrefs.setFriendsStoriesCollapsed(
+                                context,
+                                currentUserId,
+                                next
+                            )
+                        }
+                        val collapseChevronRotation by animateFloatAsState(
+                            targetValue = if (friendsStoriesCollapsed) 0f else 180f,
+                            animationSpec = spring(stiffness = 450f),
+                            label = "friends_stories_chevron_rotation"
+                        )
                         Surface(
                             color = vox.cardSurface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                             ) {
-                                // Clean Friends & Stories header with Show All on the right
+                                // Friends & Stories header with tap-to-collapse, Show All, and chevron toggle
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 6.dp),
+                                        .padding(start = 12.dp, end = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Friends & Stories",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 14.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-
-                                    TextButton(
-                                        onClick = onOpenFriendsTab,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
+                                            .weight(1f)
                                             .minimumInteractiveComponentSize()
-                                            .testTag("quick_strip_add_friend_compact")
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClick = toggleFriendsStoriesCollapsed)
+                                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                                            .testTag("friends_stories_header_toggle")
                                     ) {
                                         Text(
-                                            text = "Show All",
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.5.sp
+                                            text = stringResource(R.string.friends_stories_header),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 14.sp
                                             ),
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
-                                            softWrap = false
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
 
-                                // Clean horizontal scrollable Story avatar strip starting with dashed '+ Story'
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    item(key = "add_story_circle") {
-                                        val dashBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(
+                                            onClick = onOpenFriendsTab,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier
-                                                .width(64.dp)
-                                                .clickable {
-                                                    modalState.quickCreateInitialMode = QuickCreateMode.STORY
-                                                    modalState.showQuickCreateSheet = true
-                                                }
-                                                .testTag("chats_add_story_circle")
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("quick_strip_add_friend_compact")
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(56.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (vox.isDark) {
-                                                            vox.iconCircleContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                                                        }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                                    val strokePx = 1.6.dp.toPx()
-                                                    drawCircle(
-                                                        color = dashBorderColor,
-                                                        radius = (size.minDimension - strokePx) / 2f,
-                                                        style = Stroke(
-                                                            width = strokePx,
-                                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                                                        )
-                                                    )
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Add,
-                                                    contentDescription = "Add Story",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(22.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.height(6.dp))
                                             Text(
-                                                text = "+ Story",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                text = stringResource(R.string.friends_stories_show_all),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.5.sp
                                                 ),
                                                 color = MaterialTheme.colorScheme.primary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = false
                                             )
                                         }
-                                    }
 
-                                    if (myOwnStoryGroupIndex >= 0) {
-                                        item(key = "my_own_story_circle") {
-                                            QuickFriendCircleItem(
-                                                userId = currentUserId,
-                                                name = "My Story",
-                                                colorHex = userProfile?.avatarColorHex ?: "#1D7BF2",
-                                                photoBase64 = userProfile?.photoBase64.orEmpty(),
-                                                tier = StaffTier.USER,
-                                                presenceStatus = PresenceStatus.ONLINE,
-                                                hasStory = true,
-                                                hasUnviewedStory = groupedStories.getOrNull(myOwnStoryGroupIndex)?.hasUnviewed == true,
-                                                usePlainLabel = true,
-                                                onAvatarClick = {
-                                                    modalState.viewingFriendsOnlyStories = false
-                                                    modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
-                                                },
-                                                onClick = {
-                                                    modalState.viewingFriendsOnlyStories = false
-                                                    modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
-                                                }
+                                        IconButton(
+                                            onClick = toggleFriendsStoriesCollapsed,
+                                            modifier = Modifier.testTag("friends_stories_collapse_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = stringResource(
+                                                    if (friendsStoriesCollapsed) {
+                                                        R.string.friends_stories_expand_desc
+                                                    } else {
+                                                        R.string.friends_stories_collapse_desc
+                                                    }
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .graphicsLayer { rotationZ = collapseChevronRotation }
                                             )
                                         }
-                                    }
-
-                                    itemsIndexed(
-                                        acceptedFriends,
-                                        key = { idx, friendship -> "friend_circle_${idx}_${friendship.id.ifBlank { friendship.otherUserId(currentUserId) }}" }
-                                    ) { _, friendship ->
-                                        val otherId = friendship.otherUserId(currentUserId)
-                                        val otherName = directoryByUid[otherId]?.effectiveDisplayName()?.takeIf { it.isNotBlank() }
-                                            ?: com.example.ui.components.resolveLiveDisplayName(otherId, friendship.otherName(currentUserId))
-                                        val otherColor = friendship.otherColorHex(currentUserId)
-                                        val otherTier = directoryByUid[otherId]?.tierEnum()
-                                            ?.takeIf { it != StaffTier.USER || directoryByUid[otherId]?.isAdminIdentityDisguised() == true }
-                                            ?: friendship.otherTier(currentUserId)
-                                        val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
-                                        val hasStory = friendStoryIndex >= 0
-                                        val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
-                                        QuickFriendCircleItem(
-                                            userId = otherId,
-                                            name = otherName,
-                                            colorHex = otherColor,
-                                            photoBase64 = directoryPhotoByUid[otherId].orEmpty(),
-                                            tier = otherTier,
-                                            presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
-                                                viewerIsStaff = staffCapabilities.isStaff,
-                                                nowMillis = nowMillis
-                                            ) ?: PresenceStatus.OFFLINE,
-                                            hasStory = hasStory,
-                                            hasUnviewedStory = hasUnviewedStory,
-                                            onAvatarClick = {
-                                                if (hasStory) {
-                                                    modalState.viewingFriendsOnlyStories = false
-                                                    modalState.viewingStoryGroupIndex = friendStoryIndex
-                                                } else {
-                                                    modalState.profilePeekUserId = otherId
-                                                }
-                                            },
-                                            onClick = {
-                                                modalState.profilePeekUserId = otherId
-                                            }
-                                        )
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(10.dp))
+                                // Collapsible horizontal scrollable Friends & Stories strip starting with dashed '+ Add'
+                                AnimatedVisibility(
+                                    visible = !friendsStoriesCollapsed,
+                                    enter = expandVertically(animationSpec = spring(stiffness = 420f)) + fadeIn(),
+                                    exit = shrinkVertically(animationSpec = spring(stiffness = 420f)) + fadeOut()
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            item(key = "add_friend_circle") {
+                                                val dashBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .width(64.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable {
+                                                            modalState.showAddFriendsDialog = true
+                                                        }
+                                                        .testTag("chats_add_friend_circle")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(56.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (vox.isDark) {
+                                                                    vox.iconCircleContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                                                }
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                                            val strokePx = 1.6.dp.toPx()
+                                                            drawCircle(
+                                                                color = dashBorderColor,
+                                                                radius = (size.minDimension - strokePx) / 2f,
+                                                                style = Stroke(
+                                                                    width = strokePx,
+                                                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                                                )
+                                                            )
+                                                        }
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PersonAdd,
+                                                            contentDescription = stringResource(R.string.friends_stories_add_friend_desc),
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(22.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.friends_stories_add_friend_label),
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            if (myOwnStoryGroupIndex >= 0) {
+                                                item(key = "my_own_story_circle") {
+                                                    QuickFriendCircleItem(
+                                                        userId = currentUserId,
+                                                        name = "My Story",
+                                                        colorHex = userProfile?.avatarColorHex ?: "#1D7BF2",
+                                                        photoBase64 = userProfile?.photoBase64.orEmpty(),
+                                                        tier = StaffTier.USER,
+                                                        presenceStatus = PresenceStatus.ONLINE,
+                                                        hasStory = true,
+                                                        hasUnviewedStory = groupedStories.getOrNull(myOwnStoryGroupIndex)?.hasUnviewed == true,
+                                                        usePlainLabel = true,
+                                                        onAvatarClick = {
+                                                            modalState.viewingFriendsOnlyStories = false
+                                                            modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                        },
+                                                        onClick = {
+                                                            modalState.viewingFriendsOnlyStories = false
+                                                            modalState.viewingStoryGroupIndex = myOwnStoryGroupIndex
+                                                        }
+                                                    )
+                                                }
+                                            }
+
+                                            itemsIndexed(
+                                                acceptedFriends,
+                                                key = { idx, friendship -> "friend_circle_${idx}_${friendship.id.ifBlank { friendship.otherUserId(currentUserId) }}" }
+                                            ) { _, friendship ->
+                                                val otherId = friendship.otherUserId(currentUserId)
+                                                val otherName = directoryByUid[otherId]?.effectiveDisplayName()?.takeIf { it.isNotBlank() }
+                                                    ?: com.example.ui.components.resolveLiveDisplayName(otherId, friendship.otherName(currentUserId))
+                                                val otherColor = friendship.otherColorHex(currentUserId)
+                                                val otherTier = directoryByUid[otherId]?.tierEnum()
+                                                    ?.takeIf { it != StaffTier.USER || directoryByUid[otherId]?.isAdminIdentityDisguised() == true }
+                                                    ?: friendship.otherTier(currentUserId)
+                                                val friendStoryIndex = groupedStories.indexOfFirst { it.authorId == otherId }
+                                                val hasStory = friendStoryIndex >= 0
+                                                val hasUnviewedStory = hasStory && groupedStories[friendStoryIndex].hasUnviewed
+                                                QuickFriendCircleItem(
+                                                    userId = otherId,
+                                                    name = otherName,
+                                                    colorHex = otherColor,
+                                                    photoBase64 = directoryPhotoByUid[otherId].orEmpty(),
+                                                    tier = otherTier,
+                                                    presenceStatus = directoryByUid[otherId]?.displayedStatusFor(
+                                                        viewerIsStaff = staffCapabilities.isStaff,
+                                                        nowMillis = nowMillis
+                                                    ) ?: PresenceStatus.OFFLINE,
+                                                    hasStory = hasStory,
+                                                    hasUnviewedStory = hasUnviewedStory,
+                                                    onAvatarClick = {
+                                                        if (hasStory) {
+                                                            modalState.viewingFriendsOnlyStories = false
+                                                            modalState.viewingStoryGroupIndex = friendStoryIndex
+                                                        } else {
+                                                            modalState.profilePeekUserId = otherId
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        modalState.profilePeekUserId = otherId
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                    }
+                                }
 
                                 // Clean 3-pill filter bar: All (with count badge in soft blue), Unread, Favorites
                                 val isAllSelected = selectedFilter == 0

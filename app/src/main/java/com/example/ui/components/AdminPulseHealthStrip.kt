@@ -217,7 +217,7 @@ fun AdminLivePulseHealthStrip(
                 AdminPulseStatTile(
                     icon = Icons.Rounded.Flag,
                     value = metrics.openReportsCount.toString(),
-                    label = stringResource(R.string.admin_pulse_open_reports),
+                    label = "Reports",
                     accentColor = if (metrics.openReportsCount > 0) LiveCoral else SafetyEmerald,
                     highlighted = metrics.openReportsCount > 0,
                     a11yDescription = stringResource(
@@ -233,7 +233,7 @@ fun AdminLivePulseHealthStrip(
                     icon = Icons.Rounded.PersonAdd,
                     value = if (metrics.newSignups24hCount > 0) "+${metrics.newSignups24hCount}" else "0",
                     label = stringResource(R.string.admin_pulse_new_signups),
-                    accentColor = if (metrics.newSignups24hCount > 0) VoiceCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                    accentColor = if (metrics.newSignups24hCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     highlighted = metrics.newSignups24hCount > 0,
                     a11yDescription = stringResource(
                         R.string.admin_pulse_new_signups_a11y,
