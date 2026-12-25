@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.DynamicFeed
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Group
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PersonSearch
@@ -55,15 +58,18 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -71,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -133,7 +140,6 @@ internal fun DiscoverUsersHeaderBar(
     derived: DiscoverUsersDerived
 ) {
     val vox = VoxTheme.colors
-    val hasCategoryAlert = derived.unviewedDiscoveryStoriesCount > 0 || derived.incomingRequests.isNotEmpty()
 
     Surface(
         color = vox.cardSurface,
@@ -141,11 +147,11 @@ internal fun DiscoverUsersHeaderBar(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Simplified top header: "Discover" on left; Search, Shield, and blue "Categories ▾" on right
+            // Minimal top header: "Discover" on left; only circular Search and Shield buttons on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -153,7 +159,7 @@ internal fun DiscoverUsersHeaderBar(
                     text = "Discover",
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 22.sp,
+                        fontSize = 23.sp,
                         letterSpacing = (-0.3).sp
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
@@ -173,150 +179,28 @@ internal fun DiscoverUsersHeaderBar(
                         },
                         modifier = Modifier.testTag("discover_search_toggle")
                     ) {
-                        if (uiState.searchOpen) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close search",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (uiState.searchOpen) MaterialTheme.colorScheme.primary else vox.iconCircleContainer,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (uiState.searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                    contentDescription = if (uiState.searchOpen) "Close search" else "Search discover",
+                                    tint = if (uiState.searchOpen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search discover",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
                         }
                     }
 
                     TopBarSafetyShieldButton(
                         badgeCount = data.safetyBadgeCount,
                         onClick = actions.onOpenSafety,
-                        circleSize = 34.dp,
+                        circleSize = 36.dp,
                         iconSize = 18.dp
                     )
-
-                    // Consolidated Categories dropdown pill
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable { uiState.showCategoriesMenu = !uiState.showCategoriesMenu }
-                                .padding(start = 4.dp)
-                                .testTag("discover_categories_toggle"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                shadowElevation = if (uiState.showCategoriesMenu) 2.dp else 0.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = "Categories",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    if (hasCategoryAlert && !uiState.showCategoriesMenu) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(LiveCoral)
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = if (uiState.showCategoriesMenu) {
-                                            Icons.Rounded.KeyboardArrowUp
-                                        } else {
-                                            Icons.Rounded.KeyboardArrowDown
-                                        },
-                                        contentDescription = if (uiState.showCategoriesMenu) {
-                                            "Hide categories"
-                                        } else {
-                                            "Show categories"
-                                        },
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = uiState.showCategoriesMenu,
-                            onDismissRequest = { uiState.showCategoriesMenu = false },
-                            modifier = Modifier.testTag("discover_categories_drawer")
-                        ) {
-                            val menuItems = listOf(
-                                Triple(2, "Posts (${derived.filteredPosts.size})", Icons.Rounded.DynamicFeed),
-                                Triple(8, "Top Reels (${derived.top10DiscoverReels.size})", Icons.Rounded.LocalFireDepartment),
-                                Triple(7, "Stories (${derived.discoveryStoryGroups.size})", Icons.Rounded.AutoAwesome),
-                                Triple(3, "Suggested (${derived.suggestedFriends.size})", Icons.Rounded.PersonSearch),
-                                Triple(4, "Friends (${derived.acceptedFriends.size})", Icons.Rounded.Group),
-                                Triple(0, "People (${derived.browseUsers.size})", Icons.Rounded.People),
-                                Triple(1, "Recent Photos (${derived.filteredRecentPhotoPosts.size})", Icons.Rounded.PhotoLibrary),
-                                Triple(6, "Top 10", Icons.Rounded.EmojiEvents),
-                                Triple(5, "Support", Icons.Rounded.SupportAgent)
-                            )
-                            menuItems.forEach { (tabIndex, label, icon) ->
-                                val isSelected = uiState.selectedTab == tabIndex
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    trailingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "Selected",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    onClick = {
-                                        if (tabIndex == 2) {
-                                            uiState.postsFriendsOnly = false
-                                            uiState.postsSexFilter = null
-                                        }
-                                        uiState.selectDiscoverTab(tabIndex)
-                                        uiState.showCategoriesMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
@@ -355,155 +239,316 @@ internal fun DiscoverUsersHeaderBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
-                        .padding(bottom = 8.dp)
+                        .padding(bottom = 10.dp)
                         .testTag("discover_search_input")
                 )
             }
 
-            // Single-Row Horizontally Scrollable Chips (reduced vertical clutter, immediate post visibility)
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                item(key = "chip_posts") {
-                    DiscoverSingleRowChip(
-                        label = "Posts",
-                        selected = uiState.selectedTab == 2,
-                        icon = Icons.Rounded.DynamicFeed,
-                        onClick = {
-                            uiState.postsFriendsOnly = false
-                            uiState.postsSexFilter = null
-                            uiState.selectDiscoverTab(2)
-                        },
-                        modifier = Modifier.testTag("discover_tab_2")
-                    )
-                }
-                item(key = "chip_top_reels") {
-                    val reelsCount = derived.top10DiscoverReels.size
-                    DiscoverSingleRowChip(
-                        label = if (reelsCount > 0) "Top Reels $reelsCount" else "Top Reels",
-                        selected = uiState.selectedTab == 8,
-                        onClick = { uiState.selectDiscoverTab(8) },
-                        modifier = Modifier.testTag("discover_tab_top_reels")
-                    )
-                }
-                item(key = "chip_stories") {
-                    DiscoverSingleRowChip(
-                        label = "Stories",
-                        selected = uiState.selectedTab == 7,
-                        showAlertDot = derived.unviewedDiscoveryStoriesCount > 0,
-                        onClick = { uiState.selectDiscoverTab(7) },
-                        modifier = Modifier.testTag("discover_tab_stories")
-                    )
-                }
-                item(key = "chip_suggested") {
-                    DiscoverSingleRowChip(
-                        label = "Suggested",
-                        selected = uiState.selectedTab == 3,
-                        onClick = { uiState.selectDiscoverTab(3) },
-                        modifier = Modifier.testTag("discover_tab_3")
-                    )
-                }
-                item(key = "chip_friends") {
-                    val friendsLabel = if (derived.incomingRequests.isNotEmpty()) {
-                        "Friends +${derived.incomingRequests.size}"
-                    } else {
-                        "Friends"
-                    }
-                    DiscoverSingleRowChip(
-                        label = friendsLabel,
-                        selected = uiState.selectedTab == 4,
-                        showAlertDot = derived.incomingRequests.isNotEmpty(),
-                        onClick = { uiState.selectDiscoverTab(4) },
-                        modifier = Modifier.testTag("discover_tab_4")
-                    )
-                }
-                item(key = "chip_people") {
-                    DiscoverSingleRowChip(
-                        label = "People",
-                        selected = uiState.selectedTab == 0,
-                        onClick = { uiState.selectDiscoverTab(0) },
-                        modifier = Modifier.testTag("discover_tab_0")
-                    )
-                }
-                item(key = "chip_top10") {
-                    DiscoverSingleRowChip(
-                        label = "Top 10",
-                        selected = uiState.selectedTab == 6,
-                        onClick = { uiState.selectDiscoverTab(6) },
-                        modifier = Modifier.testTag("discover_tab_top10")
-                    )
-                }
-                item(key = "chip_photos") {
-                    DiscoverSingleRowChip(
-                        label = "Photos",
-                        selected = uiState.selectedTab == 1,
-                        onClick = { uiState.selectDiscoverTab(1) },
-                        modifier = Modifier.testTag("discover_tab_1")
-                    )
-                }
-            }
-
-            HorizontalDivider(color = vox.cardBorder.copy(alpha = 0.55f))
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = vox.cardBorder.copy(alpha = 0.5f)
+            )
         }
     }
 }
 
+private data class BrowseDiscoverCategoryItem(
+    val tabIndex: Int,
+    val title: String,
+    val count: Int?,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val testTag: String,
+    val showAlertDot: Boolean = false
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiscoverSingleRowChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    showAlertDot: Boolean = false
+internal fun DiscoverBrowseCategoriesSheet(
+    uiState: DiscoverUsersUiState,
+    derived: DiscoverUsersDerived
 ) {
     val vox = VoxTheme.colors
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val categories = remember(
+        derived.filteredPosts.size,
+        derived.top10DiscoverReels.size,
+        derived.discoveryStoryGroups.size,
+        derived.unviewedDiscoveryStoriesCount,
+        derived.suggestedFriends.size,
+        derived.acceptedFriends.size,
+        derived.incomingRequests.size,
+        derived.browseUsers.size,
+        derived.filteredRecentPhotoPosts.size
     ) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = if (selected) MaterialTheme.colorScheme.primary else vox.cardSurface,
-            border = if (selected) null else BorderStroke(1.dp, vox.cardBorder.copy(alpha = 0.85f)),
-            shadowElevation = if (selected) 1.5.dp else 0.dp
+        listOf(
+            BrowseDiscoverCategoryItem(
+                tabIndex = 2,
+                title = "Posts",
+                count = derived.filteredPosts.size,
+                icon = Icons.Rounded.DynamicFeed,
+                testTag = "discover_tab_2"
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 8,
+                title = "Top Reels",
+                count = derived.top10DiscoverReels.size,
+                icon = Icons.Rounded.VideoLibrary,
+                testTag = "discover_tab_top_reels"
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 7,
+                title = "Stories",
+                count = derived.discoveryStoryGroups.size,
+                icon = Icons.Rounded.DonutLarge,
+                testTag = "discover_tab_stories",
+                showAlertDot = derived.unviewedDiscoveryStoriesCount > 0
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 3,
+                title = "Suggested",
+                count = derived.suggestedFriends.size,
+                icon = Icons.Rounded.AutoAwesome,
+                testTag = "discover_tab_3"
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 4,
+                title = "Friends",
+                count = derived.acceptedFriends.size,
+                icon = Icons.Rounded.Group,
+                testTag = "discover_tab_4",
+                showAlertDot = derived.incomingRequests.isNotEmpty()
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 0,
+                title = "People",
+                count = derived.browseUsers.size,
+                icon = Icons.Rounded.Person,
+                testTag = "discover_tab_0"
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 1,
+                title = "Recent Photos",
+                count = derived.filteredRecentPhotoPosts.size,
+                icon = Icons.Rounded.PhotoLibrary,
+                testTag = "discover_tab_1"
+            ),
+            BrowseDiscoverCategoryItem(
+                tabIndex = 6,
+                title = "Top 10",
+                count = null,
+                icon = Icons.Rounded.EmojiEvents,
+                testTag = "discover_tab_top10"
+            )
+        )
+    }
+
+    val currentCategoryTitle = categories.firstOrNull { it.tabIndex == uiState.selectedTab }?.title ?: "Posts"
+
+    ModalBottomSheet(
+        onDismissRequest = { uiState.showCategoriesMenu = false },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = vox.cardSurface,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .size(width = 40.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+            )
+        },
+        modifier = Modifier.testTag("discover_categories_drawer")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Sheet title + circular close button
             Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.5.sp
+                    text = "Browse Discover",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp,
+                        letterSpacing = (-0.2).sp
                     ),
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    softWrap = false
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                if (showAlertDot && !selected) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(LiveCoral)
+                IconButton(
+                    onClick = { uiState.showCategoriesMenu = false },
+                    modifier = Modifier.testTag("discover_browse_sheet_close")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = vox.iconCircleContainer,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close Browse Discover",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2-column grid of Discover categories (without Support)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                categories.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { item ->
+                            val isSelected = uiState.selectedTab == item.tabIndex
+                            Surface(
+                                onClick = {
+                                    if (item.tabIndex == 2) {
+                                        uiState.postsFriendsOnly = false
+                                        uiState.postsSexFilter = null
+                                    }
+                                    uiState.selectDiscoverTab(item.tabIndex)
+                                    uiState.showCategoriesMenu = false
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (vox.isDark) 0.22f else 0.11f)
+                                } else {
+                                    if (vox.isDark) vox.subtleCardSurface else MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = if (isSelected) {
+                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                } else {
+                                    BorderStroke(0.75.dp, vox.cardBorder.copy(alpha = 0.55f))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(item.testTag)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (item.showAlertDot && !isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(LiveCoral)
+                                        )
+                                    }
+                                    if (item.count != null) {
+                                        Text(
+                                            text = "${item.count}",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = vox.cardBorder.copy(alpha = 0.55f),
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            // Centered blue "Showing <Category>" confirmation pill
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Button(
+                    onClick = { uiState.showCategoriesMenu = false },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("discover_browse_showing_pill")
+                ) {
+                    Text(
+                        text = "Showing $currentCategoryTitle",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

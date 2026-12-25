@@ -18,8 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,12 +50,11 @@ fun DiscoverUsersScreen(
     val context = LocalContext.current
     val uiState = remember { DiscoverUsersUiState() }
 
+    var lastHandledBrowseToken by remember { mutableIntStateOf(data.resetToPostsToken) }
     LaunchedEffect(data.resetToPostsToken) {
-        if (data.resetToPostsToken > 0) {
-            uiState.subTabHistory.clear()
-            uiState.selectedTab = 2
-            uiState.postsFriendsOnly = false
-            uiState.postsSexFilter = null
+        if (data.resetToPostsToken != lastHandledBrowseToken) {
+            lastHandledBrowseToken = data.resetToPostsToken
+            uiState.showCategoriesMenu = !uiState.showCategoriesMenu
         }
     }
     LaunchedEffect(Unit) {
@@ -259,6 +260,13 @@ fun DiscoverUsersScreen(
                 }
             }
         }
+    }
+
+    if (uiState.showCategoriesMenu) {
+        DiscoverBrowseCategoriesSheet(
+            uiState = uiState,
+            derived = derived
+        )
     }
 
     DiscoverUsersDialogsHost(

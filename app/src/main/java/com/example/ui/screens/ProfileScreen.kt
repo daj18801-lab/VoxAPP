@@ -728,6 +728,7 @@ fun ProfileScreen(
         null
     }
     var showQuickStatusMenu by remember { mutableStateOf(false) }
+    var showStatusRowMenu by remember { mutableStateOf(false) }
     var showWelcomeGuide by remember { mutableStateOf(false) }
     val tabHistory = remember { mutableStateListOf<Pair<Int, Int>>() }
 
@@ -756,6 +757,7 @@ fun ProfileScreen(
         showJoinCompanyDialog ||
         showWelcomeGuide ||
         showQuickStatusMenu ||
+        showStatusRowMenu ||
         showQuickLayoutDialog
 
     BackHandler(
@@ -779,6 +781,7 @@ fun ProfileScreen(
             showJoinCompanyDialog -> showJoinCompanyDialog = false
             showWelcomeGuide -> showWelcomeGuide = false
             showQuickStatusMenu -> showQuickStatusMenu = false
+            showStatusRowMenu -> showStatusRowMenu = false
             showQuickLayoutDialog -> showQuickLayoutDialog = false
             selectedTab == 0 && myFeedMode == 1 -> myFeedMode = 0
             tabHistory.isNotEmpty() -> {
@@ -826,6 +829,7 @@ fun ProfileScreen(
                 .widthIn(max = 760.dp)
         ) {
             val isNarrowPane = maxWidth < 355.dp
+            val isCompactHeader = maxWidth < 405.dp
             Surface(
                 color = vox.cardSurface,
                 shadowElevation = if (vox.isDark) 0.dp else 1.5.dp,
@@ -999,27 +1003,38 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (isNarrowPane) 10.dp else 16.dp,
-                                vertical = if (isNarrowPane) 8.dp else 10.dp
+                                start = if (isNarrowPane) 10.dp else 12.dp,
+                                end = if (isNarrowPane) 2.dp else 4.dp,
+                                top = 6.dp,
+                                bottom = 6.dp
                             ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 5.dp else 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactHeader) 5.dp else 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
                                 text = if (isNarrowPane) "Profile" else "My Profile",
-                                style = (if (isNarrowPane) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
-                                    .copy(fontWeight = FontWeight.ExtraBold),
+                                style = (if (isCompactHeader) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                                    .copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = when {
+                                            isNarrowPane -> 16.sp
+                                            isCompactHeader -> 16.5.sp
+                                            else -> 20.sp
+                                        }
+                                    ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            // Compact live status pill (tap to switch status from anywhere in Profile)
-                            Box(modifier = Modifier.weight(1f, fill = false)) {
+                            // Compact live status pill (always full width: '● Online ▾' with no ellipsis)
+                            Box {
                                 val statusColor = when (currentAppearanceStatus) {
                                     PresenceStatus.ONLINE -> SafetyEmerald
                                     PresenceStatus.IDLE -> ModAmber
@@ -1029,31 +1044,27 @@ fun ProfileScreen(
                                     onClick = { showQuickStatusMenu = true },
                                     shape = RoundedCornerShape(999.dp),
                                     color = statusColor.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
+                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.42f)),
                                     modifier = Modifier.testTag("profile_header_status_pill")
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(
-                                            horizontal = if (isNarrowPane) 6.dp else 8.dp,
-                                            vertical = if (isNarrowPane) 3.dp else 4.dp
+                                            horizontal = if (isCompactHeader) 7.dp else 9.dp,
+                                            vertical = 4.dp
                                         ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        PresenceStatusDot(status = currentAppearanceStatus, size = 6.dp)
+                                        PresenceStatusDot(status = currentAppearanceStatus, size = 6.5.dp)
                                         Text(
-                                            text = if (!isNarrowPane && !ownIdleLastSeenText.isNullOrBlank()) {
-                                                "${currentAppearanceStatus.label} · $ownIdleLastSeenText"
-                                            } else {
-                                                currentAppearanceStatus.label
-                                            },
+                                            text = "${currentAppearanceStatus.label} ▾",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = if (isNarrowPane) 10.sp else 11.sp,
+                                                fontSize = if (isCompactHeader) 11.sp else 11.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = statusColor,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -1067,6 +1078,7 @@ fun ProfileScreen(
                                     border = statusMenuPopup.borderStroke(vox)
                                 ) {
                                     PresenceStatus.entries.forEach { option ->
+                                        val isSelectedOption = currentAppearanceStatus == option
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = {
                                                 Row(
@@ -1076,7 +1088,7 @@ fun ProfileScreen(
                                                     PresenceStatusDot(status = option, size = 9.dp)
                                                     Text(
                                                         text = option.label,
-                                                        fontWeight = if (currentAppearanceStatus == option) {
+                                                        fontWeight = if (isSelectedOption) {
                                                             FontWeight.ExtraBold
                                                         } else {
                                                             FontWeight.Medium
@@ -1084,6 +1096,16 @@ fun ProfileScreen(
                                                     )
                                                 }
                                             },
+                                            trailingIcon = if (isSelectedOption) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = statusColor,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else null,
                                             onClick = {
                                                 showQuickStatusMenu = false
                                                 optimisticAppearance = option
@@ -1096,11 +1118,11 @@ fun ProfileScreen(
                             }
                         }
 
-                        val headerBtnSize = if (isNarrowPane) 32.dp else 36.dp
-                        val headerIconSize = if (isNarrowPane) 16.dp else 18.dp
+                        val headerBtnSize = if (isNarrowPane) 32.dp else 34.dp
+                        val headerIconSize = if (isNarrowPane) 16.dp else 17.dp
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPane) 2.dp else 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1192,9 +1214,9 @@ fun ProfileScreen(
                             TopBarSafetyShieldButton(
                                 badgeCount = safetyBadgeCount,
                                 onClick = onOpenSafety,
-                                circleSize = if (isNarrowPane) 32.dp else 36.dp,
-                                iconSize = if (isNarrowPane) 16.dp else 18.dp,
-                                touchWidth = if (isNarrowPane) 40.dp else 48.dp
+                                circleSize = headerBtnSize,
+                                iconSize = headerIconSize,
+                                touchWidth = 48.dp
                             )
                         }
                     }
@@ -1315,7 +1337,7 @@ fun ProfileScreen(
                         shadowElevation = if (vox.isDark) 0.dp else 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
                             .testTag("profile_unified_card")
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1323,7 +1345,7 @@ fun ProfileScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 14.dp)
+                                    .padding(bottom = 12.dp)
                             ) {
                                 VoxProfileCoverBanner(
                                     accentHex = avatarColorHex,
@@ -1563,7 +1585,7 @@ fun ProfileScreen(
                                         bioDialogDraft = bio
                                         showEditBioDialog = true
                                     }
-                                    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+                                    .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
                                     .testTag("profile_bio_section"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1619,7 +1641,7 @@ fun ProfileScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                    .padding(vertical = 6.dp, horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(
@@ -1751,239 +1773,269 @@ fun ProfileScreen(
 
                             HorizontalDivider(thickness = 1.dp, color = internalDividerColor)
 
-                            // 4) Action/Status Strip (VIP Pro · PTT Settings · App Time)
+                            // 4) Action/Status Strip (VIP Pro · PTT Settings · App Time) — full-width fit with zero clipping
                             val vipAccentGradient = remember {
                                 Brush.horizontalGradient(listOf(Color(0xFF7B3FF2), Color(0xFFE84393)))
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
+                            val compactAppTimeLabel = "App Time: ${formatCompactProfileAppTime(userProfile?.totalTimeSpentSec ?: 0L)}"
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val compactChipRow = maxWidth < 345.dp
+                                val chipFontSize = if (compactChipRow) 11.sp else 11.5.sp
+                                val chipIconSize = if (compactChipRow) 13.5.dp else 14.5.dp
+                                val chipInnerHorizontal = if (compactChipRow) 6.dp else 8.dp
+                                Row(
                                     modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable {
-                                            navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
-                                            scope.launch { profileListState.animateScrollToItem(0) }
-                                        }
-                                        .testTag("profile_top_vip_tab"),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(vipAccentGradient)
+                                            .weight(0.84f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                navigateProfileSubTab(nextTab = 1, nextSubTab = 1)
+                                                scope.launch { profileListState.animateScrollToItem(0) }
+                                            }
+                                            .testTag("profile_top_vip_tab"),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(vipAccentGradient)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Stars,
-                                                contentDescription = "VIP Pro",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = "VIP Pro",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = chipInnerHorizontal, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Stars,
+                                                    contentDescription = "VIP Pro",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(chipIconSize)
+                                                )
+                                                Text(
+                                                    text = "VIP Pro",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = chipFontSize
+                                                    ),
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                Box(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable {
-                                            navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
-                                            scope.launch { profileListState.animateScrollToItem(0) }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1.08f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                navigateProfileSubTab(nextTab = 1, nextSubTab = 2)
+                                                scope.launch { profileListState.animateScrollToItem(0) }
+                                            }
+                                            .testTag("profile_top_ptt_tab"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(
+                                                alpha = if (vox.isDark) 0.25f else 0.45f
+                                            ),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = chipInnerHorizontal, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Tune,
+                                                    contentDescription = "PTT Settings",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(chipIconSize)
+                                                )
+                                                Text(
+                                                    text = "PTT Settings",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = chipFontSize
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                        .testTag("profile_top_ptt_tab"),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                    }
+
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(
-                                            alpha = if (vox.isDark) 0.25f else 0.45f
-                                        ),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                                        color = if (vox.isDark) vox.subtleCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, unifiedCardBorder),
+                                        modifier = Modifier
+                                            .weight(1.08f)
+                                            .testTag("profile_time_spent_badge")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = chipInnerHorizontal, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Tune,
-                                                contentDescription = "PTT Settings",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(15.dp)
+                                                imageVector = Icons.Rounded.Schedule,
+                                                contentDescription = "Time spent on app",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(chipIconSize)
                                             )
                                             Text(
-                                                text = "PTT Settings",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.primary,
+                                                text = compactAppTimeLabel,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = chipFontSize
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
-                                                softWrap = false
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (vox.isDark) vox.subtleCardSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, unifiedCardBorder),
-                                    modifier = Modifier.testTag("profile_time_spent_badge")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Schedule,
-                                            contentDescription = "Time spent on app",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = "App Time: ${userProfile?.formattedTimeSpent() ?: "0s"}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
                                     }
                                 }
                             }
 
                             HorizontalDivider(thickness = 1.dp, color = internalDividerColor)
 
-                            // 5) "Appearing As" Selector (Online / Idle / Offline) + Helper Caption
+                            // 5) Compact Status Row ("Status" on left, green "● Online ▾" dropdown pill on right)
                             val selectedAppearance = currentAppearanceStatus
-                            Column(
+                            val selectedStatusColor = when (selectedAppearance) {
+                                PresenceStatus.ONLINE -> SafetyEmerald
+                                PresenceStatus.IDLE -> ModAmber
+                                PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
                                     .testTag("profile_appearance_status_section"),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
-                                        text = "Appearing As",
+                                        text = "Status",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
                                     )
                                     if (!ownIdleLastSeenText.isNullOrBlank()) {
                                         Text(
-                                            text = ownIdleLastSeenText,
+                                            text = "· $ownIdleLastSeenText",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = if (selectedAppearance == PresenceStatus.IDLE) {
                                                 ModAmber
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.testTag("profile_idle_last_seen_timer")
                                         )
                                     }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PresenceStatus.entries.forEach { statusOption ->
-                                        val isSelected = selectedAppearance == statusOption
-                                        val activeAccent = when (statusOption) {
-                                            PresenceStatus.ONLINE -> SafetyEmerald
-                                            PresenceStatus.IDLE -> ModAmber
-                                            PresenceStatus.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+                                Box {
+                                    Surface(
+                                        onClick = { showStatusRowMenu = true },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = selectedStatusColor.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, selectedStatusColor.copy(alpha = 0.42f)),
+                                        modifier = Modifier.testTag("profile_status_dropdown_pill")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            PresenceStatusDot(status = selectedAppearance, size = 7.dp)
+                                            Text(
+                                                text = "${selectedAppearance.label} ▾",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = selectedStatusColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable {
+                                    }
+                                    val statusRowPopup = VoxTheme.popupStyle
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = showStatusRowMenu,
+                                        onDismissRequest = { showStatusRowMenu = false },
+                                        shape = statusRowPopup.menuShape,
+                                        containerColor = statusRowPopup.surfaceColor(vox),
+                                        shadowElevation = statusRowPopup.shadowElevation,
+                                        border = statusRowPopup.borderStroke(vox)
+                                    ) {
+                                        PresenceStatus.entries.forEach { statusOption ->
+                                            val isSelected = selectedAppearance == statusOption
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        PresenceStatusDot(status = statusOption, size = 9.dp)
+                                                        Text(
+                                                            text = statusOption.label,
+                                                            fontWeight = if (isSelected) {
+                                                                FontWeight.ExtraBold
+                                                            } else {
+                                                                FontWeight.Medium
+                                                            }
+                                                        )
+                                                    }
+                                                },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = selectedStatusColor,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    showStatusRowMenu = false
                                                     optimisticAppearance = statusOption
                                                     onChangeAppearanceStatus(statusOption)
-                                                }
-                                                .testTag("profile_status_option_${statusOption.name}"),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = if (isSelected) {
-                                                    activeAccent.copy(alpha = 0.14f)
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceContainerLow
                                                 },
-                                                border = BorderStroke(
-                                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                                    color = if (isSelected) activeAccent else unifiedCardBorder
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 8.dp, vertical = 9.dp),
-                                                    horizontalArrangement = Arrangement.Center,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    // Radio-style circle indicator
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .border(
-                                                                width = 1.6.dp,
-                                                                color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline,
-                                                                shape = CircleShape
-                                                            ),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        if (isSelected) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(7.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(activeAccent)
-                                                            )
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = statusOption.label,
-                                                        style = MaterialTheme.typography.labelMedium.copy(
-                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
-                                                        ),
-                                                        color = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
+                                                modifier = Modifier.testTag("profile_status_option_${statusOption.name}")
+                                            )
                                         }
                                     }
                                 }
-                                Text(
-                                    text = "Choose how you appear to other members. Admins & Support always see your true status.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
 
                             HorizontalDivider(thickness = 1.dp, color = internalDividerColor)
@@ -7269,4 +7321,15 @@ private fun AppLayoutPreviewDiagram(
     }
 }
 
-
+private fun formatCompactProfileAppTime(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0L)
+    if (safe < 60L) return "${safe}s"
+    val totalMinutes = safe / 60L
+    val totalHours = totalMinutes / 60L
+    val days = totalHours / 24L
+    return when {
+        days > 0L -> "${days}d"
+        totalHours > 0L -> "${totalHours}h"
+        else -> "${totalMinutes}m"
+    }
+}

@@ -158,7 +158,7 @@ fun VipAccountOverviewCard(
     val currentTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
     val isProSubscriber = userProfile?.isProSubscriberOnly() == true
     val daysLeft = userProfile?.proDaysRemaining() ?: 0
-    val balancePts = userProfile?.pointsBalance ?: 0L
+    val formattedBalancePts = userProfile?.formattedPointsBalance() ?: "0 pts"
     val streakDays = userProfile?.loginStreakDays ?: 0
     val tierAccent = when (currentTier) {
         ProTier.VIP_PRO -> scheme.secondary
@@ -291,7 +291,7 @@ fun VipAccountOverviewCard(
                         .background(vox.cardBorder.copy(alpha = 0.7f))
                 )
                 VipOverviewKpiCell(
-                    value = "$balancePts pts",
+                    value = formattedBalancePts,
                     label = "Balance",
                     valueColor = SafetyEmerald,
                     selected = selectedSectionTab == 1,
@@ -371,7 +371,7 @@ fun VipSectionSegmentedBar(
     val tabs = remember {
         listOf(
             Triple(0, "Membership", Icons.Rounded.CardMembership),
-            Triple(1, "Wallet & Shop", Icons.Rounded.AccountBalanceWallet),
+            Triple(1, "Store", Icons.Rounded.AccountBalanceWallet),
             Triple(2, "Rewards", Icons.Rounded.CardGiftcard)
         )
     }
@@ -551,6 +551,7 @@ fun VipMembershipSection(
     val activeTier = userProfile?.effectiveProTier(staffCapabilities.tier) ?: ProTier.FREE
     val daysLeft = userProfile?.proDaysRemaining() ?: 0
     val pointsBalance = userProfile?.pointsBalance ?: 0L
+    val formattedPoints = userProfile?.formattedPointsBalance() ?: "0 pts"
     val isPlayInFlight = playBillingManager?.isPurchaseInFlight?.collectAsStateWithLifecycle()?.value ?: false
     val proPrice = playBillingManager?.formattedPriceForTier(ProTier.PRO) ?: ProTier.PRO.priceLabel
     val vipProPrice = playBillingManager?.formattedPriceForTier(ProTier.VIP_PRO) ?: ProTier.VIP_PRO.priceLabel
@@ -635,9 +636,9 @@ fun VipMembershipSection(
             perks = proPerks,
             primaryActionLabel = if (activeTier == ProTier.PRO) "Renew VOX Pro · $proPrice" else "Get VOX Pro · $proPrice",
             pointsActionLabel = if (hasEnoughProPoints) {
-                "Activate 30d with ${UserProfile.PRO_REDEEM_POINTS} pts ($pointsBalance pts)"
+                "Activate 30d with ${UserProfile.PRO_REDEEM_POINTS} pts ($formattedPoints)"
             } else {
-                "Use ${UserProfile.PRO_REDEEM_POINTS} pts ($pointsBalance/${UserProfile.PRO_REDEEM_POINTS} pts)"
+                "Use ${UserProfile.PRO_REDEEM_POINTS} pts ($formattedPoints / ${UserProfile.PRO_REDEEM_POINTS} pts)"
             },
             canClick = canClick,
             hasEnoughPoints = hasEnoughProPoints,
@@ -676,9 +677,9 @@ fun VipMembershipSection(
             perks = vipPerks,
             primaryActionLabel = if (ownBaseTier == ProTier.VIP_PRO) "Renew VIP Pro · $vipProPrice" else "Upgrade to VIP Pro · $vipProPrice",
             pointsActionLabel = if (hasEnoughVipPoints) {
-                "Activate 30d with ${UserProfile.VIP_PRO_REDEEM_POINTS} pts ($pointsBalance pts)"
+                "Activate 30d with ${UserProfile.VIP_PRO_REDEEM_POINTS} pts ($formattedPoints)"
             } else {
-                "Use ${UserProfile.VIP_PRO_REDEEM_POINTS} pts for 30d ($pointsBalance/${UserProfile.VIP_PRO_REDEEM_POINTS} pts)"
+                "Use ${UserProfile.VIP_PRO_REDEEM_POINTS} pts for 30d ($formattedPoints / ${UserProfile.VIP_PRO_REDEEM_POINTS} pts)"
             },
             canClick = canClick,
             hasEnoughPoints = hasEnoughVipPoints,

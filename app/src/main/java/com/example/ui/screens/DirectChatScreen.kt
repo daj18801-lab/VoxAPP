@@ -144,6 +144,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
@@ -2857,7 +2858,7 @@ fun DirectChatScreen(
                     onOpenPhoto = { photo -> fullScreenPhotoBase64 = photo },
                     onLongPressPhoto = { msg ->
                         reactStripMessageId = null
-                        photoLongPressMessage = msg
+                        actionTargetMessage = msg
                     },
                     onProfilePeek = { uid -> profilePeekUserId = uid },
                     onToggleReactStrip = { msgId ->
@@ -4942,6 +4943,9 @@ private fun DmChatModalsPartTwo(
     }
 
     actionTargetMessage?.let { targetMsg ->
+        val isRegularPhotoTarget = !targetMsg.isViewOnceSnap() &&
+            !targetMsg.isQuickVideo() &&
+            targetMsg.imageBase64.isNotBlank()
         DmMessageOptionsDialog(
             targetMsg = targetMsg,
             currentUserId = viewModel.currentUserId,
@@ -4965,6 +4969,36 @@ private fun DmChatModalsPartTwo(
                     context.startActivity(Intent.createChooser(shareIntent, "Share message"))
                 }
             },
+            onSavePhoto = if (isRegularPhotoTarget) {
+                {
+                    val res = DmPhotoActionsHelper.savePhotoToGallery(
+                        context = context,
+                        base64 = targetMsg.imageBase64,
+                        senderName = targetMsg.senderName
+                    )
+                    scope.launch {
+                        snackbarHostState.showTopMessage(
+                            res.getOrElse { it.message ?: "Could not save photo." }
+                        )
+                    }
+                }
+            } else null,
+            onSharePhoto = if (isRegularPhotoTarget) {
+                {
+                    val res = DmPhotoActionsHelper.sharePhoto(
+                        context = context,
+                        base64 = targetMsg.imageBase64,
+                        senderName = targetMsg.senderName
+                    )
+                    if (res.isFailure) {
+                        scope.launch {
+                            snackbarHostState.showTopMessage(
+                                res.exceptionOrNull()?.message ?: "Could not share photo."
+                            )
+                        }
+                    }
+                }
+            } else null,
             onEditVox = { onSetEditingVoxMessage(targetMsg) },
             onDeleteVox = { onSetDeletingVoxMessage(targetMsg) },
             onPinToggle = { isPinnedTarget ->
@@ -6190,7 +6224,9 @@ private fun DmMessagesAreaBox(
                         0L
                     }
                     val latestMyMessageId = remember(visibleMessages, viewModel.currentUserId) {
-                        visibleMessages.lastOrNull { it.senderId == viewModel.currentUserId }?.id
+                        visibleMessages.lastOrNull {
+                            it.senderId == viewModel.currentUserId && !it.isSystemNotice()
+                        }?.id
                     }
                     val showBottomInlinePttForLog = com.example.media.PttOverlayPolicy.shouldShowBottomInlineDmPttButton(
                         isMyPttEnabled = isMyPttEnabled,
@@ -6427,7 +6463,7 @@ private fun DmMessagesAreaBox(
                                             senderPhotoBase64 = senderPhoto,
                                             senderAvatarColorHex = senderColorHex,
                                             nowMs = expiryClockMs,
-                                            showReadReceipt = !isVoxOfficial && isMine && showReadReceipts && !msg.isSystemNotice(),
+                                            showReadReceipt = !isVoxOfficial && isMine && msg.id == latestMyMessageId && showReadReceipts && !msg.isSystemNotice(),
                                             isReadByOther = isReadByOther,
                                             showReadTimeLabel = !isVoxOfficial && isMine && msg.id == latestMyMessageId && isReadByOther,
                                             otherReadMillis = otherLastReadMs,
@@ -7536,10 +7572,10 @@ private fun DmChatTopBannersAndPanel(
             if (isVolVoiceNoteSelectedHere && !isVolVoiceNotesStripDismissed && !isVoxOfficial && !amIKicked && !isBlockedThread) {
                 DmThemedModeBanner(
                     icon = Icons.Rounded.Mic,
-                    iconContentDescription = "Vol- Voice Notes active",
-                    title = "Vol- Voice Notes On",
-                    subtitle = "Hold Volume Down to talk",
-                    actionLabel = "Turn Off",
+                    iconContentDescription = "Vol- PTT active",
+                    title = "Vol- PTT On",
+                    subtitle = "",
+                    actionLabel = "Off",
                     onAction = { LivePttSessionManager.setVolumeDownVoiceNoteEnabled(context, false) },
                     bannerTestTag = "dm_vol_voice_notes_active_banner",
                     actionTestTag = "dm_vol_voice_notes_turn_off_button",
@@ -7921,15 +7957,15 @@ private fun DmThemedModeBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = if (onDismiss != null) 4.dp else 10.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 12.dp, end = if (onDismiss != null) 2.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = iconContentDescription,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -7945,29 +7981,30 @@ private fun DmThemedModeBanner(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Surface(
-                onClick = onAction,
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface.copy(
-                    alpha = if (vox.isDark) 0.50f else 0.94f
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .heightIn(min = 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onAction)
                     .testTag(actionTestTag)
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(
+                        alpha = if (vox.isDark) 0.50f else 0.94f
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                 ) {
                     Text(
                         text = actionLabel,
@@ -7975,7 +8012,8 @@ private fun DmThemedModeBanner(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
                         ),
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -7984,7 +8022,6 @@ private fun DmThemedModeBanner(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(28.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onDismiss)
                         .then(if (dismissTestTag != null) Modifier.testTag(dismissTestTag) else Modifier)
@@ -7999,8 +8036,8 @@ private fun DmThemedModeBanner(
             }
         }
         HorizontalDivider(
-            thickness = 0.8.dp,
-            color = vox.proBadge.border.copy(alpha = 0.30f)
+            thickness = 0.75.dp,
+            color = vox.proBadge.border.copy(alpha = 0.28f)
         )
     }
 }
@@ -11382,6 +11419,8 @@ private fun DmMessageOptionsDialog(
     onToggleReaction: (String) -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
+    onSavePhoto: (() -> Unit)? = null,
+    onSharePhoto: (() -> Unit)? = null,
     onEditVox: () -> Unit,
     onDeleteVox: () -> Unit,
     onPinToggle: (Boolean) -> Unit,
@@ -11543,38 +11582,73 @@ private fun DmMessageOptionsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onCopy(shareableText)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("dm_copy_message_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy message",
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Copy",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1
-                        )
+                    if (onSavePhoto != null) {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onSavePhoto()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("dm_save_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Save,
+                                contentDescription = "Save photo",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Save Photo",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onCopy(shareableText)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("dm_copy_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy message",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Copy",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1
+                            )
+                        }
                     }
                     Button(
                         onClick = {
                             onDismiss()
-                            onShare(shareableText)
+                            if (onSharePhoto != null) {
+                                onSharePhoto()
+                            } else {
+                                onShare(shareableText)
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -11589,7 +11663,7 @@ private fun DmMessageOptionsDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Share,
-                            contentDescription = "Share message",
+                            contentDescription = if (onSharePhoto != null) "Share photo" else "Share message",
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
@@ -12527,8 +12601,10 @@ private fun SnapChatMessageBlock(
 
         var swipeReplyOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
         val bubbleIndentStart = if (showIncomingAvatarGutter) 34.dp else 0.dp
+        val hasPlainPhoto = snapBitmap != null && !isViewOnceSnap && !isQuickVideo
+        val isStandalonePhoto = hasPlainPhoto && !hasVoice && message.text.isBlank()
         val bubblePad = when {
-            snapBitmap != null -> PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+            isStandalonePhoto -> PaddingValues(0.dp)
             isStandaloneThumbsUp -> PaddingValues(horizontal = 4.dp, vertical = 2.dp)
             hasVoice -> PaddingValues(horizontal = 12.dp, vertical = 9.dp)
             else -> PaddingValues(horizontal = 15.dp, vertical = 10.dp)
@@ -12600,14 +12676,42 @@ private fun SnapChatMessageBlock(
                     }
                 )
         ) {
+            // Render photo outside the speech bubble when accompanied by caption/voice so no photo gets a thick blue border
+            if (hasPlainPhoto && !isStandalonePhoto && snapBitmap != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .widthIn(max = 210.dp)
+                        .heightIn(min = 90.dp, max = 200.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .combinedClickable(
+                            onClick = { onOpenPhoto(message.imageBase64) },
+                            onLongClick = onLongPressPhoto
+                        )
+                        .testTag("dm_snap_image_${message.id}")
+                ) {
+                    Image(
+                        bitmap = snapBitmap,
+                        contentDescription = "Snapped photo from ${message.senderName}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             com.example.ui.components.VoxTailedChatBubble(
                 isMine = alignOutgoing,
-                showTail = showTail,
+                showTail = showTail && !isStandalonePhoto,
                 isGroupedWithPrev = isGroupedWithPrev,
-                isTransparent = isStandaloneThumbsUp,
+                isTransparent = isStandaloneThumbsUp || isStandalonePhoto,
                 highlightBorderColor = if (isUnheardVoiceClip && hasVoice) LiveCoral.copy(alpha = 0.72f) else null,
                 highlightContainerColor = if (isUnheardVoiceClip && hasVoice && !alignOutgoing) LiveCoral.copy(alpha = 0.10f) else null,
-                leftAccentBorderColor = if (message.isSaved) VoiceCyan else null,
+                leftAccentBorderColor = if (message.isSaved && !isStandalonePhoto) VoiceCyan else null,
                 bubbleColors = bubbleColors,
                 contentPadding = bubblePad,
                 onClick = {
@@ -12836,13 +12940,18 @@ private fun SnapChatMessageBlock(
                             }
                         }
                     }
-                } else if (snapBitmap != null) {
+                } else if (isStandalonePhoto && snapBitmap != null) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 196.dp)
-                            .heightIn(min = 90.dp, max = 185.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .widthIn(max = 210.dp)
+                            .heightIn(min = 90.dp, max = 200.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
                             .combinedClickable(
                                 onClick = { onOpenPhoto(message.imageBase64) },
                                 onLongClick = onLongPressPhoto
@@ -12906,7 +13015,7 @@ private fun SnapChatMessageBlock(
                 }
             }
 
-            if (groupedReactions.isNotEmpty() || (isVoxOfficial && !isGiftReceived) || snapBitmap != null) {
+            if (groupedReactions.isNotEmpty()) {
                 val reactionTriples = remember(groupedReactions, myReaction) {
                     groupedReactions.map { (emoji, count) ->
                         Triple(emoji, count, myReaction == emoji)
@@ -12915,103 +13024,11 @@ private fun SnapChatMessageBlock(
                 com.example.ui.components.VoxFloatingReactionRow(
                     reactions = reactionTriples,
                     alignEnd = true,
-                    overlapBubble = groupedReactions.isNotEmpty() && !isStandaloneThumbsUp,
+                    overlapBubble = !isStandaloneThumbsUp,
                     testTagPrefix = "dm_reaction_chip_${message.id}",
                     onToggleReaction = onToggleReaction,
                     onLongPressReaction = { emoji ->
                         onLongPressReaction(emoji, message.reactorUserIdsFor(emoji))
-                    },
-                    extraTrailingContent = if ((snapBitmap != null && !isVoxOfficial) || (isVoxOfficial && !isGiftReceived)) {
-                        {
-                            if (snapBitmap != null && !isVoxOfficial) {
-                                Surface(
-                                    onClick = onSingleTapMessage,
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isReactStripOpen) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isReactStripOpen) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier.testTag("dm_photo_react_button_${message.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
-                                            contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to photo",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (isReactStripOpen) "Close" else "React",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                            if (isVoxOfficial && !isGiftReceived) {
-                                Surface(
-                                    onClick = onSingleTapMessage,
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isReactStripOpen) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isReactStripOpen) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier.testTag("dm_vox_react_trigger_${message.id}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isReactStripOpen) Icons.Rounded.Close else Icons.Rounded.AddReaction,
-                                            contentDescription = if (isReactStripOpen) "Close reaction picker" else "React to message",
-                                            tint = if (isReactStripOpen) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = if (isReactStripOpen) "Close" else "React",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isReactStripOpen) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        null
                     },
                     modifier = Modifier.padding(end = if (alignOutgoing) 10.dp else 6.dp)
                 )

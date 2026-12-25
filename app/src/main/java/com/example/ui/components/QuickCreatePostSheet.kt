@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Public
@@ -86,6 +87,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -239,6 +241,7 @@ fun QuickCreatePostSheet(
         )
     }
     var boostToTop by remember { mutableStateOf(initialPostDraft.boostToTop) }
+    var showPostColorsRow by remember { mutableStateOf(true) }
     var isEncodingMedia by remember { mutableStateOf(false) }
     var encodingLabel by remember { mutableStateOf("Preparing photo…") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
@@ -541,26 +544,22 @@ fun QuickCreatePostSheet(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = when {
-                        isReelMode -> "Create Reel"
-                        isStoryMode -> "Add to Your Story"
-                        else -> "Quick Post to Profile"
-                    },
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = when {
-                        isReelMode -> "Max 30 seconds · Add text, pictures & filters"
-                        isStoryMode -> "Photo, text background, or 15s video clip · Auto-deletes in 24h"
-                        else -> "Customize colors, add a snap or photo, and share right from Chat"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = when {
+                    isReelMode -> "Create Reel"
+                    isStoryMode -> "Create Story"
+                    else -> "Create Post"
+                },
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.2).sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             IconButton(
                 onClick = {
                     if (!isReelPreparing) {
@@ -569,22 +568,29 @@ fun QuickCreatePostSheet(
                     }
                 },
                 enabled = !isReelPreparing,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("quick_create_close_button")
+                modifier = Modifier.testTag("quick_create_close_button")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close quick create sheet"
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close quick create sheet",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
         }
 
         // Top Mode Switcher: Post | Story | (optional) Reel — switches in-place in the same window
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("create_hub_top_switcher")
@@ -593,7 +599,7 @@ fun QuickCreatePostSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ModeSegmentButton(
                     icon = Icons.Rounded.EditNote,
@@ -808,64 +814,7 @@ fun QuickCreatePostSheet(
             }
         }
 
-        // Quick-Action Tiles (3 in Post mode; 4 in Story mode: Text, Snap, Photo, Video)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickModeTile(
-                icon = if (isStoryMode) Icons.Rounded.TextFields else Icons.Rounded.EditNote,
-                label = if (isStoryMode) "Text" else "Quick Post",
-                selected = draftPhotoBase64.isBlank() && draftPreparedVideo == null,
-                onClick = {
-                    if (isStoryMode) {
-                        draftPhotoBase64 = ""
-                        draftPreparedVideo = null
-                    }
-                    statusNotice = null
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("quick_mode_post_button")
-            )
-            QuickModeTile(
-                icon = Icons.Rounded.PhotoCamera,
-                label = "Snap",
-                selected = false,
-                onClick = ::launchCameraSnap,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("quick_mode_snap_button")
-            )
-            QuickModeTile(
-                icon = Icons.Rounded.AddPhotoAlternate,
-                label = "Photo",
-                selected = draftPhotoBase64.isNotBlank() && draftPreparedVideo == null,
-                onClick = {
-                    galleryPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("quick_mode_picture_button")
-            )
-            if (isStoryMode) {
-                QuickModeTile(
-                    icon = Icons.Rounded.Videocam,
-                    label = "Video",
-                    selected = draftPreparedVideo != null,
-                    onClick = {
-                        videoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("quick_mode_story_video_button")
-                )
-            }
-        }
+        // Second row of Quick Post / Snap / Photo tabs removed; Snap, Photo, and Colors live inside the text box below.
 
         if (!statusNotice.isNullOrBlank()) {
             Text(
@@ -960,55 +909,121 @@ fun QuickCreatePostSheet(
             else parsePostStyleColorOrNull(selectedPostTextHex) ?: postBgColor?.let { contrastTextColorForBg(it) }
         }
 
-        OutlinedTextField(
-            value = postText,
-            onValueChange = { postText = it.take(if (isStoryMode) 880 else 940) },
-            placeholder = {
-                Text(
-                    text = when {
-                        isStoryMode && draftPreparedVideo != null -> "Add optional text over your video clip…"
-                        isStoryMode && draftPhotoBase64.isNotBlank() -> "Add optional text over your photo…"
-                        isStoryMode -> "Write something for your 24h Story…"
-                        draftPhotoBase64.isNotBlank() -> "Add a caption for your photo…"
-                        else -> "What's happening? Post an update to your profile…"
-                    },
-                    color = (postTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.65f)
-                )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = postBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+            border = if (isTextFieldFocused) {
+                BorderStroke(1.25.dp, if (isStoryMode) LiveCoral else MaterialTheme.colorScheme.primary)
+            } else {
+                null
             },
-            minLines = 2,
-            maxLines = 4,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = postBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                unfocusedContainerColor = postBgColor ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                focusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
-                unfocusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
-                cursorColor = postTextColor ?: MaterialTheme.colorScheme.primary,
-                focusedBorderColor = if (isStoryMode) LiveCoral else MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = Color.Transparent
-            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .bringIntoViewRequester(textFieldBringIntoView)
-                .onFocusChanged { focusState ->
-                    isTextFieldFocused = focusState.isFocused
-                    if (focusState.isFocused) {
-                        scope.launch {
-                            delay(140)
-                            textFieldBringIntoView.bringIntoView()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = postText,
+                    onValueChange = { postText = it.take(if (isStoryMode) 880 else 940) },
+                    placeholder = {
+                        Text(
+                            text = when {
+                                isStoryMode && draftPreparedVideo != null -> "Add optional text over your video clip…"
+                                isStoryMode && draftPhotoBase64.isNotBlank() -> "Add optional text over your photo…"
+                                isStoryMode -> "Write something for your 24h Story…"
+                                draftPhotoBase64.isNotBlank() -> "Add a caption for your photo…"
+                                else -> "What's happening?"
+                            },
+                            color = (postTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.65f)
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = postTextColor ?: MaterialTheme.colorScheme.onSurface,
+                        cursorColor = postTextColor ?: MaterialTheme.colorScheme.primary,
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focusState ->
+                            isTextFieldFocused = focusState.isFocused
+                            if (focusState.isFocused) {
+                                scope.launch {
+                                    delay(140)
+                                    textFieldBringIntoView.bringIntoView()
+                                }
+                            }
                         }
+                        .testTag("quick_create_text_input")
+                )
+
+                // Compact action pills embedded inside the bottom of the composer box
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ComposerInlineActionPill(
+                        icon = Icons.Rounded.PhotoCamera,
+                        label = "Snap",
+                        selected = false,
+                        onClick = ::launchCameraSnap,
+                        modifier = Modifier.testTag("quick_mode_snap_button")
+                    )
+                    ComposerInlineActionPill(
+                        icon = Icons.Rounded.AddPhotoAlternate,
+                        label = "Photo",
+                        selected = draftPhotoBase64.isNotBlank() && draftPreparedVideo == null,
+                        onClick = {
+                            galleryPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.testTag("quick_mode_picture_button")
+                    )
+                    if (!isStoryMode) {
+                        ComposerInlineActionPill(
+                            icon = Icons.Rounded.Palette,
+                            label = "Colors",
+                            selected = showPostColorsRow || selectedPostBgHex.isNotBlank(),
+                            onClick = { showPostColorsRow = !showPostColorsRow },
+                            modifier = Modifier.testTag("quick_mode_colors_button")
+                        )
+                    } else {
+                        ComposerInlineActionPill(
+                            icon = Icons.Rounded.Videocam,
+                            label = "Video",
+                            selected = draftPreparedVideo != null,
+                            onClick = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            modifier = Modifier.testTag("quick_mode_story_video_button")
+                        )
                     }
                 }
-                .testTag("quick_create_text_input")
-        )
+            }
+        }
 
-        // Post Background & Text Color Picker (Post mode only)
-        if (!isStoryMode) {
-            PostColorStylePicker(
+        // Single-row unclipped Color Swatches bar (Post mode only)
+        if (!isStoryMode && showPostColorsRow) {
+            QuickCreateColorsRow(
                 selectedBgHex = selectedPostBgHex,
-                selectedTextHex = selectedPostTextHex,
-                onSelectBgHex = { selectedPostBgHex = it },
-                onSelectTextHex = { selectedPostTextHex = it }
+                onSelectBgHex = { hex ->
+                    selectedPostBgHex = hex
+                    selectedPostTextHex = ""
+                }
             )
         }
 
@@ -1393,11 +1408,11 @@ fun QuickCreatePostSheet(
         // Boost to Top of Discovery Toggle (Post mode only)
         if (!isStoryMode) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (boostToTop) ModAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(16.dp),
+                color = if (boostToTop) ModAmber.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (boostToTop) ModAmber.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                    if (boostToTop) ModAmber.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1405,24 +1420,32 @@ fun QuickCreatePostSheet(
                     .testTag("quick_create_boost_row")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RocketLaunch,
-                        contentDescription = "Boost to top of Discovery",
-                        tint = if (boostToTop) ModAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (boostToTop) ModAmber.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.RocketLaunch,
+                                contentDescription = "Boost to top of Discovery",
+                                tint = if (boostToTop) ModAmber else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Boost to Top of Discovery (5 pts / \$5)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            text = "Boost to Top",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = if (boostToTop) ModAmber else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Pin at the top of Discovery for 24h",
+                            text = "Pin in Discover for 24h · 5 pts / \$5",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1580,7 +1603,7 @@ fun QuickCreatePostSheet(
                     isStoryMode && draftPreparedVideo != null -> "Share Video Story (24h)"
                     isStoryMode -> "Share 24h Story"
                     boostToTop -> "Post & Boost (5 pts)"
-                    else -> "Post to Profile"
+                    else -> "Post"
                 },
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
             )
@@ -1604,7 +1627,7 @@ private fun ModeSegmentButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(999.dp),
         color = if (selected) accentColor else Color.Transparent,
         modifier = modifier.heightIn(min = 48.dp)
     ) {
@@ -1633,46 +1656,142 @@ private fun ModeSegmentButton(
 }
 
 @Composable
-private fun QuickModeTile(
+private fun ComposerInlineActionPill(
     icon: ImageVector,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                }
+            )
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp
+                    ),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickCreateColorsRow(
+    selectedBgHex: String,
+    onSelectBgHex: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val swatches = remember { ProfilePost.POST_BG_COLOR_PRESETS.take(7) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("post_color_style_picker")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                text = "Colors",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                swatches.forEachIndexed { idx, (hex, label) ->
+                    val isSelected = selectedBgHex.equals(hex, ignoreCase = true)
+                    val swatchColor = parsePostStyleColorOrNull(hex)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .clickable { onSelectBgHex(hex) }
+                            .testTag("post_bg_color_$idx")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor ?: MaterialTheme.colorScheme.surface)
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = when {
+                                        isSelected -> MaterialTheme.colorScheme.primary
+                                        swatchColor == null -> MaterialTheme.colorScheme.outlineVariant
+                                        else -> Color.White.copy(alpha = 0.35f)
+                                    },
+                                    shape = CircleShape
+                                )
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "$label background selected",
+                                    tint = swatchColor?.let { contrastTextColorForBg(it) }
+                                        ?: MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
