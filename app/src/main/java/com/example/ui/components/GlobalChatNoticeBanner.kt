@@ -268,7 +268,7 @@ fun BroadcastRoomsNoticeComposerCard(
     )
 
     VoxChatBlockRow(
-        dividerColor = VoiceCyan.copy(alpha = 0.42f),
+        dividerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("broadcast_all_rooms_notice_card")
@@ -295,7 +295,7 @@ fun BroadcastRoomsNoticeComposerCard(
                 Icon(
                     imageVector = Icons.Rounded.Campaign,
                     contentDescription = "Broadcast All Rooms Notice",
-                    tint = VoiceCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -314,18 +314,18 @@ fun BroadcastRoomsNoticeComposerCard(
                             "Push a live top banner across active rooms & DMs at once for maintenance, updates, or events"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (collapsible && !expanded && isLiveNow) VoiceCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (collapsible && !expanded && isLiveNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (isLiveNow && collapsible && !expanded) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = VoiceCyan.copy(alpha = 0.18f)
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                     ) {
                         Text(
                             text = "LIVE",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = VoiceCyan,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
@@ -481,8 +481,8 @@ fun BroadcastRoomsNoticeComposerCard(
                     Surface(
                         onClick = { targetScope = scope },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (selected) VoiceCyan else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (selected) VoiceCyan else MaterialTheme.colorScheme.outlineVariant),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("notice_target_${scope.name.lowercase()}")
@@ -491,7 +491,7 @@ fun BroadcastRoomsNoticeComposerCard(
                             text = scope.shortLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)

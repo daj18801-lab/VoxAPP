@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LiveCoral
 import com.example.ui.theme.VoxTheme
+import com.example.ui.theme.contrastingForeground
 
 /**
  * Resolved color palette for a chat message bubble that harmonizes with the user's
@@ -97,11 +98,7 @@ fun rememberVoxChatBubbleColors(): VoxChatBubbleColors {
         }
     }
     val midColor = lerp(outgoingStart, outgoingEnd, 0.5f)
-    val outgoingContent = if (midColor.luminance() > 0.58f) {
-        Color(0xFF101320)
-    } else {
-        Color.White
-    }
+    val outgoingContent = midColor.contrastingForeground()
 
     val incomingContainer = if (isDark) {
         lerp(scheme.surfaceContainerHigh, scheme.primary, 0.06f)

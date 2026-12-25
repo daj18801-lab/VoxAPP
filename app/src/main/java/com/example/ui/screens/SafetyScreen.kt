@@ -1233,40 +1233,8 @@ fun SafetyScreen(
     }
 
     val baseColorScheme = MaterialTheme.colorScheme
-    val isDarkPalette = baseColorScheme.background.luminance() < 0.5f
-    val ownerConsoleColorScheme = remember(baseColorScheme, isDarkPalette, staffCapabilities.isAdmin) {
-        if (!staffCapabilities.isAdmin) {
-            baseColorScheme
-        } else if (isDarkPalette) {
-            baseColorScheme.copy(
-                primary = Color(0xFF3898FF),
-                onPrimary = Color(0xFF00244D),
-                primaryContainer = Color(0xFF0B2F59),
-                onPrimaryContainer = Color(0xFFD6E9FF),
-                secondary = Color(0xFF3898FF),
-                onSecondary = Color(0xFF00244D),
-                secondaryContainer = Color(0xFF0B2F59),
-                onSecondaryContainer = Color(0xFFD6E9FF),
-                tertiary = Color(0xFF3898FF),
-                tertiaryContainer = Color(0xFF0B2F59)
-            )
-        } else {
-            baseColorScheme.copy(
-                primary = Color(0xFF007AFF),
-                onPrimary = Color.White,
-                primaryContainer = Color(0xFFE5F1FF),
-                onPrimaryContainer = Color(0xFF004999),
-                secondary = Color(0xFF007AFF),
-                onSecondary = Color.White,
-                secondaryContainer = Color(0xFFE5F1FF),
-                onSecondaryContainer = Color(0xFF004999),
-                tertiary = Color(0xFF007AFF),
-                tertiaryContainer = Color(0xFFE5F1FF)
-            )
-        }
-    }
 
-    MaterialTheme(colorScheme = ownerConsoleColorScheme) {
+    MaterialTheme(colorScheme = baseColorScheme) {
     Box(
         modifier = Modifier
             .fillMaxSize()

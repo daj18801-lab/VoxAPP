@@ -5466,13 +5466,13 @@ private fun DmChatTopHeaderBar(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (isGiftReceived) ModAmber else SnapBlue),
+                            .background(if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isGiftReceived) Icons.Rounded.CardGiftcard else Icons.Rounded.Verified,
                             contentDescription = if (isGiftReceived) "Gift Received" else "Official VOX Message",
-                            tint = Color.White,
+                            tint = if (isGiftReceived) Color.White else MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -5566,7 +5566,7 @@ private fun DmChatTopHeaderBar(
                         ),
                         color = when {
                             isGiftReceived -> ModAmber
-                            isVoxOfficial -> SnapBlue
+                            isVoxOfficial -> MaterialTheme.colorScheme.primary
                             isGroup -> MaterialTheme.colorScheme.onSurface
                             else -> usernameColor(effectiveHeaderTier, userId = otherUid)
                         },
@@ -5586,7 +5586,7 @@ private fun DmChatTopHeaderBar(
                     if (isVoxOfficial) {
                         Surface(
                             shape = RoundedCornerShape(5.dp),
-                            color = (if (isGiftReceived) ModAmber else SnapBlue).copy(alpha = 0.16f)
+                            color = (if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary).copy(alpha = 0.16f)
                         ) {
                             Text(
                                 text = if (isGiftReceived) "GIFT" else "OFFICIAL",
@@ -5594,7 +5594,7 @@ private fun DmChatTopHeaderBar(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 9.sp
                                 ),
-                                color = if (isGiftReceived) ModAmber else SnapBlue,
+                                color = if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
@@ -5615,7 +5615,7 @@ private fun DmChatTopHeaderBar(
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
                         color = when {
                             isGiftReceived -> ModAmber
-                            isVoxOfficial -> SnapBlue
+                            isVoxOfficial -> MaterialTheme.colorScheme.primary
                             isRingingOutgoingNow -> ModAmber
                             isInCall || isListenOnlyVoiceCall || isMutualPttActive -> SafetyEmerald
                             !isGroup && otherDisplayedStatus == PresenceStatus.ONLINE -> PresenceOnlineGreen
@@ -8184,12 +8184,12 @@ private fun DmBottomActivityIndicatorBar(
     ) {
         val activityAccent = when (liveActivity?.type) {
             DmLiveActivityType.RECORDING_PTT -> LiveCoral
-            DmLiveActivityType.LISTENING_CLIP -> VoiceCyan
+            DmLiveActivityType.LISTENING_CLIP -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.primary
         }
         val activityBg = when (liveActivity?.type) {
             DmLiveActivityType.RECORDING_PTT -> LiveCoral.copy(alpha = 0.14f)
-            DmLiveActivityType.LISTENING_CLIP -> VoiceCyan.copy(alpha = 0.14f)
+            DmLiveActivityType.LISTENING_CLIP -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
             else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         }
         val pulseTransition = rememberInfiniteTransition(label = "dm_bottom_activity_pulse")
@@ -8581,13 +8581,13 @@ private fun DmBottomBarBodyContent(
                     Icon(
                         imageVector = Icons.Rounded.Verified,
                         contentDescription = null,
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Chime in as $myEffectiveName (${if (myStaffTier == StaffTier.ADMIN) "Admin" else "Support"}) · Visible to all VOX users",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = SnapBlue,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -8677,7 +8677,7 @@ private fun DmBottomBarBodyContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SnapBlue.copy(alpha = 0.12f))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("dm_vox_official_readonly_banner"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -8686,13 +8686,13 @@ private fun DmBottomBarBodyContent(
                 Icon(
                     imageVector = Icons.Rounded.Verified,
                     contentDescription = "Official VOX announcement channel",
-                    tint = SnapBlue,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = "Official VOX Announcements · Tap or long-press a message to react.",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = SnapBlue
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -9554,7 +9554,7 @@ private fun DmBottomPttControlsSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(SnapBlue.copy(alpha = 0.12f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("dm_ptt_invite_banner"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -9563,7 +9563,7 @@ private fun DmBottomPttControlsSection(
                         Icon(
                             imageVector = Icons.Rounded.RecordVoiceOver,
                             contentDescription = "Live Push to Talk invite",
-                            tint = SnapBlue,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -9615,7 +9615,7 @@ private fun DmBottomPttControlsSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
-                                if (isMyLiveAudioListenOn) SnapBlue.copy(alpha = 0.14f)
+                                if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             )
                             .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -9626,7 +9626,7 @@ private fun DmBottomPttControlsSection(
                         Icon(
                             imageVector = Icons.Rounded.Podcasts,
                             contentDescription = "Live Audio broadcast listen",
-                            tint = if (isMyLiveAudioListenOn) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -9669,7 +9669,7 @@ private fun DmBottomPttControlsSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(SnapBlue.copy(alpha = 0.12f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("dm_live_audio_listening_strip"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -9678,7 +9678,7 @@ private fun DmBottomPttControlsSection(
                     Icon(
                         imageVector = Icons.Rounded.Podcasts,
                         contentDescription = "Live Audio active",
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -9688,7 +9688,7 @@ private fun DmBottomPttControlsSection(
                             "Live Audio ON · Ready to hear incoming PTT audio (listen-only)"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = SnapBlue,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -11758,8 +11758,8 @@ private fun DmMessageOptionsDialog(
                                 onToggleSave?.invoke()
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (targetMsg.isSaved) ModAmber.copy(alpha = 0.22f) else VoiceCyan.copy(alpha = 0.20f),
-                                contentColor = if (targetMsg.isSaved) ModAmber else VoiceCyan
+                                containerColor = if (targetMsg.isSaved) ModAmber.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                contentColor = if (targetMsg.isSaved) ModAmber else MaterialTheme.colorScheme.primary
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp),
@@ -12135,7 +12135,7 @@ private fun SnapChatMessageBlock(
             isScreenshot -> LiveCoral
             isVideoBroadcastNotice -> LiveCoral
             isVideoStoppedNotice -> MaterialTheme.colorScheme.onSurfaceVariant
-            isVideoViewingNotice -> VoiceCyan
+            isVideoViewingNotice -> MaterialTheme.colorScheme.primary
             isPttDisconnect -> ModAmber
             isEntered -> SafetyEmerald
             isExited -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -12349,7 +12349,7 @@ private fun SnapChatMessageBlock(
                     if (message.isSaved) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = VoiceCyan.copy(alpha = 0.16f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                             modifier = Modifier.testTag("dm_message_saved_badge_${message.id}")
                         ) {
                             Row(
@@ -12360,13 +12360,13 @@ private fun SnapChatMessageBlock(
                                 Icon(
                                     imageVector = Icons.Rounded.Bookmark,
                                     contentDescription = "Saved in chat",
-                                    tint = VoiceCyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
                                     text = "Saved",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = VoiceCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -12449,7 +12449,7 @@ private fun SnapChatMessageBlock(
                             ),
                             color = when {
                                 isGiftReceived -> ModAmber
-                                isOfficialAnonymousVox -> SnapBlue
+                                isOfficialAnonymousVox -> MaterialTheme.colorScheme.primary
                                 else -> accentBarColor
                             },
                             modifier = Modifier.openReportUsernameBorder(
@@ -12472,12 +12472,12 @@ private fun SnapChatMessageBlock(
                             } else if (isOfficialAnonymousVox) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = SnapBlue.copy(alpha = 0.14f)
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                 ) {
                                     Text(
                                         text = "OFFICIAL",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = SnapBlue,
+                                        color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
                                 }
@@ -12530,7 +12530,7 @@ private fun SnapChatMessageBlock(
                     if (message.isSaved) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = VoiceCyan.copy(alpha = 0.16f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                             modifier = Modifier.testTag("dm_message_saved_badge_${message.id}")
                         ) {
                             Row(
@@ -12541,13 +12541,13 @@ private fun SnapChatMessageBlock(
                                 Icon(
                                     imageVector = Icons.Rounded.Bookmark,
                                     contentDescription = "Saved in chat badge",
-                                    tint = VoiceCyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(10.dp)
                                 )
                                 Text(
                                     text = "Saved",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = VoiceCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -12711,7 +12711,7 @@ private fun SnapChatMessageBlock(
                 isTransparent = isStandaloneThumbsUp || isStandalonePhoto,
                 highlightBorderColor = if (isUnheardVoiceClip && hasVoice) LiveCoral.copy(alpha = 0.72f) else null,
                 highlightContainerColor = if (isUnheardVoiceClip && hasVoice && !alignOutgoing) LiveCoral.copy(alpha = 0.10f) else null,
-                leftAccentBorderColor = if (message.isSaved && !isStandalonePhoto) VoiceCyan else null,
+                leftAccentBorderColor = if (message.isSaved && !isStandalonePhoto) MaterialTheme.colorScheme.primary else null,
                 bubbleColors = bubbleColors,
                 contentPadding = bubblePad,
                 onClick = {
@@ -12772,7 +12772,8 @@ private fun SnapChatMessageBlock(
                             }
                         }
                     } else {
-                        val snapAccent = if (message.isSaved) VoiceCyan else LiveCoral
+                        val snapAccent = if (message.isSaved) MaterialTheme.colorScheme.primary else LiveCoral
+                        val snapOnAccent = if (message.isSaved) MaterialTheme.colorScheme.onPrimary else Color.White
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = snapAccent.copy(alpha = 0.14f),
@@ -12800,7 +12801,7 @@ private fun SnapChatMessageBlock(
                                         Icon(
                                             imageVector = Icons.Rounded.PhotoCamera,
                                             contentDescription = if (message.isSaved) "Open saved snap" else "Open view-once snap",
-                                            tint = Color.White,
+                                            tint = snapOnAccent,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -12824,7 +12825,7 @@ private fun SnapChatMessageBlock(
                                     Text(
                                         text = if (message.isSaved) "View" else "View Now",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = Color.White,
+                                        color = snapOnAccent,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
@@ -12881,7 +12882,7 @@ private fun SnapChatMessageBlock(
                             }
                         }
                     } else {
-                        val videoAccent = if (message.isSaved) VoiceCyan else LiveCoral
+                        val videoAccent = if (message.isSaved) MaterialTheme.colorScheme.primary else LiveCoral
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = videoAccent.copy(alpha = 0.14f),

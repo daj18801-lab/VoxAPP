@@ -120,8 +120,9 @@ fun DmScrollingBannerBar(
     onLongPressAuthor: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val accent = remember(thread.bannerColorHex) {
-        parseAccentHex(thread.bannerColorHex, SnapBlue)
+    val fallbackAccent = MaterialTheme.colorScheme.primary
+    val accent = remember(thread.bannerColorHex, fallbackAccent) {
+        parseAccentHex(thread.bannerColorHex, fallbackAccent)
     }
     val remaining = thread.bannerRemainingLabel()
     val author = thread.bannerAuthorName.ifBlank { "Member" }
@@ -283,14 +284,14 @@ fun DmBannerAuthorOptionsDialog(
     VoxCompactDialog(
         onDismissRequest = onDismiss,
         maxWidth = 336.dp,
-        accentBorderColor = SnapBlue,
+        accentBorderColor = MaterialTheme.colorScheme.primary,
         modifier = Modifier.testTag("dm_banner_author_options_dialog")
     ) {
         VoxCompactDialogHeader(
             title = "Manage Banner",
             subtitle = remainingLabel,
             icon = Icons.Rounded.Campaign,
-            accentColor = SnapBlue,
+            accentColor = MaterialTheme.colorScheme.primary,
             onDismiss = onDismiss
         )
         Column(

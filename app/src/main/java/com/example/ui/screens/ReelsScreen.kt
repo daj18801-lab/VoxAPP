@@ -886,7 +886,7 @@ private fun EmptyReelsPlaceholder(
         ) {
             Surface(
                 shape = CircleShape,
-                color = SnapBlue.copy(alpha = 0.2f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
                 modifier = Modifier.size(72.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -898,7 +898,7 @@ private fun EmptyReelsPlaceholder(
                             else -> Icons.Rounded.VideoLibrary
                         },
                         contentDescription = null,
-                        tint = if (activeFilter == ReelsFeedFilter.TOP_10 && !hasSearch) ModAmber else SnapBlue,
+                        tint = if (activeFilter == ReelsFeedFilter.TOP_10 && !hasSearch) ModAmber else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -1235,7 +1235,7 @@ private fun ReelMediaPage(
             ReelBorderlessActionButton(
                 icon = if (likedByMe) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
                 label = formatCompactViewCount(reel.likedByUserIds.size.toLong()),
-                tint = if (likedByMe) SnapBlue else Color.White,
+                tint = if (likedByMe) MaterialTheme.colorScheme.primary else Color.White,
                 contentDescription = if (likedByMe) "Unlike Reel" else "Like Reel",
                 testTag = "reel_like_button_${reel.id}",
                 onClick = onLikeClick
@@ -1299,13 +1299,13 @@ private fun ReelMediaPage(
                     if (topRank != null) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SnapBlue.copy(alpha = 0.88f)
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
                         ) {
                             Text(
                                 text = "#$topRank TOP REEL",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -1842,7 +1842,7 @@ private fun ReelCommentsSheetContent(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Send,
                     contentDescription = "Send comment",
-                    tint = if (commentDraft.isNotBlank()) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (commentDraft.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

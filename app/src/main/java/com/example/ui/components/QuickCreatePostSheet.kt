@@ -1336,7 +1336,7 @@ fun QuickCreatePostSheet(
                     if (draftPreparedVideo != null) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = SnapBlue.copy(alpha = 0.92f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(10.dp)
@@ -1349,13 +1349,13 @@ fun QuickCreatePostSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Videocam,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Video Clip · ${draftPreparedVideo!!.durationSec}s",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }

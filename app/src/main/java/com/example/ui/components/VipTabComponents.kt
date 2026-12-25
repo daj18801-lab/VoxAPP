@@ -161,8 +161,8 @@ fun VipAccountOverviewCard(
     val formattedBalancePts = userProfile?.formattedPointsBalance() ?: "0 pts"
     val streakDays = userProfile?.loginStreakDays ?: 0
     val tierAccent = when (currentTier) {
-        ProTier.VIP_PRO -> scheme.secondary
-        ProTier.PRO -> if (vox.isDark) UserNameBlueDark else UserNameBlueLight
+        ProTier.VIP_PRO -> VoxTheme.accent
+        ProTier.PRO -> VoxTheme.accent
         ProTier.BUSINESS -> SafetyEmerald
         ProTier.FREE -> scheme.primary
     }
@@ -556,8 +556,8 @@ fun VipMembershipSection(
     val proPrice = playBillingManager?.formattedPriceForTier(ProTier.PRO) ?: ProTier.PRO.priceLabel
     val vipProPrice = playBillingManager?.formattedPriceForTier(ProTier.VIP_PRO) ?: ProTier.VIP_PRO.priceLabel
     val canClick = !isProcessingWallet && !isPlayInFlight
-    val proBlue = if (vox.isDark) UserNameBlueDark else UserNameBlueLight
-    val vipAccent = scheme.secondary
+    val proBlue = VoxTheme.accent
+    val vipAccent = VoxTheme.accent
 
     Column(
         modifier = modifier

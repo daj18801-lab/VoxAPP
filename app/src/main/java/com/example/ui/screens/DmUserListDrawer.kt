@@ -372,7 +372,7 @@ fun DmUserListDrawerContent(
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = null,
-                                tint = VoiceCyan,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
@@ -589,7 +589,7 @@ fun DmUserListDrawerContent(
                     else -> "Participants (${regularMembers.size})"
                 },
                 style = MaterialTheme.typography.labelLarge,
-                color = VoiceCyan
+                color = MaterialTheme.colorScheme.primary
             )
             regularMembers.forEach { member ->
                 DmUserListRow(
@@ -761,7 +761,7 @@ private fun DmUserListRow(
                         Icon(
                             imageVector = Icons.Rounded.Mic,
                             contentDescription = "On microphone",
-                            tint = if (member.isGroupAdmin) ModAmber else VoiceCyan,
+                            tint = if (member.isGroupAdmin) ModAmber else MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .size(16.dp)
                                 .testTag("dm_roster_mic_icon_${member.uid}")
@@ -802,7 +802,7 @@ private fun DmUserListRow(
                     if (roleLabel != null) {
                         val badgeColor = when {
                             member.isGroupAdmin -> ModAmber
-                            member.isSupervisor -> SnapBlue
+                            member.isSupervisor -> MaterialTheme.colorScheme.primary
                             else -> SafetyEmerald
                         }
                         Surface(
@@ -834,7 +834,7 @@ private fun DmUserListRow(
                         color = when {
                             member.isBroadcastingVideo -> LiveCoral
                             member.isOnMic && member.isGroupAdmin -> ModAmber
-                            member.isOnMic -> VoiceCyan
+                            member.isOnMic -> MaterialTheme.colorScheme.primary
                             member.isMuted -> LiveCoral
                             member.status == PresenceStatus.ONLINE -> PresenceOnlineGreen
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -849,13 +849,13 @@ private fun DmUserListRow(
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (member.isVideoViewing) {
-                        VoiceCyan.copy(alpha = 0.22f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                     } else {
                         LiveCoral.copy(alpha = 0.18f)
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (member.isVideoViewing) VoiceCyan else LiveCoral.copy(alpha = 0.65f)
+                        if (member.isVideoViewing) MaterialTheme.colorScheme.primary else LiveCoral.copy(alpha = 0.65f)
                     ),
                     modifier = Modifier
                         .padding(start = 6.dp)
@@ -879,7 +879,7 @@ private fun DmUserListRow(
                             } else {
                                 "Watch ${member.displayName}'s video"
                             },
-                            tint = if (member.isVideoViewing) VoiceCyan else LiveCoral,
+                            tint = if (member.isVideoViewing) MaterialTheme.colorScheme.primary else LiveCoral,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -890,7 +890,7 @@ private fun DmUserListRow(
                                 else -> "Watch"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (member.isVideoViewing) VoiceCyan else LiveCoral
+                            color = if (member.isVideoViewing) MaterialTheme.colorScheme.primary else LiveCoral
                         )
                     }
                 }

@@ -116,7 +116,8 @@ private data class GuideTopicSection(
 fun VoxFeatureGuideDialog(
     onDismiss: () -> Unit
 ) {
-    val sections = remember {
+    val themePrimaryAccent = MaterialTheme.colorScheme.primary
+    val sections = remember(themePrimaryAccent) {
         listOf(
             GuideTopicSection(
                 id = "ptt",
@@ -154,7 +155,7 @@ fun VoxFeatureGuideDialog(
                 tabIcon = Icons.Rounded.Groups,
                 title = "DMs & Group DMs",
                 subtitle = "Fast private messaging, media sharing, and live calls with one friend or a whole crew.",
-                accent = SnapBlue,
+                accent = themePrimaryAccent,
                 tips = listOf(
                     GuideTipItem(
                         icon = Icons.Rounded.Groups,
@@ -239,7 +240,7 @@ fun VoxFeatureGuideDialog(
                 tabIcon = Icons.Rounded.PhotoLibrary,
                 title = "Posts & Notifications",
                 subtitle = "Share updates on your profile and keep every notification handy.",
-                accent = VoiceCyan,
+                accent = themePrimaryAccent,
                 tips = listOf(
                     GuideTipItem(
                         icon = Icons.Rounded.PhotoLibrary,
@@ -264,7 +265,7 @@ fun VoxFeatureGuideDialog(
                 tabIcon = Icons.Rounded.Lock,
                 title = "Lock Screen Mode",
                 subtitle = "Stay connected, listen to voice notes, and view media without unlocking.",
-                accent = SnapBlue,
+                accent = themePrimaryAccent,
                 tips = listOf(
                     GuideTipItem(
                         icon = Icons.Rounded.Lock,

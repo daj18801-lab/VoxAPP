@@ -3631,7 +3631,7 @@ private fun SnapChatFeedRow(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(CircleShape)
-                        .background(if (isGiftReceived) ModAmber else SnapBlue)
+                        .background(if (isGiftReceived) ModAmber else MaterialTheme.colorScheme.primary)
                         .border(
                             width = if (isUnread) 1.8.dp else 1.dp,
                             color = if (isUnread) {
@@ -3646,7 +3646,7 @@ private fun SnapChatFeedRow(
                     Icon(
                         imageVector = if (isGiftReceived) Icons.Rounded.CardGiftcard else Icons.Rounded.Verified,
                         contentDescription = if (isGiftReceived) "Gift Received" else "Official VOX Message",
-                        tint = androidx.compose.ui.graphics.Color.White,
+                        tint = if (isGiftReceived) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -3663,7 +3663,7 @@ private fun SnapChatFeedRow(
                             width = if (isActiveVoiceOrPtt || isUnread) 1.8.dp else 1.dp,
                             color = when {
                                 isActiveVoiceOrPtt -> SafetyEmerald
-                                isUnread -> SnapBlue
+                                isUnread -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                             },
                             shape = CircleShape
@@ -3746,7 +3746,7 @@ private fun SnapChatFeedRow(
                 }
                 val resolvedNameColor = when {
                     isGiftReceived -> ModAmber
-                    isVoxOfficial -> SnapBlue
+                    isVoxOfficial -> MaterialTheme.colorScheme.primary
                     isGroup -> MaterialTheme.colorScheme.onSurface
                     effectiveOtherTier == StaffTier.ADMIN -> if (vox.isDark) AdminNameRedDark else AdminNameRedLight
                     effectiveOtherTier == StaffTier.SUPPORT -> if (vox.isDark) SupportNameGreenDark else SupportNameGreenLight
@@ -4014,7 +4014,7 @@ private fun SnapChatFeedRow(
                                 Box(
                                     modifier = Modifier
                                         .size(8.dp)
-                                        .border(1.5.dp, SnapBlue, RoundedCornerShape(2.5.dp))
+                                        .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(2.5.dp))
                                 )
                             }
                         }

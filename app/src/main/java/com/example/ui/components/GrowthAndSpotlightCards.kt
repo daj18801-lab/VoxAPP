@@ -950,7 +950,7 @@ private fun ReferralProMilestoneRow(
                 Icon(
                     imageVector = Icons.Rounded.WorkspacePremium,
                     contentDescription = null,
-                    tint = if (claimed) SafetyEmerald else VoiceCyan,
+                    tint = if (claimed) SafetyEmerald else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
@@ -999,14 +999,14 @@ private fun ReferralProMilestoneRow(
                     Text(
                         text = "$clamped / $targetCount",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = VoiceCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
         }
         LinearProgressIndicator(
             progress = { (clamped.toFloat() / targetCount.toFloat()).coerceIn(0f, 1f) },
-            color = if (claimed) SafetyEmerald else VoiceCyan,
+            color = if (claimed) SafetyEmerald else MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
             modifier = Modifier
                 .fillMaxWidth()

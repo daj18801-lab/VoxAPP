@@ -97,7 +97,7 @@ fun DmLiveStageSection(
                     Text(
                         text = "LIVE STAGE",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = VoiceCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -125,8 +125,8 @@ fun DmLiveStageSection(
                     if (floatingCameraUserIds.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = VoiceCyan.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.55f))
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
                         ) {
                             Text(
                                 text = if (floatingCameraUserIds.size > 1) {
@@ -135,7 +135,7 @@ fun DmLiveStageSection(
                                     "Floating"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = VoiceCyan,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -144,7 +144,7 @@ fun DmLiveStageSection(
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "Collapse live stage" else "Expand live stage",
-                    tint = VoiceCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .size(22.dp)
                         .testTag("dm_live_stage_arrow")
@@ -206,14 +206,14 @@ fun DmLiveStageSection(
                                 shape = RoundedCornerShape(999.dp),
                                 color = when {
                                     isMiniOpen -> LiveCoral.copy(alpha = 0.22f)
-                                    isFloating -> VoiceCyan.copy(alpha = 0.18f)
+                                    isFloating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                     else -> MaterialTheme.colorScheme.surface
                                 },
                                 border = BorderStroke(
                                     width = if (isViewing) 1.5.dp else 1.dp,
                                     color = when {
                                         isMiniOpen -> LiveCoral
-                                        isFloating -> VoiceCyan
+                                        isFloating -> MaterialTheme.colorScheme.primary
                                         else -> LiveCoral.copy(alpha = 0.48f)
                                     }
                                 ),
@@ -234,7 +234,7 @@ fun DmLiveStageSection(
                                         modifier = Modifier
                                             .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(if (isFloating) VoiceCyan else LiveCoral)
+                                            .background(if (isFloating) MaterialTheme.colorScheme.primary else LiveCoral)
                                     )
                                     Icon(
                                         imageVector = if (isViewing) {
@@ -243,7 +243,7 @@ fun DmLiveStageSection(
                                             Icons.Rounded.Visibility
                                         },
                                         contentDescription = null,
-                                        tint = if (isFloating) VoiceCyan else LiveCoral,
+                                        tint = if (isFloating) MaterialTheme.colorScheme.primary else LiveCoral,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
@@ -262,7 +262,7 @@ fun DmLiveStageSection(
                                     Text(
                                         text = "· $actionHint",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isFloating) VoiceCyan else LiveCoral
+                                        color = if (isFloating) MaterialTheme.colorScheme.primary else LiveCoral
                                     )
                                 }
                             }

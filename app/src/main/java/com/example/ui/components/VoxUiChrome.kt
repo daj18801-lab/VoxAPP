@@ -178,6 +178,7 @@ fun VoxProfileCoverBanner(
     modifier: Modifier = Modifier,
     useTealToViolet: Boolean = false
 ) {
+    val vox = VoxTheme.colors
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val parsedAccent = remember(accentHex) {
@@ -186,9 +187,9 @@ fun VoxProfileCoverBanner(
 
     val bannerColors = if (useTealToViolet) {
         listOf(
-            Color(0xFF0D9488),
-            Color(0xFF2563EB),
-            Color(0xFF7C3AED)
+            vox.signatureGradientStart,
+            vox.signatureGradientMid,
+            vox.signatureGradientEnd
         )
     } else {
         listOf(
@@ -581,7 +582,7 @@ fun NewUserQuickStartBanner(
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = "Welcome to VOX",
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

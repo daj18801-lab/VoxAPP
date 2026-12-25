@@ -327,7 +327,7 @@ fun DirectThreadLongPressDialog(
         else -> "Direct Message"
     }
     val subtitleColor = when {
-        isOfficial -> SnapBlue
+        isOfficial -> MaterialTheme.colorScheme.primary
         isVoiceCallActiveOnThread || pttLiveConnected -> SafetyEmerald
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -387,13 +387,13 @@ fun DirectThreadLongPressDialog(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(SnapBlue.copy(alpha = 0.16f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Verified,
                                         contentDescription = "Official VOX",
-                                        tint = SnapBlue,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -499,7 +499,7 @@ fun DirectThreadLongPressDialog(
                                     pttEnabledForMe -> "PTT ready · Tap to connect"
                                     else -> "Start a PTT session"
                                 },
-                                tint = if (pttLiveConnected) SafetyEmerald else SnapBlue,
+                                tint = if (pttLiveConnected) SafetyEmerald else MaterialTheme.colorScheme.primary,
                                 badge = if (pttLiveConnected && !pttEnabledForMe) "LIVE" else null,
                                 highlighted = pttLiveConnected || pttEnabledForMe,
                                 enabled = canReplyInThread,
@@ -561,7 +561,7 @@ fun DirectThreadLongPressDialog(
                                     tint = when {
                                         effectiveGroupAlways -> SafetyEmerald
                                         selfDisabled -> LiveCoral
-                                        else -> SnapBlue
+                                        else -> MaterialTheme.colorScheme.primary
                                     },
                                     badge = when {
                                         effectiveGroupAlways -> "ALWAYS"
@@ -589,7 +589,7 @@ fun DirectThreadLongPressDialog(
                                     tint = when {
                                         isAlwaysPttSelected -> SafetyEmerald
                                         alwaysPttLimitReached -> ModAmber
-                                        else -> SnapBlue
+                                        else -> MaterialTheme.colorScheme.primary
                                     },
                                     badge = if (isAlwaysPttSelected) "ALWAYS" else "$alwaysPttCount/$alwaysPttMaxLimit",
                                     highlighted = isAlwaysPttSelected,
@@ -658,7 +658,7 @@ fun DirectThreadLongPressDialog(
                                 icon = Icons.Rounded.GroupAdd,
                                 title = "Add",
                                 subtitle = if (thread.isGroup) "Add a user to this group" else "Add a user to this DM",
-                                tint = SnapBlue,
+                                tint = MaterialTheme.colorScheme.primary,
                                 tag = "dm_longpress_add_user",
                                 onClick = onAddUserToGroup
                             )
@@ -870,7 +870,7 @@ fun AddUserToDirectThreadDialog(
             title = if (thread.isGroup) "Add User to Group" else "Add User to DM",
             subtitle = "Add someone to $liveThreadTitle",
             icon = Icons.Rounded.GroupAdd,
-            accentColor = SnapBlue,
+            accentColor = MaterialTheme.colorScheme.primary,
             onDismiss = onDismiss
         )
         Column(
@@ -959,7 +959,7 @@ fun AddUserToDirectThreadDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.GroupAdd,
                                     contentDescription = "Add $label",
-                                    tint = SnapBlue,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -1158,7 +1158,7 @@ fun RemoveUserFromDirectThreadDialog(
                                     val memberTier = entry?.tierEnum() ?: StaffTier.USER
                                     val memberBadge = when {
                                         memberTier == StaffTier.ADMIN -> "Administrator" to LiveCoral
-                                        memberTier == StaffTier.SUPPORT -> "Support Staff" to SnapBlue
+                                        memberTier == StaffTier.SUPPORT -> "Support Staff" to MaterialTheme.colorScheme.primary
                                         thread.isGroupAdmin(memberUid) -> "Group Admin" to ModAmber
                                         thread.wasInvitedBy(memberUid, currentUserId) -> "Invited by you" to SafetyEmerald
                                         else -> null

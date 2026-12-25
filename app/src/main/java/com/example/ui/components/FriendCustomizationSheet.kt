@@ -84,13 +84,13 @@ fun FriendCustomizationDialog(
     VoxCompactDialog(
         onDismissRequest = onDismiss,
         maxWidth = 356.dp,
-        accentBorderColor = SnapBlue
+        accentBorderColor = MaterialTheme.colorScheme.primary
     ) {
         VoxCompactDialogHeader(
             title = "Nickname & Sounds",
             subtitle = "Original: $originalName",
             icon = Icons.Rounded.NotificationsActive,
-            accentColor = SnapBlue,
+            accentColor = MaterialTheme.colorScheme.primary,
             onDismiss = onDismiss
         )
 
@@ -228,7 +228,7 @@ fun FriendCustomizationDialog(
                     Icon(
                         imageVector = Icons.Rounded.NotificationsActive,
                         contentDescription = null,
-                        tint = VoiceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
@@ -250,10 +250,10 @@ fun FriendCustomizationDialog(
                                 }
                             },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (selected) VoiceCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(
                                 width = if (selected) 1.25.dp else 1.dp,
-                                color = if (selected) VoiceCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             ),
                             modifier = Modifier
                                 .heightIn(min = 30.dp)
@@ -268,7 +268,7 @@ fun FriendCustomizationDialog(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                                         contentDescription = "Preview ${sound.label}",
-                                        tint = if (selected) VoiceCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -277,7 +277,7 @@ fun FriendCustomizationDialog(
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (selected) VoiceCyan else MaterialTheme.colorScheme.onSurface
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }

@@ -135,13 +135,15 @@ fun WhoViewedMyProfileCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
+                    val themePrimary = MaterialTheme.colorScheme.primary
+                    val themeSecondary = MaterialTheme.colorScheme.secondary
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 Brush.linearGradient(
-                                    listOf(VoxElectric.copy(alpha = 0.2f), ProBlue.copy(alpha = 0.25f))
+                                    listOf(themeSecondary.copy(alpha = 0.2f), themePrimary.copy(alpha = 0.25f))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -149,7 +151,7 @@ fun WhoViewedMyProfileCard(
                         Icon(
                             imageVector = Icons.Rounded.Visibility,
                             contentDescription = "Who viewed my profile",
-                            tint = ProBlue,
+                            tint = themePrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -167,18 +169,19 @@ fun WhoViewedMyProfileCard(
                                 else -> "No profile views yet today"
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (todayCount > 0) ProBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (todayCount > 0) themePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("who_viewed_profile_count_text")
                         )
                     }
                 }
 
+                val unlockTint = if (isUnlocked) MaterialTheme.colorScheme.primary else StageAmber
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = if (isUnlocked) ProBlue.copy(alpha = 0.16f) else StageAmber.copy(alpha = 0.18f),
+                    color = unlockTint.copy(alpha = if (isUnlocked) 0.16f else 0.18f),
                     border = BorderStroke(
                         1.dp,
-                        if (isUnlocked) ProBlue.copy(alpha = 0.45f) else StageAmber.copy(alpha = 0.5f)
+                        unlockTint.copy(alpha = if (isUnlocked) 0.45f else 0.5f)
                     )
                 ) {
                     Row(
@@ -189,13 +192,13 @@ fun WhoViewedMyProfileCard(
                         Icon(
                             imageVector = if (isUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = if (isUnlocked) ProBlue else StageAmber,
+                            tint = unlockTint,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = unlockLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (isUnlocked) ProBlue else StageAmber
+                            color = unlockTint
                         )
                     }
                 }
@@ -290,7 +293,10 @@ fun WhoViewedMyProfileCard(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(if (idx == 0) ProBlue else VoxElectric)
+                                                .background(
+                                                    if (idx == 0) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.secondary
+                                                )
                                         )
                                         Column {
                                             Text(
@@ -317,7 +323,7 @@ fun WhoViewedMyProfileCard(
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        border = BorderStroke(1.dp, ProBlue.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         shadowElevation = 4.dp,
                         modifier = Modifier.align(Alignment.Center)
                     ) {
@@ -329,7 +335,7 @@ fun WhoViewedMyProfileCard(
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = "Viewers locked",
-                                tint = ProBlue,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -381,7 +387,7 @@ fun WhoViewedMyProfileCard(
                         onClick = onUpgradeToPro,
                         enabled = !isProcessing,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ProBlue.copy(alpha = 0.7f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -391,14 +397,14 @@ fun WhoViewedMyProfileCard(
                         Icon(
                             imageVector = Icons.Rounded.WorkspacePremium,
                             contentDescription = null,
-                            tint = ProBlue,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "VOX Pro",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = ProBlue,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1
                         )
                     }

@@ -821,17 +821,18 @@ private fun parseAccentHexOrNull(rawHex: String?): Color? {
 
 /**
  * Resolves the single shared app-wide accent color from the user's equipped PTT theme,
- * defaulting to VOX blue when no PTT theme is explicitly equipped.
+ * falling back to [fallbackAccent] (or VOX blue) when no PTT theme is explicitly equipped.
  */
 fun resolveVoxAccentColor(
     equippedPttTheme: PttThemeStyle?,
-    isDark: Boolean
+    isDark: Boolean,
+    fallbackAccent: Color? = null
 ): Color {
     if (equippedPttTheme == null) {
-        return if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
+        return fallbackAccent ?: if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
     }
     val raw = parseAccentHexOrNull(equippedPttTheme.standbyColorHex)
-        ?: return if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
+        ?: return fallbackAccent ?: if (isDark) VoxBlueAccentDark else VoxBlueAccentLight
     return if (isDark && raw.luminance() < 0.16f) {
         lerp(raw, Color.White, 0.16f)
     } else {
@@ -842,10 +843,11 @@ fun resolveVoxAccentColor(
 private fun resolveVoxAccentEndColor(
     equippedPttTheme: PttThemeStyle?,
     baseAccent: Color,
-    isDark: Boolean
+    isDark: Boolean,
+    fallbackAccentEnd: Color? = null
 ): Color {
     if (equippedPttTheme == null) {
-        return if (isDark) Color(0xFF0074F0) else Color(0xFF0066E6)
+        return fallbackAccentEnd ?: if (isDark) Color(0xFF0074F0) else Color(0xFF0066E6)
     }
     val glow = parseAccentHexOrNull(equippedPttTheme.ringGlowHex)
     return if (glow != null) {
@@ -855,6 +857,12 @@ private fun resolveVoxAccentEndColor(
     } else {
         lerp(baseAccent, Color.Black, 0.14f)
     }
+}
+
+private fun Color.readableAccentOnSurface(isDark: Boolean): Color = when {
+    isDark && luminance() < 0.20f -> lerp(this, Color.White, 0.26f)
+    !isDark && luminance() > 0.36f -> lerp(this, Color(0xFF0B0D18), 0.22f)
+    else -> this
 }
 
 val LocalVoxColors = staticCompositionLocalOf { VoxLightExtendedColors }
@@ -1259,38 +1267,154 @@ fun VoxStageTheme(
 
     val resolvedOption = themeOption ?: if (darkTheme) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
     val effectiveDark = resolvedOption.isDark
-    val voxAccent = remember(equippedPttTheme, effectiveDark) {
-        resolveVoxAccentColor(equippedPttTheme = equippedPttTheme, isDark = effectiveDark)
+    val baseColorScheme = resolvedOption.colorScheme
+    val baseExtendedColors = resolvedOption.extendedColors
+    val hasPttOverride = equippedPttTheme != null
+    val voxAccent = remember(equippedPttTheme, effectiveDark, baseColorScheme.primary) {
+        resolveVoxAccentColor(
+            equippedPttTheme = equippedPttTheme,
+            isDark = effectiveDark,
+            fallbackAccent = baseColorScheme.primary
+        )
     }
-    val voxAccentEnd = remember(equippedPttTheme, voxAccent, effectiveDark) {
+    val voxAccentEnd = remember(equippedPttTheme, voxAccent, effectiveDark, baseExtendedColors.primaryButtonEnd) {
         resolveVoxAccentEndColor(
             equippedPttTheme = equippedPttTheme,
             baseAccent = voxAccent,
-            isDark = effectiveDark
+            isDark = effectiveDark,
+            fallbackAccentEnd = baseExtendedColors.primaryButtonEnd
         )
     }
     val onVoxAccent = remember(voxAccent) { voxAccent.contrastingForeground() }
-    val baseColorScheme = resolvedOption.colorScheme
-    val colorScheme = remember(baseColorScheme, voxAccent, onVoxAccent, effectiveDark) {
-        val accentContainer = if (effectiveDark) {
-            lerp(voxAccent, baseColorScheme.surface, 0.72f)
-        } else {
-            lerp(voxAccent, PureWhite, 0.86f)
-        }
-        val onAccentContainer = if (effectiveDark) {
-            lerp(voxAccent, Color.White, 0.72f)
-        } else {
-            lerp(voxAccent, Color(0xFF0B0D18), 0.38f)
-        }
-        baseColorScheme.copy(
-            primary = voxAccent,
-            onPrimary = onVoxAccent,
-            primaryContainer = accentContainer,
-            onPrimaryContainer = onAccentContainer
-        )
+    val voxAccentReadable = remember(voxAccent, effectiveDark) {
+        voxAccent.readableAccentOnSurface(effectiveDark)
     }
-    val baseExtendedColors = resolvedOption.extendedColors
-    val extendedColors = remember(baseExtendedColors, voxAccent, voxAccentEnd, onVoxAccent, effectiveDark) {
+    val colorScheme = remember(
+        resolvedOption,
+        baseColorScheme,
+        hasPttOverride,
+        voxAccent,
+        voxAccentEnd,
+        onVoxAccent,
+        effectiveDark
+    ) {
+        if (!hasPttOverride) {
+            baseColorScheme
+        } else {
+            val accentContainer = if (effectiveDark) {
+                lerp(voxAccent, baseColorScheme.surface, 0.72f)
+            } else {
+                lerp(voxAccent, PureWhite, 0.86f)
+            }
+            val onAccentContainer = if (effectiveDark) {
+                lerp(voxAccent, Color.White, 0.72f)
+            } else {
+                lerp(voxAccent, Color(0xFF0B0D18), 0.38f)
+            }
+            val secondaryAccent = voxAccentEnd
+            val onSecondaryAccent = secondaryAccent.contrastingForeground()
+            val secondaryContainer = if (effectiveDark) {
+                lerp(secondaryAccent, baseColorScheme.surface, 0.76f)
+            } else {
+                lerp(secondaryAccent, PureWhite, 0.88f)
+            }
+            val onSecondaryContainer = if (effectiveDark) {
+                lerp(secondaryAccent, Color.White, 0.74f)
+            } else {
+                lerp(secondaryAccent, Color(0xFF0B0D18), 0.42f)
+            }
+            val tertiaryAccent = if (effectiveDark) {
+                lerp(voxAccent, Color.White, 0.24f)
+            } else {
+                lerp(voxAccent, Color(0xFF0B0D18), 0.18f)
+            }
+            val tertiaryContainer = if (effectiveDark) {
+                lerp(voxAccent, baseColorScheme.surface, 0.80f)
+            } else {
+                lerp(voxAccent, PureWhite, 0.90f)
+            }
+            val inversePrimary = if (effectiveDark) {
+                lerp(voxAccent, Color(0xFF0B0D18), 0.25f)
+            } else {
+                lerp(voxAccent, Color.White, 0.42f)
+            }
+            val isDefaultBluePair = resolvedOption == AppThemeOption.PURE_WHITE_BLUE ||
+                resolvedOption == AppThemeOption.PITCH_BLACK_BLUE
+            if (isDefaultBluePair && !effectiveDark) {
+                baseColorScheme.copy(
+                    primary = voxAccent,
+                    onPrimary = onVoxAccent,
+                    primaryContainer = accentContainer,
+                    onPrimaryContainer = onAccentContainer,
+                    inversePrimary = inversePrimary,
+                    secondary = secondaryAccent,
+                    onSecondary = onSecondaryAccent,
+                    secondaryContainer = secondaryContainer,
+                    onSecondaryContainer = onSecondaryContainer,
+                    tertiary = tertiaryAccent,
+                    onTertiary = tertiaryAccent.contrastingForeground(),
+                    tertiaryContainer = tertiaryContainer,
+                    onTertiaryContainer = onAccentContainer,
+                    surfaceTint = voxAccent,
+                    background = lerp(PureWhite, voxAccent, 0.032f),
+                    surfaceVariant = lerp(PureWhite, voxAccent, 0.065f),
+                    surfaceContainerLow = lerp(PureWhite, voxAccent, 0.032f),
+                    surfaceContainerHighest = lerp(PureWhite, voxAccent, 0.09f),
+                    outline = lerp(Color(0xFFC2C6D0), voxAccent, 0.22f),
+                    outlineVariant = lerp(Color(0xFFE2E5EC), voxAccent, 0.16f)
+                )
+            } else if (isDefaultBluePair && effectiveDark) {
+                baseColorScheme.copy(
+                    primary = voxAccent,
+                    onPrimary = onVoxAccent,
+                    primaryContainer = accentContainer,
+                    onPrimaryContainer = onAccentContainer,
+                    inversePrimary = inversePrimary,
+                    secondary = secondaryAccent,
+                    onSecondary = onSecondaryAccent,
+                    secondaryContainer = secondaryContainer,
+                    onSecondaryContainer = onSecondaryContainer,
+                    tertiary = tertiaryAccent,
+                    onTertiary = tertiaryAccent.contrastingForeground(),
+                    tertiaryContainer = tertiaryContainer,
+                    onTertiaryContainer = onAccentContainer,
+                    surfaceTint = voxAccent,
+                    surfaceContainerLow = lerp(Color(0xFF0E0E11), voxAccent, 0.045f),
+                    surfaceContainer = lerp(Color(0xFF141418), voxAccent, 0.065f),
+                    surfaceContainerHigh = lerp(Color(0xFF1A1A1F), voxAccent, 0.085f),
+                    surfaceContainerHighest = lerp(Color(0xFF23232A), voxAccent, 0.11f),
+                    outline = lerp(Color(0xFF3A3A44), voxAccent, 0.22f),
+                    outlineVariant = lerp(Color(0xFF23232A), voxAccent, 0.15f)
+                )
+            } else {
+                baseColorScheme.copy(
+                    primary = voxAccent,
+                    onPrimary = onVoxAccent,
+                    primaryContainer = accentContainer,
+                    onPrimaryContainer = onAccentContainer,
+                    inversePrimary = inversePrimary,
+                    secondary = secondaryAccent,
+                    onSecondary = onSecondaryAccent,
+                    secondaryContainer = secondaryContainer,
+                    onSecondaryContainer = onSecondaryContainer,
+                    tertiary = tertiaryAccent,
+                    onTertiary = tertiaryAccent.contrastingForeground(),
+                    tertiaryContainer = tertiaryContainer,
+                    onTertiaryContainer = onAccentContainer,
+                    surfaceTint = voxAccent
+                )
+            }
+        }
+    }
+    val extendedColors = remember(
+        baseExtendedColors,
+        colorScheme,
+        voxAccent,
+        voxAccentEnd,
+        voxAccentReadable,
+        onVoxAccent,
+        effectiveDark
+    ) {
         val accentMid = lerp(voxAccent, voxAccentEnd, 0.5f)
         val accentedProBadge = if (effectiveDark) {
             VoxBadgeTokens(
@@ -1305,6 +1429,21 @@ fun VoxStageTheme(
                 content = lerp(voxAccent, Color(0xFF0B0D18), 0.30f)
             )
         }
+        val harmonizedIconCircleBg = if (effectiveDark) {
+            lerp(colorScheme.surface, voxAccent, 0.14f)
+        } else {
+            lerp(PureWhite, voxAccent, 0.10f)
+        }
+        val harmonizedSearchBg = if (effectiveDark) {
+            lerp(colorScheme.surfaceContainer, voxAccent, 0.06f)
+        } else {
+            lerp(PureWhite, voxAccent, 0.055f)
+        }
+        val harmonizedSearchBorder = if (effectiveDark) {
+            lerp(colorScheme.outline, voxAccent, 0.26f).copy(alpha = 0.65f)
+        } else {
+            lerp(colorScheme.outline, voxAccent, 0.24f).copy(alpha = 0.68f)
+        }
         baseExtendedColors.copy(
             accent = voxAccent,
             signatureGradientStart = voxAccent,
@@ -1316,7 +1455,14 @@ fun VoxStageTheme(
             activePillStart = voxAccent,
             activePillEnd = voxAccentEnd,
             activePillContent = onVoxAccent,
-            navSelectedContent = voxAccent,
+            iconCircleContainer = harmonizedIconCircleBg,
+            iconCircleContent = voxAccentReadable,
+            cardBorder = colorScheme.outlineVariant,
+            subtleCardSurface = colorScheme.surfaceContainer,
+            searchFieldSurface = harmonizedSearchBg,
+            searchFieldBorder = harmonizedSearchBorder,
+            navBarBorder = colorScheme.outlineVariant,
+            navSelectedContent = voxAccentReadable,
             navIndicatorDot = voxAccent,
             proBadge = accentedProBadge
         )

@@ -727,7 +727,7 @@ fun LobbyScreen(
                                 .padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = VoiceCyan)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -1062,14 +1062,14 @@ private fun LiveRoomCard(
     val vox = VoxTheme.colors
     val rowBg = when {
         isBouncedOut -> LiveCoral.copy(alpha = 0.08f).compositeOver(vox.cardSurface)
-        isOfficial -> SnapBlue.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
+        isOfficial -> MaterialTheme.colorScheme.primary.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
         isPinned -> ModAmber.copy(alpha = 0.07f).compositeOver(vox.cardSurface)
         isActiveEnergy -> SafetyEmerald.copy(alpha = 0.05f).compositeOver(vox.cardSurface)
         else -> vox.cardSurface
     }
     val rowDivider = when {
         isBouncedOut -> LiveCoral.copy(alpha = 0.45f)
-        isOfficial -> SnapBlue.copy(alpha = 0.45f)
+        isOfficial -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
         isPinned -> ModAmber.copy(alpha = 0.45f)
         isActiveEnergy -> SafetyEmerald.copy(alpha = 0.35f)
         else -> vox.cardBorder
@@ -1124,7 +1124,7 @@ private fun LiveRoomCard(
                                 .background(
                                     when {
                                         isBouncedOut -> LiveCoral
-                                        isOfficial -> SnapBlue
+                                        isOfficial -> MaterialTheme.colorScheme.primary
                                         else -> SafetyEmerald
                                     }
                                 )
@@ -1311,7 +1311,7 @@ private fun LiveRoomCard(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = if (isOfficial) {
-                    SnapBlue.copy(alpha = 0.12f)
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                 }
@@ -1324,7 +1324,7 @@ private fun LiveRoomCard(
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Participants",
-                        tint = if (isOfficial) SnapBlue else MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(12.dp)
                     )
                     val countText = if (!room.officialVoxChat && room.maxPrivateUsers > 0L) {
@@ -1409,7 +1409,7 @@ private fun EmptyRoomsCard(
         } else {
             stringResource(R.string.empty_rooms_subtitle)
         },
-        accentColor = VoiceCyan,
+        accentColor = MaterialTheme.colorScheme.primary,
         actionLabel = if (canCreate) "Start Live Room" else null,
         actionIcon = if (canCreate) Icons.Rounded.Add else null,
         actionTestTag = "empty_create_room_button",

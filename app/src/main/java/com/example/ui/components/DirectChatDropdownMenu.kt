@@ -395,7 +395,7 @@ fun DirectChatExpandableMenuCard(
 
                             DmDropdownToggleRow(
                                 icon = Icons.Rounded.GraphicEq,
-                                iconTint = if (isFloatingPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconTint = if (isFloatingPttEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Floating PTT",
                                 subtitle = if (needsOverlayPermissionForFloating) {
                                     "Tap Allow Overlay to float over other apps"
@@ -422,7 +422,7 @@ fun DirectChatExpandableMenuCard(
 
                             DmDropdownToggleRow(
                                 icon = if (isLockScreenPttEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                iconTint = if (isLockScreenPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconTint = if (isLockScreenPttEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Lock-Screen PTT",
                                 subtitle = if (needsOverlayPermissionForLockScreen) {
                                     "Overlay permission recommended"
@@ -455,7 +455,7 @@ fun DirectChatExpandableMenuCard(
 
                             DmDropdownToggleRow(
                                 icon = if (isVolumeDownPttEnabled) Icons.AutoMirrored.Rounded.VolumeDown else Icons.Rounded.VolumeOff,
-                                iconTint = if (isVolumeDownPttEnabled) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconTint = if (isVolumeDownPttEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 title = "Vol Down PTT",
                                 subtitle = "Hold Volume Down key to talk",
                                 checked = isVolumeDownPttEnabled,
@@ -511,7 +511,7 @@ fun DirectChatExpandableMenuCard(
 
                                 DmDropdownToggleRow(
                                     icon = Icons.Rounded.Podcasts,
-                                    iconTint = if (isMyLiveAudioListenOn) SnapBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    iconTint = if (isMyLiveAudioListenOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     title = "Live Audio",
                                     subtitle = "Listen-only live voice stream",
                                     checked = isMyLiveAudioListenOn,
@@ -615,7 +615,7 @@ fun DirectChatExpandableMenuCard(
                             if (!isGroup && onOpenFriendCustomization != null) {
                                 DmDropdownActionRow(
                                     icon = Icons.Rounded.NotificationsActive,
-                                    iconTint = if (hasFriendCustomization) SafetyEmerald else SnapBlue,
+                                    iconTint = if (hasFriendCustomization) SafetyEmerald else MaterialTheme.colorScheme.primary,
                                     title = "Nickname & Sounds",
                                     subtitle = if (hasFriendCustomization) {
                                         "Custom nickname or ringtone active · Tap to edit"

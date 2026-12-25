@@ -255,7 +255,7 @@ internal fun ReelDockedCommentBar(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = "Send comment",
-                                tint = SnapBlue,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -330,7 +330,8 @@ internal fun ReelsFeedFilterChipRow(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = when {
                             selected && filter == ReelsFeedFilter.TOP_10 -> Color.Black
-                            selected -> Color.White
+                            selected && filter == ReelsFeedFilter.SAVED -> Color.White
+                            selected -> vox.activePillContent
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
@@ -557,7 +558,7 @@ internal fun ReelsGlobalMenuSheetContent(
             icon = Icons.Rounded.Add,
             title = "Create Reel",
             subtitle = "Record up to 30s video or build a Picture Reel",
-            tint = SnapBlue,
+            tint = MaterialTheme.colorScheme.primary,
             testTag = "reels_menu_create_button",
             onClick = {
                 onClose()
@@ -697,7 +698,7 @@ internal fun ReelItemOptionsSheetContent(
                 icon = Icons.Rounded.Edit,
                 title = "Edit Reel",
                 subtitle = "Update caption, filters, text, or sticker overlays",
-                tint = SnapBlue,
+                tint = MaterialTheme.colorScheme.primary,
                 testTag = "reel_edit_button_${reel.id}",
                 onClick = {
                     onClose()

@@ -88,7 +88,7 @@ fun FloatingPttOverlayBubble(
 
     val circleColor = when {
         isTransmitting -> liveColor
-        !remoteSpeakerName.isNullOrBlank() -> SnapBlue
+        !remoteSpeakerName.isNullOrBlank() -> MaterialTheme.colorScheme.secondary
         else -> standbyColor
     }
     val circleLabel = when {
@@ -296,7 +296,7 @@ fun DockedCirclePttButton(
     val circleColor = when {
         blockedByGroupAdmin -> Color(0xFF475569)
         isTransmitting -> liveColor
-        !remoteSpeakerName.isNullOrBlank() -> SnapBlue
+        !remoteSpeakerName.isNullOrBlank() -> MaterialTheme.colorScheme.secondary
         else -> standbyColor
     }
     val circleLabel = when {

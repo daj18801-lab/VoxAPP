@@ -156,7 +156,7 @@ fun GroupDmAdminControlsSheet(
                 Icon(
                     imageVector = if (canFullModerate) Icons.Rounded.AdminPanelSettings else Icons.Rounded.SupportAgent,
                     contentDescription = if (isAppStaff) "VOX Staff Group Controls" else if (isGroupAdminOrAppAdmin) "Group DM Administrator" else "Group DM Support Staff",
-                    tint = if (isAppStaff) LiveCoral else if (isGroupAdminOrAppAdmin) VoiceCyan else SafetyEmerald,
+                    tint = if (isAppStaff) LiveCoral else if (isGroupAdminOrAppAdmin) MaterialTheme.colorScheme.primary else SafetyEmerald,
                     modifier = Modifier.size(20.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -364,7 +364,7 @@ fun GroupDmAdminControlsSheet(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -374,7 +374,7 @@ fun GroupDmAdminControlsSheet(
                         Text(
                             text = "Edit Group DM Name",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = VoiceCyan
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -475,8 +475,8 @@ fun GroupDmAdminControlsSheet(
                         .fillMaxWidth()
                         .testTag("group_dm_ptt_control_banner"),
                     shape = RoundedCornerShape(14.dp),
-                    color = VoiceCyan.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.45f))
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -486,7 +486,7 @@ fun GroupDmAdminControlsSheet(
                         Icon(
                             imageVector = Icons.Rounded.RecordVoiceOver,
                             contentDescription = "PTT Speaker Selection Active",
-                            tint = VoiceCyan,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -494,7 +494,7 @@ fun GroupDmAdminControlsSheet(
                                 text = "PTT Speaker Control Active (${thread.participantIds.size} members)",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = VoiceCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = "Groups with more than 15 users restrict Push-to-Talk to the Group Admin and selected speakers (${thread.pttAllowedUserIds.size} selected).",
@@ -564,7 +564,7 @@ fun GroupDmAdminControlsSheet(
                                     GroupModStatusPill("DND", LiveCoral)
                                 }
                                 if (requiresPttSelection && isPttSpeaker) {
-                                    GroupModStatusPill("PTT", VoiceCyan)
+                                    GroupModStatusPill("PTT", MaterialTheme.colorScheme.primary)
                                 }
                                 if (isBanned) {
                                     GroupModStatusPill("BANNED", LiveCoral)
@@ -572,7 +572,7 @@ fun GroupDmAdminControlsSheet(
                                     GroupModStatusPill("BOUNCED", ModAmber)
                                 }
                                 if (isMuted) {
-                                    GroupModStatusPill("MUTED", VoiceCyan)
+                                    GroupModStatusPill("MUTED", MaterialTheme.colorScheme.primary)
                                 }
                             }
 

@@ -717,7 +717,7 @@ fun RolePillBadge(
     val (bg, fg) = when (role) {
         ParticipantRole.HOST -> purpleTint.copy(alpha = 0.22f) to purpleTint
         ParticipantRole.MODERATOR -> purpleTint.copy(alpha = 0.18f) to purpleTint
-        ParticipantRole.SPEAKER -> VoiceCyan.copy(alpha = 0.18f) to VoiceCyan
+        ParticipantRole.SPEAKER -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) to MaterialTheme.colorScheme.primary
         ParticipantRole.LISTENER -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
@@ -792,14 +792,15 @@ fun SpeakingAvatarCircle(
             ?: userId?.let { spotlightMap[it] }?.takeIf { it.isNotBlank() }
     }
     val hasSpotlight = !resolvedSpotlightHex.isNullOrBlank()
-    val spotlightColor = remember(resolvedSpotlightHex) {
-        if (resolvedSpotlightHex != null) parseHexColor(resolvedSpotlightHex, VoiceCyan) else VoiceCyan
+    val themePrimary = MaterialTheme.colorScheme.primary
+    val spotlightColor = remember(resolvedSpotlightHex, themePrimary) {
+        if (resolvedSpotlightHex != null) parseHexColor(resolvedSpotlightHex, themePrimary) else themePrimary
     }
 
     val ringColor = if (micActive && speakingLevel > 0.04f) {
-        VoiceCyan
+        themePrimary
     } else if (micActive) {
-        VoiceCyan.copy(alpha = 0.55f)
+        themePrimary.copy(alpha = 0.55f)
     } else {
         MaterialTheme.colorScheme.outlineVariant
     }
@@ -980,7 +981,7 @@ fun TalkStreakBadge(
 fun VoiceWaveformBars(
     amplitude: Float,
     active: Boolean,
-    barColor: Color = VoiceCyan,
+    barColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
         .width(44.dp)
         .height(18.dp)

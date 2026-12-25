@@ -962,7 +962,7 @@ internal fun SupportTicketLongPressMenuDialog(
                 SupportTicketPopupActionRow(
                     icon = Icons.Rounded.Visibility,
                     label = "View Ticket",
-                    tint = SnapBlue,
+                    tint = MaterialTheme.colorScheme.primary,
                     testTag = "support_ticket_opt_view",
                     onClick = {
                         onDismiss()
@@ -1000,7 +1000,7 @@ internal fun SupportTicketLongPressMenuDialog(
                     SupportTicketPopupActionRow(
                         icon = Icons.Rounded.Person,
                         label = "View User Profile",
-                        tint = SnapBlue,
+                        tint = MaterialTheme.colorScheme.primary,
                         testTag = "support_ticket_opt_profile",
                         onClick = {
                             onDismiss()
@@ -1013,7 +1013,7 @@ internal fun SupportTicketLongPressMenuDialog(
                     SupportTicketPopupActionRow(
                         icon = Icons.Rounded.Mail,
                         label = "DM $requesterName",
-                        tint = VoiceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         testTag = "support_ticket_opt_dm",
                         onClick = {
                             onDismiss()

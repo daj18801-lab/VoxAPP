@@ -216,7 +216,7 @@ fun LazyListScope.discoverTopReelsTabItems(
                         .padding(vertical = 36.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = SnapBlue)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

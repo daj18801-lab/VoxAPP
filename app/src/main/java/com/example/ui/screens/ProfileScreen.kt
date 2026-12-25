@@ -4421,7 +4421,7 @@ fun ProfileScreen(
                                                                         Icon(
                                                                             imageVector = Icons.Rounded.CheckCircle,
                                                                             contentDescription = "Selected",
-                                                                            tint = Color(0xFF38BDF8),
+                                                                            tint = MaterialTheme.colorScheme.primary,
                                                                             modifier = Modifier
                                                                                 .size(15.dp)
                                                                                 .align(Alignment.TopEnd)
@@ -5835,7 +5835,7 @@ private fun WalletShopSummaryHeaderCard(
                             Text(
                                 text = "$bonusPttMin min",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = com.example.ui.theme.VoiceCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -6809,7 +6809,7 @@ private fun LockScreenLayoutMiniPreview(
                             modifier = Modifier
                                 .size(17.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF38BDF8).copy(alpha = 0.85f))
+                                .background(VoxTheme.accent.copy(alpha = 0.85f))
                                 .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                         )
                     }

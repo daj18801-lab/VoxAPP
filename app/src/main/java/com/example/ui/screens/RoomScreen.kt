@@ -911,7 +911,7 @@ fun RoomScreen(
         when (val state = roomState) {
             is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = VoiceCyan)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -3031,7 +3031,7 @@ private fun RoomTopBar(
                     Text(
                         text = room.categoryEnum().label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = VoiceCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -3092,7 +3092,7 @@ private fun RoomTopBar(
                 Icon(
                     imageVector = Icons.Rounded.PictureInPictureAlt,
                     contentDescription = "Minimize room to floating pill",
-                    tint = VoiceCyan,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -3107,7 +3107,7 @@ private fun RoomTopBar(
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Change or delete room name",
-                        tint = VoiceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -3142,7 +3142,7 @@ private fun RoomTopBar(
                                     } else {
                                         "Show PTT and invisible status"
                                     },
-                                    tint = if (isStatusDropdownExpanded) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isStatusDropdownExpanded) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -3185,7 +3185,7 @@ private fun RoomTopBar(
                     Icon(
                         imageVector = Icons.Rounded.Groups,
                         contentDescription = "Participants",
-                        tint = VoiceCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
@@ -3270,7 +3270,7 @@ private fun StageSection(
                     Text(
                         text = "LIVE STAGE (${stageParticipants.size})",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VoiceCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                     if (videoStreamEntries.isNotEmpty()) {
                         Surface(
@@ -3438,14 +3438,14 @@ private fun StageSection(
                                 shape = RoundedCornerShape(999.dp),
                                 color = when {
                                     isMiniOpen -> LiveCoral.copy(alpha = 0.22f)
-                                    isFloating -> VoiceCyan.copy(alpha = 0.18f)
+                                    isFloating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                     else -> MaterialTheme.colorScheme.surface
                                 },
                                 border = BorderStroke(
                                     width = if (isMiniOpen || isFloating) 1.5.dp else 1.dp,
                                     color = when {
                                         isMiniOpen -> LiveCoral
-                                        isFloating -> VoiceCyan
+                                        isFloating -> MaterialTheme.colorScheme.primary
                                         else -> LiveCoral.copy(alpha = 0.45f)
                                     }
                                 ),
@@ -3462,12 +3462,12 @@ private fun StageSection(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(if (isFloating) VoiceCyan else LiveCoral)
+                                            .background(if (isFloating) MaterialTheme.colorScheme.primary else LiveCoral)
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.Videocam,
                                         contentDescription = "Camera active",
-                                        tint = if (isFloating) VoiceCyan else LiveCoral,
+                                        tint = if (isFloating) MaterialTheme.colorScheme.primary else LiveCoral,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
@@ -3481,7 +3481,7 @@ private fun StageSection(
                                         Text(
                                             text = "FLOAT",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = VoiceCyan
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -3508,7 +3508,7 @@ private fun StageSection(
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 width = if (effectiveMic) 1.5.dp else 1.dp,
-                                color = if (effectiveMic) VoiceCyan else MaterialTheme.colorScheme.outlineVariant
+                                color = if (effectiveMic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .clickable { onSelectParticipant(p) }
@@ -3541,7 +3541,7 @@ private fun StageSection(
                                                 when {
                                                     p.mutedByMod -> LiveCoral
                                                     effectiveCam -> LiveCoral
-                                                    effectiveMic -> VoiceCyan
+                                                    effectiveMic -> MaterialTheme.colorScheme.primary
                                                     else -> MaterialTheme.colorScheme.surfaceVariant
                                                 }
                                             ),
@@ -3555,8 +3555,11 @@ private fun StageSection(
                                                 else -> Icons.Rounded.MicOff
                                             },
                                             contentDescription = "Media status",
-                                            tint = if (effectiveMic || effectiveCam || p.mutedByMod) Color.White
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = when {
+                                                p.mutedByMod || effectiveCam -> Color.White
+                                                effectiveMic -> MaterialTheme.colorScheme.onPrimary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             modifier = Modifier.size(10.dp)
                                         )
                                     }
@@ -4603,7 +4606,7 @@ private fun RoomBottomDock(
                     Text(
                         text = if (pushToTalkMode) "Mode: Hold-to-Talk" else "Mode: Open Mic",
                         style = MaterialTheme.typography.labelSmall,
-                        color = VoiceCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }

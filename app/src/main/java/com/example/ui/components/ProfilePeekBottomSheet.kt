@@ -599,7 +599,7 @@ fun ProfilePeekBottomSheet(
                     if (effectiveRoleSubtitle.isNotBlank()) {
                         ProfilePeekBadgePill(
                             label = effectiveRoleSubtitle,
-                            tint = if (isRoomLeader) VoiceCyan else MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     if (!resolvedTier.isStaff() && isProActive) {
@@ -683,7 +683,7 @@ fun ProfilePeekBottomSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Schedule,
                                         contentDescription = null,
-                                        tint = VoiceCyan,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
@@ -716,7 +716,7 @@ fun ProfilePeekBottomSheet(
                         Icon(
                             imageVector = Icons.Rounded.Article,
                             contentDescription = null,
-                            tint = SnapBlue,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
@@ -991,7 +991,7 @@ fun ProfilePeekBottomSheet(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         width = 1.5.dp,
-                        color = if (hasUnseenStory) LiveCoral.copy(alpha = borderAlpha) else VoiceCyan.copy(alpha = 0.45f)
+                        color = if (hasUnseenStory) LiveCoral.copy(alpha = borderAlpha) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1059,12 +1059,12 @@ fun ProfilePeekBottomSheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (hasUnseenStory) LiveCoral else SnapBlue
+                            color = if (hasUnseenStory) LiveCoral else MaterialTheme.colorScheme.primary
                         ) {
                             Text(
                                 text = "Watch",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = if (hasUnseenStory) Color.White else MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -1191,8 +1191,8 @@ fun ProfilePeekBottomSheet(
                                     )
                                 )
                             },
-                            border = BorderStroke(1.dp, VoiceCyan.copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VoiceCyan),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier

@@ -493,7 +493,7 @@ fun StoriesTrayRow(
                             } else if (hasVideo) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = SnapBlue,
+                                    color = MaterialTheme.colorScheme.primary,
                                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -503,7 +503,7 @@ fun StoriesTrayRow(
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
                                             contentDescription = "Video story",
-                                            tint = Color.White,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(12.dp)
                                         )
                                     }
@@ -829,7 +829,7 @@ fun DiscoveryStoryCard(
                         Surface(
                             onClick = onMessageAuthor,
                             shape = RoundedCornerShape(999.dp),
-                            color = SnapBlue.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("discover_story_chat_${group.authorId}")
@@ -842,7 +842,7 @@ fun DiscoveryStoryCard(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Chat,
                                     contentDescription = "Message user",
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
@@ -851,7 +851,7 @@ fun DiscoveryStoryCard(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     maxLines = 1
                                 )
                             }
@@ -871,7 +871,8 @@ private fun StoryAvatarCircle(
     size: Dp
 ) {
     val bitmap = rememberBase64ImageBitmap(photoBase64)
-    val bgColor = remember(colorHex) { parseStoryHexColor(colorHex, SnapBlue) }
+    val themePrimary = MaterialTheme.colorScheme.primary
+    val bgColor = remember(colorHex, themePrimary) { parseStoryHexColor(colorHex, themePrimary) }
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "V"
 
     Box(

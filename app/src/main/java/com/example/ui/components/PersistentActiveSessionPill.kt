@@ -479,8 +479,8 @@ fun PersistentActiveSessionPill(
                                 if (!current.badgeLabel.isNullOrBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = VoiceCyan.copy(alpha = 0.24f),
-                                        border = BorderStroke(0.75.dp, VoiceCyan.copy(alpha = 0.65f)),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
                                             .then(
@@ -533,14 +533,14 @@ fun PersistentActiveSessionPill(
                                         .size(34.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (current.isVideoActive) SnapBlue
+                                            if (current.isVideoActive) MaterialTheme.colorScheme.primary
                                             else Color.White.copy(alpha = 0.14f)
                                         )
                                 ) {
                                     Icon(
                                         imageVector = if (current.isVideoActive) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
                                         contentDescription = if (current.isVideoActive) "End my video" else "Turn on video",
-                                        tint = Color.White,
+                                        tint = if (current.isVideoActive) MaterialTheme.colorScheme.onPrimary else Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -643,10 +643,10 @@ fun PersistentActiveSessionPill(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (isFloatingPttOpen) SnapBlue else VoiceCyan.copy(alpha = 0.22f),
+                                    color = if (isFloatingPttOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = if (isFloatingPttOpen) Color.White.copy(alpha = 0.55f) else VoiceCyan.copy(alpha = 0.72f)
+                                        color = if (isFloatingPttOpen) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
                                     )
                                 ) {
                                     Text(
@@ -655,7 +655,7 @@ fun PersistentActiveSessionPill(
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 10.sp
                                         ),
-                                        color = Color.White,
+                                        color = if (isFloatingPttOpen) MaterialTheme.colorScheme.onPrimary else Color.White,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
                                     )
                                 }
@@ -713,10 +713,10 @@ fun PersistentActiveSessionPill(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (showVolumeControls) VoiceCyan else VoiceCyan.copy(alpha = 0.22f),
+                                    color = if (showVolumeControls) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = if (showVolumeControls) Color.White.copy(alpha = 0.72f) else VoiceCyan.copy(alpha = 0.68f)
+                                        color = if (showVolumeControls) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.68f)
                                     ),
                                     modifier = Modifier.size(28.dp)
                                 ) {
@@ -727,7 +727,7 @@ fun PersistentActiveSessionPill(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 12.sp
                                             ),
-                                            color = Color.White,
+                                            color = if (showVolumeControls) MaterialTheme.colorScheme.onPrimary else Color.White,
                                             maxLines = 1
                                         )
                                     }
