@@ -4925,7 +4925,11 @@ class MainViewModel(
         }
     }
 
-    fun purchaseOrSelectPttTheme(theme: PttThemeStyle, onInsufficientPoints: () -> Unit = {}) {
+    fun purchaseOrSelectPttTheme(
+        theme: PttThemeStyle,
+        onInsufficientPoints: () -> Unit = {},
+        onEquipped: () -> Unit = {}
+    ) {
         if (_isProcessingWallet.value) return
         val caps = realStaffCapabilities.value
         val profile = (realUserProfileState.value as? UiState.Success)?.data ?: effectiveMyProfile()
@@ -4935,7 +4939,8 @@ class MainViewModel(
                     theme = theme,
                     chirp = profile.selectedPttChirpEnum()
                 )
-                _snackbarEvents.tryEmit("${theme.label} PTT theme is already equipped")
+                onEquipped()
+                _snackbarEvents.tryEmit("Applied ${theme.label} PTT button & accent")
                 return
             }
             viewModelScope.launch(vmExceptionHandler) {
@@ -4947,6 +4952,7 @@ class MainViewModel(
                             theme = theme,
                             chirp = profile.selectedPttChirpEnum()
                         )
+                        onEquipped()
                         _snackbarEvents.tryEmit(
                             if (caps.isStaff && theme.pricePoints > 0L) {
                                 "Equipped ${theme.label} PTT button! (Free Staff Perk)"
@@ -4981,6 +4987,7 @@ class MainViewModel(
                         theme = theme,
                         chirp = profile.selectedPttChirpEnum()
                     )
+                    onEquipped()
                     _snackbarEvents.tryEmit("Unlocked & equipped ${theme.label}! (-${theme.pricePoints} pts)")
                 }
                 .onFailure { err ->

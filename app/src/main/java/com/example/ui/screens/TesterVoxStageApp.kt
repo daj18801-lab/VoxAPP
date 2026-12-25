@@ -170,7 +170,7 @@ fun TesterVoxStageApp(
     VoxStageTheme(
         darkTheme = sandbox.effectiveTheme.isDark,
         themeOption = sandbox.effectiveTheme,
-        equippedPttTheme = sandbox.selectedPttTheme,
+        equippedPttTheme = if (sandbox.usePttAccentOverride) sandbox.selectedPttTheme else null,
         appLayoutOption = sandbox.effectiveLayout
     ) {
         val layout = sandbox.effectiveLayout

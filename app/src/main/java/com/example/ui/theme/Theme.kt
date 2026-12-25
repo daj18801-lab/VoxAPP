@@ -1112,12 +1112,16 @@ object AppThemePreferences {
     private const val PREFS_NAME = "vox_app_theme_prefs"
     private const val KEY_THEME_ID = "selected_app_theme_id"
     private const val KEY_LAST_RESOLVED_THEME_ID = "last_resolved_app_theme_id"
+    private const val KEY_PTT_ACCENT_OVERRIDE = "ptt_accent_override_enabled"
 
     private val _selectedTheme = MutableStateFlow<AppThemeOption?>(null)
     val selectedTheme: StateFlow<AppThemeOption?> = _selectedTheme.asStateFlow()
 
     private val _resolvedTheme = MutableStateFlow<AppThemeOption?>(null)
     val resolvedTheme: StateFlow<AppThemeOption?> = _resolvedTheme.asStateFlow()
+
+    private val _pttAccentOverrideEnabled = MutableStateFlow(false)
+    val pttAccentOverrideEnabled: StateFlow<Boolean> = _pttAccentOverrideEnabled.asStateFlow()
 
     @Volatile
     private var loaded = false
@@ -1132,24 +1136,41 @@ object AppThemePreferences {
             val cachedResolvedId = prefs.getString(KEY_LAST_RESOLVED_THEME_ID, null)
             _selectedTheme.value = AppThemeOption.fromId(savedId)
             _resolvedTheme.value = AppThemeOption.fromId(cachedResolvedId) ?: _selectedTheme.value
+            _pttAccentOverrideEnabled.value = prefs.getBoolean(KEY_PTT_ACCENT_OVERRIDE, false)
         }
     }
 
     fun setTheme(context: Context, option: AppThemeOption) {
         loaded = true
-        val changed = _selectedTheme.value != option || _resolvedTheme.value != option
+        val changed = _selectedTheme.value != option ||
+            _resolvedTheme.value != option ||
+            _pttAccentOverrideEnabled.value
         _selectedTheme.value = option
         _resolvedTheme.value = option
+        _pttAccentOverrideEnabled.value = false
         runCatching {
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_THEME_ID, option.id)
                 .putString(KEY_LAST_RESOLVED_THEME_ID, option.id)
+                .putBoolean(KEY_PTT_ACCENT_OVERRIDE, false)
                 .apply()
         }
         if (changed) {
             runCatching { com.example.widget.VoxPttWidgetProvider.requestUpdate(context.applicationContext) }
+        }
+    }
+
+    fun setPttAccentOverrideEnabled(context: Context, enabled: Boolean) {
+        loaded = true
+        _pttAccentOverrideEnabled.value = enabled
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PTT_ACCENT_OVERRIDE, enabled)
+                .apply()
         }
     }
 
@@ -1198,7 +1219,7 @@ object AppThemePreferences {
             AppThemeOption.PURE_WHITE_BLUE
         }
         return if (!allowCustomThemes && candidate.isProOnly) {
-            if (nightModeEnabled || candidate.isDark) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
+            if (candidate.isDark) AppThemeOption.PITCH_BLACK_BLUE else AppThemeOption.PURE_WHITE_BLUE
         } else {
             candidate
         }
@@ -1409,63 +1430,73 @@ fun VoxStageTheme(
     val extendedColors = remember(
         baseExtendedColors,
         colorScheme,
+        hasPttOverride,
         voxAccent,
         voxAccentEnd,
         voxAccentReadable,
         onVoxAccent,
         effectiveDark
     ) {
-        val accentMid = lerp(voxAccent, voxAccentEnd, 0.5f)
-        val accentedProBadge = if (effectiveDark) {
-            VoxBadgeTokens(
-                container = voxAccent.copy(alpha = 0.24f),
-                border = voxAccent.copy(alpha = 0.74f),
-                content = lerp(voxAccent, Color.White, 0.56f)
+        if (!hasPttOverride) {
+            baseExtendedColors.copy(
+                accent = voxAccent,
+                iconCircleContent = voxAccentReadable,
+                navSelectedContent = voxAccentReadable,
+                navIndicatorDot = voxAccent
             )
         } else {
-            VoxBadgeTokens(
-                container = lerp(voxAccent, PureWhite, 0.84f),
-                border = voxAccent.copy(alpha = 0.62f),
-                content = lerp(voxAccent, Color(0xFF0B0D18), 0.30f)
+            val accentMid = lerp(voxAccent, voxAccentEnd, 0.5f)
+            val accentedProBadge = if (effectiveDark) {
+                VoxBadgeTokens(
+                    container = voxAccent.copy(alpha = 0.24f),
+                    border = voxAccent.copy(alpha = 0.74f),
+                    content = lerp(voxAccent, Color.White, 0.56f)
+                )
+            } else {
+                VoxBadgeTokens(
+                    container = lerp(voxAccent, PureWhite, 0.84f),
+                    border = voxAccent.copy(alpha = 0.62f),
+                    content = lerp(voxAccent, Color(0xFF0B0D18), 0.30f)
+                )
+            }
+            val harmonizedIconCircleBg = if (effectiveDark) {
+                lerp(colorScheme.surface, voxAccent, 0.14f)
+            } else {
+                lerp(PureWhite, voxAccent, 0.10f)
+            }
+            val harmonizedSearchBg = if (effectiveDark) {
+                lerp(colorScheme.surfaceContainer, voxAccent, 0.06f)
+            } else {
+                lerp(PureWhite, voxAccent, 0.055f)
+            }
+            val harmonizedSearchBorder = if (effectiveDark) {
+                lerp(colorScheme.outline, voxAccent, 0.26f).copy(alpha = 0.65f)
+            } else {
+                lerp(colorScheme.outline, voxAccent, 0.24f).copy(alpha = 0.68f)
+            }
+            baseExtendedColors.copy(
+                accent = voxAccent,
+                signatureGradientStart = voxAccent,
+                signatureGradientMid = accentMid,
+                signatureGradientEnd = voxAccentEnd,
+                primaryButtonStart = voxAccent,
+                primaryButtonEnd = voxAccentEnd,
+                primaryButtonContent = onVoxAccent,
+                activePillStart = voxAccent,
+                activePillEnd = voxAccentEnd,
+                activePillContent = onVoxAccent,
+                iconCircleContainer = harmonizedIconCircleBg,
+                iconCircleContent = voxAccentReadable,
+                cardBorder = colorScheme.outlineVariant,
+                subtleCardSurface = colorScheme.surfaceContainer,
+                searchFieldSurface = harmonizedSearchBg,
+                searchFieldBorder = harmonizedSearchBorder,
+                navBarBorder = colorScheme.outlineVariant,
+                navSelectedContent = voxAccentReadable,
+                navIndicatorDot = voxAccent,
+                proBadge = accentedProBadge
             )
         }
-        val harmonizedIconCircleBg = if (effectiveDark) {
-            lerp(colorScheme.surface, voxAccent, 0.14f)
-        } else {
-            lerp(PureWhite, voxAccent, 0.10f)
-        }
-        val harmonizedSearchBg = if (effectiveDark) {
-            lerp(colorScheme.surfaceContainer, voxAccent, 0.06f)
-        } else {
-            lerp(PureWhite, voxAccent, 0.055f)
-        }
-        val harmonizedSearchBorder = if (effectiveDark) {
-            lerp(colorScheme.outline, voxAccent, 0.26f).copy(alpha = 0.65f)
-        } else {
-            lerp(colorScheme.outline, voxAccent, 0.24f).copy(alpha = 0.68f)
-        }
-        baseExtendedColors.copy(
-            accent = voxAccent,
-            signatureGradientStart = voxAccent,
-            signatureGradientMid = accentMid,
-            signatureGradientEnd = voxAccentEnd,
-            primaryButtonStart = voxAccent,
-            primaryButtonEnd = voxAccentEnd,
-            primaryButtonContent = onVoxAccent,
-            activePillStart = voxAccent,
-            activePillEnd = voxAccentEnd,
-            activePillContent = onVoxAccent,
-            iconCircleContainer = harmonizedIconCircleBg,
-            iconCircleContent = voxAccentReadable,
-            cardBorder = colorScheme.outlineVariant,
-            subtleCardSurface = colorScheme.surfaceContainer,
-            searchFieldSurface = harmonizedSearchBg,
-            searchFieldBorder = harmonizedSearchBorder,
-            navBarBorder = colorScheme.outlineVariant,
-            navSelectedContent = voxAccentReadable,
-            navIndicatorDot = voxAccent,
-            proBadge = accentedProBadge
-        )
     }
     val layoutShapes = appLayoutOption.materialShapes()
     val view = LocalView.current

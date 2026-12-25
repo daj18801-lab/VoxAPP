@@ -102,6 +102,7 @@ data class TesterSandboxState(
     val selectedLayout: AppLayoutOption = AppLayoutOption.FLOATING_PILL,
     val selectedLockScreenLayout: LockScreenLayoutOption = LockScreenLayoutOption.MATCH_APP_LAYOUT,
     val selectedPttTheme: PttThemeStyle = PttThemeStyle.CLASSIC,
+    val usePttAccentOverride: Boolean = false,
     val selectedPttChirp: PttChirpStyle = PttChirpStyle.STANDARD,
     val threads: List<TesterChatThread> = emptyList(),
     val stories: List<TesterStory> = emptyList(),
@@ -229,7 +230,11 @@ object TesterSandboxStore {
             )
         }
         _state.update {
-            it.copy(selectedTheme = option, totalActionsCreated = it.totalActionsCreated + 1)
+            it.copy(
+                selectedTheme = option,
+                usePttAccentOverride = false,
+                totalActionsCreated = it.totalActionsCreated + 1
+            )
         }
         return Result.success(Unit)
     }
@@ -275,7 +280,11 @@ object TesterSandboxStore {
 
     fun selectPttTheme(theme: PttThemeStyle) {
         _state.update {
-            it.copy(selectedPttTheme = theme, totalActionsCreated = it.totalActionsCreated + 1)
+            it.copy(
+                selectedPttTheme = theme,
+                usePttAccentOverride = true,
+                totalActionsCreated = it.totalActionsCreated + 1
+            )
         }
     }
 

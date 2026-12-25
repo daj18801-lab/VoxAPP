@@ -223,6 +223,7 @@ internal class VoxAppState(
     private val _deviceReferralTrialClaim: State<ReferralTrialClaim?>,
     private val _isLockScreenDndOn: State<Boolean>,
     private val _selectedAppTheme: State<AppThemeOption?>,
+    private val _pttAccentOverrideEnabled: State<Boolean>,
     private val _selectedAppLayout: State<AppLayoutOption>,
     private val _userHiddenNavTabs: State<Set<String>>,
     private val _nowClockMs: State<Long>
@@ -275,6 +276,7 @@ internal class VoxAppState(
     val hasDeviceClaimedInviteTrial: Boolean get() = deviceReferralTrialClaim != null
     val isLockScreenDndOn: Boolean get() = _isLockScreenDndOn.value
     val selectedAppTheme: AppThemeOption? get() = _selectedAppTheme.value
+    val usePttAccentOverride: Boolean get() = _pttAccentOverrideEnabled.value
     val selectedAppLayout: AppLayoutOption get() = _selectedAppLayout.value
     val nowClockMs: Long get() = _nowClockMs.value
 
@@ -1056,6 +1058,7 @@ internal fun rememberVoxAppState(
     val deviceReferralTrialClaimState = deviceReferralTrialClaimFlow.collectAsStateWithLifecycle(initialValue = null)
     val isLockScreenDndOnState = LivePttSessionManager.isLockScreenDndEnabled.collectAsStateWithLifecycle()
     val selectedAppThemeState = AppThemePreferences.selectedTheme.collectAsStateWithLifecycle()
+    val pttAccentOverrideEnabledState = AppThemePreferences.pttAccentOverrideEnabled.collectAsStateWithLifecycle()
     val selectedAppLayoutState = AppLayoutPreferences.selectedLayout.collectAsStateWithLifecycle()
     val userHiddenNavTabsState = AppLayoutPreferences.hiddenNavTabs.collectAsStateWithLifecycle()
     val nowClockMs = rememberPresenceClockMillis()
@@ -1132,6 +1135,7 @@ internal fun rememberVoxAppState(
             _deviceReferralTrialClaim = deviceReferralTrialClaimState,
             _isLockScreenDndOn = isLockScreenDndOnState,
             _selectedAppTheme = selectedAppThemeState,
+            _pttAccentOverrideEnabled = pttAccentOverrideEnabledState,
             _selectedAppLayout = selectedAppLayoutState,
             _userHiddenNavTabs = userHiddenNavTabsState,
             _nowClockMs = nowClockMsState

@@ -273,6 +273,8 @@ class MainActivity : ComponentActivity() {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         runCatching {
+            com.example.ui.theme.AppThemePreferences.ensureLoaded(this)
+            com.example.ui.theme.AppLayoutPreferences.ensureLoaded(this)
             com.example.ui.theme.DisplayScalePreferences.ensureLoaded(this)
             LivePttSessionManager.syncAudioPrefs(this)
         }.onFailure { err ->

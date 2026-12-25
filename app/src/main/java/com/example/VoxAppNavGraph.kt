@@ -802,7 +802,15 @@ private fun ProfileRouteContent(state: VoxAppState) {
             mainViewModel.cancelOwnMembershipAndRefund(reason = reason, onCompleted = onDone)
         },
         onBoostMyProfile = mainViewModel::boostMyProfile,
-        onSelectOrBuyPttTheme = mainViewModel::purchaseOrSelectPttTheme,
+        onSelectOrBuyPttTheme = { theme, onInsufficientPoints ->
+            mainViewModel.purchaseOrSelectPttTheme(
+                theme = theme,
+                onInsufficientPoints = onInsufficientPoints,
+                onEquipped = {
+                    com.example.ui.theme.AppThemePreferences.setPttAccentOverrideEnabled(context, true)
+                }
+            )
+        },
         onSelectOrBuyPttChirp = mainViewModel::purchaseOrSelectPttChirp,
         onBuySpotlightFrame = mainViewModel::buySpotlightFrame,
         profileViews = profileViews,

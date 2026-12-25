@@ -2820,9 +2820,9 @@ fun ProfileScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             listOf(
-                                                Color(0xFFFFFFFF),
-                                                MaterialTheme.colorScheme.primary,
-                                                Color(0xFF141824)
+                                                activeAppTheme.previewBg,
+                                                activeAppTheme.previewAccent,
+                                                activeAppTheme.previewSurface
                                             ).forEach { swatchColor ->
                                                 Box(
                                                     modifier = Modifier
@@ -2914,6 +2914,17 @@ fun ProfileScreen(
                                                                 customUsed = 0L,
                                                                 customLimit = 0L
                                                             )
+                                                            if (com.example.media.UsageQuotaManager.isPopupSuppressedFor(
+                                                                    com.example.data.UsageLimitType.CUSTOM_THEME,
+                                                                    context
+                                                                )
+                                                            ) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    "${option.label} requires VOX Pro",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
                                                         } else {
                                                             AppThemePreferences.setTheme(context, option)
                                                             nightModeEnabled = option.isDark
