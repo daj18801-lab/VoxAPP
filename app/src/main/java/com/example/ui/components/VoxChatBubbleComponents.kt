@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -41,7 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -405,8 +408,17 @@ fun VoxChatVoiceClipContent(
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barHeights = remember {
-        listOf(6, 12, 18, 11, 20, 14, 9, 17, 21, 13, 10, 16, 12, 8, 12, 7)
+    val barAmplitudes = remember(messageId) {
+        val baseEnvelope = floatArrayOf(
+            0.28f, 0.48f, 0.72f, 0.50f, 0.86f, 0.62f, 0.38f, 0.78f,
+            0.96f, 0.64f, 0.44f, 0.82f, 0.56f, 0.36f, 0.74f, 0.90f,
+            0.60f, 0.42f, 0.76f, 0.52f, 0.38f, 0.66f, 0.46f, 0.30f
+        )
+        val seed = messageId.hashCode()
+        List(baseEnvelope.size) { index ->
+            val variation = ((((seed ushr ((index % 4) * 7)) xor (index * 31)) and 0x7) - 3.5f) * 0.025f
+            (baseEnvelope[index] + variation).coerceIn(0.22f, 1.0f)
+        }
     }
     val playBgColor = when {
         isMine -> bubbleColors.outgoingContent
@@ -428,72 +440,86 @@ fun VoxChatVoiceClipContent(
         isUnheard -> LiveCoral
         else -> bubbleColors.incomingMutedContent
     }
+    val idleBarColor = when {
+        isMine -> bubbleColors.outgoingContent.copy(alpha = 0.84f)
+        isUnheard -> LiveCoral
+        else -> bubbleColors.outgoingPrimary.copy(alpha = 0.72f)
+    }
+    val activePlayedBarColor = when {
+        isMine -> bubbleColors.outgoingContent
+        else -> LiveCoral
+    }
+    val activeUnplayedBarColor = when {
+        isMine -> bubbleColors.outgoingContent.copy(alpha = 0.34f)
+        isUnheard -> LiveCoral.copy(alpha = 0.30f)
+        else -> bubbleColors.outgoingPrimary.copy(alpha = 0.28f)
+    }
+    val clampedProgress = playbackProgress.coerceIn(0f, 1f)
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
-            .widthIn(min = 204.dp, max = 248.dp)
+            .widthIn(min = 212.dp, max = 248.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onTogglePlay)
             .testTag(containerTestTag)
     ) {
-        // Primary row: circular play button + inline waveform + duration neatly aligned
+        // Primary row: circular play button (48dp touch target) + full-width waveform + duration
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                shape = CircleShape,
-                color = playBgColor,
-                shadowElevation = if (isMine) 1.dp else 0.dp,
-                modifier = Modifier.size(36.dp)
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.testTag(playButtonTestTag)
             ) {
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier.testTag(playButtonTestTag)
+                Surface(
+                    shape = CircleShape,
+                    color = playBgColor,
+                    shadowElevation = if (isMine) 1.dp else 0.dp,
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause $title" else "Play $title",
-                        tint = playIconTint,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause $title" else "Play $title",
+                            tint = playIconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.6.dp),
+            Canvas(
                 modifier = Modifier
                     .weight(1f)
-                    .height(22.dp)
+                    .height(24.dp)
             ) {
-                barHeights.forEachIndexed { index, h ->
-                    val fraction = (index + 1).toFloat() / barHeights.size.toFloat()
-                    val activeFraction = if (isPlaying) playbackProgress.coerceAtLeast(0.08f) else 0.45f
-                    val isPassed = fraction <= activeFraction
-                    val barColor = when {
-                        isMine -> when {
-                            !isPlaying -> bubbleColors.outgoingContent.copy(alpha = if (isPassed) 0.96f else 0.45f)
-                            isPassed -> bubbleColors.outgoingContent
-                            else -> bubbleColors.outgoingContent.copy(alpha = 0.36f)
-                        }
-                        isUnheard -> if (isPlaying && !isPassed) LiveCoral.copy(alpha = 0.32f) else LiveCoral
-                        !isPlaying -> if (isPassed) {
-                            bubbleColors.outgoingPrimary
-                        } else {
-                            bubbleColors.incomingMutedContent.copy(alpha = 0.36f)
-                        }
-                        isPassed -> LiveCoral
-                        else -> bubbleColors.outgoingPrimary.copy(alpha = 0.28f)
+                val count = barAmplitudes.size
+                if (count <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+                val maxBarWidth = (size.width / count) * 0.62f
+                val barWidth = minOf(2.5.dp.toPx(), maxBarWidth).coerceAtLeast(1.5.dp.toPx())
+                val step = if (count > 1) (size.width - barWidth) / (count - 1) else 0f
+                val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+
+                barAmplitudes.forEachIndexed { index, amp ->
+                    val barFraction = (index + 0.5f) / count.toFloat()
+                    val color = if (!isPlaying) {
+                        idleBarColor
+                    } else if (clampedProgress > 0f && barFraction <= clampedProgress) {
+                        activePlayedBarColor
+                    } else {
+                        activeUnplayedBarColor
                     }
-                    Box(
-                        modifier = Modifier
-                            .width(2.6.dp)
-                            .height(h.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(barColor)
+                    val barHeight = (size.height * amp).coerceAtLeast(barWidth)
+                    val top = (size.height - barHeight) / 2f
+                    val left = index * step
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(left, top),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = corner
                     )
                 }
             }
@@ -505,13 +531,16 @@ fun VoxChatVoiceClipContent(
                     fontSize = 12.sp
                 ),
                 color = durationColor,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.padding(start = 4.dp, end = 2.dp)
             )
         }
 
-        // Discreet footer row: waveform glyph + Voice note / UNHEARD pill + optional time
+        // Discreet footer row: waveform glyph + Voice note / NEW pill + optional time
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
