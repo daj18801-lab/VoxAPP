@@ -1358,6 +1358,7 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
         currentUserId,
         state.directThreadsState,
         state.directoryEntries,
+        state.acceptedFriendIds,
         alwaysPttThreadIds,
         groupAlwaysPttEnabledThreadIds,
         groupAlwaysPttSelfDisabledThreadIds
@@ -1371,7 +1372,8 @@ private fun VoxAppPttAndCallEffects(state: VoxAppState) {
                     context = context.applicationContext,
                     myUserId = currentUserId,
                     threads = threads,
-                    directoryEntries = state.directoryEntries
+                    directoryEntries = state.directoryEntries,
+                    acceptedFriendIds = state.acceptedFriendIds
                 )
             }.getOrDefault(false)
         }

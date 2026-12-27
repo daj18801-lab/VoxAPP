@@ -53,114 +53,55 @@ data class VoxWidgetThemePalette(
  */
 object VoxPttWidgetRenderer {
 
-    fun resolvePalette(theme: AppThemeOption): VoxWidgetThemePalette {
-        val cs = theme.colorScheme
-        val ext = theme.extendedColors
-
-        val (cardStart, cardEnd, cardBorder) = when (theme) {
-            AppThemeOption.PURE_WHITE_BLUE -> Triple(
-                0xFFFFFFFF.toInt(),
-                0xFFF5FAFF.toInt(),
-                0xFFC4DFFF.toInt()
-            )
-            AppThemeOption.CLASSIC_LIGHT -> Triple(
-                0xFFFFFFFF.toInt(),
-                0xFFF6F0FF.toInt(),
-                0xFFD6CBF5.toInt()
-            )
-            AppThemeOption.PITCH_BLACK_BLUE -> Triple(
-                0xFF0A0C10.toInt(),
-                0xFF101826.toInt(),
-                0xFF1F4E8C.toInt()
-            )
-            AppThemeOption.MIDNIGHT_DARK -> Triple(
-                0xFF141126.toInt(),
-                0xFF1E173A.toInt(),
-                0xFF453778.toInt()
-            )
-            else -> if (theme.isDark) {
-                Triple(
-                    cs.surface.toArgb(),
-                    lerp(cs.surface, ext.signatureGradientStart, 0.14f).toArgb(),
-                    lerp(cs.outlineVariant, cs.primary, 0.35f).toArgb()
-                )
-            } else {
-                Triple(
-                    cs.surface.toArgb(),
-                    lerp(cs.surface, ext.signatureGradientStart, 0.08f).toArgb(),
-                    lerp(cs.outlineVariant, cs.primary, 0.28f).toArgb()
-                )
-            }
-        }
-
-        val badgeBg = if (theme.isDark) {
-            lerp(cs.surfaceContainerHigh, ext.signatureGradientStart, 0.28f).toArgb()
-        } else {
-            lerp(cs.surface, cs.primary, 0.12f).toArgb()
-        }
-        val badgeBorder = if (theme.isDark) {
-            lerp(cs.outline, cs.primary, 0.45f).toArgb()
-        } else {
-            lerp(cs.outlineVariant, cs.primary, 0.32f).toArgb()
-        }
-        val badgeText = if (theme.isDark) {
-            lerp(cs.primary, androidx.compose.ui.graphics.Color.White, 0.38f).toArgb()
-        } else {
-            cs.primary.toArgb()
-        }
-
-        val livePttStatus = if (theme.isDark) {
-            lerp(cs.primary, androidx.compose.ui.graphics.Color.White, 0.30f).toArgb()
-        } else {
-            cs.primary.toArgb()
-        }
-
-        val pttBtnStart = when (theme) {
-            AppThemeOption.CLASSIC_LIGHT -> ext.signatureGradientStart.toArgb()
-            else -> ext.primaryButtonStart.toArgb()
-        }
-        val pttBtnEnd = when (theme) {
-            AppThemeOption.CLASSIC_LIGHT -> ext.signatureGradientEnd.toArgb()
-            else -> ext.primaryButtonEnd.toArgb()
-        }
-        val pttIconColor = ext.primaryButtonStart.contrastingForeground().toArgb()
-
+    /**
+     * Resolves the redesigned light-mode white-and-blue card palette while keeping all
+     * existing status colors (LIVE red, inviting amber, connected/sent emerald).
+     */
+    fun resolvePalette(@Suppress("UNUSED_PARAMETER") theme: AppThemeOption? = null): VoxWidgetThemePalette {
         return VoxWidgetThemePalette(
-            isDark = theme.isDark,
-            cardStartColor = cardStart,
-            cardEndColor = cardEnd,
-            cardBorderColor = cardBorder,
-            primaryTextColor = cs.onSurface.toArgb(),
-            secondaryTextColor = cs.onSurfaceVariant.toArgb(),
-            livePttStatusColor = livePttStatus,
-            activeRedTextColor = if (theme.isDark) 0xFFFF6B7A.toInt() else 0xFFDC2638.toInt(),
-            sentGreenTextColor = if (theme.isDark) 0xFF34D399.toInt() else 0xFF059669.toInt(),
-            badgeBgColor = badgeBg,
-            badgeBorderColor = badgeBorder,
-            badgeTextColor = badgeText,
-            pttBtnStartColor = pttBtnStart,
-            pttBtnEndColor = pttBtnEnd,
-            pttBtnIconColor = pttIconColor,
-            avatarRingCutoutColor = cardStart
+            isDark = false,
+            cardStartColor = 0xFFFFFFFF.toInt(),
+            cardEndColor = 0xFFF8FBFF.toInt(),
+            cardBorderColor = 0xFFD6E6FF.toInt(),
+            primaryTextColor = 0xFF0F172A.toInt(),
+            secondaryTextColor = 0xFF64748B.toInt(),
+            livePttStatusColor = 0xFF1D72F3.toInt(),
+            activeRedTextColor = 0xFFDC2638.toInt(),
+            sentGreenTextColor = 0xFF059669.toInt(),
+            badgeBgColor = 0xFFEAF3FF.toInt(),
+            badgeBorderColor = 0xFFCFE2FF.toInt(),
+            badgeTextColor = 0xFF1D72F3.toInt(),
+            pttBtnStartColor = 0xFF1E3A5F.toInt(),
+            pttBtnEndColor = 0xFF294D7A.toInt(),
+            pttBtnIconColor = Color.WHITE,
+            avatarRingCutoutColor = 0xFFFFFFFF.toInt()
         )
     }
 
     /**
-     * Formats the contact display name for the widget:
+     * Formats the contact handle for the widget header:
+     * - Defaults to `@Derek` when unconfigured or blank.
      * - Admin -> red '@' prefix
      * - Support -> green '@' prefix
-     * - Regular user or group -> plain display name only (no '@' and no extra badges)
+     * - Regular user -> clean `@handle` (dark slate)
+     * - Group -> plain group title
      */
     fun formatWidgetDisplayName(
         displayName: String,
         staffTier: StaffTier,
-        isGroup: Boolean
+        isGroup: Boolean,
+        handle: String = ""
     ): CharSequence {
-        val cleanName = displayName.trim().ifBlank { "VOX Chat" }
-        if (isGroup) return cleanName
+        if (isGroup) {
+            return displayName.trim().ifBlank { "VOX Group" }
+        }
+        val cleanHandle = handle.trim().trimStart('@').ifBlank {
+            displayName.trim().trimStart('@').ifBlank { "Derek" }
+        }
+        val formatted = "@$cleanHandle"
         return when (staffTier) {
             StaffTier.ADMIN -> {
-                android.text.SpannableString("@$cleanName").apply {
+                android.text.SpannableString(formatted).apply {
                     setSpan(
                         android.text.style.ForegroundColorSpan(0xFFEF4444.toInt()),
                         0,
@@ -170,7 +111,7 @@ object VoxPttWidgetRenderer {
                 }
             }
             StaffTier.SUPPORT -> {
-                android.text.SpannableString("@$cleanName").apply {
+                android.text.SpannableString(formatted).apply {
                     setSpan(
                         android.text.style.ForegroundColorSpan(0xFF22C55E.toInt()),
                         0,
@@ -179,7 +120,7 @@ object VoxPttWidgetRenderer {
                     )
                 }
             }
-            StaffTier.USER -> cleanName
+            StaffTier.USER -> formatted
         }
     }
 
@@ -260,8 +201,8 @@ object VoxPttWidgetRenderer {
         mode: VoxWidgetModeState,
         isLiveConnectedForThread: Boolean
     ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val sizePx = (40 * density).toInt()
+        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.5f)
+        val sizePx = (38 * density).toInt().coerceIn(72, 112)
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
@@ -330,7 +271,8 @@ object VoxPttWidgetRenderer {
 
     /**
      * Renders a circular contact avatar (from cached photo or themed initials) with a crisp
-     * online/offline presence dot tucked into the bottom-right corner.
+     * online/offline presence dot tucked into the bottom-right corner and an optional blue
+     * selection ring for the active recipient in the Online Friends strip.
      */
     fun renderAvatarWithPresenceBitmap(
         context: Context,
@@ -340,18 +282,32 @@ object VoxPttWidgetRenderer {
         isGroup: Boolean,
         isOnline: Boolean,
         showPresenceDot: Boolean,
-        palette: VoxWidgetThemePalette
+        palette: VoxWidgetThemePalette,
+        targetSizeDp: Int = 38,
+        maxSizePx: Int = 116,
+        isSelected: Boolean = false
     ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val sizePx = (38 * density).toInt()
+        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.5f)
+        val sizePx = (targetSizeDp * density).toInt().coerceIn(64, maxSizePx)
+        val scaleRatio = sizePx.toFloat() / targetSizeDp.toFloat()
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
         val cx = sizePx / 2f
         val cy = sizePx / 2f
-        val avatarRadius = (sizePx / 2f) - (1.5f * density)
+        val ringInset = if (isSelected) 3.0f * scaleRatio else 1.2f * scaleRatio
+        val avatarRadius = (sizePx / 2f) - ringInset
 
-        val decodedPhoto = decodeAvatarBitmap(avatarSource)
+        if (isSelected) {
+            val selectedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f * scaleRatio
+                color = 0xFF1D72F3.toInt()
+            }
+            canvas.drawCircle(cx, cy, (sizePx / 2f) - (1.2f * scaleRatio), selectedRingPaint)
+        }
+
+        val decodedPhoto = decodeAvatarBitmap(avatarSource, maxDecodePx = maxSizePx.coerceAtMost(144))
         if (decodedPhoto != null) {
             val shader = BitmapShader(decodedPhoto, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             val matrix = Matrix()
@@ -389,26 +345,28 @@ object VoxPttWidgetRenderer {
                 color = Color.WHITE
                 textAlign = Paint.Align.CENTER
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = (if (initials.length > 1) 13.5f else 15.5f) * density
+                textSize = (if (initials.length > 1) 12.5f else 14.5f) * scaleRatio
             }
             val textY = cy - ((textPaint.descent() + textPaint.ascent()) / 2f)
             canvas.drawText(initials, cx, textY, textPaint)
         }
 
-        // Subtle hairline ring around avatar
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1f * density
-            color = if (palette.isDark) 0x33FFFFFF else 0x1F000000
+        // Subtle hairline ring around avatar when not selected
+        if (!isSelected) {
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 0.9f * scaleRatio
+                color = 0x1F0F172A
+            }
+            canvas.drawCircle(cx, cy, avatarRadius - 0.5f * scaleRatio, ringPaint)
         }
-        canvas.drawCircle(cx, cy, avatarRadius - 0.5f * density, ringPaint)
 
-        // Online / offline status dot at bottom-right with card-matched cutout ring
+        // Online / offline status dot at bottom-right with white cutout ring
         if (showPresenceDot) {
-            val dotRadius = 4.6f * density
-            val cutoutRadius = dotRadius + 1.8f * density
-            val dotCx = sizePx - cutoutRadius
-            val dotCy = sizePx - cutoutRadius
+            val dotRadius = 4.5f * scaleRatio
+            val cutoutRadius = dotRadius + 1.6f * scaleRatio
+            val dotCx = sizePx - cutoutRadius - 0.4f * scaleRatio
+            val dotCy = sizePx - cutoutRadius - 0.4f * scaleRatio
 
             val cutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
@@ -437,8 +395,8 @@ object VoxPttWidgetRenderer {
         palette: VoxWidgetThemePalette,
         mode: VoxWidgetModeState
     ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val sizePx = (44 * density).toInt()
+        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 2.5f)
+        val sizePx = (42 * density).toInt().coerceIn(76, 120)
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
@@ -525,7 +483,7 @@ object VoxPttWidgetRenderer {
         return bmp
     }
 
-    private fun decodeAvatarBitmap(source: String): Bitmap? {
+    private fun decodeAvatarBitmap(source: String, maxDecodePx: Int = 144): Bitmap? {
         val clean = source.trim()
         if (clean.isBlank()) return null
         return runCatching {
@@ -535,7 +493,7 @@ object VoxPttWidgetRenderer {
                     if (file.exists() && file.length() > 0L) {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(file.absolutePath, opts)
-                        val sample = calculateInSampleSize(opts.outWidth, opts.outHeight, 160, 160)
+                        val sample = calculateInSampleSize(opts.outWidth, opts.outHeight, maxDecodePx, maxDecodePx)
                         BitmapFactory.decodeFile(
                             file.absolutePath,
                             BitmapFactory.Options().apply { inSampleSize = sample }
@@ -546,7 +504,7 @@ object VoxPttWidgetRenderer {
                     val bytes = Base64.decode(clean, Base64.DEFAULT)
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    val sample = calculateInSampleSize(opts.outWidth, opts.outHeight, 160, 160)
+                    val sample = calculateInSampleSize(opts.outWidth, opts.outHeight, maxDecodePx, maxDecodePx)
                     BitmapFactory.decodeByteArray(
                         bytes,
                         0,

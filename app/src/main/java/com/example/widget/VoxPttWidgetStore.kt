@@ -11,6 +11,7 @@ import com.example.data.PresenceStatus
 import com.example.data.StaffTier
 import com.example.notifications.DirectMessageNotificationPrefs
 import com.example.notifications.FriendCustomizationPrefs
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +23,7 @@ data class VoxPttWidgetConfig(
     val appWidgetId: Int,
     val targetUserId: String,
     val targetDisplayName: String,
+    val targetHandle: String = "",
     val targetAvatarUrl: String,
     val avatarColorHex: String,
     val threadId: String,
@@ -33,6 +35,24 @@ data class VoxPttWidgetConfig(
     val lastUpdatedMs: Long = System.currentTimeMillis()
 ) {
     fun staffTierEnum(): StaffTier = if (isGroup) StaffTier.USER else StaffTier.fromRaw(targetStaffTier)
+}
+
+/**
+ * Cached snapshot of an online friend rendered in the widget's Online Friends strip.
+ */
+data class VoxWidgetOnlineFriend(
+    val userId: String,
+    val displayName: String,
+    val handle: String,
+    val avatarUrl: String,
+    val avatarColorHex: String,
+    val threadId: String,
+    val isOnline: Boolean = true,
+    val alwaysPttEnabled: Boolean = false,
+    val staffTier: String = StaffTier.USER.name,
+    val recentMessagePreview: String = ""
+) {
+    fun staffTierEnum(): StaffTier = StaffTier.fromRaw(staffTier)
 }
 
 enum class VoxWidgetModeState {
@@ -62,7 +82,11 @@ data class VoxWidgetTransientState(
 object VoxPttWidgetStore {
     private const val PREFS_NAME = "vox_ptt_widget_configs_v2"
     private const val KEY_CONFIG_PREFIX = "widget_cfg_"
+    private const val KEY_ONLINE_FRIENDS = "widget_online_friends_v1"
+    private const val KEY_ONLINE_FRIENDS_SYNCED_MS = "widget_online_friends_synced_ms"
     private const val AVATAR_CACHE_DIR = "vox_widget_avatars"
+    const val MAX_ONLINE_FRIENDS_CACHED = 8
+    const val MAX_ONLINE_FRIENDS_VISIBLE = 5
 
     private val transientStates = ConcurrentHashMap<Int, VoxWidgetTransientState>()
 
@@ -74,6 +98,7 @@ object VoxPttWidgetStore {
             put("appWidgetId", config.appWidgetId)
             put("targetUserId", config.targetUserId)
             put("targetDisplayName", config.targetDisplayName)
+            put("targetHandle", config.targetHandle)
             put("targetAvatarUrl", config.targetAvatarUrl)
             put("avatarColorHex", config.avatarColorHex)
             put("threadId", config.threadId)
@@ -99,9 +124,10 @@ object VoxPttWidgetStore {
             VoxPttWidgetConfig(
                 appWidgetId = appWidgetId,
                 targetUserId = obj.optString("targetUserId", "").trim(),
-                targetDisplayName = obj.optString("targetDisplayName", "").trim().ifBlank { "VOX Chat" },
+                targetDisplayName = obj.optString("targetDisplayName", "").trim().ifBlank { "Derek" },
+                targetHandle = obj.optString("targetHandle", "").trim(),
                 targetAvatarUrl = obj.optString("targetAvatarUrl", "").trim(),
-                avatarColorHex = obj.optString("avatarColorHex", "#6D4AFF").trim().ifBlank { "#6D4AFF" },
+                avatarColorHex = obj.optString("avatarColorHex", "#1E3A5F").trim().ifBlank { "#1E3A5F" },
                 threadId = threadId,
                 isGroup = obj.optBoolean("isGroup", false),
                 alwaysPttEnabled = obj.optBoolean("alwaysPttEnabled", false),
@@ -111,6 +137,88 @@ object VoxPttWidgetStore {
                 lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L)
             )
         }.getOrNull()
+    }
+
+    fun saveOnlineFriends(context: Context, friends: List<VoxWidgetOnlineFriend>, syncedAtMs: Long = System.currentTimeMillis()) {
+        val arr = JSONArray()
+        friends.take(MAX_ONLINE_FRIENDS_CACHED).forEach { f ->
+            arr.put(
+                JSONObject().apply {
+                    put("userId", f.userId)
+                    put("displayName", f.displayName)
+                    put("handle", f.handle)
+                    put("avatarUrl", f.avatarUrl)
+                    put("avatarColorHex", f.avatarColorHex)
+                    put("threadId", f.threadId)
+                    put("isOnline", f.isOnline)
+                    put("alwaysPttEnabled", f.alwaysPttEnabled)
+                    put("staffTier", f.staffTier)
+                    put("recentMessagePreview", f.recentMessagePreview)
+                }
+            )
+        }
+        prefs(context).edit()
+            .putString(KEY_ONLINE_FRIENDS, arr.toString())
+            .putLong(KEY_ONLINE_FRIENDS_SYNCED_MS, syncedAtMs)
+            .apply()
+    }
+
+    fun getOnlineFriends(context: Context): List<VoxWidgetOnlineFriend> {
+        val raw = prefs(context).getString(KEY_ONLINE_FRIENDS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val uid = obj.optString("userId", "").trim()
+                    if (uid.isBlank()) continue
+                    add(
+                        VoxWidgetOnlineFriend(
+                            userId = uid,
+                            displayName = obj.optString("displayName", "").trim().ifBlank { "Friend" },
+                            handle = obj.optString("handle", "").trim(),
+                            avatarUrl = obj.optString("avatarUrl", "").trim(),
+                            avatarColorHex = obj.optString("avatarColorHex", "#1E3A5F").trim().ifBlank { "#1E3A5F" },
+                            threadId = obj.optString("threadId", "").trim(),
+                            isOnline = obj.optBoolean("isOnline", true),
+                            alwaysPttEnabled = obj.optBoolean("alwaysPttEnabled", false),
+                            staffTier = obj.optString("staffTier", StaffTier.USER.name).trim().ifBlank { StaffTier.USER.name },
+                            recentMessagePreview = obj.optString("recentMessagePreview", "").trim()
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun getOnlineFriendsSyncedAtMs(context: Context): Long =
+        prefs(context).getLong(KEY_ONLINE_FRIENDS_SYNCED_MS, 0L)
+
+    fun switchWidgetToFriend(
+        context: Context,
+        appWidgetId: Int,
+        friend: VoxWidgetOnlineFriend,
+        resolvedThreadId: String = friend.threadId
+    ): VoxPttWidgetConfig {
+        val existing = getConfig(context, appWidgetId)
+        val updated = VoxPttWidgetConfig(
+            appWidgetId = appWidgetId,
+            targetUserId = friend.userId,
+            targetDisplayName = friend.displayName,
+            targetHandle = friend.handle,
+            targetAvatarUrl = friend.avatarUrl,
+            avatarColorHex = friend.avatarColorHex,
+            threadId = resolvedThreadId.ifBlank { existing?.threadId.orEmpty() },
+            isGroup = false,
+            alwaysPttEnabled = friend.alwaysPttEnabled,
+            isOnline = friend.isOnline,
+            targetStaffTier = friend.staffTier,
+            recentMessagePreview = friend.recentMessagePreview,
+            lastUpdatedMs = System.currentTimeMillis()
+        )
+        saveConfig(context, updated)
+        return updated
     }
 
     fun deleteConfigs(context: Context, appWidgetIds: IntArray) {
@@ -212,6 +320,10 @@ object VoxPttWidgetStore {
         val raw = thread?.lastMessageText?.trim().orEmpty()
         if (raw.isBlank()) return ""
         val cleaned = raw.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        val voiceMatch = Regex("Voice note\\s*\\([^)]+\\)", RegexOption.IGNORE_CASE).find(cleaned)
+        if (voiceMatch != null) {
+            return voiceMatch.value.replaceFirstChar { it.uppercase() }
+        }
         val senderId = thread?.lastMessageSenderId?.trim().orEmpty()
         val withPrefix = when {
             senderId.isNotBlank() && senderId == myUserId -> "You: $cleaned"
@@ -220,6 +332,15 @@ object VoxPttWidgetStore {
             else -> cleaned
         }
         return withPrefix.take(72)
+    }
+
+    /**
+     * Formats a handle cleanly without leading `@` characters.
+     */
+    fun sanitizeHandle(rawHandle: String, fallbackName: String): String {
+        val cleaned = rawHandle.trim().trimStart('@').replace(Regex("\\s+"), "")
+        if (cleaned.isNotBlank()) return cleaned.take(24)
+        return fallbackName.trim().trimStart('@').take(24)
     }
 
     /**
@@ -279,23 +400,99 @@ object VoxPttWidgetStore {
     }
 
     /**
-     * Syncs all placed home-screen widgets against live Firestore [threads] and [directoryEntries].
-     * Returns true if any widget's visible metadata changed and needs a RemoteViews redraw.
+     * Syncs all placed home-screen widgets and the Online Friends strip against live Firestore
+     * [threads], [directoryEntries], and optional [acceptedFriendIds].
+     * Returns true if any widget's visible metadata or online friends strip changed.
      */
     fun syncFromLiveData(
         context: Context,
         myUserId: String,
         threads: List<DirectThread>,
-        directoryEntries: List<DirectoryEntry>
+        directoryEntries: List<DirectoryEntry>,
+        acceptedFriendIds: Set<String> = emptySet()
     ): Boolean {
         if (myUserId.isBlank()) return false
         val activeConfigs = getAllConfiguredWidgets(context)
         if (activeConfigs.isEmpty()) return false
 
         val threadsById = threads.associateBy { it.id }
+        val oneToOneThreadByPeer = HashMap<String, DirectThread>()
+        threads.forEach { t ->
+            if (!t.isGroupConversation() && !t.voxOfficial && !t.hasAnyBlock() && !t.isUserKicked(myUserId)) {
+                val peer = t.otherUserId(myUserId)
+                if (peer.isNotBlank()) {
+                    val prev = oneToOneThreadByPeer[peer]
+                    val prevMs = prev?.updatedAt?.toDate()?.time ?: 0L
+                    val curMs = t.updatedAt?.toDate()?.time ?: 0L
+                    if (prev == null || curMs >= prevMs) {
+                        oneToOneThreadByPeer[peer] = t
+                    }
+                }
+            }
+        }
         val directoryByUid = directoryEntries.associateBy { it.userId.ifBlank { it.id } }
         val nowMs = System.currentTimeMillis()
         var anyChanged = false
+
+        // Sync Online Friends strip (prefer accepted friends; fallback to 1:1 DM peers if friendships not yet loaded)
+        val candidateFriendUids = when {
+            acceptedFriendIds.isNotEmpty() -> acceptedFriendIds
+            else -> oneToOneThreadByPeer.keys
+        }.filter { it.isNotBlank() && it != myUserId }
+
+        val updatedOnlineFriends = candidateFriendUids.mapNotNull { peerUid ->
+            val dir = directoryByUid[peerUid] ?: return@mapNotNull null
+            if (dir.isBannedOrDeleted()) return@mapNotNull null
+            val isOnline = dir.displayedStatusFor(viewerIsStaff = false, nowMillis = nowMs) == PresenceStatus.ONLINE
+            if (!isOnline) return@mapNotNull null
+            val thread = oneToOneThreadByPeer[peerUid]
+            val baseName = dir.effectiveDisplayName().takeIf { it.isNotBlank() }
+                ?: thread?.otherName(myUserId)?.takeIf { it.isNotBlank() }
+                ?: "Friend"
+            val displayName = FriendCustomizationPrefs.resolveDisplayName(context, peerUid, baseName)
+            val handle = sanitizeHandle(dir.effectiveHandle(), displayName)
+            val photoB64 = dir.effectivePhotoBase64()
+            val avatarUrl = if (photoB64.isNotBlank()) {
+                cacheAvatarBase64IfPresent(context, peerUid, photoB64)
+            } else ""
+            val colorHex = dir.avatarColorHex.takeIf { it.startsWith("#") }
+                ?: thread?.otherColorHex(myUserId)?.takeIf { it.startsWith("#") }
+                ?: "#1E3A5F"
+            val baseTier = dir.tierEnum()
+            val resolvedTier = LiveDisplayNameRegistry.resolveTier(peerUid, baseTier).name
+            val alwaysPtt = resolveRecipientAlwaysPtt(
+                thread = thread,
+                directoryEntry = dir,
+                myUserId = myUserId,
+                targetUserId = peerUid,
+                context = context
+            )
+            VoxWidgetOnlineFriend(
+                userId = peerUid,
+                displayName = displayName,
+                handle = handle,
+                avatarUrl = avatarUrl,
+                avatarColorHex = colorHex,
+                threadId = thread?.id.orEmpty(),
+                isOnline = true,
+                alwaysPttEnabled = alwaysPtt,
+                staffTier = resolvedTier,
+                recentMessagePreview = formatRecentMessagePreview(thread, myUserId)
+            )
+        }.sortedWith(
+            compareByDescending<VoxWidgetOnlineFriend> { f ->
+                activeConfigs.any { it.targetUserId == f.userId }
+            }
+                .thenByDescending { it.alwaysPttEnabled }
+                .thenByDescending { f -> oneToOneThreadByPeer[f.userId]?.updatedAt?.toDate()?.time ?: 0L }
+                .thenBy { it.handle.lowercase() }
+        ).take(MAX_ONLINE_FRIENDS_CACHED)
+
+        val previousOnlineFriends = getOnlineFriends(context)
+        if (updatedOnlineFriends != previousOnlineFriends) {
+            saveOnlineFriends(context, updatedOnlineFriends, nowMs)
+            anyChanged = true
+        }
 
         activeConfigs.forEach { cfg ->
             val thread = threadsById[cfg.threadId]
@@ -336,6 +533,13 @@ object VoxPttWidgetStore {
                 else -> cfg.targetDisplayName
             }
 
+            val resolvedHandle = when {
+                cfg.isGroup -> ""
+                dirEntry != null -> sanitizeHandle(dirEntry.effectiveHandle(), resolvedName)
+                cfg.targetHandle.isNotBlank() -> cfg.targetHandle
+                else -> sanitizeHandle("", resolvedName)
+            }
+
             val resolvedStaffTier = if (cfg.isGroup || peerUid.isBlank()) {
                 StaffTier.USER.name
             } else {
@@ -369,6 +573,7 @@ object VoxPttWidgetStore {
             if (resolvedAlwaysPtt != cfg.alwaysPttEnabled ||
                 resolvedOnline != cfg.isOnline ||
                 resolvedName != cfg.targetDisplayName ||
+                resolvedHandle != cfg.targetHandle ||
                 resolvedStaffTier != cfg.targetStaffTier ||
                 resolvedPreview != cfg.recentMessagePreview ||
                 resolvedColorHex != cfg.avatarColorHex ||
@@ -379,6 +584,7 @@ object VoxPttWidgetStore {
                     cfg.copy(
                         targetUserId = peerUid,
                         targetDisplayName = resolvedName,
+                        targetHandle = resolvedHandle,
                         targetAvatarUrl = resolvedAvatarUrl,
                         avatarColorHex = resolvedColorHex,
                         alwaysPttEnabled = resolvedAlwaysPtt,

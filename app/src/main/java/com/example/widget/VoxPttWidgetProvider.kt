@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -18,7 +19,6 @@ import com.example.R
 import com.example.media.LivePttSessionManager
 import com.example.media.PrivateCallForegroundService
 import com.example.notifications.DirectMessageNotificationHelper
-import com.example.ui.theme.AppThemePreferences
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -128,8 +128,27 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            ACTION_WIDGET_SELECT_FRIEND -> {
+                val widgetId = intent.getIntExtra(
+                    AppWidgetManager.EXTRA_APPWIDGET_ID,
+                    AppWidgetManager.INVALID_APPWIDGET_ID
+                )
+                val targetUserId = intent.getStringExtra(EXTRA_TARGET_USER_ID).orEmpty().trim()
+                if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && targetUserId.isNotBlank()) {
+                    VoxPttWidgetActionHandler.switchWidgetToFriend(
+                        context = context.applicationContext,
+                        appWidgetId = widgetId,
+                        targetUserId = targetUserId
+                    )
+                }
+            }
+
             ACTION_REFRESH_WIDGET -> {
                 requestUpdate(context)
+                VoxPttWidgetActionHandler.refreshOnlineFriendsFromFirestoreIfStale(
+                    context = context.applicationContext,
+                    force = true
+                )
             }
         }
     }
@@ -138,7 +157,31 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE_PTT = "com.example.widget.ACTION_TOGGLE_PTT"
         const val ACTION_WIDGET_PTT_TAP = "com.example.widget.ACTION_WIDGET_PTT_TAP"
         const val ACTION_WIDGET_LIVE_PTT_INVITE = "com.example.widget.ACTION_WIDGET_LIVE_PTT_INVITE"
+        const val ACTION_WIDGET_SELECT_FRIEND = "com.example.widget.ACTION_WIDGET_SELECT_FRIEND"
         const val ACTION_REFRESH_WIDGET = "com.example.widget.ACTION_REFRESH_WIDGET"
+        const val EXTRA_TARGET_USER_ID = "extra_target_user_id"
+
+        private val FRIEND_SLOT_IDS = intArrayOf(
+            R.id.ptt_widget_friend_slot_0,
+            R.id.ptt_widget_friend_slot_1,
+            R.id.ptt_widget_friend_slot_2,
+            R.id.ptt_widget_friend_slot_3,
+            R.id.ptt_widget_friend_slot_4
+        )
+        private val FRIEND_AVATAR_IDS = intArrayOf(
+            R.id.ptt_widget_friend_avatar_0,
+            R.id.ptt_widget_friend_avatar_1,
+            R.id.ptt_widget_friend_avatar_2,
+            R.id.ptt_widget_friend_avatar_3,
+            R.id.ptt_widget_friend_avatar_4
+        )
+        private val FRIEND_HANDLE_IDS = intArrayOf(
+            R.id.ptt_widget_friend_handle_0,
+            R.id.ptt_widget_friend_handle_1,
+            R.id.ptt_widget_friend_handle_2,
+            R.id.ptt_widget_friend_handle_3,
+            R.id.ptt_widget_friend_handle_4
+        )
 
         fun requestUpdate(context: Context) {
             runCatching {
@@ -167,13 +210,18 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray
         ) {
             val appContext = context.applicationContext
-            val activeTheme = AppThemePreferences.getLastResolvedTheme(appContext)
-            val palette = VoxPttWidgetRenderer.resolvePalette(activeTheme)
+            val palette = VoxPttWidgetRenderer.resolvePalette()
             val hasMicPermission = ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             val isSignedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+            if (isSignedIn) {
+                VoxPttWidgetActionHandler.refreshOnlineFriendsFromFirestoreIfStale(appContext)
+            }
+
+            val onlineFriends = VoxPttWidgetStore.getOnlineFriends(appContext)
+                .take(VoxPttWidgetStore.MAX_ONLINE_FRIENDS_VISIBLE)
 
             val liveActiveThreadId = LivePttSessionManager.activeThreadId.value
             val isLiveConnectedGlobal = LivePttSessionManager.isConnected.value
@@ -214,49 +262,49 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
                 val isLiveConnected = effectiveMode == VoxWidgetModeState.LIVE_PTT_CONNECTED
 
                 val options = runCatching { appWidgetManager.getAppWidgetOptions(widgetId) }.getOrNull()
-                val widthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 220)
-                    ?.takeIf { it > 0 } ?: 220
-                val heightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64)
-                    ?.takeIf { it > 0 } ?: 64
+                val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180) ?: 180
+                val maxHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeightDp) ?: minHeightDp
+                val effectiveHeightDp = maxOf(minHeightDp, maxHeightDp)
+                val showExpandedSections = effectiveHeightDp >= 120
 
                 val views = RemoteViews(appContext.packageName, R.layout.widget_vox_ptt)
 
-                // 1) Dynamic theme-matched capsule card background
-                val cardBitmap = VoxPttWidgetRenderer.renderCapsuleCardBitmap(
-                    context = appContext,
-                    palette = palette,
-                    widthDp = widthDp,
-                    heightDp = heightDp,
-                    isLiveOrRecording = isLiveOrRecording,
-                    isSent = isSent,
-                    isInviting = isInviting,
-                    isLiveConnected = isLiveConnected
-                )
-                views.setImageViewBitmap(R.id.ptt_widget_card_bg, cardBitmap)
+                // 1) Crisp XML rounded white-and-blue card background (zero bitmap memory overhead)
+                val cardBgRes = when {
+                    isLiveOrRecording -> R.drawable.bg_vox_widget_card_live
+                    isSent || isLiveConnected -> R.drawable.bg_vox_widget_card_sent
+                    isInviting -> R.drawable.bg_vox_widget_card_inviting
+                    else -> R.drawable.bg_vox_widget_card_light
+                }
+                views.setImageViewResource(R.id.ptt_widget_card_bg, cardBgRes)
 
-                // 2) Contact avatar / initials + online/offline presence dot
-                val displayName = config?.targetDisplayName?.ifBlank { "VOX Chat" }
-                    ?: appContext.getString(R.string.ptt_widget_idle_label)
+                // 2) Contact avatar / initials + green online/offline presence dot
+                val displayName = config?.targetDisplayName?.ifBlank { "Derek" } ?: "Derek"
+                val displayHandle = config?.targetHandle.orEmpty()
                 val avatarBitmap = VoxPttWidgetRenderer.renderAvatarWithPresenceBitmap(
                     context = appContext,
                     displayName = displayName,
                     avatarSource = config?.targetAvatarUrl.orEmpty(),
-                    avatarColorHex = config?.avatarColorHex ?: "#6D4AFF",
+                    avatarColorHex = config?.avatarColorHex ?: "#1E3A5F",
                     isGroup = config?.isGroup == true,
-                    isOnline = config?.isOnline == true,
-                    showPresenceDot = config != null,
-                    palette = palette
+                    isOnline = config?.isOnline ?: (config == null),
+                    showPresenceDot = true,
+                    palette = palette,
+                    targetSizeDp = 38,
+                    maxSizePx = 112,
+                    isSelected = false
                 )
                 views.setImageViewBitmap(R.id.ptt_widget_avatar, avatarBitmap)
 
-                // 3) Contact display name (red '@' for Admin, green '@' for Support only; plain name for regular users)
+                // 3) Selected friend handle (defaults to @Derek; red '@' for Admin, green '@' for Support)
                 val styledName: CharSequence = if (config == null) {
-                    displayName
+                    appContext.getString(R.string.ptt_widget_default_handle)
                 } else {
                     VoxPttWidgetRenderer.formatWidgetDisplayName(
                         displayName = displayName,
                         staffTier = config.staffTierEnum(),
-                        isGroup = config.isGroup
+                        isGroup = config.isGroup,
+                        handle = displayHandle
                     )
                 }
                 views.setTextViewText(R.id.ptt_widget_name, styledName)
@@ -338,7 +386,64 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
                 val iconTint = if (isLiveOrRecording || isSent) android.graphics.Color.WHITE else palette.pttBtnIconColor
                 views.setInt(R.id.ptt_widget_mic_icon, "setColorFilter", iconTint)
 
-                // 7) Per-widget independent PendingIntents (unique request codes + unique data URIs)
+                // 7) Online Friends Strip + Quick Message Pill (collapse gracefully if resized to 1-row)
+                val sectionVis = if (showExpandedSections) View.VISIBLE else View.GONE
+                views.setViewVisibility(R.id.ptt_widget_divider_friends, sectionVis)
+                views.setViewVisibility(R.id.ptt_widget_online_section, sectionVis)
+                views.setViewVisibility(R.id.ptt_widget_quick_msg_section, sectionVis)
+
+                if (showExpandedSections) {
+                    if (onlineFriends.isEmpty()) {
+                        views.setViewVisibility(R.id.ptt_widget_online_row, View.GONE)
+                        views.setViewVisibility(R.id.ptt_widget_online_empty, View.VISIBLE)
+                        views.setViewVisibility(R.id.ptt_widget_online_count, View.GONE)
+                    } else {
+                        views.setViewVisibility(R.id.ptt_widget_online_row, View.VISIBLE)
+                        views.setViewVisibility(R.id.ptt_widget_online_empty, View.GONE)
+                        views.setViewVisibility(R.id.ptt_widget_online_count, View.VISIBLE)
+                        views.setTextViewText(R.id.ptt_widget_online_count, "${onlineFriends.size} online")
+
+                        FRIEND_SLOT_IDS.indices.forEach { index ->
+                            val friend = onlineFriends.getOrNull(index)
+                            if (friend == null) {
+                                views.setViewVisibility(FRIEND_SLOT_IDS[index], View.INVISIBLE)
+                            } else {
+                                views.setViewVisibility(FRIEND_SLOT_IDS[index], View.VISIBLE)
+                                val isSelected = config != null && !config.isGroup && config.targetUserId == friend.userId
+                                val friendBmp = VoxPttWidgetRenderer.renderAvatarWithPresenceBitmap(
+                                    context = appContext,
+                                    displayName = friend.displayName,
+                                    avatarSource = friend.avatarUrl,
+                                    avatarColorHex = friend.avatarColorHex,
+                                    isGroup = false,
+                                    isOnline = true,
+                                    showPresenceDot = true,
+                                    palette = palette,
+                                    targetSizeDp = 36,
+                                    maxSizePx = 92,
+                                    isSelected = isSelected
+                                )
+                                views.setImageViewBitmap(FRIEND_AVATAR_IDS[index], friendBmp)
+                                val handleLabel = "@${friend.handle.ifBlank { friend.displayName }}"
+                                views.setTextViewText(FRIEND_HANDLE_IDS[index], handleLabel)
+                                views.setTextColor(
+                                    FRIEND_HANDLE_IDS[index],
+                                    if (isSelected) 0xFF1D72F3.toInt() else 0xFF334155.toInt()
+                                )
+                                views.setOnClickPendingIntent(
+                                    FRIEND_SLOT_IDS[index],
+                                    buildSelectFriendPendingIntent(appContext, widgetId, friend.userId, index)
+                                )
+                            }
+                        }
+                    }
+
+                    val quickReplyPendingIntent = buildQuickReplyPendingIntent(appContext, widgetId, config, isSignedIn)
+                    views.setOnClickPendingIntent(R.id.ptt_widget_quick_msg_bar, quickReplyPendingIntent)
+                    views.setOnClickPendingIntent(R.id.ptt_widget_quick_msg_send, quickReplyPendingIntent)
+                }
+
+                // 8) Per-widget independent PendingIntents (unique request codes + unique data URIs)
                 val contactPendingIntent = buildContactAreaPendingIntent(appContext, widgetId, config)
                 val liveInvitePendingIntent = buildLivePttButtonPendingIntent(
                     context = appContext,
@@ -360,6 +465,57 @@ class VoxPttWidgetProvider : AppWidgetProvider() {
 
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
+        }
+
+        private fun buildSelectFriendPendingIntent(
+            context: Context,
+            widgetId: Int,
+            targetUserId: String,
+            slotIndex: Int
+        ): PendingIntent {
+            val intent = Intent(context, VoxPttWidgetProvider::class.java).apply {
+                action = ACTION_WIDGET_SELECT_FRIEND
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(EXTRA_TARGET_USER_ID, targetUserId)
+                data = Uri.parse("vox://widget/$widgetId/select_friend/$targetUserId")
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                widgetId * 20 + 10 + slotIndex,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun buildQuickReplyPendingIntent(
+            context: Context,
+            widgetId: Int,
+            config: VoxPttWidgetConfig?,
+            isSignedIn: Boolean
+        ): PendingIntent {
+            val intent = when {
+                !isSignedIn -> Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    data = Uri.parse("vox://widget/$widgetId/sign_in_quick_reply")
+                }
+                config == null || config.threadId.isBlank() -> Intent(context, VoxPttWidgetConfigActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    data = Uri.parse("vox://widget/$widgetId/config_quick_reply")
+                }
+                else -> Intent(context, VoxPttWidgetQuickReplyActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    putExtra(DirectMessageNotificationHelper.EXTRA_DM_THREAD_ID, config.threadId)
+                    data = Uri.parse("vox://widget/$widgetId/quick_reply/${config.threadId}")
+                }
+            }
+            return PendingIntent.getActivity(
+                context,
+                widgetId * 20 + 4,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
 
         private fun buildContactAreaPendingIntent(

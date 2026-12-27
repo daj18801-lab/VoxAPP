@@ -98,6 +98,160 @@ object VoxPttWidgetActionHandler {
     val isWidgetVoiceNoteRecording: Boolean
         get() = activeRecorder?.isRecording == true
 
+    @Volatile
+    private var lastOnlineFriendsRefreshMs: Long = 0L
+
+    private const val ONLINE_FRIENDS_REFRESH_COOLDOWN_MS = 20_000L
+
+    /**
+     * Switches the active target of [appWidgetId] to [targetUserId] from the Online Friends strip.
+     * Switches instantaneously when a DM thread is already cached; otherwise opens/creates one in Firestore.
+     */
+    fun switchWidgetToFriend(
+        context: Context,
+        appWidgetId: Int,
+        targetUserId: String
+    ) {
+        val appContext = context.applicationContext
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID || targetUserId.isBlank()) return
+        val friend = VoxPttWidgetStore.getOnlineFriends(appContext)
+            .firstOrNull { it.userId == targetUserId } ?: return
+
+        LivePttSessionManager.triggerPttHaptic(appContext)
+
+        if (friend.threadId.isNotBlank()) {
+            VoxPttWidgetStore.switchWidgetToFriend(appContext, appWidgetId, friend, friend.threadId)
+            VoxPttWidgetStore.setTransientState(appWidgetId, VoxWidgetTransientState(VoxWidgetModeState.IDLE))
+            VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+            return
+        }
+
+        val currentUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (currentUid.isBlank()) {
+            launchVoxMain(appContext, null)
+            return
+        }
+        scope.launch {
+            val resolvedThreadId = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dbId = appContext.getString(R.string.firestore_database_id)
+                    val db = resolveFirestoreInstance(appContext, dbId)
+                    val profileSnap = runCatching { db.collection("users").document(currentUid).get().await() }.getOrNull()
+                    val staffSnap = runCatching { db.collection("staffRoles").document(currentUid).get().await() }.getOrNull()
+                    val myTier = StaffTier.fromRaw(staffSnap?.getString("staffTier"))
+                    val myProfile = runCatching { profileSnap?.toObject(UserProfile::class.java) }.getOrNull()
+                        ?: UserProfile(
+                            userId = currentUid,
+                            displayName = Firebase.auth.currentUser?.displayName?.trim().orEmpty().ifBlank { "Member" }
+                        )
+                    VoxStageRepository(db, Firebase.auth).openOrCreateDirectThread(
+                        myProfile = myProfile,
+                        myTier = myTier,
+                        otherUserId = friend.userId,
+                        otherName = friend.displayName,
+                        otherColorHex = friend.avatarColorHex,
+                        otherTier = friend.staffTierEnum()
+                    ).getOrNull()
+                }.getOrNull()
+            }
+            if (!resolvedThreadId.isNullOrBlank()) {
+                val updatedFriend = friend.copy(threadId = resolvedThreadId)
+                val cachedList = VoxPttWidgetStore.getOnlineFriends(appContext).map {
+                    if (it.userId == friend.userId) updatedFriend else it
+                }
+                VoxPttWidgetStore.saveOnlineFriends(appContext, cachedList)
+                VoxPttWidgetStore.switchWidgetToFriend(appContext, appWidgetId, updatedFriend, resolvedThreadId)
+                VoxPttWidgetStore.setTransientState(appWidgetId, VoxWidgetTransientState(VoxWidgetModeState.IDLE))
+                VoxPttWidgetProvider.updateSingleWidget(appContext, appWidgetId)
+            } else {
+                showBriefWidgetStatus(
+                    appContext = appContext,
+                    appWidgetId = appWidgetId,
+                    mode = VoxWidgetModeState.ERROR,
+                    message = "Could not switch",
+                    onDone = {}
+                )
+            }
+        }
+    }
+
+    /**
+     * Lightweight, throttled Firestore refresh of online friends and widget thread previews
+     * so the widget stays current even when the main app isn't open.
+     */
+    fun refreshOnlineFriendsFromFirestoreIfStale(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        val myUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
+        if (myUid.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastOnlineFriendsRefreshMs) < ONLINE_FRIENDS_REFRESH_COOLDOWN_MS) return
+        if (!force && (now - VoxPttWidgetStore.getOnlineFriendsSyncedAtMs(appContext)) < ONLINE_FRIENDS_REFRESH_COOLDOWN_MS) {
+            return
+        }
+        lastOnlineFriendsRefreshMs = now
+        scope.launch(Dispatchers.IO) {
+            val changed = runCatching {
+                val dbId = appContext.getString(R.string.firestore_database_id)
+                val db = resolveFirestoreInstance(appContext, dbId)
+                val threadsSnap = db.collection("directThreads")
+                    .whereArrayContains("participantIds", myUid)
+                    .get()
+                    .await()
+                val threads = threadsSnap.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(DirectThread::class.java)?.copy(id = doc.id) }.getOrNull()
+                }
+                val friendSnap = runCatching {
+                    db.collection("friendships")
+                        .whereArrayContains("userIds", myUid)
+                        .get()
+                        .await()
+                }.getOrNull()
+                val acceptedIds = friendSnap?.documents.orEmpty().mapNotNull { doc ->
+                    val status = doc.getString("status").orEmpty()
+                    if (status != "ACCEPTED") return@mapNotNull null
+                    val requester = doc.getString("requesterId").orEmpty()
+                    val recipient = doc.getString("recipientId").orEmpty()
+                    if (requester == myUid) recipient else requester
+                }.filter { it.isNotBlank() && it != myUid }.toSet()
+
+                val targetUids = buildSet {
+                    addAll(acceptedIds)
+                    threads.forEach { t ->
+                        if (!t.isGroupConversation()) {
+                            val peer = t.otherUserId(myUid)
+                            if (peer.isNotBlank()) add(peer)
+                        }
+                    }
+                    VoxPttWidgetStore.getAllConfiguredWidgets(appContext).forEach { cfg ->
+                        if (!cfg.isGroup && cfg.targetUserId.isNotBlank()) add(cfg.targetUserId)
+                    }
+                }.take(30)
+
+                val entries = ArrayList<DirectoryEntry>()
+                targetUids.forEach { peerUid ->
+                    val dirSnap = runCatching {
+                        db.collection("userDirectory").document(peerUid).get().await()
+                    }.getOrNull()
+                    val entry = runCatching {
+                        dirSnap?.toObject(DirectoryEntry::class.java)?.copy(id = dirSnap.id)
+                    }.getOrNull()
+                    if (entry != null) entries.add(entry)
+                }
+
+                VoxPttWidgetStore.syncFromLiveData(
+                    context = appContext,
+                    myUserId = myUid,
+                    threads = threads,
+                    directoryEntries = entries,
+                    acceptedFriendIds = acceptedIds
+                )
+            }.getOrDefault(false)
+            if (changed) {
+                VoxPttWidgetProvider.requestUpdate(appContext)
+            }
+        }
+    }
+
     fun handleWidgetTap(
         context: Context,
         appWidgetId: Int,
@@ -678,8 +832,17 @@ object VoxPttWidgetActionHandler {
                         VoxPttWidgetStore.formatRecentMessagePreview(thread, myUid)
                     } else cached.recentMessagePreview
 
+                    val resolvedHandle = if (cached.isGroup) {
+                        ""
+                    } else if (dirEntry != null) {
+                        VoxPttWidgetStore.sanitizeHandle(dirEntry.effectiveHandle(), cached.targetDisplayName)
+                    } else {
+                        cached.targetHandle
+                    }
+
                     cached.copy(
                         targetUserId = peerUid,
+                        targetHandle = resolvedHandle,
                         targetAvatarUrl = photoUrl,
                         alwaysPttEnabled = alwaysPtt,
                         isOnline = isOnline,

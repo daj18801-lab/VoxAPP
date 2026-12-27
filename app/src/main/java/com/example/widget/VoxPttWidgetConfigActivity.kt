@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -108,6 +109,7 @@ private data class WidgetContactCandidate(
     val key: String,
     val targetUserId: String,
     val displayName: String,
+    val handle: String = "",
     val subtitle: String,
     val photoBase64: String,
     val avatarColorHex: String,
@@ -350,12 +352,15 @@ private fun VoxPttWidgetConfigScreen(
                             targetUserId = peerUid,
                             context = context
                         )
-                        val handle = dir?.effectiveHandle()?.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
+                        val rawHandle = dir?.effectiveHandle()?.trim().orEmpty()
+                        val cleanHandle = VoxPttWidgetStore.sanitizeHandle(rawHandle, resolvedName)
+                        val handle = if (cleanHandle.isNotBlank()) "@$cleanHandle" else ""
                         list.add(
                             WidgetContactCandidate(
                                 key = "thread_${thread.id}",
                                 targetUserId = peerUid,
                                 displayName = resolvedName,
+                                handle = cleanHandle,
                                 subtitle = handle.ifBlank { if (isOnline) "Online" else "Direct Message" },
                                 photoBase64 = dir?.effectivePhotoBase64().orEmpty(),
                                 avatarColorHex = dir?.avatarColorHex?.takeIf { it.startsWith("#") }
@@ -383,12 +388,15 @@ private fun VoxPttWidgetConfigScreen(
                     val resolvedName = FriendCustomizationPrefs.resolveDisplayName(context, peerUid, baseName)
                     val isOnline = dir?.displayedStatusFor(false, nowMs) == PresenceStatus.ONLINE
                     val alwaysPtt = dir?.alwaysPttEnabled == true && dir.doNotDisturb != true
-                    val handle = dir?.effectiveHandle()?.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
+                    val rawHandle = dir?.effectiveHandle()?.trim().orEmpty()
+                    val cleanHandle = VoxPttWidgetStore.sanitizeHandle(rawHandle, resolvedName)
+                    val handle = if (cleanHandle.isNotBlank()) "@$cleanHandle" else ""
                     list.add(
                         WidgetContactCandidate(
                             key = "friend_$peerUid",
                             targetUserId = peerUid,
                             displayName = resolvedName,
+                            handle = cleanHandle,
                             subtitle = handle.ifBlank { "Friend" },
                             photoBase64 = dir?.effectivePhotoBase64().orEmpty(),
                             avatarColorHex = dir?.avatarColorHex?.takeIf { it.startsWith("#") }
@@ -528,10 +536,42 @@ private fun VoxPttWidgetConfigScreen(
                                             )
                                         } else ""
                                     }
+                                    val onlineSeed = withContext(Dispatchers.IO) {
+                                        candidates
+                                            .filter { !it.isGroup && it.isOnline && it.targetUserId.isNotBlank() }
+                                            .take(VoxPttWidgetStore.MAX_ONLINE_FRIENDS_CACHED)
+                                            .map { c ->
+                                                val avatarPath = if (c.photoBase64.isNotBlank()) {
+                                                    VoxPttWidgetStore.cacheAvatarBase64IfPresent(
+                                                        context = context,
+                                                        keyId = c.targetUserId,
+                                                        photoBase64 = c.photoBase64
+                                                    )
+                                                } else ""
+                                                VoxWidgetOnlineFriend(
+                                                    userId = c.targetUserId,
+                                                    displayName = c.displayName,
+                                                    handle = c.handle.ifBlank {
+                                                        VoxPttWidgetStore.sanitizeHandle("", c.displayName)
+                                                    },
+                                                    avatarUrl = avatarPath,
+                                                    avatarColorHex = c.avatarColorHex,
+                                                    threadId = c.threadId.orEmpty(),
+                                                    isOnline = true,
+                                                    alwaysPttEnabled = c.alwaysPttEnabled,
+                                                    staffTier = c.otherTier.name,
+                                                    recentMessagePreview = c.recentMessagePreview
+                                                )
+                                            }
+                                    }
+                                    if (onlineSeed.isNotEmpty()) {
+                                        VoxPttWidgetStore.saveOnlineFriends(context, onlineSeed)
+                                    }
                                     val config = VoxPttWidgetConfig(
                                         appWidgetId = appWidgetId,
                                         targetUserId = chosen.targetUserId,
                                         targetDisplayName = chosen.displayName,
+                                        targetHandle = if (chosen.isGroup) "" else chosen.handle,
                                         targetAvatarUrl = cachedAvatarPath,
                                         avatarColorHex = chosen.avatarColorHex,
                                         threadId = resolvedThreadId,
@@ -648,10 +688,11 @@ private fun VoxPttWidgetConfigScreen(
                 ) {
                     Spacer(Modifier.height(8.dp))
 
-                    // Live 2x1 Capsule Widget Preview matching active VOX theme
+                    // Live redesigned white-and-blue card widget preview
                     WidgetCapsuleLivePreview(
                         activeTheme = activeTheme,
-                        selected = selectedCandidate
+                        selected = selectedCandidate,
+                        onlineFriends = candidates.filter { !it.isGroup && it.isOnline }.take(5)
                     )
 
                     Spacer(Modifier.height(14.dp))
@@ -759,13 +800,11 @@ private fun VoxPttWidgetConfigScreen(
 
 @Composable
 private fun WidgetCapsuleLivePreview(
-    activeTheme: AppThemeOption,
-    selected: WidgetContactCandidate?
+    @Suppress("UNUSED_PARAMETER") activeTheme: AppThemeOption,
+    selected: WidgetContactCandidate?,
+    onlineFriends: List<WidgetContactCandidate> = emptyList()
 ) {
-    val palette = remember(activeTheme) { VoxPttWidgetRenderer.resolvePalette(activeTheme) }
-    val cardBrush = Brush.linearGradient(
-        colors = listOf(Color(palette.cardStartColor), Color(palette.cardEndColor))
-    )
+    val palette = remember { VoxPttWidgetRenderer.resolvePalette() }
     val pttBrush = Brush.linearGradient(
         colors = listOf(Color(palette.pttBtnStartColor), Color(palette.pttBtnEndColor))
     )
@@ -775,105 +814,201 @@ private fun WidgetCapsuleLivePreview(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Home Widget Preview • ${activeTheme.label}",
+            text = "Home Widget Preview",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp)
         )
-        Box(
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.2.dp, Color(0xFFD6E6FF)),
             modifier = Modifier
-                .widthIn(min = 240.dp, max = 320.dp)
-                .fillMaxWidth(0.92f)
-                .height(64.dp)
-                .clip(RoundedCornerShape(32.dp))
-                .background(cardBrush)
-                .border(1.5.dp, Color(palette.cardBorderColor), RoundedCornerShape(32.dp))
-                .padding(start = 10.dp, end = 6.dp),
-            contentAlignment = Alignment.CenterStart
+                .widthIn(min = 260.dp, max = 350.dp)
+                .fillMaxWidth(0.95f)
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                CandidateAvatar(
-                    displayName = selected?.displayName ?: "VOX",
-                    photoBase64 = selected?.photoBase64.orEmpty(),
-                    avatarColorHex = selected?.avatarColorHex ?: "#6D4AFF",
-                    isGroup = selected?.isGroup == true,
-                    isOnline = selected?.isOnline == true,
-                    cutoutColor = Color(palette.cardStartColor)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val staffTier = if (selected?.isGroup == true) StaffTier.USER else (selected?.otherTier ?: StaffTier.USER)
-                        if (staffTier == StaffTier.ADMIN || staffTier == StaffTier.SUPPORT) {
-                            Text(
-                                text = "@",
-                                color = if (staffTier == StaffTier.ADMIN) Color(0xFFEF4444) else Color(0xFF22C55E),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CandidateAvatar(
+                        displayName = selected?.displayName ?: "Derek",
+                        photoBase64 = selected?.photoBase64.orEmpty(),
+                        avatarColorHex = selected?.avatarColorHex ?: "#1E3A5F",
+                        isGroup = selected?.isGroup == true,
+                        isOnline = selected?.isOnline ?: true,
+                        cutoutColor = Color.White
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        val headerText = when {
+                            selected == null -> "@Derek"
+                            selected.isGroup -> selected.displayName
+                            selected.handle.isNotBlank() -> "@${selected.handle}"
+                            else -> "@${selected.displayName}"
                         }
                         Text(
-                            text = selected?.displayName ?: "Choose Contact",
+                            text = headerText,
                             color = Color(palette.primaryTextColor),
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = when {
+                                selected == null -> "Voice note (0:02)"
+                                selected.recentMessagePreview.isNotBlank() -> selected.recentMessagePreview
+                                selected.alwaysPttEnabled -> "Always PTT • Ready"
+                                else -> "Voice note"
+                            },
+                            color = if (selected?.recentMessagePreview.isNullOrBlank() && selected?.alwaysPttEnabled == true) {
+                                Color(palette.livePttStatusColor)
+                            } else {
+                                Color(palette.secondaryTextColor)
+                            },
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(palette.badgeBgColor))
+                            .border(1.2.dp, Color(palette.badgeBorderColor), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = Color(palette.badgeTextColor),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(pttBrush),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0xFFE6EEF8))
+                )
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    text = "Online Friends",
+                    color = Color(0xFF475569),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(5.dp))
+                if (onlineFriends.isEmpty()) {
                     Text(
-                        text = when {
-                            selected == null -> "Tap to select below"
-                            selected.recentMessagePreview.isNotBlank() -> selected.recentMessagePreview
-                            selected.alwaysPttEnabled -> "Always PTT • Ready"
-                            else -> "Voice Note"
-                        },
-                        color = if (selected?.recentMessagePreview.isNullOrBlank() && selected?.alwaysPttEnabled == true) {
-                            Color(palette.livePttStatusColor)
-                        } else {
-                            Color(palette.secondaryTextColor)
-                        },
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
+                        text = "No friends online right now",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        onlineFriends.forEach { friend ->
+                            val isFriendSelected = selected != null && !selected.isGroup && selected.targetUserId == friend.targetUserId
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.width(48.dp)
+                            ) {
+                                Box(
+                                    modifier = if (isFriendSelected) {
+                                        Modifier
+                                            .border(2.dp, Color(0xFF1D72F3), CircleShape)
+                                            .padding(2.dp)
+                                    } else {
+                                        Modifier.padding(2.dp)
+                                    }
+                                ) {
+                                    CandidateAvatar(
+                                        displayName = friend.displayName,
+                                        photoBase64 = friend.photoBase64,
+                                        avatarColorHex = friend.avatarColorHex,
+                                        isGroup = false,
+                                        isOnline = true,
+                                        cutoutColor = Color.White
+                                    )
+                                }
+                                Text(
+                                    text = "@${friend.handle.ifBlank { friend.displayName }}",
+                                    color = if (isFriendSelected) Color(0xFF1D72F3) else Color(0xFF334155),
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .background(Color(0xFFF1F5F9))
+                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(19.dp))
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.ptt_widget_quick_msg_hint),
+                        color = Color(0xFF64748B),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(palette.badgeBgColor))
-                        .border(1.2.dp, Color(palette.badgeBorderColor), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = Color(palette.badgeTextColor),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(pttBrush),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = null,
-                        tint = Color(palette.pttBtnIconColor),
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color(0xFF2A84FF), Color(0xFF155FD6)))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Send,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
             }
         }

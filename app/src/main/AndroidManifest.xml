@@ -138,6 +138,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".widget.VoxPttWidgetQuickReplyActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/ptt_widget_quick_reply_title"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.VoxWidgetQuickReply"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
         <receiver
             android:name=".widget.VoxPttWidgetProvider"
             android:exported="true"
@@ -147,6 +157,7 @@
                 <action android:name="com.example.widget.ACTION_TOGGLE_PTT" />
                 <action android:name="com.example.widget.ACTION_WIDGET_PTT_TAP" />
                 <action android:name="com.example.widget.ACTION_WIDGET_LIVE_PTT_INVITE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_SELECT_FRIEND" />
                 <action android:name="com.example.widget.ACTION_REFRESH_WIDGET" />
             </intent-filter>
             <meta-data
