@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.voxstage.rkmvqp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 28
-    versionName = "5.13"
+    versionCode = 29
+    versionName = "5.14"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
